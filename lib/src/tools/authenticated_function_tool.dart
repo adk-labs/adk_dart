@@ -32,37 +32,24 @@ class AuthenticatedFunctionTool extends BaseAuthenticatedTool {
   }
 
   @override
-  Future<void> processLlmRequest({
-    required ToolContext toolContext,
-    required LlmRequest llmRequest,
-  }) {
-    return _delegate.processLlmRequest(
-      toolContext: toolContext,
-      llmRequest: llmRequest,
-    );
-  }
-
-  @override
   Future<Object?> runAuthenticated({
     required Map<String, dynamic> args,
     required ToolContext toolContext,
     required AuthCredential? credential,
   }) async {
-    if (credential == null) {
-      return _delegate.run(args: args, toolContext: toolContext);
+    final Map<String, dynamic> argsToCall = Map<String, dynamic>.of(args);
+    if (_acceptsCredentialParameter(_delegate.func)) {
+      argsToCall['credential'] = credential;
     }
-
-    final Map<String, dynamic> argsWithCredential = <String, dynamic>{
-      ...args,
-      'credential': credential,
-    };
-    try {
-      return await _delegate.run(
-        args: argsWithCredential,
-        toolContext: toolContext,
-      );
-    } catch (_) {
-      return _delegate.run(args: args, toolContext: toolContext);
-    }
+    return _delegate.run(args: argsToCall, toolContext: toolContext);
   }
+}
+
+bool _acceptsCredentialParameter(Function func) {
+  final String sig = func.runtimeType.toString();
+  final int arrowIndex = sig.indexOf('=>');
+  final String paramsPart = arrowIndex >= 0
+      ? sig.substring(0, arrowIndex)
+      : sig;
+  return RegExp(r'\bcredential\b').hasMatch(paramsPart);
 }

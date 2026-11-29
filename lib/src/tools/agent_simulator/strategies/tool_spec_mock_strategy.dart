@@ -142,14 +142,17 @@ Use this information to generate more realistic responses.
     String responseText = '';
     await for (final LlmResponse llmResponse in _llm.generateContent(
       request,
-      stream: true,
+      stream: false,
     )) {
+      if (llmResponse.partial == true) {
+        continue;
+      }
       final Content? generatedContent = llmResponse.content;
       if (generatedContent == null || generatedContent.parts.isEmpty) {
         continue;
       }
       for (final Part part in generatedContent.parts) {
-        if (part.text != null) {
+        if (part.thought != true && part.text != null) {
           responseText += part.text!;
         }
       }

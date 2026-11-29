@@ -292,17 +292,17 @@ FunctionDeclaration buildFunctionDeclarationUtil(
         }
       : <String, dynamic>{};
 
+  Map<String, dynamic>? responseSchema;
   if (vertexai && func is Function) {
     final String returnSchemaType = _inferDartFunctionReturnSchemaType(func);
-    parameters['x-response-json-schema'] = <String, dynamic>{
-      'type': returnSchemaType,
-    };
+    responseSchema = <String, dynamic>{'type': returnSchemaType};
   }
 
   return FunctionDeclaration(
     name: name,
     description: description ?? '',
     parameters: parameters,
+    response: responseSchema,
   );
 }
 

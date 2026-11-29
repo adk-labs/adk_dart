@@ -1,0 +1,102 @@
+{
+  "eval_set_id": "weather_assistant_eval_set",
+  "name": "Weather Assistant Evaluation Suite",
+  "description": "Verifies tool trajectory, final response quality, custom metrics, and efficiency metrics.",
+  "eval_cases": [
+    {
+      "eval_id": "seoul_weather_case",
+      "conversation": [
+        {
+          "invocation_id": "inv_seoul_1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "What is the weather in Seoul?"
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "The current weather in Seoul is Sunny, 22°C."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "get_weather",
+                "args": {
+                  "city": "Seoul"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "tokyo_weather_case",
+      "conversation": [
+        {
+          "invocation_id": "inv_tokyo_1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Check the weather in Tokyo."
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "The current weather in Tokyo is Rainy, 17°C."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {
+                "name": "get_weather",
+                "args": {
+                  "city": "Tokyo"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "eval_id": "greeting_no_tool_case",
+      "conversation": [
+        {
+          "invocation_id": "inv_greeting_1",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello! What can you help me with?"
+              }
+            ]
+          },
+          "final_response": {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Hello! I am the Weather Assistant. Ask me about the weather in any city."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": []
+          }
+        }
+      ]
+    }
+  ]
+}

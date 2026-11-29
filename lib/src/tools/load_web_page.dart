@@ -7,7 +7,22 @@ import 'dart:io';
 import 'dart:typed_data';
 
 const Duration _defaultLoadWebPageTimeout = Duration(seconds: 10);
+const Duration _maxBodyReadDuration = Duration(seconds: 60);
 const int _defaultLoadWebPageMaxResponseBytes = 1024 * 1024;
+const int _maxRedirects = 5;
+
+const Set<String> _blockedHostnames = <String>{
+  'localhost',
+  'metadata',
+  'metadata.goog',
+};
+
+const List<String> _blockedHostnameSuffixes = <String>[
+  '.localhost',
+  '.local',
+  '.internal',
+  '.metadata.goog',
+];
 
 String _extractRawUrlAuthority(String url) {
   final int schemeSep = url.indexOf('://');
@@ -47,98 +62,160 @@ Future<String> loadWebPage(
     throw ArgumentError('Backslash in url authority: $url');
   }
 
-  final Uri uri;
+  Uri currentUri;
   try {
-    uri = Uri.parse(url);
+    currentUri = Uri.parse(url);
   } on FormatException catch (e) {
     return 'Failed to fetch URL "$url": invalid URL (${e.message}).';
   }
-  if (uri.authority.contains(r'\') ||
-      uri.userInfo.toLowerCase().contains('%5c')) {
-    throw ArgumentError('Backslash in url authority: $url');
-  }
-  if (!uri.hasScheme || (uri.scheme != 'http' && uri.scheme != 'https')) {
-    return 'Failed to fetch URL "$url": only http and https URLs are supported.';
-  }
-  if (uri.host.trim().isEmpty) {
-    return 'Failed to fetch URL "$url": host is missing.';
-  }
-  final List<InternetAddress>? pinnedAddresses;
-  if (allowPrivateAddresses) {
-    pinnedAddresses = null;
-  } else {
-    try {
-      pinnedAddresses = await _resolveAllowedAddresses(
-        uri.host,
-        timeout: timeout,
-      );
-    } on _BlockedTargetException catch (e) {
-      return 'Failed to fetch URL "$url": ${e.message}.';
-    }
-  }
 
-  final HttpClient client = HttpClient();
-  client.connectionTimeout = timeout;
-  client.findProxy = (Uri _) => 'DIRECT';
-  final List<InternetAddress>? addresses = pinnedAddresses;
-  if (addresses != null) {
-    client.connectionFactory = (Uri _, String? proxyHost, int? proxyPort) {
-      if (proxyHost != null || proxyPort != null) {
-        return Future<ConnectionTask<Socket>>.error(
-          const SocketException('Proxy use is disabled for loadWebPage.'),
+  for (int redirectCount = 0; redirectCount <= _maxRedirects; redirectCount += 1) {
+    if (currentUri.authority.contains(r'\') ||
+        currentUri.userInfo.toLowerCase().contains('%5c')) {
+      throw ArgumentError('Backslash in url authority: $currentUri');
+    }
+    if (!currentUri.hasScheme ||
+        (currentUri.scheme != 'http' && currentUri.scheme != 'https')) {
+      return 'Failed to fetch URL "$url": only http and https URLs are supported.';
+    }
+    if (currentUri.host.trim().isEmpty) {
+      return 'Failed to fetch URL "$url": host is missing.';
+    }
+
+    final List<InternetAddress>? pinnedAddresses;
+    if (allowPrivateAddresses) {
+      pinnedAddresses = null;
+    } else {
+      try {
+        pinnedAddresses = await _resolveAllowedAddresses(
+          currentUri.host,
+          timeout: timeout,
         );
+      } on _BlockedTargetException catch (e) {
+        return 'Failed to fetch URL "$url": ${e.message}.';
       }
-      return _connectPinned(uri: uri, addresses: addresses, timeout: timeout);
-    };
-  }
-  try {
-    final HttpClientRequest request = await client.getUrl(uri).timeout(timeout);
-    request.followRedirects = false;
-    final HttpClientResponse response = await request.close().timeout(timeout);
-
-    if (response.statusCode != HttpStatus.ok) {
-      final String reason = response.reasonPhrase.trim();
-      final String reasonSuffix = reason.isNotEmpty ? ' ($reason)' : '';
-      return 'Failed to fetch URL "$url": HTTP ${response.statusCode}$reasonSuffix.';
     }
 
-    final BytesBuilder bytes = BytesBuilder(copy: false);
-    int totalBytes = 0;
-    await for (final List<int> chunk in response.timeout(timeout)) {
-      totalBytes += chunk.length;
-      if (totalBytes > maxResponseBytes) {
+    final HttpClient client = HttpClient();
+    client.connectionTimeout = timeout;
+    client.findProxy = (Uri _) => 'DIRECT';
+    final List<InternetAddress>? addresses = pinnedAddresses;
+    if (addresses != null) {
+      final Uri pinnedUri = currentUri;
+      client.connectionFactory = (Uri _, String? proxyHost, int? proxyPort) {
+        if (proxyHost != null || proxyPort != null) {
+          return Future<ConnectionTask<Socket>>.error(
+            const SocketException('Proxy use is disabled for loadWebPage.'),
+          );
+        }
+        return _connectPinned(
+          uri: pinnedUri,
+          addresses: addresses,
+          timeout: timeout,
+        );
+      };
+    }
+
+    try {
+      final HttpClientRequest request = await client
+          .getUrl(currentUri)
+          .timeout(timeout);
+      request.followRedirects = false;
+      final HttpClientResponse response = await request.close().timeout(
+        timeout,
+      );
+
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        final String? location = response.headers.value(
+          HttpHeaders.locationHeader,
+        );
+        await response.drain<void>();
+        if (location == null || location.isEmpty) {
+          return 'Failed to fetch URL "$url": HTTP ${response.statusCode} redirect without Location.';
+        }
+        if (redirectCount >= _maxRedirects) {
+          return 'Failed to fetch URL "$url": too many redirects.';
+        }
+        final Uri nextUri = currentUri.resolve(location);
+        if (_extractRawUrlAuthority(nextUri.toString()).contains(r'\')) {
+          throw ArgumentError('Backslash in url authority: $nextUri');
+        }
+        currentUri = nextUri;
+        continue;
+      }
+
+      if (response.statusCode != HttpStatus.ok) {
+        final String reason = response.reasonPhrase.trim();
+        final String reasonSuffix = reason.isNotEmpty ? ' ($reason)' : '';
+        return 'Failed to fetch URL "$url": HTTP ${response.statusCode}$reasonSuffix.';
+      }
+
+      if (response.contentLength > maxResponseBytes) {
         return 'Failed to fetch URL "$url": response exceeded $maxResponseBytes bytes.';
       }
-      bytes.add(chunk);
-    }
 
-    final String html = utf8.decode(bytes.takeBytes(), allowMalformed: true);
-    final String text = _extractText(html);
-    return text
-        .split('\n')
-        .map((String line) => line.trim())
-        .where((String line) => countWords(line) > 3)
-        .join('\n');
-  } on TimeoutException {
-    return 'Failed to fetch URL "$url": timed out after ${_formatDuration(timeout)}.';
-  } on SocketException catch (e) {
-    return 'Failed to fetch URL "$url": network error (${e.message}).';
-  } on HttpException catch (e) {
-    return 'Failed to fetch URL "$url": HTTP error (${e.message}).';
-  } finally {
-    client.close(force: true);
+      final BytesBuilder bytes = BytesBuilder(copy: false);
+      int totalBytes = 0;
+      final DateTime deadline = DateTime.now().add(_maxBodyReadDuration);
+      await for (final List<int> chunk in response.timeout(timeout)) {
+        if (DateTime.now().isAfter(deadline)) {
+          return 'Failed to fetch URL "$url": timed out reading response body.';
+        }
+        totalBytes += chunk.length;
+        if (totalBytes > maxResponseBytes) {
+          return 'Failed to fetch URL "$url": response exceeded $maxResponseBytes bytes.';
+        }
+        bytes.add(chunk);
+      }
+
+      final String html = utf8.decode(bytes.takeBytes(), allowMalformed: true);
+      final String text = _extractText(html);
+      return text
+          .split('\n')
+          .map((String line) => line.trim())
+          .where((String line) => countWords(line) > 3)
+          .join('\n');
+    } on TimeoutException {
+      return 'Failed to fetch URL "$url": timed out after ${_formatDuration(timeout)}.';
+    } on SocketException catch (e) {
+      return 'Failed to fetch URL "$url": network error (${e.message}).';
+    } on HttpException catch (e) {
+      return 'Failed to fetch URL "$url": HTTP error (${e.message}).';
+    } finally {
+      client.close(force: true);
+    }
   }
+  return 'Failed to fetch URL "$url": too many redirects.';
 }
 
 Future<List<InternetAddress>> _resolveAllowedAddresses(
   String host, {
   required Duration timeout,
 }) async {
-  final String normalizedHost = host.trim().toLowerCase();
-  if (normalizedHost == 'localhost' || normalizedHost.endsWith('.localhost')) {
+  String normalizedHost = host.trim();
+  if (normalizedHost.startsWith('[') &&
+      normalizedHost.endsWith(']') &&
+      normalizedHost.length > 2) {
+    normalizedHost = normalizedHost.substring(1, normalizedHost.length - 1);
+  }
+  normalizedHost = normalizedHost
+      .replaceFirst(RegExp(r'\.+$'), '')
+      .toLowerCase();
+  if (_blockedHostnames.contains(normalizedHost) ||
+      _blockedHostnameSuffixes.any(normalizedHost.endsWith)) {
     throw const _BlockedTargetException(
       'host resolves to a local or private address',
     );
+  }
+
+  final InternetAddress? literal = InternetAddress.tryParse(normalizedHost);
+  if (literal != null) {
+    if (_isRestrictedAddress(literal)) {
+      throw const _BlockedTargetException(
+        'host resolves to a local or private address',
+      );
+    }
+    return List<InternetAddress>.unmodifiable(<InternetAddress>[literal]);
   }
 
   final List<InternetAddress> addresses;
@@ -170,21 +247,31 @@ Future<ConnectionTask<Socket>> _connectPinned({
   required List<InternetAddress> addresses,
   required Duration timeout,
 }) async {
-  final InternetAddress address = addresses.first;
   final int port = _effectivePort(uri);
-
-  if (uri.scheme == 'https') {
-    final ConnectionTask<Socket> tcpTask = await Socket.startConnect(
-      address,
-      port,
-    ).timeout(timeout);
-    final Future<Socket> secureSocket = tcpTask.socket.then(
-      (Socket socket) => SecureSocket.secure(socket, host: uri.host),
-    );
-    return ConnectionTask.fromSocket<Socket>(secureSocket, tcpTask.cancel);
+  Object? lastError;
+  for (final InternetAddress address in addresses) {
+    try {
+      if (uri.scheme == 'https') {
+        final ConnectionTask<Socket> tcpTask = await Socket.startConnect(
+          address,
+          port,
+        ).timeout(timeout);
+        final Future<Socket> secureSocket = tcpTask.socket.then(
+          (Socket socket) => SecureSocket.secure(socket, host: uri.host),
+        );
+        return ConnectionTask.fromSocket<Socket>(secureSocket, tcpTask.cancel);
+      }
+      return await Socket.startConnect(address, port).timeout(timeout);
+    } on SocketException catch (e) {
+      lastError = e;
+    } on TimeoutException catch (e) {
+      lastError = e;
+    }
   }
-
-  return Socket.startConnect(address, port).timeout(timeout);
+  if (lastError != null) {
+    throw lastError;
+  }
+  throw const SocketException('Unable to connect to any resolved address.');
 }
 
 int _effectivePort(Uri uri) {
@@ -228,6 +315,24 @@ bool _isRestrictedAddress(InternetAddress address) {
         bytes[10] == 0xff &&
         bytes[11] == 0xff;
     if (ipv4Mapped) {
+      return _isRestrictedIpv4(bytes.sublist(12));
+    }
+    // NAT64 64:ff9b::/96.
+    final bool nat64 =
+        bytes[0] == 0x00 &&
+        bytes[1] == 0x64 &&
+        bytes[2] == 0xff &&
+        bytes[3] == 0x9b &&
+        bytes.sublist(4, 12).every((int byte) => byte == 0);
+    if (nat64) {
+      return _isRestrictedIpv4(bytes.sublist(12));
+    }
+    // 6to4 2002::/16.
+    if (bytes[0] == 0x20 && bytes[1] == 0x02) {
+      return _isRestrictedIpv4(bytes.sublist(2, 6));
+    }
+    // IPv4-compatible ::a.b.c.d.
+    if (bytes.take(12).every((int byte) => byte == 0)) {
       return _isRestrictedIpv4(bytes.sublist(12));
     }
   }

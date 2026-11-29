@@ -21,7 +21,10 @@ import '../tool_context.dart';
 export '../../utils/client_labels_utils.dart' show modelConsultClientLabel;
 
 /// Default tool name for [ModelConsultTool].
-const String defaultConsultModelToolName = 'consult_model';
+const String defaultConsultModelToolName = 'model_consult';
+
+/// Legacy alias for [defaultConsultModelToolName].
+const String legacyConsultModelToolName = 'consult_model';
 
 /// Supported SDK thinking level names mapped from lowercase name to wire value.
 const Map<String, String> supportedAdvisorThinkingLevels = <String, String>{
@@ -196,6 +199,7 @@ class AdvisorResult {
     this.thoughts,
     this.usage,
     this.thinkingLevel,
+    this.consults,
   });
 
   /// Guidance text returned by the advisor model.
@@ -214,15 +218,19 @@ class AdvisorResult {
   /// produced [advice], or `null` if that request set none.
   final String? thinkingLevel;
 
+  /// Optional consultation budget metadata (`{'remaining': ...}`).
+  final Map<String, Object?>? consults;
+
   /// Serializes this result to a JSON-compatible map.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'status': 'success',
+      'status': 'ok',
       'model': model,
       'advice': advice,
       if (thoughts != null && thoughts!.isNotEmpty) 'thoughts': thoughts,
       if (usage != null) 'usage': usage!.toJson(),
       if (thinkingLevel != null) 'thinking_level': thinkingLevel,
+      if (consults != null) 'consults': consults,
     };
   }
 }
@@ -233,8 +241,10 @@ class AdvisorError implements Exception {
   const AdvisorError({
     required this.error,
     required this.errorCode,
+    this.status = 'error',
     this.model,
     this.cause,
+    this.consults,
   });
 
   /// Human-readable error message.
@@ -243,19 +253,26 @@ class AdvisorError implements Exception {
   /// Machine-readable error code.
   final String errorCode;
 
+  /// Status string (`'error'`, `'limit_reached'`, or `'invalid_request'`).
+  final String status;
+
   /// Identifier of the advisor model that was queried, if known.
   final String? model;
 
   /// Underlying exception or error cause, if any.
   final Object? cause;
 
+  /// Optional consultation budget metadata.
+  final Map<String, Object?>? consults;
+
   /// Serializes this error to a JSON-compatible map.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'status': 'error',
+      'status': status,
       'error': error,
       'error_code': errorCode,
       if (model != null) 'model': model,
+      if (consults != null) 'consults': consults,
     };
   }
 
@@ -401,7 +418,9 @@ Future<AdvisorResult> callAdvisor(
   final String? resolvedThinkingLevel = resolveThinkingLevel(thinkingLevel);
   final GenerateContentConfig requestConfig =
       (generateContentConfig?.copyWith() ?? GenerateContentConfig())
-        ..systemInstruction = systemInstruction;
+        ..systemInstruction = systemInstruction
+        ..tools = null
+        ..toolConfig = null;
   if (resolvedThinkingLevel != null && requestConfig.thinkingConfig == null) {
     requestConfig.thinkingConfig = <String, Object?>{
       'thinking_level': resolvedThinkingLevel,
@@ -437,9 +456,9 @@ Future<AdvisorResult> callAdvisor(
     String? errorCode;
     String? errorMessage;
 
-    Future<void> consumeStream() async {
+    Future<void> consumeStream(LlmRequest activeRequest) async {
       await for (final LlmResponse response in llm.generateContent(
-        request,
+        activeRequest,
         stream: false,
       )) {
         responses.add(response);
@@ -450,6 +469,9 @@ Future<AdvisorResult> callAdvisor(
         }
         if (response.usageMetadata != null) {
           usageMetadata = response.usageMetadata;
+        }
+        if (response.partial == true) {
+          continue;
         }
         final Content? content = response.content;
         if (content == null) {
@@ -469,33 +491,102 @@ Future<AdvisorResult> callAdvisor(
       }
     }
 
-    try {
+    Future<void> runAttempt(LlmRequest activeRequest) async {
       if (timeout != null && timeout > Duration.zero) {
-        await consumeStream().timeout(timeout);
+        await consumeStream(activeRequest).timeout(timeout);
       } else {
-        await consumeStream();
+        await consumeStream(activeRequest);
+      }
+    }
+
+    bool shouldRetryWithoutThinking(Object err) {
+      if (request.config.thinkingConfig == null) {
+        return false;
+      }
+      final String msg = '$err'.toLowerCase();
+      return msg.contains('thinking') ||
+          msg.contains('invalid_argument') ||
+          msg.contains('400');
+    }
+
+    LlmRequest executedRequest = request;
+    try {
+      await runAttempt(executedRequest);
+      if (errorMessage != null &&
+          adviceBuffer.isEmpty &&
+          shouldRetryWithoutThinking(errorMessage!)) {
+        responses.clear();
+        adviceBuffer.clear();
+        thoughtBuffer.clear();
+        usageMetadata = null;
+        errorCode = null;
+        errorMessage = null;
+        executedRequest = LlmRequest(
+          model: llm.model,
+          contents: contents,
+          config: requestConfig.copyWith()..thinkingConfig = null,
+        );
+        await runAttempt(executedRequest);
       }
     } catch (error) {
-      stopwatch.stop();
-      _recordAdvisorTelemetry(
-        agentName: agentName,
-        request: request,
-        responses: responses,
-        duration: stopwatch.elapsed,
-        error: error,
-        telemetryConfig: telemetryConfig,
-        environment: environment,
-        recorder: recorder,
-      );
-      if (error is AdvisorError) {
-        rethrow;
+      if (shouldRetryWithoutThinking(error)) {
+        try {
+          responses.clear();
+          adviceBuffer.clear();
+          thoughtBuffer.clear();
+          usageMetadata = null;
+          errorCode = null;
+          errorMessage = null;
+          executedRequest = LlmRequest(
+            model: llm.model,
+            contents: contents,
+            config: requestConfig.copyWith()..thinkingConfig = null,
+          );
+          await runAttempt(executedRequest);
+        } catch (retryError) {
+          stopwatch.stop();
+          _recordAdvisorTelemetry(
+            agentName: agentName,
+            request: executedRequest,
+            responses: responses,
+            duration: stopwatch.elapsed,
+            error: retryError,
+            telemetryConfig: telemetryConfig,
+            environment: environment,
+            recorder: recorder,
+          );
+          if (retryError is AdvisorError) {
+            rethrow;
+          }
+          throw AdvisorError(
+            error: 'Advisor consultation failed: $retryError',
+            errorCode: 'EXECUTION_ERROR',
+            model: llm.model,
+            cause: retryError,
+          );
+        }
+      } else {
+        stopwatch.stop();
+        _recordAdvisorTelemetry(
+          agentName: agentName,
+          request: executedRequest,
+          responses: responses,
+          duration: stopwatch.elapsed,
+          error: error,
+          telemetryConfig: telemetryConfig,
+          environment: environment,
+          recorder: recorder,
+        );
+        if (error is AdvisorError) {
+          rethrow;
+        }
+        throw AdvisorError(
+          error: 'Advisor consultation failed: $error',
+          errorCode: 'EXECUTION_ERROR',
+          model: llm.model,
+          cause: error,
+        );
       }
-      throw AdvisorError(
-        error: 'Advisor consultation failed: $error',
-        errorCode: 'EXECUTION_ERROR',
-        model: llm.model,
-        cause: error,
-      );
     }
 
     stopwatch.stop();
@@ -503,7 +594,7 @@ Future<AdvisorResult> callAdvisor(
       final String resolvedErrorCode = errorCode ?? 'MODEL_ERROR';
       _recordAdvisorTelemetry(
         agentName: agentName,
-        request: request,
+        request: executedRequest,
         responses: responses,
         duration: stopwatch.elapsed,
         error: resolvedErrorCode,
@@ -518,9 +609,28 @@ Future<AdvisorResult> callAdvisor(
       );
     }
 
+    final String advice = adviceBuffer.toString().trim();
+    if (advice.isEmpty) {
+      _recordAdvisorTelemetry(
+        agentName: agentName,
+        request: executedRequest,
+        responses: responses,
+        duration: stopwatch.elapsed,
+        error: 'EMPTY_RESPONSE',
+        telemetryConfig: telemetryConfig,
+        environment: environment,
+        recorder: recorder,
+      );
+      throw AdvisorError(
+        error: 'Advisor model returned an empty response.',
+        errorCode: 'EMPTY_RESPONSE',
+        model: llm.model,
+      );
+    }
+
     _recordAdvisorTelemetry(
       agentName: agentName,
-      request: request,
+      request: executedRequest,
       responses: responses,
       duration: stopwatch.elapsed,
       telemetryConfig: telemetryConfig,
@@ -528,7 +638,6 @@ Future<AdvisorResult> callAdvisor(
       recorder: recorder,
     );
 
-    final String advice = adviceBuffer.toString().trim();
     final String thoughts = thoughtBuffer.toString().trim();
     return AdvisorResult(
       advice: advice,
@@ -537,7 +646,7 @@ Future<AdvisorResult> callAdvisor(
       usage: usageMetadata != null
           ? AdvisorUsage.fromUsageMetadata(usageMetadata)
           : null,
-      thinkingLevel: _sentThinkingLevel(request.config.thinkingConfig),
+      thinkingLevel: _sentThinkingLevel(executedRequest.config.thinkingConfig),
     );
   });
 }
@@ -559,7 +668,7 @@ class ModelConsultTool extends BaseTool {
     this.advisorInstruction = defaultAdvisorSystemInstruction,
     this.contextConfig = const ModelConsultContextConfig(),
     this.generateContentConfig,
-    Object? thinkingLevel,
+    Object? thinkingLevel = 'high',
     int? maxConsultationsPerInvocation,
     int? maxUses,
     this.sessionMaxUses,
@@ -726,6 +835,7 @@ class ModelConsultTool extends BaseTool {
     final Object? rawQuestion = args['question'] ?? args['query'];
     if (rawQuestion is! String || rawQuestion.trim().isEmpty) {
       return const AdvisorError(
+        status: 'invalid_request',
         error: "Argument 'question' is required and must be a non-empty string.",
         errorCode: 'INVALID_ARGUMENTS',
       ).toJson();
@@ -742,30 +852,55 @@ class ModelConsultTool extends BaseTool {
       ).toJson();
     }
 
-    if (sessionMaxUses != null) {
-      final int currentSessionUses = sessionUses(toolContext);
-      if (currentSessionUses >= sessionMaxUses!) {
-        return AdvisorError(
-          error:
-              'Maximum number of model consultations ($sessionMaxUses) '
-              'reached for this session.',
-          errorCode: 'SESSION_CONSULTATION_LIMIT_EXCEEDED',
-          model: advisorLlm.model,
-        ).toJson();
-      }
+    final String sessionKey = sessionUsesStateKey(toolName: name);
+    final String turnKey = turnUsesStateKey(
+      toolName: name,
+      invocationId: toolContext.invocationId,
+    );
+
+    final int currentSessionUses = sessionUses(toolContext);
+    if (sessionMaxUses != null && currentSessionUses >= sessionMaxUses!) {
+      return AdvisorError(
+        status: 'limit_reached',
+        error:
+            'Maximum number of model consultations ($sessionMaxUses) '
+            'reached for this session.',
+        errorCode: 'SESSION_CONSULTATION_LIMIT_EXCEEDED',
+        model: advisorLlm.model,
+        consults: const <String, Object?>{'remaining': 0},
+      ).toJson();
     }
 
+    final int currentTurnUses = turnUses(toolContext);
+    if (maxConsultationsPerInvocation != null &&
+        currentTurnUses >= maxConsultationsPerInvocation!) {
+      return AdvisorError(
+        status: 'limit_reached',
+        error:
+            'Maximum number of model consultations ($maxConsultationsPerInvocation) '
+            'reached for this invocation.',
+        errorCode: 'CONSULTATION_LIMIT_EXCEEDED',
+        model: advisorLlm.model,
+        consults: const <String, Object?>{'remaining': 0},
+      ).toJson();
+    }
+
+    // Reserve budget slot before async advisor call.
+    final int nextSessionUses = currentSessionUses + 1;
+    final int nextTurnUses = currentTurnUses + 1;
+    toolContext.state[sessionKey] = nextSessionUses;
+    toolContext.state[turnKey] = nextTurnUses;
+
+    int? remaining;
+    if (sessionMaxUses != null) {
+      remaining = (sessionMaxUses! - nextSessionUses).clamp(0, sessionMaxUses!);
+    }
     if (maxConsultationsPerInvocation != null) {
-      final int currentTurnUses = turnUses(toolContext);
-      if (currentTurnUses >= maxConsultationsPerInvocation!) {
-        return AdvisorError(
-          error:
-              'Maximum number of model consultations ($maxConsultationsPerInvocation) '
-              'reached for this invocation.',
-          errorCode: 'CONSULTATION_LIMIT_EXCEEDED',
-          model: advisorLlm.model,
-        ).toJson();
-      }
+      final int turnRem = (maxConsultationsPerInvocation! - nextTurnUses).clamp(
+        0,
+        maxConsultationsPerInvocation!,
+      );
+      remaining = remaining == null ? turnRem : (turnRem < remaining ? turnRem : remaining);
     }
 
     final String question = rawQuestion.trim();
@@ -797,16 +932,11 @@ class ModelConsultTool extends BaseTool {
         recorder: metricsRecorder,
       );
 
-      final String sessionKey = sessionUsesStateKey(toolName: name);
-      toolContext.state[sessionKey] = sessionUses(toolContext) + 1;
-
-      final String turnKey = turnUsesStateKey(
-        toolName: name,
-        invocationId: toolContext.invocationId,
-      );
-      toolContext.state[turnKey] = turnUses(toolContext) + 1;
-
-      return result.toJson();
+      final Map<String, Object?> payload = result.toJson();
+      if (remaining != null) {
+        payload['consults'] = <String, Object?>{'remaining': remaining};
+      }
+      return payload;
     } on AdvisorError catch (error) {
       return error.toJson();
     } catch (error) {
@@ -848,9 +978,32 @@ class ModelConsultTool extends BaseTool {
       buffer.writeln(extraContext);
       buffer.writeln();
     }
+    final List<String> toolNames = _availableToolNames(toolContext);
+    if (toolNames.isNotEmpty) {
+      buffer.writeln('### Available Tools');
+      buffer.writeln(toolNames.join(', '));
+      buffer.writeln();
+    }
     buffer.writeln('### Question for Advisor');
     buffer.write(question);
     return buffer.toString();
+  }
+
+  List<String> _availableToolNames(ToolContext toolContext) {
+    try {
+      final dynamic agent = toolContext.invocationContext.agent;
+      final Object? tools = agent.tools;
+      if (tools is Iterable) {
+        final List<String> names = <String>[];
+        for (final Object? tool in tools) {
+          if (tool is BaseTool && tool.name != name) {
+            names.add(tool.name);
+          }
+        }
+        return names;
+      }
+    } catch (_) {}
+    return const <String>[];
   }
 
   String _formatConversationHistory(List<Event> events) {

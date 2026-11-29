@@ -39,7 +39,7 @@ String convertExamplesToText(List<Example> examples, String? model) {
       }
     }
 
-    final bool gemini2 = model == null || model.contains('gemini-2');
+    final bool gemini2 = model == null || model.contains('gemini-');
     String? previousRole;
 
     for (final Content content in example.output) {

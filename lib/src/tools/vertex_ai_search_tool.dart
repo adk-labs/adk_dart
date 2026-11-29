@@ -1,8 +1,6 @@
 /// Vertex AI Search built-in retrieval tool helpers.
 library;
 
-import 'dart:convert';
-
 import '../models/llm_request.dart';
 import '../utils/model_name_utils.dart';
 import 'base_tool.dart';
@@ -164,7 +162,8 @@ class VertexAiSearchTool extends BaseTool {
     llmRequest.config.tools ??= <ToolDeclaration>[];
 
     if (isGeminiModel(modelName) || modelCheckDisabled) {
-      if (!bypassMultiToolsLimit &&
+      if (!modelCheckDisabled &&
+          !bypassMultiToolsLimit &&
           isGemini1Model(modelName) &&
           llmRequest.config.tools!.isNotEmpty) {
         throw ArgumentError(
@@ -179,11 +178,6 @@ class VertexAiSearchTool extends BaseTool {
         ToolDeclaration(
           retrieval: <String, Object?>{'vertexAiSearch': config.toJson()},
         ),
-      );
-      llmRequest.config.labels['adk_vertex_ai_search_tool'] =
-          'vertex_ai_search';
-      llmRequest.config.labels['adk_vertex_ai_search_config'] = jsonEncode(
-        config.toJson(),
       );
       return;
     }

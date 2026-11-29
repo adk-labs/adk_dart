@@ -207,45 +207,23 @@ class AgentSimulatorEngine {
       return null;
     }
 
-    final List<(int, simulator_config.InjectionConfig)> withMatcher =
-        <(int, simulator_config.InjectionConfig)>[
-          for (final (int index, simulator_config.InjectionConfig config)
-              in remaining)
-            if (config.argsMatcher != null &&
-                config.matchArgs != null &&
-                config.matchArgs!.isNotEmpty)
-              (index, config),
-        ];
-
-    final Map<int, ToolArgsMatchResult> matcherResults =
-        <int, ToolArgsMatchResult>{};
-    if (withMatcher.isNotEmpty) {
-      final List<ToolArgsMatchResult> results = await Future.wait(
-        withMatcher.map(((int, simulator_config.InjectionConfig) item) {
-          final int index = item.$1;
-          final simulator_config.InjectionConfig config = item.$2;
-          final ToolArgsMatcher matcher =
-              _argsMatchers[(toolName, index)] ?? config.argsMatcher!;
-          return _argMatchSemaphore.withPermit(
-            () => matcher.matchAsync(
-              toolName: toolName,
-              expected: config.matchArgs,
-              actual: args,
-              shortCircuit: true,
-            ),
-          );
-        }),
-      );
-      for (int i = 0; i < withMatcher.length; i += 1) {
-        matcherResults[withMatcher[i].$1] = results[i];
-      }
-    }
-
     for (final (int index, simulator_config.InjectionConfig config)
         in remaining) {
       final bool matched;
-      if (matcherResults.containsKey(index)) {
-        matched = matcherResults[index]!.matched;
+      if (config.argsMatcher != null &&
+          config.matchArgs != null &&
+          config.matchArgs!.isNotEmpty) {
+        final ToolArgsMatcher matcher =
+            _argsMatchers[(toolName, index)] ?? config.argsMatcher!;
+        final ToolArgsMatchResult result = await _argMatchSemaphore.withPermit(
+          () => matcher.matchAsync(
+            toolName: toolName,
+            expected: config.matchArgs,
+            actual: args,
+            shortCircuit: true,
+          ),
+        );
+        matched = result.matched;
       } else {
         matched = _matchesExactly(args, config);
       }

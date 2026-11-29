@@ -16,6 +16,7 @@ class GoogleApiToOpenApiConverter {
     this.apiVersion, {
     GoogleDiscoverySpecFetcher? specFetcher,
     Map<String, Object?>? discoverySpec,
+    this.discoveryUrl,
   }) : _specFetcher = specFetcher,
        _googleApiSpec = discoverySpec == null
            ? null
@@ -26,6 +27,9 @@ class GoogleApiToOpenApiConverter {
 
   /// Google API version.
   final String apiVersion;
+
+  /// Optional custom Discovery URL.
+  final String? discoveryUrl;
   final GoogleDiscoverySpecFetcher? _specFetcher;
   Map<String, Object?>? _googleApiSpec;
   final Map<String, Object?> _openApiSpec = <String, Object?>{
@@ -44,9 +48,15 @@ class GoogleApiToOpenApiConverter {
     if (_googleApiSpec != null) {
       return;
     }
-    final GoogleDiscoverySpecFetcher fetcher =
-        _specFetcher ?? _defaultGoogleDiscoverySpecFetcher;
-    _googleApiSpec = await fetcher(apiName, apiVersion);
+    if (_specFetcher != null) {
+      _googleApiSpec = await _specFetcher(apiName, apiVersion);
+      return;
+    }
+    _googleApiSpec = await _defaultGoogleDiscoverySpecFetcher(
+      apiName,
+      apiVersion,
+      discoveryUrl: discoveryUrl,
+    );
   }
 
   /// Converts the loaded discovery document into OpenAPI format.
@@ -380,10 +390,12 @@ class GoogleApiToOpenApiConverter {
 
 Future<Map<String, Object?>> _defaultGoogleDiscoverySpecFetcher(
   String apiName,
-  String apiVersion,
-) async {
+  String apiVersion, {
+  String? discoveryUrl,
+}) async {
   final Uri uri = Uri.parse(
-    'https://www.googleapis.com/discovery/v1/apis/$apiName/$apiVersion/rest',
+    discoveryUrl ??
+        'https://www.googleapis.com/discovery/v1/apis/$apiName/$apiVersion/rest',
   );
   final HttpClient client = HttpClient();
   try {

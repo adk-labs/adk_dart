@@ -57,7 +57,7 @@ void main() {
 
       expect(result, isA<Map<String, Object?>>());
       final map = result as Map<String, Object?>;
-      expect(map['status'], equals('success'));
+      expect(map['status'], equals('ok'));
       expect(map['advice'], equals('Consider using approach B.'));
       expect(advisor.callCount, equals(1));
     });

@@ -322,13 +322,24 @@ class ExecuteBashTool extends BaseTool {
       return <String, Object?>{'error': 'This tool call is rejected.'};
     }
 
+    if (Platform.isWindows) {
+      return <String, Object?>{
+        'error': 'ExecuteBashTool is only supported on POSIX systems.',
+      };
+    }
+
+    final List<String>? argv = _splitShellTokens(command);
+    if (argv == null || argv.isEmpty) {
+      return <String, Object?>{'error': 'Unable to parse command.'};
+    }
+
     try {
       setResourceLimits(_policy, _setrlimit);
-      final String effectiveCommand = '${_buildUlimitPrefix(_policy)}$command';
-      final Process process = await Process.start('/bin/bash', <String>[
-        '-lc',
-        effectiveCommand,
-      ], workingDirectory: _workspace.path);
+      final Process process = await Process.start(
+        argv.first,
+        argv.sublist(1),
+        workingDirectory: _workspace.path,
+      );
       final Future<String> stdoutFuture = process.stdout
           .transform(utf8.decoder)
           .join();
@@ -347,7 +358,7 @@ class ExecuteBashTool extends BaseTool {
           );
         }
       } on TimeoutException {
-        process.kill(ProcessSignal.sigkill);
+        _killProcessGroup(process);
         final String stdout = await stdoutFuture;
         final String stderr = await stderrFuture;
         return <String, Object?>{
@@ -362,6 +373,8 @@ class ExecuteBashTool extends BaseTool {
           ),
           'returncode': -1,
         };
+      } finally {
+        _killProcessGroup(process);
       }
 
       final String stdout = await stdoutFuture;
@@ -385,6 +398,34 @@ class ExecuteBashTool extends BaseTool {
       };
     }
   }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    if (response is Map &&
+        response['error'] != null &&
+        response['error'] != '' &&
+        response['error'] != false) {
+      return 'TOOL_ERROR';
+    }
+    return null;
+  }
+}
+
+void _killProcessGroup(Process process) {
+  final int pid = process.pid;
+  if (pid <= 0) {
+    return;
+  }
+  if (!Platform.isWindows) {
+    try {
+      if (Process.killPid(-pid, ProcessSignal.sigkill)) {
+        return;
+      }
+    } catch (_) {
+      // Fall back to killing the process directly.
+    }
+  }
+  process.kill(ProcessSignal.sigkill);
 }
 
 String _capturedOutputOrPlaceholder(

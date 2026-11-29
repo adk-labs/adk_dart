@@ -27,12 +27,15 @@ class APIHubToolset extends BaseToolset {
     bool lazyLoadSpec = false,
     AuthScheme? authScheme,
     AuthCredential? authCredential,
+    AuthCredential? exchangedAuthCredential,
+    String? credentialKey,
     BaseAPIHubClient? apihubClient,
     super.toolFilter,
     this.allowPrivateNetworkAccess = false,
   }) : _apihubResourceName = apihubResourceName,
        _authScheme = authScheme,
        _authCredential = authCredential,
+       _credentialKey = credentialKey,
        _apihubClient =
            apihubClient ??
            APIHubClient(
@@ -44,11 +47,9 @@ class APIHubToolset extends BaseToolset {
            : AuthConfig(
                authScheme: _serializeAuthScheme(authScheme),
                rawAuthCredential: authCredential?.copyWith(),
-             ) {
-    if (!lazyLoadSpec) {
-      _prepareFuture = _prepareToolset();
-    }
-  }
+               exchangedAuthCredential: exchangedAuthCredential?.copyWith(),
+               credentialKey: credentialKey,
+             );
 
   /// Toolset name override used for generated OpenAPI tools.
   String name;
@@ -63,6 +64,7 @@ class APIHubToolset extends BaseToolset {
   final BaseAPIHubClient _apihubClient;
   final Object? _authScheme;
   final AuthCredential? _authCredential;
+  final String? _credentialKey;
   final AuthConfig? _authConfig;
 
   OpenAPIToolset? _openApiToolset;
@@ -107,6 +109,7 @@ class APIHubToolset extends BaseToolset {
       specDict: specDict,
       authCredential: _authCredential,
       authScheme: _authScheme,
+      credentialKey: _credentialKey,
       toolFilter: toolFilter,
       allowPrivateNetworkAccess: allowPrivateNetworkAccess,
     );

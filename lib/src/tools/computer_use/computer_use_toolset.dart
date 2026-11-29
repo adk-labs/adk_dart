@@ -61,6 +61,36 @@ const Map<String, List<String>> _modernToLegacyMap = <String, List<String>>{
   'hotkey': <String>['key_combination'],
 };
 
+Set<String> _expandLocalExclusions(Iterable<String> excludedNames) {
+  final Set<String> expanded = <String>{...excludedNames};
+  for (final String name in List<String>.from(expanded)) {
+    if (name == 'scroll') {
+      expanded.add('scroll_at');
+      continue;
+    }
+    if (name == 'press_key' || name == 'hotkey') {
+      continue;
+    }
+    expanded.addAll(_legacyToModernMap[name] ?? const <String>[]);
+    expanded.addAll(_modernToLegacyMap[name] ?? const <String>[]);
+  }
+  if (expanded.contains('wait_5_seconds')) {
+    expanded.add('wait');
+  }
+  if (expanded.contains('wait')) {
+    expanded.add('wait_5_seconds');
+  }
+  if (expanded.contains('type') ||
+      expanded.contains('type_text_at') ||
+      expanded.contains('type_text')) {
+    expanded.addAll(const <String>['type', 'type_text_at', 'type_text']);
+  }
+  if (expanded.contains('press_key') && expanded.contains('hotkey')) {
+    expanded.add('key_combination');
+  }
+  return expanded;
+}
+
 bool _isModernGeminiModel(String? modelName) {
   return isGemini3OrNewer(modelName);
 }
@@ -158,6 +188,26 @@ bool _isNonPublicIpAddress(InternetAddress address) {
         type: InternetAddressType.IPv4,
       );
       return _isNonPublicIpAddress(mappedIpv4);
+    }
+    // NAT64 64:ff9b::/96
+    if (raw[0] == 0x00 &&
+        raw[1] == 0x64 &&
+        raw[2] == 0xFF &&
+        raw[3] == 0x9B &&
+        raw.sublist(4, 12).every((int b) => b == 0)) {
+      final InternetAddress embeddedIpv4 = InternetAddress.fromRawAddress(
+        Uint8List.fromList(raw.sublist(12, 16)),
+        type: InternetAddressType.IPv4,
+      );
+      return _isNonPublicIpAddress(embeddedIpv4);
+    }
+    // 6to4 2002::/16
+    if (raw[0] == 0x20 && raw[1] == 0x02) {
+      final InternetAddress embeddedIpv4 = InternetAddress.fromRawAddress(
+        Uint8List.fromList(raw.sublist(2, 6)),
+        type: InternetAddressType.IPv4,
+      );
+      return _isNonPublicIpAddress(embeddedIpv4);
     }
     // Teredo 2001:0000::/32 or documentation 2001:db8::/32
     if (raw[0] == 0x20 && raw[1] == 0x01) {
@@ -286,14 +336,17 @@ Future<bool> _isSafeUrl(String url, {bool allowPrivateNetwork = false}) async {
     final List<InternetAddress> resolved = await InternetAddress.lookup(
       hostname,
     );
+    if (resolved.isEmpty) {
+      return false;
+    }
     for (final InternetAddress addr in resolved) {
       if (_isNonPublicIpAddress(addr)) {
         return false;
       }
     }
   } on SocketException {
-    // Could not resolve; let the browser handle the DNS error.
-    return true;
+    // Fail closed when DNS resolution fails.
+    return false;
   }
 
   return true;
@@ -455,14 +508,17 @@ class ComputerUseToolset extends BaseToolset {
   }) async {
     return _withLock<List<ComputerUseTool>>(() async {
       if (_tools != null) {
-        return _tools!;
+        return _tools!
+            .where(
+              (ComputerUseTool tool) => isToolSelected(tool, readonlyContext),
+            )
+            .toList(growable: false);
       }
 
       await _ensureInitializedUnlocked();
       final (int, int) screenSize = await _computer.screenSize();
 
-      _tools =
-          <ComputerUseTool>[
+      final List<ComputerUseTool> allTools = <ComputerUseTool>[
                 ComputerUseTool(
                   name: 'open_web_browser',
                   func: () => _computer.openWebBrowser(),
@@ -697,17 +753,17 @@ class ComputerUseToolset extends BaseToolset {
                         int? y,
                         List<Object?>? coordinate,
                         String direction = 'down',
-                        num amount = 3,
+                        int magnitude_in_pixels = 300,
+                        num? amount,
                       }) {
                         final (int? rx, int? ry) = _resolveCoordinates(
                           x,
                           y,
                           coordinate,
                         );
-                        final int magnitude = math.max(
-                          1,
-                          (amount * 100).toInt(),
-                        );
+                        final int magnitude = amount != null
+                            ? math.max(1, (amount * 100).toInt())
+                            : magnitude_in_pixels;
                         if (rx != null && ry != null) {
                           return _computer.scrollAt(
                             rx,
@@ -745,14 +801,21 @@ class ComputerUseToolset extends BaseToolset {
                   screenSize: screenSize,
                   executor: _executeSerialized,
                 ),
-              ]
-              .where(
-                (ComputerUseTool tool) =>
-                    !_excludedPredefinedFunctions.contains(tool.name),
-              )
-              .toList(growable: false);
+      ];
+      final Set<String> expandedExclusions = _expandLocalExclusions(
+        _excludedPredefinedFunctions,
+      );
+      _tools = allTools
+          .where(
+            (ComputerUseTool tool) => !expandedExclusions.contains(tool.name),
+          )
+          .toList(growable: false);
 
-      return _tools!;
+      return _tools!
+          .where(
+            (ComputerUseTool tool) => isToolSelected(tool, readonlyContext),
+          )
+          .toList(growable: false);
     });
   }
 
@@ -779,7 +842,9 @@ class ComputerUseToolset extends BaseToolset {
     required ToolContext toolContext,
     required LlmRequest llmRequest,
   }) async {
-    final List<ComputerUseTool> tools = await getTools();
+    final List<ComputerUseTool> tools = await getTools(
+      readonlyContext: toolContext,
+    );
     for (final ComputerUseTool tool in tools) {
       llmRequest.toolsDict[tool.name] = tool;
       await tool.processLlmRequest(

@@ -355,8 +355,10 @@ class Workflow extends BaseAgent {
     Object? input,
     Map<String, Object?>? resumeInputs,
     WorkflowResult? previousResult,
+    InvocationContext? invocationContext,
   }) async {
     final WorkflowContext context = WorkflowContext(
+      invocationContext: invocationContext,
       input: input,
       outputs: previousResult == null
           ? null

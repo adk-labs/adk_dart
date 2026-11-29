@@ -188,7 +188,7 @@ class RestApiTool extends BaseTool {
     return FunctionDeclaration(
       name: name,
       description: description,
-      parameters: schema,
+      parameters: toGeminiSchema(schema),
     );
   }
 
@@ -296,9 +296,14 @@ class RestApiTool extends BaseTool {
       switch (parameter.paramLocation) {
         case 'path':
           if (entry.value != null) {
-            pathParams[originalName] = Uri.encodeComponent(
-              _toParamString(entry.value),
-            );
+            final String rawValue = _toParamString(entry.value);
+            if (rawValue == '.' || rawValue == '..') {
+              throw InputValidationError(
+                "Invalid path parameter '${parameter.pyName}': "
+                "dot-segments '.' and '..' are not allowed.",
+              );
+            }
+            pathParams[originalName] = Uri.encodeComponent(rawValue);
           }
           break;
         case 'query':
@@ -416,7 +421,7 @@ class RestApiTool extends BaseTool {
         bodyKwargs['data'] = bodyData;
       }
 
-      if (mimeType.isNotEmpty) {
+      if (mimeType.isNotEmpty && mimeType != 'multipart/form-data') {
         headerParams['Content-Type'] = mimeType;
       }
     }
@@ -453,6 +458,7 @@ class RestApiTool extends BaseTool {
   Future<Map<String, Object?>> call({
     required Map<String, dynamic> args,
     ToolContext? toolContext,
+    bool retriedAfter401 = false,
   }) async {
     final ToolAuthHandler authHandler = ToolAuthHandler.fromToolContext(
       toolContext,
@@ -528,6 +534,7 @@ class RestApiTool extends BaseTool {
       if (!allowPrivateNetworkAccess) {
         _validateRequestUrl(_readString(requestParams['url']) ?? '');
       }
+      requestParams['allowPrivateNetworkAccess'] = allowPrivateNetworkAccess;
 
       response = await _requestExecutor(requestParams: requestParams);
     } catch (error) {
@@ -562,6 +569,44 @@ class RestApiTool extends BaseTool {
         }
       }
       return <String, Object?>{};
+    }
+
+    if (response.statusCode == 401 &&
+        !retriedAfter401 &&
+        effectiveAuthCredential != null &&
+        toolContext != null) {
+      String wwwAuth = '';
+      for (final MapEntry<String, List<String>> entry
+          in response.headers.entries) {
+        if (entry.key.toLowerCase() == 'www-authenticate') {
+          wwwAuth = entry.value.join(',').toLowerCase();
+          break;
+        }
+      }
+      final bool tokenRejected =
+          wwwAuth.contains('invalid_token') || wwwAuth.isEmpty;
+      if (tokenRejected) {
+        if (effectiveAuthCredential.oauth2?.refreshToken != null &&
+            effectiveAuthCredential.oauth2!.refreshToken!.isNotEmpty) {
+          final ToolContextCredentialStore? store = authHandler.credentialStore;
+          if (store != null) {
+            final String key = store.getCredentialKey(authScheme, authCredential);
+            final Object? stored = toolContext.state[key];
+            if (stored is AuthCredential && stored.oauth2 != null) {
+              stored.oauth2!.accessToken = null;
+            }
+          }
+          final AuthPreparationResult retryAuth =
+              await authHandler.prepareAuthCredentials();
+          if (retryAuth.state == 'done' && retryAuth.authCredential != null) {
+            return call(
+              args: args,
+              toolContext: toolContext,
+              retriedAfter401: true,
+            );
+          }
+        }
+      }
     }
 
     final String errorDetails = response.text;
@@ -779,58 +824,110 @@ Future<RestApiResponse> _request({
   }
 
   final Object? verify = requestParams['verify'];
+  final bool allowPrivate = requestParams['allowPrivateNetworkAccess'] == true;
   final HttpClient client = _buildHttpClient(verify);
   try {
-    final HttpClientRequest request = await client.openUrl(method, uri);
+    Uri currentUri = uri;
+    late HttpClientResponse response;
+    for (int redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+      if (!allowPrivate) {
+        _validateRequestUrl(currentUri.toString());
+      }
+      final HttpClientRequest request = await client.openUrl(
+        method,
+        currentUri,
+      );
+      request.followRedirects = false;
 
-    for (final MapEntry<String, Object?> entry in headers.entries) {
-      if (entry.value == null) {
+      for (final MapEntry<String, Object?> entry in headers.entries) {
+        if (entry.value == null) {
+          continue;
+        }
+        request.headers.set(entry.key, '${entry.value}');
+      }
+
+      if (cookies.isNotEmpty) {
+        final String cookieHeader = cookies.entries
+            .where((MapEntry<String, Object?> entry) => entry.value != null)
+            .map(
+              (MapEntry<String, Object?> entry) =>
+                  '${entry.key}=${entry.value}',
+            )
+            .join('; ');
+        if (cookieHeader.isNotEmpty) {
+          request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
+        }
+      }
+
+      if (redirectCount == 0) {
+        if (requestParams.containsKey('json')) {
+          request.headers.contentType ??= ContentType.json;
+          request.write(jsonEncode(requestParams['json']));
+        } else if (requestParams.containsKey('data')) {
+          final Object? data = requestParams['data'];
+          if (data is Map) {
+            request.write(
+              data.entries
+                  .map(
+                    (MapEntry<Object?, Object?> entry) =>
+                        '${Uri.encodeQueryComponent('${entry.key}')}=${Uri.encodeQueryComponent('${entry.value ?? ''}')}',
+                  )
+                  .join('&'),
+            );
+          } else if (data is List<int>) {
+            request.add(data);
+          } else if (data != null) {
+            request.write('$data');
+          }
+        } else if (requestParams.containsKey('files')) {
+          final Object? files = requestParams['files'];
+          if (files is Map) {
+            final String boundary =
+                '----adkDartBoundary${DateTime.now().microsecondsSinceEpoch}';
+            request.headers.contentType = ContentType(
+              'multipart',
+              'form-data',
+              parameters: <String, String>{'boundary': boundary},
+            );
+            for (final MapEntry<Object?, Object?> entry in files.entries) {
+              final String fieldName = '${entry.key}';
+              final Object? fieldValue = entry.value;
+              request.write('--$boundary\r\n');
+              if (fieldValue is List<int>) {
+                request.write(
+                  'Content-Disposition: form-data; name="$fieldName"; filename="$fieldName"\r\n'
+                  'Content-Type: application/octet-stream\r\n\r\n',
+                );
+                request.add(fieldValue);
+                request.write('\r\n');
+              } else {
+                request.write(
+                  'Content-Disposition: form-data; name="$fieldName"\r\n\r\n'
+                  '${fieldValue ?? ''}\r\n',
+                );
+              }
+            }
+            request.write('--$boundary--\r\n');
+          } else if (files is List<int>) {
+            request.add(files);
+          }
+        }
+      }
+
+      response = await request.close();
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        final String? location = response.headers.value(
+          HttpHeaders.locationHeader,
+        );
+        await response.drain<void>();
+        if (location == null || location.isEmpty || redirectCount >= 5) {
+          break;
+        }
+        currentUri = currentUri.resolve(location);
         continue;
       }
-      request.headers.set(entry.key, '${entry.value}');
+      break;
     }
-
-    if (cookies.isNotEmpty) {
-      final String cookieHeader = cookies.entries
-          .where((MapEntry<String, Object?> entry) => entry.value != null)
-          .map(
-            (MapEntry<String, Object?> entry) => '${entry.key}=${entry.value}',
-          )
-          .join('; ');
-      if (cookieHeader.isNotEmpty) {
-        request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
-      }
-    }
-
-    if (requestParams.containsKey('json')) {
-      request.headers.contentType ??= ContentType.json;
-      request.write(jsonEncode(requestParams['json']));
-    } else if (requestParams.containsKey('data')) {
-      final Object? data = requestParams['data'];
-      if (data is Map) {
-        request.write(
-          data.entries
-              .map(
-                (MapEntry<Object?, Object?> entry) =>
-                    '${Uri.encodeQueryComponent('${entry.key}')}=${Uri.encodeQueryComponent('${entry.value ?? ''}')}',
-              )
-              .join('&'),
-        );
-      } else if (data is List<int>) {
-        request.add(data);
-      } else if (data != null) {
-        request.write('$data');
-      }
-    } else if (requestParams.containsKey('files')) {
-      final Object? files = requestParams['files'];
-      if (files is Map<String, Object?>) {
-        request.write(jsonEncode(files));
-      } else if (files is List<int>) {
-        request.add(files);
-      }
-    }
-
-    final HttpClientResponse response = await request.close();
     final List<int> bytes = await response.fold<List<int>>(<int>[], (
       List<int> previous,
       List<int> element,
@@ -871,13 +968,9 @@ HttpClient _buildHttpClient(Object? verify) {
   }
 
   if (verify is String && verify.isNotEmpty) {
-    try {
-      final SecurityContext context = SecurityContext(withTrustedRoots: true)
-        ..setTrustedCertificates(verify);
-      return HttpClient(context: context);
-    } catch (_) {
-      return HttpClient();
-    }
+    final SecurityContext context = SecurityContext(withTrustedRoots: true)
+      ..setTrustedCertificates(verify);
+    return HttpClient(context: context);
   }
 
   final HttpClient client = HttpClient();

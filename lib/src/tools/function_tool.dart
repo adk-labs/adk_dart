@@ -60,10 +60,11 @@ class FunctionTool extends BaseTool {
   /// Returns a simple declaration derived from [name] and [description].
   @override
   FunctionDeclaration? getDeclaration() {
-    return _cachedDeclaration ??= FunctionDeclaration(
+    final FunctionDeclaration decl = _cachedDeclaration ??= FunctionDeclaration(
       name: name,
       description: description,
     );
+    return decl.copyWith();
   }
 
   @override
@@ -90,7 +91,8 @@ class FunctionTool extends BaseTool {
               (requireConfirmation as ConfirmationPredicate)(confirmationArgs);
           return await value;
         } catch (_) {
-          return false;
+          // Fail closed when confirmation predicate errors.
+          return true;
         }
       }
       try {
@@ -101,7 +103,8 @@ class FunctionTool extends BaseTool {
         );
         return result == true;
       } catch (_) {
-        return false;
+        // Fail closed when confirmation predicate errors.
+        return true;
       }
     }
     return false;
@@ -135,7 +138,18 @@ class FunctionTool extends BaseTool {
       }
     }
 
-    if (await _requiresConfirmation(processedArgs, toolContext: toolContext)) {
+    if (declaration != null &&
+        isFeatureEnabled(FeatureName.functionToolArgValidation)) {
+      final String? validationError = _validateArgsAgainstDeclaration(
+        processedArgs,
+        declaration,
+      );
+      if (validationError != null) {
+        return <String, Object>{'error': validationError};
+      }
+    }
+
+    if (await checkRequireConfirmation(processedArgs, toolContext)) {
       final confirmation = toolContext.toolConfirmation;
       if (confirmation == null) {
         toolContext.requestConfirmation(
@@ -333,36 +347,6 @@ class FunctionTool extends BaseTool {
     return (value: value, matched: false);
   }
 
-  Future<bool> _requiresConfirmation(
-    Map<String, dynamic> args, {
-    ToolContext? toolContext,
-  }) async {
-    final Object requirement = requireConfirmation;
-    if (requirement is bool) {
-      return requirement;
-    }
-
-    if (requirement is Function) {
-      final Map<String, dynamic> confirmationArgs =
-          isFeatureEnabled(FeatureName.functionToolArgValidation)
-              ? args
-              : _enumMembersToValues(args);
-      if (requirement is ConfirmationPredicate) {
-        final FutureOr<bool> value = requirement(confirmationArgs);
-        return await value;
-      }
-
-      final Object? result = await _invokeFunction(
-        target: requirement,
-        args: confirmationArgs,
-        toolContext: toolContext,
-      );
-      return result == true;
-    }
-
-    return false;
-  }
-
   static Object? _enumMemberToValue(Enum item) {
     try {
       return (item as dynamic).value;
@@ -555,7 +539,7 @@ class FunctionTool extends BaseTool {
         }
         return result;
       } catch (error, stackTrace) {
-        if (_isInvocationShapeError(error)) {
+        if (_isInvocationShapeError(error, stackTrace)) {
           lastInvocationError = error;
           continue;
         }
@@ -588,10 +572,61 @@ class FunctionTool extends BaseTool {
     ];
   }
 
-  bool _isInvocationShapeError(Object error) {
-    return error is NoSuchMethodError ||
-        error is ArgumentError ||
-        error is TypeError;
+  bool _isInvocationShapeError(Object error, StackTrace stackTrace) {
+    if (error is NoSuchMethodError) {
+      final String trace = stackTrace.toString();
+      final String firstLine = trace.split('\n').first;
+      return firstLine.contains('Function.apply') ||
+          firstLine.contains('function_patch') ||
+          firstLine.contains('noSuchMethod');
+    }
+    if (error is ArgumentError || error is TypeError) {
+      final String trace = stackTrace.toString();
+      final String firstLine = trace.split('\n').first;
+      return firstLine.contains('Function.apply') ||
+          firstLine.contains('function_patch');
+    }
+    return false;
+  }
+
+  String? _validateArgsAgainstDeclaration(
+    Map<String, dynamic> args,
+    FunctionDeclaration declaration,
+  ) {
+    final Object? rawProps = declaration.parameters['properties'];
+    if (rawProps is! Map) {
+      return null;
+    }
+    for (final MapEntry<String, dynamic> entry in args.entries) {
+      final Object? propSchema = rawProps[entry.key];
+      if (propSchema is! Map) {
+        continue;
+      }
+      final Object? expectedType = propSchema['type'];
+      final Object? value = entry.value;
+      if (value == null) {
+        continue;
+      }
+      if (expectedType == 'string' && value is! String) {
+        return "Invalid argument '${entry.key}': expected string, got ${value.runtimeType}.";
+      }
+      if (expectedType == 'integer' && value is! int) {
+        return "Invalid argument '${entry.key}': expected integer, got ${value.runtimeType}.";
+      }
+      if (expectedType == 'number' && value is! num) {
+        return "Invalid argument '${entry.key}': expected number, got ${value.runtimeType}.";
+      }
+      if (expectedType == 'boolean' && value is! bool) {
+        return "Invalid argument '${entry.key}': expected boolean, got ${value.runtimeType}.";
+      }
+      if (expectedType == 'array' && value is! List) {
+        return "Invalid argument '${entry.key}': expected array, got ${value.runtimeType}.";
+      }
+      if (expectedType == 'object' && value is! Map) {
+        return "Invalid argument '${entry.key}': expected object, got ${value.runtimeType}.";
+      }
+    }
+    return null;
   }
 
   static List<String> _normalizeToolContextParamNames(List<String>? names) {

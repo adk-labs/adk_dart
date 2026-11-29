@@ -123,6 +123,8 @@ class _PrefixedTool extends BaseTool {
         customMetadata: delegate.customMetadata == null
             ? null
             : Map<String, dynamic>.from(delegate.customMetadata!),
+        behavior: delegate.behavior,
+        responseScheduling: delegate.responseScheduling,
       );
 
   final BaseTool delegate;
@@ -147,10 +149,40 @@ class _PrefixedTool extends BaseTool {
   }
 
   @override
+  Future<bool> checkRequireConfirmation(
+    Map<String, dynamic> args,
+    ToolContext toolContext,
+  ) {
+    return delegate.checkRequireConfirmation(args, toolContext);
+  }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    return delegate.detectErrorInResponse(response);
+  }
+
+  @override
   Future<void> processLlmRequest({
     required ToolContext toolContext,
     required LlmRequest llmRequest,
   }) async {
-    llmRequest.appendTools(<BaseTool>[this]);
+    await delegate.processLlmRequest(
+      toolContext: toolContext,
+      llmRequest: llmRequest,
+    );
+    if (llmRequest.toolsDict.remove(delegate.name) != null) {
+      llmRequest.toolsDict[name] = this;
+      final FunctionDeclaration? decl = getDeclaration();
+      if (decl != null && llmRequest.config.tools != null) {
+        for (final ToolDeclaration td in llmRequest.config.tools!) {
+          final List<FunctionDeclaration> fds = td.functionDeclarations;
+          for (int i = 0; i < fds.length; i += 1) {
+            if (fds[i].name == delegate.name) {
+              fds[i] = decl;
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -48,9 +48,25 @@ bool _hasPriorModelTurn(CallbackContext context) {
   return false;
 }
 
+Object? _canonicalizeValue(Object? value) {
+  if (value is Map) {
+    final List<String> keys = value.keys.map((Object? k) => '$k').toList()
+      ..sort();
+    return <String, Object?>{
+      for (final String k in keys) k: _canonicalizeValue(value[k]),
+    };
+  }
+  if (value is List) {
+    return value.map(_canonicalizeValue).toList();
+  }
+  return value;
+}
+
 String _signature(String name, Map<String, dynamic>? args) {
   try {
-    final String rendered = jsonEncode(args ?? <String, dynamic>{});
+    final String rendered = jsonEncode(
+      _canonicalizeValue(args ?? <String, dynamic>{}),
+    );
     return '$name:$rendered';
   } catch (_) {
     return '$name:$args';
@@ -254,6 +270,9 @@ class ForceEscalationPlugin extends BasePlugin {
     required Map<String, dynamic> toolArgs,
     required ToolContext toolContext,
   }) async {
+    if (toolContext.toolConfirmation != null) {
+      return null;
+    }
     if (requireConsultBefore.isEmpty ||
         !requireConsultBefore.contains(tool.name)) {
       return null;

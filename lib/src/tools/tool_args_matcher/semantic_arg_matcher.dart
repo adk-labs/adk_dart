@@ -100,10 +100,10 @@ bool parseSemanticVerdict(Object? raw) {
   }
   if (raw is String) {
     final String lowered = raw.trim().toLowerCase();
-    if (lowered == 'true') {
+    if (lowered == 'true' || lowered == 'yes') {
       return true;
     }
-    if (lowered == 'false') {
+    if (lowered == 'false' || lowered == 'no') {
       return false;
     }
   }
@@ -124,10 +124,10 @@ double parseSemanticScore(Object? raw, {required bool matched}) {
   } else if (raw is String) {
     score = double.tryParse(raw.trim());
   }
-  if (score == null || !score.isFinite || score < 0.0 || score > 1.0) {
+  if (score == null || !score.isFinite) {
     throw FormatException('Invalid `score` in judgement: $raw.');
   }
-  return score;
+  return score.clamp(0.0, 1.0);
 }
 
 /// Parses a JSON object payload from [text], stripping optional markdown code fences.
@@ -212,7 +212,7 @@ class SemanticArgMatcher extends BaseArgMatcher {
     this.model,
     this.criteria,
     this.generateContentConfig,
-    this.timeoutSeconds = 30.0,
+    this.timeoutSeconds = 60.0,
     this.expected,
     BaseLlm? llm,
   }) : _llm = llm {
@@ -223,7 +223,8 @@ class SemanticArgMatcher extends BaseArgMatcher {
         'criteria must not be empty or whitespace-only.',
       );
     }
-    if (!timeoutSeconds.isFinite || timeoutSeconds <= 0.0) {
+    if (timeoutSeconds != null &&
+        (!timeoutSeconds!.isFinite || timeoutSeconds! <= 0.0)) {
       throw ArgumentError.value(
         timeoutSeconds,
         'timeoutSeconds',
@@ -275,16 +276,20 @@ class SemanticArgMatcher extends BaseArgMatcher {
 
     final Object? rawTimeout =
         config['timeout_seconds'] ?? config['timeoutSeconds'];
-    double timeoutSeconds = 30.0;
-    if (rawTimeout != null) {
-      if (rawTimeout is! num || rawTimeout is bool) {
+    double? timeoutSeconds = 60.0;
+    if (config.containsKey('timeout_seconds') ||
+        config.containsKey('timeoutSeconds')) {
+      if (rawTimeout == null) {
+        timeoutSeconds = null;
+      } else if (rawTimeout is! num || rawTimeout is bool) {
         throw ArgumentError.value(
           rawTimeout,
           'timeoutSeconds',
           '`timeout_seconds` must be a positive number.',
         );
+      } else {
+        timeoutSeconds = rawTimeout.toDouble();
       }
-      timeoutSeconds = rawTimeout.toDouble();
     }
 
     GenerateContentConfig? generateContentConfig;
@@ -332,8 +337,8 @@ class SemanticArgMatcher extends BaseArgMatcher {
   /// When `null`, `temperature` defaults to `0.0`.
   final GenerateContentConfig? generateContentConfig;
 
-  /// Maximum time in seconds to wait for the judge model call.
-  final double timeoutSeconds;
+  /// Maximum time in seconds to wait for the judge model call, or `null` for no timeout.
+  final double? timeoutSeconds;
 
   /// Optional expected value stored directly on the matcher instance.
   final Object? expected;
@@ -512,11 +517,13 @@ class SemanticArgMatcher extends BaseArgMatcher {
   Future<ArgMatchResult> matchAsync({
     String toolName = '',
     String argName = '',
-    Object? expected,
+    Object? expected = argMatcherUnset,
     required Object? actual,
   }) async {
     isFeatureEnabled(FeatureName.toolArgsMatcher);
-    final Object? effectiveExpected = expected ?? this.expected;
+    final Object? effectiveExpected = identical(expected, argMatcherUnset)
+        ? this.expected
+        : expected;
     if (deepArgEquals(effectiveExpected, actual)) {
       return ArgMatchResult(
         matched: true,
@@ -544,17 +551,23 @@ class SemanticArgMatcher extends BaseArgMatcher {
 
     Future<ArgMatchResult>? task = _inFlight[key];
     if (task == null) {
-      final Duration timeoutDuration = Duration(
-        microseconds: (timeoutSeconds * Duration.microsecondsPerSecond).round(),
-      );
-      task = _askModel(
+      final Future<ArgMatchResult> modelFuture = _askModel(
         toolName: toolName,
         argName: argName,
         expectedJson: expectedJson,
         actualJson: actualJson,
         expectedValue: effectiveExpected,
         actualValue: actual,
-      ).timeout(timeoutDuration);
+      );
+      if (timeoutSeconds != null) {
+        final Duration timeoutDuration = Duration(
+          microseconds:
+              (timeoutSeconds! * Duration.microsecondsPerSecond).round(),
+        );
+        task = modelFuture.timeout(timeoutDuration);
+      } else {
+        task = modelFuture;
+      }
       _inFlight[key] = task;
     }
 
@@ -567,33 +580,6 @@ class SemanticArgMatcher extends BaseArgMatcher {
         }
       }
       return result.copyWith(expected: effectiveExpected, actual: actual);
-    } on TimeoutException {
-      return ArgMatchResult(
-        matched: false,
-        score: 0.0,
-        reason: 'Semantic arg matcher timed out after ${timeoutSeconds}s.',
-        expected: effectiveExpected,
-        actual: actual,
-        matcherType: type,
-      );
-    } on FormatException catch (exc) {
-      return ArgMatchResult(
-        matched: false,
-        score: 0.0,
-        reason: 'Could not parse semantic arg matcher response: $exc',
-        expected: effectiveExpected,
-        actual: actual,
-        matcherType: type,
-      );
-    } catch (exc) {
-      return ArgMatchResult(
-        matched: false,
-        score: 0.0,
-        reason: 'Semantic arg matcher model call failed: $exc',
-        expected: effectiveExpected,
-        actual: actual,
-        matcherType: type,
-      );
     } finally {
       if (identical(_inFlight[key], task)) {
         _inFlight.remove(key);
@@ -606,7 +592,7 @@ class SemanticArgMatcher extends BaseArgMatcher {
     'type': type,
     if (model != null) 'model': model,
     if (criteria != null) 'criteria': criteria,
-    if (timeoutSeconds != 30.0) 'timeoutSeconds': timeoutSeconds,
+    if (timeoutSeconds != 60.0) 'timeoutSeconds': timeoutSeconds,
     if (expected != null) 'expected': expected,
   };
 }

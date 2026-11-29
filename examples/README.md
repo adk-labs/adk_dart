@@ -8,7 +8,7 @@
 
 A collection of standalone, reproducible **Dart CLI projects** demonstrating core architectural patterns, orchestrations, runtime protocols, and model integrations with the ADK (Agent Development Kit) Dart ecosystem.
 
-### Architectural Directory (19 Production Patterns)
+### Architectural Directory (20 Production Patterns)
 
 1. **[01_echo_agent](./01_echo_agent)** — Custom `BaseLlm` engine implementation, pipeline lifecycle, and `InMemoryRunner` orchestration.
 2. **[02_weather_agent](./02_weather_agent)** — Declarative `FunctionTool` binding, schema reflection, and Gemini automated Function/Tool Calling.
@@ -29,6 +29,7 @@ A collection of standalone, reproducible **Dart CLI projects** demonstrating cor
 17. **[17_context_caching_and_compaction](./17_context_caching_and_compaction)** — Gemini Context Cache TTL/Interval optimization, token/sliding-window compaction (`EventsCompactionConfig`), and high-throughput low-latency long-context analysis via `ContextCacheConfig`.
 18. **[18_sqlite_session_persistence](./18_sqlite_session_persistence)** — ACID-compliant transaction-safe event store, session rollback/rewind, and cross-process state persistence via `SqliteSessionService`.
 19. **[19_skills_and_output_artifacts](./19_skills_and_output_artifacts)** — Modular `SKILL.md` discovery, `SkillToolset` output artifact persistence (`saveOutputArtifacts`), and safe binary/text artifact prompt injection (`injectSessionState` & `asSafePartForLlm`).
+20. **[20_agent_evaluation_suite](./20_agent_evaluation_suite)** — End-to-end `AgentEvaluator` + `dart test` regression suite with `.test.json` eval sets, `test_config.json`, `EXACT` tool trajectory matching, custom metrics, and efficiency metrics.
 
 ### Quick Start
 
@@ -43,7 +44,7 @@ dart run bin/main.dart
 > ```bash
 > export GEMINI_API_KEY="your-gemini-api-key"
 > ```
-> Local engine & offline protocol examples (`01`, `08`, `09`, `13`, `15`, `18`, `19`) execute purely offline without external API keys.
+> Local engine & offline protocol examples (`01`, `08`, `09`, `13`, `15`, `18`, `19`, `20`) execute purely offline without external API keys.
 
 ---
 
@@ -51,7 +52,7 @@ dart run bin/main.dart
 
 ADK (Agent Development Kit) Dart 프레임워크의 코어 아키텍처 패턴, 런타임 프로토콜, 노드 오케스트레이션 및 모델 인터페이스를 실증하는 **독립형 Dart CLI 프로젝트** 모음입니다.
 
-### 아키텍처 패턴 목록 (19개 프로덕션 패턴)
+### 아키처처 패턴 목록 (20개 프로덕션 패턴)
 
 1. **[01_echo_agent](./01_echo_agent)** — 커스텀 `BaseLlm` 추론 엔진 구현, 파이프라인 수명주기 및 `InMemoryRunner` 오케스트레이션
 2. **[02_weather_agent](./02_weather_agent)** — 선언적 `FunctionTool` 바인딩, 스키마 리플렉션 및 Gemini 자동 함수/도구 호출(Tool Calling)
@@ -72,6 +73,7 @@ ADK (Agent Development Kit) Dart 프레임워크의 코어 아키텍처 패턴, 
 17. **[17_context_caching_and_compaction](./17_context_caching_and_compaction)** — `ContextCacheConfig` 기반 Gemini Context Cache TTL/인터벌 최적화, 토큰/슬라이딩 윈도우 압축(`EventsCompactionConfig`) 및 고처리량 장기 컨텍스트 분석
 18. **[18_sqlite_session_persistence](./18_sqlite_session_persistence)** — `SqliteSessionService` 기반 ACID 트랜잭션 안전 이벤트 스토어, 세션 롤백/리와인드 및 프로세스 간 영속 상태 관리
 19. **[19_skills_and_output_artifacts](./19_skills_and_output_artifacts)** — 모듈형 `SKILL.md` 탐색, `SkillToolset` 출력 아티팩트 자동 저장(`saveOutputArtifacts`) 및 안전한 바이너리/텍스트 아티팩트 프롬프트 주입(`injectSessionState` & `asSafePartForLlm`)
+20. **[20_agent_evaluation_suite](./20_agent_evaluation_suite)** — `AgentEvaluator` + `dart test` 기반 엔드투엔드 회귀 평가 스위트 (`.test.json`, `test_config.json`, `EXACT` 도구 호출 경로 매칭, 커스텀 메트릭, 효율성 지표)
 
 ### 빠른 시작
 
@@ -87,7 +89,7 @@ dart run bin/main.dart
 
 ADK (Agent Development Kit) Dart フレームワークのコアアーキテクチャパターン、ランタイムプロトコル、ノードオーケストレーション、モデルインターフェースを実証する**スタンドアロン Dart CLI プロジェクト**集です。
 
-### アーキテクチャパターン一覧 (19個のプロダクションパターン)
+### アーキテクチャパターン一覧 (20個のプロダクションパターン)
 
 1. **[01_echo_agent](./01_echo_agent)** — カスタム `BaseLlm` 推論エンジンの実装、パイプラインライフサイクル、および `InMemoryRunner` オーケストレーション
 2. **[02_weather_agent](./02_weather_agent)** — 宣言的 `FunctionTool` バインディング、スキーマリフレクション、および Gemini 自動関数/ツール呼び出し (Tool Calling)
@@ -108,6 +110,7 @@ ADK (Agent Development Kit) Dart フレームワークのコアアーキテク�
 17. **[17_context_caching_and_compaction](./17_context_caching_and_compaction)** — `ContextCacheConfig` による Gemini Context Cache TTL/インターバル最適化、トークン/スライディングウィンドウ圧縮 (`EventsCompactionConfig`)、および高スループット長文コンテキスト解析
 18. **[18_sqlite_session_persistence](./18_sqlite_session_persistence)** — `SqliteSessionService` による ACID トランザクションセーフなイベントストア、セッションロールバック/リワインド、およびプロセス間永続化
 19. **[19_skills_and_output_artifacts](./19_skills_and_output_artifacts)** — モジュラー `SKILL.md` 探索、`SkillToolset` 出力アーティファクト自動保存 (`saveOutputArtifacts`)、および安全なバイナリ/テキストアーティファクトのプロンプト注入 (`injectSessionState` & `asSafePartForLlm`)
+20. **[20_agent_evaluation_suite](./20_agent_evaluation_suite)** — `AgentEvaluator` + `dart test` によるエンドツーエンド評価スイート (`.test.json`、`test_config.json`、`EXACT` ツール軌跡一致、カスタム指標、効率指標)
 
 ### クイックスタート
 
@@ -123,7 +126,7 @@ dart run bin/main.dart
 
 演示 ADK (Agent Development Kit) Dart 框架核心架构模式、运行时协议、节点编排与模型接口的**独立 Dart CLI 工程**合集。
 
-### 架构模式列表 (19个生产级模式)
+### 架构模式列表 (20个生产级模式)
 
 1. **[01_echo_agent](./01_echo_agent)** — 自定义 `BaseLlm` 推理引擎实现、管道生命周期管理与 `InMemoryRunner` 编排
 2. **[02_weather_agent](./02_weather_agent)** — 声明式 `FunctionTool` 绑定、模式反射 (Schema Reflection) 与 Gemini 自动化函数/工具调用 (Tool Calling)
@@ -144,6 +147,7 @@ dart run bin/main.dart
 17. **[17_context_caching_and_compaction](./17_context_caching_and_compaction)** — 基于 `ContextCacheConfig` 的 Gemini Context Cache TTL/间隔优化、Token/滑动窗口压缩 (`EventsCompactionConfig`) 与高吞吐低延迟长上下文分析
 18. **[18_sqlite_session_persistence](./18_sqlite_session_persistence)** — 基于 `SqliteSessionService` 的 ACID 事务安全事件存储、会话回滚/重退 (Rewind) 与跨进程状态持久化
 19. **[19_skills_and_output_artifacts](./19_skills_and_output_artifacts)** — 模块化 `SKILL.md` 发现、`SkillToolset` 输出工件持久化 (`saveOutputArtifacts`) 与安全二进制/文本工件提示注入 (`injectSessionState` & `asSafePartForLlm`)
+20. **[20_agent_evaluation_suite](./20_agent_evaluation_suite)** — 基于 `AgentEvaluator` + `dart test` 的端到端评估套件（`.test.json`、`test_config.json`、`EXACT` 工具轨迹匹配、自定义指标与效率指标）
 
 ### 快速开始
 

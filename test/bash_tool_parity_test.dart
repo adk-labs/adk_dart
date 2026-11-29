@@ -77,16 +77,16 @@ void main() {
 
       final ExecuteBashTool tool = ExecuteBashTool(workspace: workspace);
       final Object? result = await tool.run(
-        args: <String, dynamic>{
-          'command': 'printf hello > output.txt && cat output.txt',
-        },
+        args: <String, dynamic>{'command': 'pwd'},
         toolContext: _toolContext(confirmed: true),
       );
 
       final Map<String, Object?> payload = result! as Map<String, Object?>;
       expect(payload['returncode'], 0);
-      expect('${payload['stdout']}', 'hello');
-      expect(File('${workspace.path}/output.txt').existsSync(), isTrue);
+      expect(
+        '${payload['stdout']}'.trim(),
+        workspace.resolveSymbolicLinksSync(),
+      );
     });
 
     test('applies configurable timeout and placeholder outputs', () async {

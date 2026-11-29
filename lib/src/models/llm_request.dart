@@ -45,6 +45,7 @@ class FunctionDeclaration {
     required this.name,
     this.description = '',
     JsonMap? parameters,
+    this.response,
     this.behavior,
   }) : parameters = parameters ?? <String, dynamic>{};
 
@@ -57,6 +58,9 @@ class FunctionDeclaration {
   /// JSON schema parameters for the function.
   JsonMap parameters;
 
+  /// Optional JSON schema for the function's return value.
+  JsonMap? response;
+
   /// Optional Live API tool behavior (`BLOCKING` or `NON_BLOCKING`).
   ToolBehavior? behavior;
 
@@ -65,17 +69,37 @@ class FunctionDeclaration {
     String? name,
     String? description,
     JsonMap? parameters,
+    Object? response = _declarationUnset,
     Object? behavior = _declarationUnset,
   }) {
     return FunctionDeclaration(
       name: name ?? this.name,
       description: description ?? this.description,
-      parameters: parameters ?? Map<String, dynamic>.from(this.parameters),
+      parameters: parameters ?? _deepCopyJsonMap(this.parameters),
+      response: identical(response, _declarationUnset)
+          ? (this.response == null ? null : _deepCopyJsonMap(this.response!))
+          : response as JsonMap?,
       behavior: identical(behavior, _declarationUnset)
           ? this.behavior
           : behavior as ToolBehavior?,
     );
   }
+}
+
+JsonMap _deepCopyJsonMap(Map<Object?, Object?> source) {
+  return source.map(
+    (Object? key, Object? value) => MapEntry('$key', _deepCopyJsonValue(value)),
+  );
+}
+
+Object? _deepCopyJsonValue(Object? value) {
+  if (value is Map) {
+    return _deepCopyJsonMap(value);
+  }
+  if (value is List) {
+    return value.map(_deepCopyJsonValue).toList();
+  }
+  return value;
 }
 
 /// Retry policy for HTTP model requests.

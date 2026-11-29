@@ -16,13 +16,20 @@ class GetUserChoiceTool extends BaseTool {
         name: getUserChoiceFunctionName,
         description:
             'Presents a list of options to the user and awaits their selection.',
+        isLongRunning: true,
       );
+
+  static const String _longRunningNote =
+      'NOTE: This is a long-running operation. Do not call this tool again if it has already returned some intermediate or pending status.';
 
   @override
   FunctionDeclaration? getDeclaration() {
+    final String fullDescription = description.isEmpty
+        ? _longRunningNote
+        : '$description\n\n$_longRunningNote';
     return FunctionDeclaration(
       name: name,
-      description: description,
+      description: fullDescription,
       parameters: <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{

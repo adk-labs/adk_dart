@@ -79,15 +79,31 @@ web UI).''',
     final List<String> artifactNames = List<String>.from(
       await toolContext.listArtifacts(),
     );
-    final Set<String> allNames = artifactNames.toSet();
-    if (processArtifactNames != null) {
+    final Set<String> rawNames = artifactNames.toSet();
+    if (processArtifactNames == null) {
+      return (artifactNames, rawNames);
+    }
+    try {
       final List<String> filteredNames = await processArtifactNames!(
         artifactNames,
         toolContext,
       );
-      return (filteredNames, allNames.difference(filteredNames.toSet()));
+      return (
+        <String>[
+          for (final String name in filteredNames)
+            if (rawNames.contains(name)) name,
+        ],
+        rawNames,
+      );
+    } catch (error, stackTrace) {
+      developer.log(
+        'Failed to process artifact names, skipping.',
+        name: 'adk_dart.tools.load_artifacts_tool',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return (<String>[], rawNames);
     }
-    return (artifactNames, <String>{});
   }
 
   @override
@@ -112,19 +128,27 @@ web UI).''',
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
-    final List<String> requestedNames = _coerceArtifactNames(
-      args['artifact_names'],
-    );
-    final (List<String> availableNames, _) = await _getArtifactNames(
-      toolContext,
-    );
-    final Set<String> availableSet = availableNames.toSet();
-    final List<String> artifactNames = <String>[
-      for (final String name in requestedNames)
-        if (availableSet.contains(name) ||
-            availableSet.contains('$_userNamespacePrefix$name'))
-          name,
-    ];
+    final Object? rawArtifactNames = args.containsKey('artifact_names')
+        ? args['artifact_names']
+        : const <String>[];
+    if (rawArtifactNames is! List ||
+        !rawArtifactNames.every((Object? item) => item is String)) {
+      return <String, Object?>{
+        'error': "'artifact_names' must be a list of strings.",
+        'error_code': 'INVALID_ARGUMENTS',
+      };
+    }
+    List<String> artifactNames = rawArtifactNames.cast<String>().toList();
+    if (processArtifactNames != null) {
+      final (List<String> allowedNames, _) = await _getArtifactNames(
+        toolContext,
+      );
+      final Set<String> allowedSet = allowedNames.toSet();
+      artifactNames = <String>[
+        for (final String name in artifactNames)
+          if (_resolveRequestedArtifactName(name, allowedSet) != null) name,
+      ];
+    }
     return <String, Object?>{
       'artifact_names': artifactNames,
       'status':
@@ -142,23 +166,21 @@ web UI).''',
       llmRequest: llmRequest,
     );
 
-    final (List<String> artifactNames, Set<String> filteredOutNames) =
+    final (List<String> artifactNames, Set<String> rawNames) =
         await _getArtifactNames(toolContext);
-    if (artifactNames.isEmpty && filteredOutNames.isEmpty) {
+    if (artifactNames.isEmpty) {
       return;
     }
 
-    if (artifactNames.isNotEmpty) {
-      llmRequest.appendDynamicInstructions(<String>[
-        'You have a list of artifacts:\n'
-            '  ${_jsonDumpsStringList(artifactNames)}\n\n'
-            '  When the user asks questions about any of the artifacts, you should call the\n'
-            '  `load_artifacts` function to load the artifact. Always call load_artifacts\n'
-            '  before answering questions related to the artifacts, regardless of whether the\n'
-            '  artifacts have been loaded before. Do not depend on prior answers about the\n'
-            '  artifacts.\n',
-      ]);
-    }
+    llmRequest.appendDynamicInstructions(<String>[
+      'You have a list of artifacts:\n'
+          '  ${_jsonDumpsStringList(artifactNames)}\n\n'
+          '  When the user asks questions about any of the artifacts, you should call the\n'
+          '  `load_artifacts` function to load the artifact. Always call load_artifacts\n'
+          '  before answering questions related to the artifacts, regardless of whether the\n'
+          '  artifacts have been loaded before. Do not depend on prior answers about the\n'
+          '  artifacts.\n',
+    ]);
 
     if (llmRequest.contents.isEmpty) {
       return;
@@ -169,13 +191,16 @@ web UI).''',
     }
 
     final Set<String> availableNames = artifactNames.toSet();
+    final Set<String> withheldNames = rawNames.difference(availableNames);
     for (final Part part in tail.parts) {
       final FunctionResponse? response = part.functionResponse;
       if (response == null || response.name != name) {
         continue;
       }
 
-      final Object? payloadNames = response.response['artifact_names'];
+      final Object? payloadNames = response.response.containsKey('artifact_names')
+          ? response.response['artifact_names']
+          : const <String>[];
       if (payloadNames is! List ||
           !payloadNames.every((dynamic item) => item is String)) {
         developer.log(
@@ -191,40 +216,49 @@ web UI).''',
           availableNames,
         );
         if (resolvedName == null) {
-          final String? filteredOutName = _resolveRequestedArtifactName(
-            requestedName,
-            filteredOutNames,
+          developer.log(
+            'Artifact "$requestedName" is not available in this session, skipping',
+            name: 'adk_dart.tools.load_artifacts_tool',
           );
-          if (filteredOutName != null) {
-            developer.log(
-              'Artifact "$requestedName" was filtered out by '
-              'process_artifact_names and cannot be loaded.',
-              name: 'adk_dart.tools.load_artifacts_tool',
-            );
-          } else {
-            developer.log(
-              'Artifact "$requestedName" is not in the list of available '
-              'artifacts.',
-              name: 'adk_dart.tools.load_artifacts_tool',
-            );
-          }
           continue;
         }
 
         String artifactName = resolvedName;
+        if (processArtifactNames != null &&
+            !availableNames.contains(artifactName) &&
+            artifactName.startsWith(_userNamespacePrefix)) {
+          artifactName = artifactName.substring(_userNamespacePrefix.length);
+        }
+
         Part? artifact = await toolContext.loadArtifact(artifactName);
+        final String userPrefixedName = '$_userNamespacePrefix$artifactName';
         if (artifact == null &&
-            !artifactName.startsWith(_userNamespacePrefix)) {
-          artifactName = '$_userNamespacePrefix$artifactName';
+            !artifactName.startsWith(_userNamespacePrefix) &&
+            !withheldNames.contains(userPrefixedName)) {
+          artifactName = userPrefixedName;
           artifact = await toolContext.loadArtifact(artifactName);
         }
         if (artifact == null) {
+          developer.log(
+            'Artifact "$artifactName" not found, skipping',
+            name: 'adk_dart.tools.load_artifacts_tool',
+          );
           continue;
         }
 
         Part? processed;
         if (processArtifact != null) {
-          processed = await processArtifact!(artifact, artifactName);
+          try {
+            processed = await processArtifact!(artifact, artifactName);
+          } catch (error, stackTrace) {
+            developer.log(
+              'Failed to process artifact "$artifactName", skipping.',
+              name: 'adk_dart.tools.load_artifacts_tool',
+              error: error,
+              stackTrace: stackTrace,
+            );
+            continue;
+          }
         } else {
           processed = _asSafePart(
             artifact,
@@ -272,21 +306,6 @@ String? _resolveRequestedArtifactName(
     }
   }
   return null;
-}
-
-List<String> _coerceArtifactNames(Object? value) {
-  if (value is List) {
-    final List<String> artifactNames = <String>[];
-    for (final dynamic item in value) {
-      final String name = '$item'.trim();
-      if (name.isEmpty || name == 'null') {
-        continue;
-      }
-      artifactNames.add(name);
-    }
-    return artifactNames;
-  }
-  return const <String>[];
 }
 
 String _jsonDumpsStringList(List<String> values) {
@@ -416,7 +435,11 @@ String? _tryExtractDocxText(List<int> bytes) {
     if (contentBytes.isEmpty) {
       return null;
     }
-    final String xmlContent = utf8.decode(contentBytes, allowMalformed: true);
+    const int maxDocxXmlBytes = 10 * 1024 * 1024;
+    final List<int> cappedBytes = contentBytes.length > maxDocxXmlBytes
+        ? contentBytes.sublist(0, maxDocxXmlBytes)
+        : contentBytes;
+    final String xmlContent = utf8.decode(cappedBytes, allowMalformed: true);
 
     final RegExp nsRegex = RegExp(
       r'xmlns:([a-zA-Z0-9]+)="[^"]*wordprocessingml',
@@ -586,10 +609,20 @@ String? _tryExtractXlsxText(List<int> bytes) {
       }
 
       if (rows.isNotEmpty) {
-        if (includeHeaders) {
-          sheetOutputs.add('--- Sheet: ${sheet.name} ---\n${rows.join('\n')}');
+        const int maxRows = 100;
+        final int totalRows = rows.length;
+        final String renderedRows;
+        if (totalRows > maxRows) {
+          renderedRows =
+              '${rows.sublist(0, maxRows).join('\n')}\n\n'
+              '[Output is limited to the first $maxRows rows. Total rows: $totalRows]';
         } else {
-          sheetOutputs.add(rows.join('\n'));
+          renderedRows = rows.join('\n');
+        }
+        if (includeHeaders) {
+          sheetOutputs.add('--- Sheet: ${sheet.name} ---\n$renderedRows');
+        } else {
+          sheetOutputs.add(renderedRows);
         }
       }
     }

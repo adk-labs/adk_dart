@@ -1,0 +1,18 @@
+{
+  "criteria": {
+    "tool_trajectory_avg_score": {
+      "threshold": 1.0,
+      "match_type": "EXACT"
+    },
+    "response_match_score": 0.85,
+    "no_apology_response": 1.0
+  },
+  "custom_metrics": {
+    "no_apology_response": {
+      "code_config": {
+        "name": "weather_eval.no_apology_response"
+      },
+      "description": "Ensures the assistant answers directly instead of apologizing or refusing."
+    }
+  }
+}

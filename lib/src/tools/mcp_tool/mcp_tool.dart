@@ -6,12 +6,14 @@ import 'dart:developer' as developer;
 
 import '../../agents/readonly_context.dart';
 import '../../auth/auth_credential.dart';
+import '../../auth/auth_tool.dart';
 import '../../events/ui_widget.dart';
 import '../../features/_feature_registry.dart';
 import '../../flows/llm_flows/_fencing.dart';
 import '../../models/llm_request.dart';
 import '../../utils/function_call_names.dart';
 import '../_function_tool_declarations.dart';
+import '../_gemini_schema_util.dart';
 import '../base_authenticated_tool.dart';
 import '../tool_context.dart';
 import 'mcp_session_manager.dart';
@@ -168,6 +170,7 @@ class McpTool extends BaseAuthenticatedTool {
   }) : _mcpTool = mcpTool,
        _connectionParams = connectionParams,
        _sessionManager = sessionManager,
+       _authConfig = authConfig,
        _requireConfirmation = requireConfirmation,
        super(
          name: mcpTool.name,
@@ -184,6 +187,7 @@ class McpTool extends BaseAuthenticatedTool {
   final McpBaseTool _mcpTool;
   final McpConnectionParams _connectionParams;
   final McpSessionManager _sessionManager;
+  final AuthConfig? _authConfig;
   final Object _requireConfirmation;
 
   /// Optional provider for dynamic per-request headers.
@@ -259,7 +263,7 @@ class McpTool extends BaseAuthenticatedTool {
     return FunctionDeclaration(
       name: name,
       description: resolvedDescription,
-      parameters: inputSchema,
+      parameters: toGeminiSchema(inputSchema),
     );
   }
 
@@ -305,6 +309,14 @@ class McpTool extends BaseAuthenticatedTool {
     }
   }
 
+  @override
+  Future<bool> checkRequireConfirmation(
+    Map<String, dynamic> args,
+    ToolContext toolContext,
+  ) {
+    return _evaluateRequireConfirmation(args: args, toolContext: toolContext);
+  }
+
   /// Executes an authenticated MCP tool call.
   @override
   Future<Object?> runAuthenticated({
@@ -312,9 +324,9 @@ class McpTool extends BaseAuthenticatedTool {
     required ToolContext toolContext,
     required AuthCredential? credential,
   }) async {
-    final bool needsConfirmation = await _evaluateRequireConfirmation(
-      args: args,
-      toolContext: toolContext,
+    final bool needsConfirmation = await checkRequireConfirmation(
+      args,
+      toolContext,
     );
     if (needsConfirmation) {
       if (toolContext.toolConfirmation == null) {
@@ -485,7 +497,7 @@ class McpTool extends BaseAuthenticatedTool {
         continue;
       }
     }
-    return false;
+    return true;
   }
 
   Map<Symbol, Object?> _toNamedArgs(Map<String, dynamic> args) {
@@ -495,12 +507,30 @@ class McpTool extends BaseAuthenticatedTool {
     };
   }
 
+  String _apiKeyHeaderName() {
+    final String? rawScheme = _authConfig?.authScheme;
+    if (rawScheme != null && rawScheme.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(rawScheme);
+        if (decoded is Map) {
+          final Object? headerName = decoded['name'];
+          if (headerName is String && headerName.trim().isNotEmpty) {
+            return headerName.trim();
+          }
+        }
+      } catch (_) {
+        // Ignore non-JSON authScheme strings.
+      }
+    }
+    return 'x-api-key';
+  }
+
   Map<String, String> _headersFromCredential(AuthCredential? credential) {
     if (credential == null) {
       return <String, String>{};
     }
     if (credential.apiKey != null && credential.apiKey!.isNotEmpty) {
-      return <String, String>{'x-api-key': credential.apiKey!};
+      return <String, String>{_apiKeyHeaderName(): credential.apiKey!};
     }
     if (credential.oauth2 != null) {
       final String? accessToken = credential.oauth2?.accessToken;

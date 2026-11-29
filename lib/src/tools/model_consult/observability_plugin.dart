@@ -3,6 +3,7 @@ library;
 
 import '../../agents/callback_context.dart';
 import '../../agents/invocation_context.dart';
+import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
 import '../../plugins/base_plugin.dart';
 import '../base_tool.dart';
@@ -189,6 +190,8 @@ class ModelConsultReport {
     this.primaryOutputCostPerMillion = defaultPrimaryOutputCostPerMillion,
     this.advisorInputCostPerMillion = defaultAdvisorInputCostPerMillion,
     this.advisorOutputCostPerMillion = defaultAdvisorOutputCostPerMillion,
+    Map<String, ({double inputCostPerMillion, double outputCostPerMillion})>?
+        prices,
   }) : advisorCallsByFocus = Map<String, int>.unmodifiable(
          advisorCallsByFocus ?? const <String, int>{},
        ),
@@ -197,7 +200,11 @@ class ModelConsultReport {
        ),
        advisorByModel = Map<String, ModelConsultStats>.unmodifiable(
          advisorByModel ?? const <String, ModelConsultStats>{},
-       );
+       ),
+       prices = Map<
+         String,
+         ({double inputCostPerMillion, double outputCostPerMillion})
+       >.unmodifiable(prices ?? const <String, ({double inputCostPerMillion, double outputCostPerMillion})>{});
 
   /// Total completed runner invocations observed.
   final int invocations;
@@ -228,6 +235,10 @@ class ModelConsultReport {
 
   /// Output token cost per 1M tokens for advisor models.
   final double advisorOutputCostPerMillion;
+
+  /// Optional per-model cost overrides keyed by model name.
+  final Map<String, ({double inputCostPerMillion, double outputCostPerMillion})>
+      prices;
 
   /// Fraction of invocations that escalated to the advisor (`0.0` to `1.0`).
   double get escalationRate =>
@@ -264,23 +275,31 @@ class ModelConsultReport {
   /// Estimated USD cost of all primary model calls.
   double get estimatedPrimaryCostUsd => primaryByModel.values.fold(
     0.0,
-    (double sum, ModelConsultStats stat) =>
-        sum +
-        stat.estimatedCostUsd(
-          inputCostPerMillion: primaryInputCostPerMillion,
-          outputCostPerMillion: primaryOutputCostPerMillion,
-        ),
+    (double sum, ModelConsultStats stat) {
+      final rate = prices[stat.model];
+      return sum +
+          stat.estimatedCostUsd(
+            inputCostPerMillion:
+                rate?.inputCostPerMillion ?? primaryInputCostPerMillion,
+            outputCostPerMillion:
+                rate?.outputCostPerMillion ?? primaryOutputCostPerMillion,
+          );
+    },
   );
 
   /// Estimated USD cost of all advisor model calls.
   double get estimatedAdvisorCostUsd => advisorByModel.values.fold(
     0.0,
-    (double sum, ModelConsultStats stat) =>
-        sum +
-        stat.estimatedCostUsd(
-          inputCostPerMillion: advisorInputCostPerMillion,
-          outputCostPerMillion: advisorOutputCostPerMillion,
-        ),
+    (double sum, ModelConsultStats stat) {
+      final rate = prices[stat.model];
+      return sum +
+          stat.estimatedCostUsd(
+            inputCostPerMillion:
+                rate?.inputCostPerMillion ?? advisorInputCostPerMillion,
+            outputCostPerMillion:
+                rate?.outputCostPerMillion ?? advisorOutputCostPerMillion,
+          );
+    },
   );
 
   /// Combined estimated USD cost across primary and advisor models.
@@ -373,7 +392,13 @@ class ModelConsultObservabilityPlugin extends BasePlugin {
     this.primaryOutputCostPerMillion = defaultPrimaryOutputCostPerMillion,
     this.advisorInputCostPerMillion = defaultAdvisorInputCostPerMillion,
     this.advisorOutputCostPerMillion = defaultAdvisorOutputCostPerMillion,
-  });
+    Map<String, ({double inputCostPerMillion, double outputCostPerMillion})>?
+        prices,
+    this.onReport,
+  }) : prices = Map<
+         String,
+         ({double inputCostPerMillion, double outputCostPerMillion})
+       >.unmodifiable(prices ?? const <String, ({double inputCostPerMillion, double outputCostPerMillion})>{});
 
   /// Input token cost per 1M tokens for primary models.
   final double primaryInputCostPerMillion;
@@ -386,6 +411,13 @@ class ModelConsultObservabilityPlugin extends BasePlugin {
 
   /// Output token cost per 1M tokens for advisor models.
   final double advisorOutputCostPerMillion;
+
+  /// Optional callback invoked with the updated report at the end of each run.
+  final void Function(ModelConsultReport report)? onReport;
+
+  /// Optional per-model cost overrides keyed by model name.
+  final Map<String, ({double inputCostPerMillion, double outputCostPerMillion})>
+      prices;
 
   int _invocations = 0;
   int _escalatedInvocations = 0;
@@ -478,6 +510,26 @@ class ModelConsultObservabilityPlugin extends BasePlugin {
   }
 
   @override
+  Future<LlmResponse?> onModelErrorCallback({
+    required CallbackContext callbackContext,
+    required LlmRequest llmRequest,
+    required Object error,
+  }) async {
+    _scratchByInvocation.remove(callbackContext.invocationId);
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> onToolErrorCallback({
+    required BaseTool tool,
+    required Map<String, dynamic> toolArgs,
+    required ToolContext toolContext,
+    required Object error,
+  }) async {
+    return null;
+  }
+
+  @override
   Future<void> afterRunCallback({
     required InvocationContext invocationContext,
   }) async {
@@ -487,6 +539,9 @@ class ModelConsultObservabilityPlugin extends BasePlugin {
     _invocations += 1;
     if (scratch != null && scratch.advisorCalls > 0) {
       _escalatedInvocations += 1;
+    }
+    if (onReport != null) {
+      onReport!(getReport());
     }
   }
 
@@ -511,6 +566,7 @@ class ModelConsultObservabilityPlugin extends BasePlugin {
       primaryOutputCostPerMillion: primaryOutputCostPerMillion,
       advisorInputCostPerMillion: advisorInputCostPerMillion,
       advisorOutputCostPerMillion: advisorOutputCostPerMillion,
+      prices: prices,
     );
   }
 

@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import '../../memory/vertex_ai_rag_memory_service.dart'
     show
@@ -14,6 +15,7 @@ import '../../memory/vertex_ai_rag_memory_service.dart'
 import '../../models/llm_request.dart';
 import '../../utils/model_name_utils.dart';
 import '../../utils/system_environment/system_environment.dart';
+import '../_google_access_token.dart';
 import '../base_tool.dart';
 import '../tool_configs.dart';
 import '../tool_context.dart';
@@ -274,10 +276,8 @@ class VertexAiRagRetrieval extends BaseRetrievalTool {
       return results;
     }
 
-    final VertexAiRagClientFactory? factory = clientFactory;
-    if (factory == null) {
-      return 'No matching result found with the config: $vertexRagStore';
-    }
+    final VertexAiRagClientFactory factory =
+        clientFactory ?? _defaultVertexAiRagClientFactory;
 
     final (String? project, String? location) = projectAndLocation();
     final Zone currentZone = Zone.current;
@@ -318,4 +318,116 @@ String? _nonEmptyOrNull(String? value) {
     return null;
   }
   return value;
+}
+
+VertexAiRagClient _defaultVertexAiRagClientFactory({
+  String? project,
+  String? location,
+}) {
+  return _RestVertexAiRagClient(project: project, location: location);
+}
+
+class _RestVertexAiRagClient implements VertexAiRagClient {
+  _RestVertexAiRagClient({this.project, this.location});
+
+  final String? project;
+  final String? location;
+
+  @override
+  Future<VertexAiRagRetrievalResponse> retrievalQuery({
+    required String text,
+    List<VertexRagStoreRagResource>? ragResources,
+    List<String>? ragCorpora,
+    int? similarityTopK,
+    double? vectorDistanceThreshold,
+  }) async {
+    final String resolvedProject = project ?? '';
+    final String resolvedLocation = location ?? 'us-central1';
+    if (resolvedProject.isEmpty) {
+      throw StateError(
+        'GOOGLE_CLOUD_PROJECT or a fully-qualified ragCorpora/ragResources '
+        'path is required for VertexAiRagRetrieval.',
+      );
+    }
+    final String token = await resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+    final Uri uri = Uri.parse(
+      'https://$resolvedLocation-aiplatform.googleapis.com/v1beta1/'
+      'projects/$resolvedProject/locations/$resolvedLocation:retrieveContexts',
+    );
+    final Map<String, Object?> payload = <String, Object?>{
+      'vertex_rag_store': <String, Object?>{
+        if (ragResources != null)
+          'rag_resources': ragResources
+              .map(
+                (VertexRagStoreRagResource r) => <String, Object?>{
+                  'rag_corpus': r.ragCorpus,
+                },
+              )
+              .toList(),
+        'rag_corpora': ?ragCorpora,
+        'vector_distance_threshold': ?vectorDistanceThreshold,
+      },
+      'query': <String, Object?>{
+        'text': text,
+        'similarity_top_k': ?similarityTopK,
+      },
+    };
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 30);
+    try {
+      final HttpClientRequest request = await client
+          .postUrl(uri)
+          .timeout(const Duration(seconds: 30));
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(payload));
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 30),
+      );
+      final String body = await utf8.decodeStream(response);
+      if (response.statusCode >= 400) {
+        throw HttpException(
+          'Vertex AI RAG retrieval failed (${response.statusCode}): $body',
+        );
+      }
+      final Object? decoded = jsonDecode(body);
+      final List<VertexAiRagContext> contexts = <VertexAiRagContext>[];
+      if (decoded is Map) {
+        final Object? rawContexts =
+            (decoded['contexts'] is Map
+                ? (decoded['contexts'] as Map)['contexts']
+                : null) ??
+            decoded['contexts'];
+        if (rawContexts is List) {
+          for (final Object? item in rawContexts) {
+            if (item is Map && item['text'] != null) {
+              contexts.add(
+                VertexAiRagContext(
+                  sourceDisplayName:
+                      '${item['sourceDisplayName'] ?? item['sourceUri'] ?? ''}',
+                  text: '${item['text']}',
+                ),
+              );
+            }
+          }
+        }
+      }
+      return VertexAiRagRetrievalResponse(contexts: contexts);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  @override
+  Future<void> uploadFile({
+    required String corpusName,
+    required String displayName,
+    required String text,
+  }) {
+    throw UnimplementedError(
+      'uploadFile is not supported by VertexAiRagRetrieval default client.',
+    );
+  }
 }

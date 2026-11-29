@@ -143,7 +143,7 @@ class NodeTool extends BaseTool {
                    ? 'Executes the node: ${node.name}'
                    : node.description)
              : description,
-         isLongRunning: true,
+         isLongRunning: false,
        ) {
     if (node is BaseAgent) {
       throw ArgumentError(
@@ -176,15 +176,15 @@ class NodeTool extends BaseTool {
       } else {
         parameters = <String, dynamic>{
           'type': 'object',
-          'properties': <String, dynamic>{'input': schemaMap},
-          'required': <String>['input'],
+          'properties': <String, dynamic>{'request': schemaMap},
+          'required': <String>['request'],
         };
       }
     } else if (resolvedSchema is String && resolvedSchema.isNotEmpty) {
       parameters = <String, dynamic>{
         'type': 'object',
         'properties': <String, dynamic>{
-          'input': <String, dynamic>{
+          'request': <String, dynamic>{
             'type': resolvedSchema,
             'description': 'Input for the node.',
           },
@@ -263,12 +263,11 @@ class NodeTool extends BaseTool {
       );
       final WorkflowResult result = await workflow.runWorkflow(
         input: nodeInput,
+        invocationContext: toolContext.invocationContext,
       );
       return result.outputs[node.name];
     } on InputValidationError catch (error) {
       return <String, Object?>{'error': '$error'};
-    } catch (error) {
-      return 'Error running node $name: $error';
     }
   }
 }

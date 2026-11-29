@@ -58,7 +58,7 @@ class Frontmatter implements SkillDescriptor {
        description = _validateDescription(description),
        compatibility = _validateCompatibility(compatibility),
        metadata = Map<String, SkillMetadataValue>.unmodifiable(
-         _cloneMetadataMap(metadata ?? <String, SkillMetadataValue>{}),
+         _validateMetadata(_cloneMetadataMap(metadata ?? <String, SkillMetadataValue>{})),
        ),
        extraFields = Map<String, Object?>.unmodifiable(
          extraFields ?? <String, Object?>{},
@@ -225,6 +225,22 @@ class Frontmatter implements SkillDescriptor {
         throw ArgumentError('metadata keys must be strings');
       }
       metadata[key] = _normalizeMetadataValue(entry.value);
+    }
+    return metadata;
+  }
+
+  static Map<String, SkillMetadataValue> _validateMetadata(
+    Map<String, SkillMetadataValue> metadata,
+  ) {
+    if (metadata.containsKey('adk_additional_tools')) {
+      final Object? tools = metadata['adk_additional_tools'];
+      if (tools is! List || !tools.every((Object? item) => item is String)) {
+        throw ArgumentError('adk_additional_tools must be a list of strings');
+      }
+    }
+    if (metadata.containsKey('adk_inject_state') &&
+        metadata['adk_inject_state'] is! bool) {
+      throw ArgumentError('adk_inject_state must be a bool');
     }
     return metadata;
   }
@@ -900,11 +916,32 @@ Skill loadSkillFromDir(String skillDirPath) {
   );
 }
 
+const int _maxZipEntries = 2000;
+const int _maxZipUncompressedBytes = 32 * 1024 * 1024;
+
 /// Loads a [Skill] from ZIP bytes containing a root-level `SKILL.md`.
 Skill loadSkillFromZipBytes(List<int> zipBytes) {
   final archive.Archive skillArchive = archive.ZipDecoder().decodeBytes(
     zipBytes,
   );
+  if (skillArchive.length > _maxZipEntries) {
+    throw ArgumentError(
+      'Skill archive has too many entries: ${skillArchive.length} exceeds the '
+      'limit of $_maxZipEntries.',
+    );
+  }
+  int declaredSize = 0;
+  for (final archive.ArchiveFile entry in skillArchive) {
+    declaredSize += entry.size;
+    if (declaredSize > _maxZipUncompressedBytes) {
+      throw ArgumentError(
+        'Skill archive is too large decompressed: $declaredSize bytes '
+        'exceeds the limit of $_maxZipUncompressedBytes bytes.',
+      );
+    }
+  }
+  int remainingBudget = _maxZipUncompressedBytes;
+
   final Map<String, archive.ArchiveFile> files =
       <String, archive.ArchiveFile>{};
   for (final archive.ArchiveFile entry in skillArchive) {
@@ -916,7 +953,25 @@ Skill loadSkillFromZipBytes(List<int> zipBytes) {
     if (entry.isSymbolicLink) {
       throw ArgumentError('Dangerous zip entry ignored: ${entry.name}');
     }
+    if (files.containsKey(name)) {
+      throw ArgumentError('Duplicate normalized path detected: $name');
+    }
     files[name] = entry;
+  }
+
+  List<int>? readBoundedEntry(archive.ArchiveFile entry) {
+    final List<int>? bytes = entry.readBytes();
+    if (bytes == null) {
+      return null;
+    }
+    remainingBudget -= bytes.length;
+    if (remainingBudget < 0) {
+      throw ArgumentError(
+        'Skill archive is too large decompressed: exceeds the limit of '
+        '$_maxZipUncompressedBytes bytes.',
+      );
+    }
+    return bytes;
   }
 
   final archive.ArchiveFile? skillMd = files['SKILL.md'] ?? files['skill.md'];
@@ -926,7 +981,7 @@ Skill loadSkillFromZipBytes(List<int> zipBytes) {
       'SKILL.md',
     );
   }
-  final List<int>? skillMdBytes = skillMd.readBytes();
+  final List<int>? skillMdBytes = readBoundedEntry(skillMd);
   if (skillMdBytes == null) {
     throw const FormatException(
       'SKILL.md could not be read from zipped filesystem.',
@@ -956,28 +1011,36 @@ Skill loadSkillFromZipBytes(List<int> zipBytes) {
     if (_containsIgnoredArchiveSegment(entry.key)) {
       continue;
     }
-    final List<int>? bytes = entry.value.readBytes();
+    final List<int>? bytes = readBoundedEntry(entry.value);
     if (bytes == null) {
       continue;
     }
     if (entry.key.startsWith('references/')) {
-      final String resourceId = entry.key.substring('references/'.length);
-      if (resourceId.isNotEmpty) {
-        references[resourceId] = _decodeSkillResource(resourceId, bytes);
+      final String resourceId = validateRelativeResourcePath(
+        entry.key.substring('references/'.length),
+      );
+      if (references.containsKey(resourceId)) {
+        throw ArgumentError('Duplicate normalized path detected: $resourceId');
       }
+      references[resourceId] = _decodeSkillResource(resourceId, bytes);
       continue;
     }
     if (entry.key.startsWith('assets/')) {
-      final String resourceId = entry.key.substring('assets/'.length);
-      if (resourceId.isNotEmpty) {
-        assets[resourceId] = _decodeSkillResource(resourceId, bytes);
+      final String resourceId = validateRelativeResourcePath(
+        entry.key.substring('assets/'.length),
+      );
+      if (assets.containsKey(resourceId)) {
+        throw ArgumentError('Duplicate normalized path detected: $resourceId');
       }
+      assets[resourceId] = _decodeSkillResource(resourceId, bytes);
       continue;
     }
     if (entry.key.startsWith('scripts/')) {
-      final String scriptId = entry.key.substring('scripts/'.length);
-      if (scriptId.isEmpty) {
-        continue;
+      final String scriptId = validateRelativeResourcePath(
+        entry.key.substring('scripts/'.length),
+      );
+      if (scripts.containsKey(scriptId)) {
+        throw ArgumentError('Duplicate normalized path detected: $scriptId');
       }
       try {
         scripts[scriptId] = Script(src: _decodeSkillText(bytes));
@@ -1300,10 +1363,14 @@ class LiveSkillGcsStore implements SkillGcsStore {
 }
 
 /// Lists valid skills from a GCS bucket prefix keyed by skill ID.
+///
+/// When [onError] is provided, it is invoked with `(skillId, error)` for each
+/// invalid skill instead of logging to `stderr`.
 Future<Map<String, Frontmatter>> listSkillsInGcsDir(
   String bucketName, {
   String skillsBasePath = '',
   SkillGcsStore? storageStore,
+  void Function(String skillId, Object error)? onError,
 }) async {
   final SkillGcsStore store = storageStore ?? LiveSkillGcsStore();
   final String basePrefix = _normalizeGcsPrefix(skillsBasePath);
@@ -1339,10 +1406,14 @@ Future<Map<String, Frontmatter>> listSkillsInGcsDir(
       }
       skills[skillId] = frontmatter;
     } catch (error) {
-      stderr.writeln(
-        "Skipping invalid skill '$skillId' in bucket '$bucketName': "
-        '${_formatSkillError(error)}',
-      );
+      if (onError != null) {
+        onError(skillId, error);
+      } else {
+        stderr.writeln(
+          "Skipping invalid skill '$skillId' in bucket '$bucketName': "
+          '${_formatSkillError(error)}',
+        );
+      }
     }
   }
 
@@ -1614,10 +1685,6 @@ Map<String, SkillResourceData> _loadResourceDir(Directory directory) {
     }
     final String relativePath = normalizedPath.substring(basePath.length + 1);
     final List<int> bytes = entity.readAsBytesSync();
-    if (_shouldTreatAsBinaryResource(relativePath, bytes)) {
-      files[relativePath] = List<int>.from(bytes);
-      continue;
-    }
     try {
       files[relativePath] = utf8.decode(bytes, allowMalformed: false);
     } on FormatException {
@@ -2014,9 +2081,6 @@ String _decodeSkillText(List<int> bytes) {
 }
 
 SkillResourceData _decodeSkillResource(String relativePath, List<int> bytes) {
-  if (_shouldTreatAsBinaryResource(relativePath, bytes)) {
-    return List<int>.from(bytes);
-  }
   try {
     return utf8.decode(bytes, allowMalformed: false);
   } on FormatException {
@@ -2043,35 +2107,4 @@ Map<String, Object?> _decodeJsonObject(List<int> bodyBytes) {
   } on FormatException {
     return <String, Object?>{};
   }
-}
-
-const Set<String> _textSkillResourceExtensions = <String>{
-  '.bash',
-  '.csv',
-  '.dart',
-  '.html',
-  '.htm',
-  '.js',
-  '.json',
-  '.md',
-  '.py',
-  '.sh',
-  '.sql',
-  '.svg',
-  '.toml',
-  '.ts',
-  '.txt',
-  '.xml',
-  '.yaml',
-  '.yml',
-};
-
-bool _shouldTreatAsBinaryResource(String relativePath, List<int> bytes) {
-  final String lower = relativePath.toLowerCase();
-  for (final String extension in _textSkillResourceExtensions) {
-    if (lower.endsWith(extension)) {
-      return false;
-    }
-  }
-  return true;
 }

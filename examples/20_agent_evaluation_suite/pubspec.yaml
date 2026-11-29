@@ -1,0 +1,15 @@
+name: agent_evaluation_suite_example
+description: End-to-end ADK Dart agent evaluation suite using AgentEvaluator, eval sets, trajectory matching, custom metrics, and dart test.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  adk_dart:
+    path: ../../
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0

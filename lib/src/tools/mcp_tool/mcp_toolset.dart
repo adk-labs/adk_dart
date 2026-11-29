@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import '../../agents/readonly_context.dart';
 import '../../auth/auth_credential.dart';
@@ -55,6 +56,7 @@ class McpToolset extends BaseToolset {
     Map<String, Object?>? samplingCapabilities,
     this.propagateGroundingMetadata = false,
     this.useMcpResources = false,
+    this.requireConfirmation = false,
   }) : messageHandler = messageHandler ?? notificationHandler,
        samplingCapabilities = samplingCapabilities ?? <String, Object?>{} {
     McpSessionManager.instance.configureConnection(
@@ -99,6 +101,44 @@ class McpToolset extends BaseToolset {
   /// Note: [toolFilter] selects among the server's tools and does not apply to
   /// `load_mcp_resource`.
   final bool useMcpResources;
+
+  /// Confirmation policy applied to generated [McpTool] instances.
+  final Object requireConfirmation;
+
+  /// Builds an [McpToolset] from [config], guarding stdio servers behind
+  /// `ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS=true`.
+  static McpToolset fromConfig(McpToolsetConfig config) {
+    final McpConnectionParams? stdioParams =
+        config.stdioConnectionParams ?? config.stdioServerParams;
+    if (stdioParams != null) {
+      final String allow =
+          (Platform.environment['ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS'] ?? '')
+              .trim()
+              .toLowerCase();
+      if (allow != 'true' && allow != '1') {
+        throw ArgumentError(
+          'Stdio MCP servers in config are disabled by default for security. '
+          'Set ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS=true to enable them.',
+        );
+      }
+    }
+    final McpConnectionParams? connectionParams =
+        stdioParams ??
+        config.sseConnectionParams ??
+        config.streamableHttpConnectionParams;
+    if (connectionParams == null) {
+      throw ArgumentError(
+        'McpToolsetConfig must specify at least one connection parameter.',
+      );
+    }
+    return McpToolset(
+      connectionParams: connectionParams,
+      toolFilter: config.toolFilter,
+      toolNamePrefix: config.toolNamePrefix,
+      disableInvocationCache: config.disableInvocationCache,
+      useMcpResources: config.useMcpResources,
+    );
+  }
 
   /// Returns filtered MCP tools discovered from cache or remote server.
   @override
@@ -155,6 +195,7 @@ class McpToolset extends BaseToolset {
               connectionParams: connectionParams,
               sessionManager: manager,
               authConfig: authConfig?.copyWith(),
+              requireConfirmation: requireConfirmation,
               headerProvider: headerProvider,
               propagateGroundingMetadata: propagateGroundingMetadata,
             );
@@ -169,7 +210,8 @@ class McpToolset extends BaseToolset {
               !mcpReservedToolNames.contains(tool.name) &&
               isToolSelected(tool, readonlyContext),
         )
-        .toList();
+        .toList()
+      ..sort((BaseTool a, BaseTool b) => a.name.compareTo(b.name));
     if (useMcpResources) {
       selectedTools.add(LoadMcpResourceTool(this));
     }
@@ -205,15 +247,19 @@ class McpToolset extends BaseToolset {
   }
 
   Map<String, String>? _buildHeaders(ReadonlyContext? readonlyContext) {
-    final Map<String, String> headers = <String, String>{};
     final AuthCredential? credential = authConfig == null
         ? null
         : readonlyContext?.getCredential(authConfig!.credentialKey) ??
               authConfig!.exchangedAuthCredential;
-    headers.addAll(_headersFromCredential(credential));
-    if (readonlyContext != null && headerProvider != null) {
-      headers.addAll(headerProvider!(readonlyContext));
-    }
+    final Map<String, String> authHeaders = _headersFromCredential(credential);
+    final Map<String, String>? providerHeaders =
+        readonlyContext != null && headerProvider != null
+        ? headerProvider!(readonlyContext)
+        : null;
+    final Map<String, String> headers = mergeMcpAuthAndProviderHeaders(
+      authHeaders: authHeaders,
+      providerHeaders: providerHeaders,
+    );
     return headers.isEmpty ? null : headers;
   }
 }

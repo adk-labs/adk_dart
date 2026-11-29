@@ -25,6 +25,7 @@ class IntegrationConnectorTool extends BaseTool {
     required RestApiTool restApiTool,
     this.authScheme,
     this.authCredential,
+    this.credentialKey,
   }) : _restApiTool = restApiTool;
 
   /// Declaration fields removed from model-facing schema.
@@ -82,6 +83,9 @@ class IntegrationConnectorTool extends BaseTool {
   /// Optional auth credential override for this connector tool.
   final AuthCredential? authCredential;
 
+  /// Optional credential key for storing/loading exchanged credentials.
+  final String? credentialKey;
+
   static const List<String> _dynamicAuthExcludeFields = <String>[
     'dynamic_auth_config',
     'dynamicAuthConfig',
@@ -128,7 +132,8 @@ class IntegrationConnectorTool extends BaseTool {
   }
 
   String? _prepareDynamicEuc(AuthCredential authCredential) {
-    return authCredential.http?.credentials.token;
+    return authCredential.oauth2?.accessToken ??
+        authCredential.http?.credentials.token;
   }
 
   @override
@@ -136,10 +141,12 @@ class IntegrationConnectorTool extends BaseTool {
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
+    final Map<String, dynamic> callArgs = Map<String, dynamic>.of(args);
     final ToolAuthHandler toolAuthHandler = ToolAuthHandler.fromToolContext(
       toolContext,
       authScheme,
       authCredential,
+      credentialKey: credentialKey,
     );
     final AuthPreparationResult authResult = await toolAuthHandler
         .prepareAuthCredentials();
@@ -159,18 +166,18 @@ class IntegrationConnectorTool extends BaseTool {
         'oauth2_auth_code_flow.access_token':
             authCredentialToken ?? <String, Object?>{},
       };
-      args['dynamic_auth_config'] = dynamicAuthPayload;
-      args['dynamicAuthConfig'] = dynamicAuthPayload;
+      callArgs['dynamic_auth_config'] = dynamicAuthPayload;
+      callArgs['dynamicAuthConfig'] = dynamicAuthPayload;
     }
 
-    args['connection_name'] = connectionName;
-    args['service_name'] = connectionServiceName;
-    args['host'] = connectionHost;
-    args['entity'] = entity;
-    args['operation'] = operation;
-    args['action'] = action;
+    callArgs['connection_name'] = connectionName;
+    callArgs['service_name'] = connectionServiceName;
+    callArgs['host'] = connectionHost;
+    callArgs['entity'] = entity;
+    callArgs['operation'] = operation;
+    callArgs['action'] = action;
 
-    return _restApiTool.call(args: args, toolContext: toolContext);
+    return _restApiTool.call(args: callArgs, toolContext: toolContext);
   }
 
   @override

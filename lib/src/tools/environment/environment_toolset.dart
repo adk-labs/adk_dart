@@ -725,6 +725,15 @@ class ExecuteTool extends BaseTool {
       return <String, Object?>{'status': 'error', 'error': '$error'};
     }
   }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    if (response is Map &&
+        (response['status'] == 'error' || response['error'] != null)) {
+      return 'TOOL_ERROR';
+    }
+    return null;
+  }
 }
 
 /// Tool that reads file contents from an environment with line numbers.
@@ -853,6 +862,15 @@ class ReadFileTool extends BaseTool {
       return <String, Object?>{'status': 'error', 'error': '$error'};
     }
   }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    if (response is Map &&
+        (response['status'] == 'error' || response['error'] != null)) {
+      return 'TOOL_ERROR';
+    }
+    return null;
+  }
 }
 
 /// Tool that creates or overwrites a file in an environment.
@@ -911,6 +929,15 @@ class WriteFileTool extends BaseTool {
     } catch (error) {
       return <String, Object?>{'status': 'error', 'error': '$error'};
     }
+  }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    if (response is Map &&
+        (response['status'] == 'error' || response['error'] != null)) {
+      return 'TOOL_ERROR';
+    }
+    return null;
   }
 }
 
@@ -1031,5 +1058,14 @@ class EditFileTool extends BaseTool {
     } catch (error) {
       return <String, Object?>{'status': 'error', 'error': '$error'};
     }
+  }
+
+  @override
+  String? detectErrorInResponse(Object? response) {
+    if (response is Map &&
+        (response['status'] == 'error' || response['error'] != null)) {
+      return 'TOOL_ERROR';
+    }
+    return null;
   }
 }

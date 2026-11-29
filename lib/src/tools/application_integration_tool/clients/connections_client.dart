@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../../_google_auth_token.dart';
+
 /// Executes one Application Integration HTTP request.
 typedef ApplicationIntegrationRequestExecutor =
     Future<ApplicationIntegrationHttpResponse> Function({
@@ -92,6 +94,7 @@ class ConnectionsClient {
   /// Base URL for Connector APIs.
   final String connectorUrl = 'https://connectors.googleapis.com';
   String? _cachedAccessToken;
+  DateTime? _accessTokenExpiresAt;
 
   /// Fetches basic connection metadata.
   Future<Map<String, Object?>> getConnectionDetails() async {
@@ -122,7 +125,8 @@ class ConnectionsClient {
   getEntitySchemaAndOperations(String entity) async {
     final Uri url = Uri.parse(
       '$connectorUrl/v1/projects/$project/locations/$location/connections/'
-      '$connection/connectionSchemaMetadata:getEntityType?entityId=$entity',
+      '$connection/connectionSchemaMetadata:getEntityType'
+      '?entityId=${Uri.encodeQueryComponent(entity)}',
     );
 
     final Map<String, Object?> response = await _executeApiCall(url);
@@ -154,7 +158,8 @@ class ConnectionsClient {
   Future<Map<String, Object?>> getActionSchema(String action) async {
     final Uri url = Uri.parse(
       '$connectorUrl/v1/projects/$project/locations/$location/connections/'
-      '$connection/connectionSchemaMetadata:getAction?actionId=$action',
+      '$connection/connectionSchemaMetadata:getAction'
+      '?actionId=${Uri.encodeQueryComponent(action)}',
     );
 
     final Map<String, Object?> response = await _executeApiCall(url);
@@ -958,7 +963,10 @@ class ConnectionsClient {
   }
 
   Future<String> _getAccessToken() async {
-    if (_cachedAccessToken != null && _cachedAccessToken!.isNotEmpty) {
+    if (_cachedAccessToken != null &&
+        _cachedAccessToken!.isNotEmpty &&
+        (_accessTokenExpiresAt == null ||
+            DateTime.now().isBefore(_accessTokenExpiresAt!))) {
       return _cachedAccessToken!;
     }
 
@@ -973,6 +981,7 @@ class ConnectionsClient {
     }
 
     _cachedAccessToken = resolved;
+    _accessTokenExpiresAt = DateTime.now().add(const Duration(minutes: 55));
     return resolved;
   }
 }
@@ -985,16 +994,23 @@ defaultApplicationIntegrationRequestExecutor({
   required Map<String, String> headers,
   String? body,
 }) async {
-  final HttpClient client = HttpClient();
+  final HttpClient client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 30);
   try {
-    final HttpClientRequest request = await client.openUrl(method, uri);
+    final HttpClientRequest request = await client
+        .openUrl(method, uri)
+        .timeout(const Duration(seconds: 30));
     headers.forEach(request.headers.set);
     if (body != null) {
       request.write(body);
     }
 
-    final HttpClientResponse response = await request.close();
-    final String responseBody = await utf8.decodeStream(response);
+    final HttpClientResponse response = await request.close().timeout(
+      const Duration(seconds: 30),
+    );
+    final String responseBody = await utf8
+        .decodeStream(response)
+        .timeout(const Duration(seconds: 30));
     return ApplicationIntegrationHttpResponse(
       statusCode: response.statusCode,
       body: responseBody,
@@ -1025,12 +1041,24 @@ Future<String?> defaultApplicationIntegrationAccessTokenProvider({
     if (token != null && token.isNotEmpty) {
       return token;
     }
+    try {
+      return await resolveGoogleAccessToken(
+        credentials: serviceAccountJson,
+        scopes: cloudPlatformScope,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
-  final Map<String, String> environment = Platform.environment;
-  return environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
-      environment['GOOGLE_ACCESS_TOKEN'] ??
-      environment['ACCESS_TOKEN'];
+  try {
+    return await resolveGoogleAccessToken(
+      credentials: null,
+      scopes: cloudPlatformScope,
+    );
+  } catch (_) {
+    return null;
+  }
 }
 
 Map<String, Object?> _readMap(Object? value) {

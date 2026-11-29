@@ -70,6 +70,7 @@ class IntegrationClient {
   final Future<void> Function(Duration duration) _sleeper;
 
   String? _cachedAccessToken;
+  DateTime? _accessTokenExpiresAt;
   String? _quotaProjectId;
 
   /// Generates an OpenAPI spec for the configured integration triggers.
@@ -299,7 +300,10 @@ class IntegrationClient {
   }
 
   Future<String> _getAccessToken() async {
-    if (_cachedAccessToken != null && _cachedAccessToken!.isNotEmpty) {
+    if (_cachedAccessToken != null &&
+        _cachedAccessToken!.isNotEmpty &&
+        (_accessTokenExpiresAt == null ||
+            DateTime.now().isBefore(_accessTokenExpiresAt!))) {
       return _cachedAccessToken!;
     }
 
@@ -321,6 +325,7 @@ class IntegrationClient {
 
     _quotaProjectId ??= project;
     _cachedAccessToken = resolved;
+    _accessTokenExpiresAt = DateTime.now().add(const Duration(minutes: 55));
     return resolved;
   }
 }

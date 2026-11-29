@@ -134,6 +134,32 @@ Map<String, dynamic> dereferenceSchema(Map<String, dynamic> schema) {
   return result;
 }
 
+const Set<String> _geminiSupportedSchemaFields = <String>{
+  'type',
+  'format',
+  'title',
+  'description',
+  'nullable',
+  'enum',
+  'max_items',
+  'min_items',
+  'properties',
+  'required',
+  'min_properties',
+  'max_properties',
+  'minimum',
+  'maximum',
+  'min_length',
+  'max_length',
+  'pattern',
+  'example',
+  'any_of',
+  'property_ordering',
+  'default',
+  'items',
+  'defs',
+};
+
 /// Normalizes schema keys and formats to Gemini-compatible values.
 Map<String, dynamic> sanitizeSchemaFormatsForGemini(
   Map<String, dynamic> schema, {
@@ -162,8 +188,9 @@ Map<String, dynamic> sanitizeSchemaFormatsForGemini(
           out[fieldName] = sanitize(rawFieldValue);
           break;
         case 'any_of':
+        case 'one_of':
           if (rawFieldValue is List) {
-            out[fieldName] = rawFieldValue
+            out['any_of'] = rawFieldValue
                 .map((dynamic item) => sanitize(item, preserveNull: true))
                 .toList(growable: false);
           }
@@ -190,10 +217,14 @@ Map<String, dynamic> sanitizeSchemaFormatsForGemini(
             }
           }
           break;
-        case 'additional_properties':
+        case 'const':
+          if (rawFieldValue != null) {
+            out[fieldName] = rawFieldValue;
+          }
           break;
         default:
-          if (rawFieldValue != null) {
+          if (rawFieldValue != null &&
+              _geminiSupportedSchemaFields.contains(fieldName)) {
             out[fieldName] = rawFieldValue;
           }
       }
@@ -232,9 +263,16 @@ void _normalizeEnumAndConst(Map<String, dynamic> schema) {
 
   final Object? enumValues = schema['enum'];
   if (enumValues is List) {
-    schema['enum'] = enumValues
-        .map((Object? value) => '$value')
+    final List<Object?> nonNull = enumValues
+        .where((Object? value) => value != null)
         .toList(growable: false);
+    if (schema['type'] == 'string') {
+      schema['enum'] = nonNull
+          .map((Object? value) => '$value')
+          .toList(growable: false);
+    } else {
+      schema['enum'] = nonNull;
+    }
   }
 }
 

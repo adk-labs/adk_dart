@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io' show Directory, FileSystemException;
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -15,6 +16,7 @@ import '../models/llm_request.dart';
 import '../skills/skill_runtime.dart';
 import '../telemetry/tracing.dart';
 import '../types/content.dart';
+import '../utils/instructions_utils.dart';
 import 'base_tool.dart';
 import 'base_toolset.dart';
 import 'environment/base_environment.dart';
@@ -88,7 +90,7 @@ class SkillLifecycleConfig {
   SkillLifecycleConfig({
     this.enabled = true,
     this.defaultMode = SkillLifecycleMode.persistent,
-    this.maxActiveSkills = 3,
+    this.maxActiveSkills = 5,
     this.revalidateSkills = false,
     Map<String, SkillLifecycleMode>? skillOverrides,
   }) : skillOverrides = skillOverrides == null
@@ -379,7 +381,14 @@ class SearchSkillsTool extends BaseTool {
 
   @override
   String? detectErrorInResponse(Object? response) {
-    return _detectSkillToolError(response);
+    final String? baseError = _detectSkillToolError(response);
+    if (baseError != null) {
+      return baseError;
+    }
+    if (response is Map && response['status'] == 'error') {
+      return 'SKILL_SCRIPT_EXECUTION_ERROR';
+    }
+    return null;
   }
 }
 
@@ -471,9 +480,14 @@ class LoadSkillTool extends BaseTool {
       skill,
     );
 
+    String instructions = skill.instructions;
+    if (skill.frontmatter.metadata['adk_inject_state'] == true) {
+      instructions = await injectSessionState(instructions, toolContext);
+    }
+
     final Map<String, Object?> result = <String, Object?>{
       'skill_name': skillName.trim(),
-      'instructions': skill.instructions,
+      'instructions': instructions,
       'frontmatter': skill.frontmatter.toMap(),
     };
     final List<String> resources = _listSkillResources(skill);
@@ -494,7 +508,14 @@ class LoadSkillTool extends BaseTool {
 
   @override
   String? detectErrorInResponse(Object? response) {
-    return _detectSkillToolError(response);
+    final String? baseError = _detectSkillToolError(response);
+    if (baseError != null) {
+      return baseError;
+    }
+    if (response is Map && response['status'] == 'error') {
+      return 'SKILL_SCRIPT_EXECUTION_ERROR';
+    }
+    return null;
   }
 }
 
@@ -562,7 +583,14 @@ class UnloadSkillTool extends BaseTool {
 
   @override
   String? detectErrorInResponse(Object? response) {
-    return _detectSkillToolError(response);
+    final String? baseError = _detectSkillToolError(response);
+    if (baseError != null) {
+      return baseError;
+    }
+    if (response is Map && response['status'] == 'error') {
+      return 'SKILL_SCRIPT_EXECUTION_ERROR';
+    }
+    return null;
   }
 }
 
@@ -797,15 +825,33 @@ class LoadSkillResourceTool extends BaseTool {
 
   @override
   String? detectErrorInResponse(Object? response) {
-    return _detectSkillToolError(response);
+    final String? baseError = _detectSkillToolError(response);
+    if (baseError != null) {
+      return baseError;
+    }
+    if (response is Map && response['status'] == 'error') {
+      return 'SKILL_SCRIPT_EXECUTION_ERROR';
+    }
+    return null;
   }
 }
 
-const String _generatedFilesMarkerStart = '__ADK_SKILL_GENERATED_FILES_START__';
-const String _generatedFilesMarkerEnd = '__ADK_SKILL_GENERATED_FILES_END__';
+const String _generatedFilesMarkerStartPrefix =
+    '__ADK_SKILL_GENERATED_FILES_START_';
+const String _generatedFilesMarkerEndPrefix =
+    '__ADK_SKILL_GENERATED_FILES_END_';
 const int _maxGeneratedArtifactBytes = 5 * 1024 * 1024;
 const int _maxTotalGeneratedArtifactBytes = 16 * 1024 * 1024;
 const int _maxGeneratedArtifactCount = 50;
+
+String _generateNonceHex() {
+  final Random rng = Random.secure();
+  final StringBuffer sb = StringBuffer();
+  for (int i = 0; i < 16; i += 1) {
+    sb.write(rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return sb.toString();
+}
 
 class _SkillScriptCodeExecutor {
   _SkillScriptCodeExecutor({
@@ -827,12 +873,21 @@ class _SkillScriptCodeExecutor {
     required Map<String, Object?> shortOptions,
     required List<Object?> positionalArgs,
   }) async {
+    final String? nonce = saveOutputArtifacts ? _generateNonceHex() : null;
+    final String? markerStart = nonce == null
+        ? null
+        : '$_generatedFilesMarkerStartPrefix${nonce}__';
+    final String? markerEnd = nonce == null
+        ? null
+        : '$_generatedFilesMarkerEndPrefix${nonce}__';
     final String? code = _buildWrapperCode(
       skill: skill,
       scriptPath: scriptPath,
       scriptArgs: scriptArgs,
       shortOptions: shortOptions,
       positionalArgs: positionalArgs,
+      markerStart: markerStart,
+      markerEnd: markerEnd,
     );
     if (code == null) {
       final String extMsg = scriptPath.contains('.')
@@ -858,9 +913,16 @@ class _SkillScriptCodeExecutor {
         result.outputFiles,
       );
 
-      if (saveOutputArtifacts && stdout.contains(_generatedFilesMarkerStart)) {
+      if (saveOutputArtifacts &&
+          markerStart != null &&
+          markerEnd != null &&
+          stdout.contains(markerStart)) {
         final ({String strippedStdout, List<CodeExecutionFile> extractedFiles})
-        extracted = _extractGeneratedFilesFromStdout(stdout);
+        extracted = _extractGeneratedFilesFromStdout(
+          stdout,
+          markerStart: markerStart,
+          markerEnd: markerEnd,
+        );
         stdout = extracted.strippedStdout;
         generatedFiles.addAll(extracted.extractedFiles);
       }
@@ -889,12 +951,14 @@ class _SkillScriptCodeExecutor {
       }
 
       List<Map<String, Object?>> savedArtifacts = const <Map<String, Object?>>[];
+      final List<String> skippedArtifacts = <String>[];
       if (saveOutputArtifacts && generatedFiles.isNotEmpty) {
         savedArtifacts = await _saveGeneratedSkillArtifacts(
           toolContext: toolContext,
           skillName: skill.name,
           scriptPath: scriptPath,
           files: generatedFiles,
+          skippedArtifacts: skippedArtifacts,
         );
       }
 
@@ -913,7 +977,8 @@ class _SkillScriptCodeExecutor {
         'stdout': stdout,
         'stderr': stderr,
         'status': status,
-        if (savedArtifacts.isNotEmpty) 'artifacts': savedArtifacts,
+        if (savedArtifacts.isNotEmpty) 'saved_artifacts': savedArtifacts,
+        if (skippedArtifacts.isNotEmpty) 'skipped_artifacts': skippedArtifacts,
       };
     } catch (error, stackTrace) {
       developer.log(
@@ -935,15 +1000,19 @@ class _SkillScriptCodeExecutor {
   }
 
   ({String strippedStdout, List<CodeExecutionFile> extractedFiles})
-  _extractGeneratedFilesFromStdout(String stdout) {
-    final int startIdx = stdout.lastIndexOf(_generatedFilesMarkerStart);
+  _extractGeneratedFilesFromStdout(
+    String stdout, {
+    required String markerStart,
+    required String markerEnd,
+  }) {
+    final int startIdx = stdout.lastIndexOf(markerStart);
     if (startIdx < 0) {
       return (
         strippedStdout: stdout,
         extractedFiles: const <CodeExecutionFile>[],
       );
     }
-    final int endIdx = stdout.indexOf(_generatedFilesMarkerEnd, startIdx);
+    final int endIdx = stdout.indexOf(markerEnd, startIdx);
     if (endIdx < 0) {
       return (
         strippedStdout: stdout,
@@ -952,11 +1021,11 @@ class _SkillScriptCodeExecutor {
     }
 
     final String jsonPayload = stdout
-        .substring(startIdx + _generatedFilesMarkerStart.length, endIdx)
+        .substring(startIdx + markerStart.length, endIdx)
         .trim();
     String stripped =
         stdout.substring(0, startIdx) +
-        stdout.substring(endIdx + _generatedFilesMarkerEnd.length);
+        stdout.substring(endIdx + markerEnd.length);
     if (stripped.endsWith('\n') && !stdout.substring(0, startIdx).endsWith('\n')) {
       stripped = stripped.substring(0, stripped.length - 1);
     }
@@ -997,6 +1066,7 @@ class _SkillScriptCodeExecutor {
     required String skillName,
     required String scriptPath,
     required List<CodeExecutionFile> files,
+    List<String>? skippedArtifacts,
   }) async {
     if (toolContext.invocationContext.artifactService == null) {
       return const <Map<String, Object?>>[];
@@ -1006,15 +1076,31 @@ class _SkillScriptCodeExecutor {
     int totalSavedBytes = 0;
 
     for (final CodeExecutionFile file in files) {
-      if (saved.length >= _maxGeneratedArtifactCount) {
-        break;
+      final String rawName = file.name.trim();
+      final String normalizedPosix = rawName.replaceAll(r'\', '/');
+      if (rawName.isEmpty ||
+          normalizedPosix.startsWith('/') ||
+          normalizedPosix.startsWith('user:') ||
+          rawName.startsWith('user:')) {
+        if (skippedArtifacts != null && rawName.isNotEmpty) {
+          skippedArtifacts.add(rawName);
+        }
+        continue;
       }
-      final String sanitizedName = file.name
-          .replaceAll(r'\', '/')
+      final String sanitizedName = normalizedPosix
           .split('/')
           .where((String segment) => segment.isNotEmpty && segment != '.' && segment != '..')
           .join('_');
-      if (sanitizedName.isEmpty) {
+      if (sanitizedName.isEmpty || sanitizedName.startsWith('user:')) {
+        if (skippedArtifacts != null && rawName.isNotEmpty) {
+          skippedArtifacts.add(rawName);
+        }
+        continue;
+      }
+      if (saved.length >= _maxGeneratedArtifactCount) {
+        if (skippedArtifacts != null) {
+          skippedArtifacts.add(sanitizedName);
+        }
         continue;
       }
 
@@ -1033,10 +1119,16 @@ class _SkillScriptCodeExecutor {
       }
 
       if (rawBytes.length > _maxGeneratedArtifactBytes) {
+        if (skippedArtifacts != null) {
+          skippedArtifacts.add(sanitizedName);
+        }
         continue;
       }
       if (totalSavedBytes + rawBytes.length > _maxTotalGeneratedArtifactBytes) {
-        break;
+        if (skippedArtifacts != null) {
+          skippedArtifacts.add(sanitizedName);
+        }
+        continue;
       }
 
       final String mimeType = file.mimeType.isNotEmpty
@@ -1081,6 +1173,8 @@ class _SkillScriptCodeExecutor {
     required Object? scriptArgs,
     required Map<String, Object?> shortOptions,
     required List<Object?> positionalArgs,
+    String? markerStart,
+    String? markerEnd,
   }) {
     final String normalizedFile = _validateSkillSubpath(
       scriptPath,
@@ -1131,7 +1225,15 @@ class _SkillScriptCodeExecutor {
       );
     }
 
-    final String filesJson = jsonEncode(files);
+    final Map<String, Object?> encodedFiles = <String, Object?>{};
+    files.forEach((String key, Object value) {
+      if (value is List<int>) {
+        encodedFiles[key] = <String, Object?>{'__b64__': base64Encode(value)};
+      } else {
+        encodedFiles[key] = '$value';
+      }
+    });
+    final String filesJson = jsonEncode(encodedFiles);
     final List<String> lines = <String>[
       'import os',
       'import tempfile',
@@ -1140,16 +1242,38 @@ class _SkillScriptCodeExecutor {
       'import base64 as _b64',
       'import subprocess',
       'import runpy',
+      'from pathlib import PurePosixPath',
+      'from pathlib import PureWindowsPath',
       '_files = _json.loads(${jsonEncode(filesJson)})',
       'def _materialize_and_run():',
       '  _orig_cwd = os.getcwd()',
       '  with tempfile.TemporaryDirectory() as td:',
+      '    _real_base = os.path.realpath(td)',
+      '    _seen_paths = set()',
       '    _initial_snapshots = {}',
       '    for rel_path, content in _files.items():',
-      '      full_path = os.path.join(td, rel_path)',
+      '      if isinstance(content, dict) and "__b64__" in content:',
+      '        content = _b64.b64decode(content["__b64__"])',
+      "      posix_rel = rel_path.replace('\\\\', '/')",
+      "      _sub_dir, _sep, _name = posix_rel.partition('/')",
+      '      if not _sep:',
+      '        _name = _sub_dir',
+      '      _p = PurePosixPath(_name)',
+      '      _norm = _p.as_posix()',
+      '      if (not _norm or _norm == "." or _p.is_absolute() or ".." in _p.parts',
+      '          or PureWindowsPath(_name).is_absolute() or bool(PureWindowsPath(_name).drive)',
+      '          or PureWindowsPath(_norm).is_absolute() or bool(PureWindowsPath(_norm).drive)):',
+      '        raise PermissionError(f"Path traversal detected: {rel_path!r}")',
+      '      _safe = os.path.realpath(os.path.join(td, posix_rel))',
+      '      if _safe == _real_base or os.path.commonpath([_real_base, _safe]) != _real_base:',
+      '        raise PermissionError(f"Path traversal detected: {rel_path!r}")',
+      '      if _safe in _seen_paths:',
+      '        raise ValueError(f"Duplicate normalized path detected: {_norm!r}")',
+      '      _seen_paths.add(_safe)',
+      '      full_path = _safe',
       '      os.makedirs(os.path.dirname(full_path), exist_ok=True)',
       "      mode = 'wb' if isinstance(content, bytes) else 'w'",
-      '      with open(full_path, mode) as f:',
+      "      with open(full_path, mode, encoding='utf-8' if mode == 'w' else None) as f:",
       '        f.write(content)',
       '      with open(full_path, \'rb\') as rf:',
       '        _initial_snapshots[os.path.relpath(full_path, td)] = rf.read()',
@@ -1201,7 +1325,7 @@ class _SkillScriptCodeExecutor {
       ]);
     }
 
-    if (saveOutputArtifacts) {
+    if (saveOutputArtifacts && markerStart != null && markerEnd != null) {
       lines.addAll(<String>[
         '      _generated = []',
         '      _total_bytes = 0',
@@ -1230,7 +1354,7 @@ class _SkillScriptCodeExecutor {
         '          if len(_generated) >= $_maxGeneratedArtifactCount:',
         '            break',
         '      if _generated:',
-        '        sys.stdout.write(${jsonEncode(_generatedFilesMarkerStart)} + _json.dumps(_generated) + ${jsonEncode(_generatedFilesMarkerEnd)})',
+        '        sys.stdout.write(${jsonEncode(markerStart)} + _json.dumps(_generated) + ${jsonEncode(markerEnd)})',
       ]);
     }
 
@@ -1457,6 +1581,20 @@ class RunSkillScriptTool extends BaseTool {
         ? skill.resources.getScript(scriptPath.substring('scripts/'.length))
         : skill.resources.getScript(scriptPath);
     if (script == null) {
+      final String counterKey =
+          '_adk_skill_script_not_found_${toolContext.invocationId}';
+      final int failCount =
+          ((toolContext.state[counterKey] as num?)?.toInt() ?? 0) + 1;
+      toolContext.state[counterKey] = failCount;
+      if (failCount > 1) {
+        return <String, Object?>{
+          'error':
+              "Script '$scriptPath' not found in skill '$skillName'. "
+              'This is script lookup failure #$failCount this invocation. '
+              'Do not retry any script path — report the error to the user and stop.',
+          'error_code': 'SCRIPT_NOT_FOUND_FATAL',
+        };
+      }
       return <String, Object?>{
         'error': "Script '$scriptPath' not found in skill '$skillName'.",
         'error_code': 'SCRIPT_NOT_FOUND',
@@ -1589,7 +1727,14 @@ class RunSkillScriptTool extends BaseTool {
 
   @override
   String? detectErrorInResponse(Object? response) {
-    return _detectSkillToolError(response);
+    final String? baseError = _detectSkillToolError(response);
+    if (baseError != null) {
+      return baseError;
+    }
+    if (response is Map && response['status'] == 'error') {
+      return 'SKILL_SCRIPT_EXECUTION_ERROR';
+    }
+    return null;
   }
 }
 
@@ -1629,6 +1774,30 @@ class SkillToolset extends BaseToolset {
        _explicitSkillsFolder = skillsFolder,
        lifecycleConfig =
            lifecycleConfig ?? SkillLifecycleConfig(enabled: false) {
+    if (_codeExecutor != null && environment != null) {
+      throw ArgumentError('Cannot have both codeExecutor and environment');
+    }
+    if (environment != null && saveOutputArtifacts) {
+      throw ArgumentError(
+        'saveOutputArtifacts is only supported with codeExecutor, not environment.',
+      );
+    }
+    if (skillsFolder != null) {
+      if (environment == null) {
+        throw ArgumentError(
+          'Cannot specify skillsFolder without an environment',
+        );
+      }
+      final bool isAbsolute =
+          skillsFolder.startsWith('/') ||
+          RegExp(r'^[A-Za-z]:[/\\]').hasMatch(skillsFolder) ||
+          skillsFolder.startsWith(r'\\');
+      if (!isAbsolute) {
+        throw ArgumentError(
+          "skillsFolder must be an absolute path: '$skillsFolder'",
+        );
+      }
+    }
     final Set<String> seen = <String>{};
     final List<Skill> localSkills = skills ?? const <Skill>[];
     for (final Skill skill in localSkills) {
@@ -1809,12 +1978,9 @@ class SkillToolset extends BaseToolset {
       }
       final Object? content = skill.resources.getReferenceData(refName);
       if (content != null) {
-        final String textContent = content is List<int>
-            ? utf8.decode(content, allowMalformed: true)
-            : '$content';
         await env.writeFile(
           '$skillRoot/references/$normalized',
-          textContent,
+          content is List<int> ? content : '$content',
           ctx: ctx,
         );
       }
@@ -1830,12 +1996,9 @@ class SkillToolset extends BaseToolset {
       }
       final Object? content = skill.resources.getAssetData(assetName);
       if (content != null) {
-        final String textContent = content is List<int>
-            ? utf8.decode(content, allowMalformed: true)
-            : '$content';
         await env.writeFile(
           '$skillRoot/assets/$normalized',
-          textContent,
+          content is List<int> ? content : '$content',
           ctx: ctx,
         );
       }
@@ -1992,7 +2155,7 @@ class SkillToolset extends BaseToolset {
     Map<String, dynamic> state,
     String agentName,
   ) {
-    final String key = '_adk_skill_lifecycle_$agentName';
+    final String key = '_adk_skill_meta_$agentName';
     final Object? raw = state[key];
     if (raw is Map) {
       final Map<String, Map<String, Object?>> result =
@@ -2202,7 +2365,7 @@ class SkillToolset extends BaseToolset {
         records[skillName] ?? <String, Object?>{};
     existing.addAll(record);
     records[skillName] = existing;
-    state['_adk_skill_lifecycle_$agentName'] = records;
+    state['_adk_skill_meta_$agentName'] = records;
   }
 
   void _forgetLifecycleRecords(
@@ -2210,7 +2373,7 @@ class SkillToolset extends BaseToolset {
     String agentName,
     List<String> activatedSkills,
   ) {
-    final String key = '_adk_skill_lifecycle_$agentName';
+    final String key = '_adk_skill_meta_$agentName';
     final Map<String, Map<String, Object?>> records = _readLifecycleRecords(
       state,
       agentName,

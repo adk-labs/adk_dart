@@ -103,22 +103,23 @@ void main() {
 
       expect(tool.name, 'greet_node');
       expect(tool.description, 'Executes the node: greet_node');
-      expect(tool.isLongRunning, isTrue);
+      expect(tool.isLongRunning, isFalse);
     });
 
-    test('returns an error string when the node throws', () async {
+    test('rethrows when the node throws', () async {
       final FunctionNode boom = node(
         (WorkflowContext _, Object? _) => throw StateError('boom'),
         name: 'boom_node',
       );
       final NodeTool tool = NodeTool(node: boom);
 
-      final Object? result = await tool.run(
-        args: <String, dynamic>{'request': 'x'},
-        toolContext: _toolContext(),
+      await expectLater(
+        () => tool.run(
+          args: <String, dynamic>{'request': 'x'},
+          toolContext: _toolContext(),
+        ),
+        throwsA(isA<StateError>()),
       );
-
-      expect('$result', contains('Error running node boom_node'));
     });
   });
 }

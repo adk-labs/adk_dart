@@ -92,6 +92,21 @@ class PlanReActPlanner extends BasePlanner {
     );
   }
 
+  static const List<String> _planningTags = <String>[
+    planningTag,
+    reasoningTag,
+    actionTag,
+    replanningTag,
+  ];
+
+  String _stripPlanningTags(String text) {
+    String result = text;
+    for (final String tag in _planningTags) {
+      result = result.replaceAll(tag, '');
+    }
+    return result;
+  }
+
   void _handleNonFunctionCallPart(
     Part responsePart,
     List<Part> preservedParts,
@@ -103,8 +118,16 @@ class PlanReActPlanner extends BasePlanner {
         responseText,
         finalAnswerTag,
       );
-      if (split.before.isNotEmpty) {
-        final Part reasoningPart = Part.text(split.before);
+      String reasoningText = split.before;
+      if (reasoningText.endsWith(finalAnswerTag)) {
+        reasoningText = reasoningText.substring(
+          0,
+          reasoningText.length - finalAnswerTag.length,
+        );
+      }
+      reasoningText = _stripPlanningTags(reasoningText);
+      if (reasoningText.isNotEmpty) {
+        final Part reasoningPart = Part.text(reasoningText);
         _markAsThought(reasoningPart);
         preservedParts.add(reasoningPart);
       }
@@ -120,6 +143,7 @@ class PlanReActPlanner extends BasePlanner {
             responseText.startsWith(reasoningTag) ||
             responseText.startsWith(actionTag) ||
             responseText.startsWith(replanningTag))) {
+      copy.text = _stripPlanningTags(responseText);
       _markAsThought(copy);
     }
     preservedParts.add(copy);

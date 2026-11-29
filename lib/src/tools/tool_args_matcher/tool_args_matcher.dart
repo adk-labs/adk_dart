@@ -8,6 +8,9 @@ import 'semantic_arg_matcher.dart';
 
 export 'semantic_arg_matcher.dart';
 
+/// Sentinel used to distinguish an omitted `expected` argument from `null`.
+const Object argMatcherUnset = Object();
+
 /// Result of matching a single argument value.
 class ArgMatchResult {
   /// Creates an argument match result.
@@ -210,6 +213,13 @@ void registerArgMatcher(String type, ArgMatcherFactory factory) {
       type,
       'type',
       'Arg matcher type "$normalized" is reserved for matchers that ship with ADK.',
+    );
+  }
+  if (_customArgMatchers.containsKey(normalized)) {
+    throw ArgumentError.value(
+      type,
+      'type',
+      'Arg matcher type "$normalized" is already registered.',
     );
   }
   _customArgMatchers[normalized] = factory;

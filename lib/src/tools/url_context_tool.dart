@@ -34,11 +34,11 @@ class UrlContextTool extends BaseTool {
     final bool modelCheckDisabled = _modelIdCheckDisabledResolver();
     final String model = (llmRequest.model ?? '').trim();
 
-    if (isGemini1Model(model)) {
+    if (!modelCheckDisabled && isGemini1Model(model)) {
       throw ArgumentError('Url context tool cannot be used in Gemini 1.x.');
     }
-    if (!isGeminiEapOr2OrAbove(model) &&
-        !modelCheckDisabled &&
+    if (!modelCheckDisabled &&
+        !isGeminiEapOr2OrAbove(model) &&
         !llmRequest.isManagedAgent) {
       throw ArgumentError('Url context tool is not supported for model $model');
     }

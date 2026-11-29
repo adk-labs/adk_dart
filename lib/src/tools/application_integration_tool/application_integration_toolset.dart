@@ -36,6 +36,8 @@ class ApplicationIntegrationToolset extends BaseToolset {
     this.serviceAccountJson,
     this.authScheme,
     this.authCredential,
+    AuthCredential? exchangedAuthCredential,
+    this.credentialKey,
     this.integrationClient,
     this.connectionsClient,
     super.toolFilter,
@@ -49,6 +51,8 @@ class ApplicationIntegrationToolset extends BaseToolset {
            : AuthConfig(
                authScheme: _serializeAuthScheme(authScheme),
                rawAuthCredential: authCredential?.copyWith(),
+               exchangedAuthCredential: exchangedAuthCredential?.copyWith(),
+               credentialKey: credentialKey,
              ) {
     _integrationClient =
         integrationClient ??
@@ -64,8 +68,6 @@ class ApplicationIntegrationToolset extends BaseToolset {
           serviceAccountJson: serviceAccountJson,
           connectionsClient: connectionsClient,
         );
-
-    _prepareFuture = _prepareToolset();
   }
 
   /// Google Cloud project id.
@@ -109,6 +111,9 @@ class ApplicationIntegrationToolset extends BaseToolset {
 
   /// Optional auth credential used for connector tool overrides.
   final AuthCredential? authCredential;
+
+  /// Optional credential key for storing/loading exchanged credentials.
+  final String? credentialKey;
 
   /// Optional preconfigured integration client.
   final IntegrationClient? integrationClient;
@@ -220,6 +225,7 @@ class ApplicationIntegrationToolset extends BaseToolset {
         specDict: specDict,
         authCredential: resolvedAuthCredential,
         authScheme: resolvedAuthScheme,
+        credentialKey: credentialKey,
         toolFilter: toolFilter,
         toolNamePrefix: resolvedToolName.isEmpty ? null : resolvedToolName,
         allowPrivateNetworkAccess: allowPrivateNetworkAccess,
@@ -280,6 +286,7 @@ class ApplicationIntegrationToolset extends BaseToolset {
           restApiTool: restApiTool,
           authScheme: connectorAuthScheme,
           authCredential: connectorAuthCredential,
+          credentialKey: credentialKey,
         ),
       );
     }

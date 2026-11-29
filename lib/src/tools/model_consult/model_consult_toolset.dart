@@ -16,11 +16,11 @@ String buildModelConsultSystemInstruction({
   String? customGuidance,
 }) {
   final String base =
-      'You have access to the `$toolName` tool to consult a secondary advisor '
-      'model when facing complex reasoning, ambiguous requirements, architectural '
-      'trade-offs, or difficult debugging steps. Provide a clear `question` and '
-      'any relevant `context` when calling `$toolName`, then incorporate its '
-      'advice into your execution.';
+      'You have access to a `$toolName` tool backed by a stronger advisor model. '
+      'Call `$toolName` BEFORE substantive work: before writing, before '
+      'making architectural decisions, or when facing ambiguous requirements or '
+      'difficult debugging steps. Provide a clear `question` and any relevant '
+      '`context` when calling `$toolName`, then incorporate its advice into your execution.';
   if (customGuidance == null || customGuidance.trim().isEmpty) {
     return base;
   }
@@ -44,7 +44,9 @@ class ModelConsultToolset extends BaseToolset {
     this.advisorInstruction = defaultAdvisorSystemInstruction,
     this.contextConfig = const ModelConsultContextConfig(),
     this.generateContentConfig,
+    this.thinkingLevel = 'high',
     this.maxConsultationsPerInvocation,
+    this.sessionMaxUses,
     this.injectSystemInstruction = true,
     this.systemInstructionGuidance,
     super.toolFilter,
@@ -56,7 +58,9 @@ class ModelConsultToolset extends BaseToolset {
          advisorInstruction: advisorInstruction,
          contextConfig: contextConfig,
          generateContentConfig: generateContentConfig,
+         thinkingLevel: thinkingLevel,
          maxConsultationsPerInvocation: maxConsultationsPerInvocation,
+         sessionMaxUses: sessionMaxUses,
        );
 
   /// Advisor model specification, either a model name [String] or a [BaseLlm].
@@ -77,8 +81,14 @@ class ModelConsultToolset extends BaseToolset {
   /// Optional generation configuration overrides for the advisor request.
   final GenerateContentConfig? generateContentConfig;
 
+  /// Normalized advisor thinking level forwarded to [ModelConsultTool].
+  final Object? thinkingLevel;
+
   /// Optional cap on how many consultations may occur in one invocation.
   final int? maxConsultationsPerInvocation;
+
+  /// Optional cap on how many consultations may occur across a multi-turn session.
+  final int? sessionMaxUses;
 
   /// Whether to append advisor usage guidance to the host agent's LLM request.
   final bool injectSystemInstruction;
@@ -137,7 +147,9 @@ class ConsultModelToolset extends ModelConsultToolset {
     super.advisorInstruction,
     super.contextConfig,
     super.generateContentConfig,
+    super.thinkingLevel,
     super.maxConsultationsPerInvocation,
+    super.sessionMaxUses,
     super.injectSystemInstruction,
     super.systemInstructionGuidance,
     super.toolFilter,

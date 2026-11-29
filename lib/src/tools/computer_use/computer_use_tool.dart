@@ -69,6 +69,27 @@ class ComputerUseTool extends FunctionTool {
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
+    if (toolContext.toolConfirmation == null) {
+      final Object? safetyDecision = args['safety_decision'];
+      if (safetyDecision is Map) {
+        final Object? decision = safetyDecision['decision'];
+        final Object? explanation = safetyDecision['explanation'];
+        if (decision == 'require_confirmation') {
+          final String hint = explanation is String && explanation.isNotEmpty
+              ? explanation
+              : 'This computer use action requires safety confirmation.';
+          toolContext.requestConfirmation(hint: hint);
+          toolContext.actions.skipSummarization = true;
+          return <String, Object?>{
+            'error':
+                'This tool call requires confirmation, please approve or reject.',
+          };
+        }
+      }
+    } else if (toolContext.toolConfirmation?.confirmed != true) {
+      return <String, Object?>{'error': 'This tool call is rejected.'};
+    }
+
     Future<Object?> execute() async {
       final Map<String, dynamic> normalizedArgs = Map<String, dynamic>.from(
         args,
@@ -129,16 +150,29 @@ class ComputerUseTool extends FunctionTool {
         args: normalizedArgs,
         toolContext: toolContext,
       );
+      Object? response = result;
       if (result is ComputerState) {
-        return <String, Object?>{
+        final List<int>? screenshot = result.screenshot;
+        if (screenshot == null) {
+          throw StateError(
+            'A computer action returned a state with no screenshot',
+          );
+        }
+        response = <String, Object?>{
           'image': <String, Object?>{
             'mimetype': 'image/png',
-            'data': base64Encode(result.screenshot ?? const <int>[]),
+            'data': base64Encode(screenshot),
           },
           'url': result.url,
         };
       }
-      return result;
+      if (toolContext.toolConfirmation?.confirmed == true) {
+        if (response is! Map<String, Object?>) {
+          response = <String, Object?>{'result': response};
+        }
+        response['safety_acknowledgement'] = 'true';
+      }
+      return response;
     }
 
     if (executor != null) {

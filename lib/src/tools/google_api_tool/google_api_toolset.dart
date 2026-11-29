@@ -25,6 +25,8 @@ class GoogleApiToolset extends BaseToolset {
     this.serviceAccount,
     super.toolNamePrefix,
     Map<String, String>? additionalHeaders,
+    this.additionalScopes,
+    this.discoveryUrl,
     this.discoverySpec,
     this.openApiSpec,
     this.specFetcher,
@@ -48,6 +50,12 @@ class GoogleApiToolset extends BaseToolset {
 
   /// Extra headers added to outgoing HTTP requests.
   final Map<String, String> additionalHeaders;
+
+  /// Optional list of additional OAuth scopes to request.
+  final List<String>? additionalScopes;
+
+  /// Optional custom Discovery URL to use for the API.
+  final String? discoveryUrl;
 
   /// Optional preloaded Discovery specification.
   final Map<String, Object?>? discoverySpec;
@@ -85,7 +93,9 @@ class GoogleApiToolset extends BaseToolset {
         serviceAccount: serviceAccount,
         additionalHeaders: additionalHeaders,
       );
-      wrapped.authScheme = _oidcScheme;
+      if (serviceAccount == null || wrapped.authScheme == null) {
+        wrapped.authScheme = _oidcScheme;
+      }
 
       if (isToolSelected(wrapped, readonlyContext)) {
         tools.add(wrapped);
@@ -133,11 +143,12 @@ class GoogleApiToolset extends BaseToolset {
         apiVersion,
         discoverySpec: discoverySpec,
         specFetcher: specFetcher,
+        discoveryUrl: discoveryUrl,
       );
       spec = await converter.convert();
     }
 
-    _oidcScheme = _buildOpenIdScheme(spec);
+    _oidcScheme = _buildOpenIdScheme(spec, additionalScopes: additionalScopes);
 
     _openApiToolset = OpenAPIToolset(
       specDict: spec,
@@ -243,7 +254,10 @@ RestApiRequestExecutor _wrapGoogleApiRequestExecutor(
   };
 }
 
-OpenIdConnectWithConfig _buildOpenIdScheme(Map<String, Object?> openApiSpec) {
+OpenIdConnectWithConfig _buildOpenIdScheme(
+  Map<String, Object?> openApiSpec, {
+  List<String>? additionalScopes,
+}) {
   final Map<String, Object?> components = _readMap(openApiSpec['components']);
   final Map<String, Object?> securitySchemes = _readMap(
     components['securitySchemes'],
@@ -253,6 +267,10 @@ OpenIdConnectWithConfig _buildOpenIdScheme(Map<String, Object?> openApiSpec) {
   final Map<String, Object?> authCode = _readMap(flows['authorizationCode']);
   final Map<String, Object?> scopes = _readMap(authCode['scopes']);
   final List<String> scopeKeys = scopes.keys.toList(growable: false);
+  final Set<String> combinedScopes = <String>{
+    if (scopeKeys.isNotEmpty) scopeKeys.first,
+    ...?additionalScopes,
+  };
 
   return OpenIdConnectWithConfig(
     authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
@@ -263,7 +281,7 @@ OpenIdConnectWithConfig _buildOpenIdScheme(Map<String, Object?> openApiSpec) {
       'client_secret_basic',
     ],
     grantTypesSupported: const <String>['authorization_code'],
-    scopes: scopeKeys.isEmpty ? const <String>[] : <String>[scopeKeys.first],
+    scopes: combinedScopes.toList(growable: false),
   );
 }
 
