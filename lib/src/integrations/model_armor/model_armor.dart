@@ -2,12 +2,14 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import '../../agents/callback_context.dart';
 import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
 import '../../plugins/base_plugin.dart';
+import '../../tools/_google_access_token.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/tool_context.dart';
 import '../../types/content.dart';
@@ -225,6 +227,188 @@ class InMemoryModelArmorClient implements ModelArmorClient {
   }
 }
 
+/// HTTP request function used by [GoogleCloudModelArmorClient].
+typedef ModelArmorHttpPost =
+    Future<({int statusCode, String body})> Function(
+      Uri uri, {
+      required Map<String, String> headers,
+      required String body,
+    });
+
+/// Auth header provider used by [GoogleCloudModelArmorClient].
+typedef ModelArmorAuthHeadersProvider = Future<Map<String, String>> Function();
+
+/// Default REST-based [ModelArmorClient] targeting Google Cloud Model Armor.
+class GoogleCloudModelArmorClient implements ModelArmorClient {
+  /// Creates a Google Cloud Model Armor REST client for [location].
+  GoogleCloudModelArmorClient({
+    required this.location,
+    ModelArmorHttpPost? httpPost,
+    ModelArmorAuthHeadersProvider? authHeadersProvider,
+    Uri? apiBaseUri,
+  }) : _httpPost = httpPost ?? _defaultModelArmorHttpPost,
+       _authHeadersProvider =
+           authHeadersProvider ?? _defaultModelArmorAuthHeadersProvider,
+       _apiBaseUri = apiBaseUri;
+
+  /// Google Cloud location for the regional Model Armor endpoint.
+  final String location;
+  final ModelArmorHttpPost _httpPost;
+  final ModelArmorAuthHeadersProvider _authHeadersProvider;
+  final Uri? _apiBaseUri;
+
+  @override
+  Future<ModelArmorSanitizationResult> sanitizeUserPrompt({
+    required String text,
+    required String templateName,
+  }) {
+    return _sanitize(
+      templateName: templateName,
+      action: 'sanitizeUserPrompt',
+      payload: <String, Object?>{
+        'userPromptData': <String, Object?>{'text': text},
+      },
+    );
+  }
+
+  @override
+  Future<ModelArmorSanitizationResult> sanitizeModelResponse({
+    required String text,
+    required String templateName,
+  }) {
+    return _sanitize(
+      templateName: templateName,
+      action: 'sanitizeModelResponse',
+      payload: <String, Object?>{
+        'modelResponseData': <String, Object?>{'text': text},
+      },
+    );
+  }
+
+  Future<ModelArmorSanitizationResult> _sanitize({
+    required String templateName,
+    required String action,
+    required Map<String, Object?> payload,
+  }) async {
+    final Uri base =
+        _apiBaseUri ??
+        Uri.parse('https://modelarmor.$location.rep.googleapis.com');
+    final Uri uri = base.replace(path: '/v1/$templateName:$action');
+    final Map<String, String> authHeaders = await _authHeadersProvider();
+    final ({int statusCode, String body}) response = await _httpPost(
+      uri,
+      headers: <String, String>{
+        ...authHeaders,
+        HttpHeaders.contentTypeHeader: 'application/json',
+        HttpHeaders.acceptHeader: 'application/json',
+      },
+      body: jsonEncode(payload),
+    );
+    if (response.statusCode >= 400) {
+      throw HttpException(
+        'Model Armor request failed (${response.statusCode}): ${response.body}',
+        uri: uri,
+      );
+    }
+    final Object? decoded = jsonDecode(response.body);
+    if (decoded is! Map) {
+      throw FormatException('Unexpected Model Armor response: ${response.body}');
+    }
+    final Object? rawResult = decoded['sanitizationResult'] ?? decoded;
+    if (rawResult is! Map) {
+      return const ModelArmorSanitizationResult();
+    }
+    return _parseSanitizationResult(
+      rawResult.map(
+        (Object? key, Object? value) =>
+            MapEntry<String, Object?>('$key', value),
+      ),
+    );
+  }
+
+  ModelArmorSanitizationResult _parseSanitizationResult(
+    Map<String, Object?> map,
+  ) {
+    final ModelArmorFilterMatchState matchState = _parseMatchState(
+      map['filterMatchState'],
+    );
+    final ModelArmorInvocationResult invocationResult = _parseInvocationResult(
+      map['invocationResult'],
+    );
+    final Map<String, Object?> filterResults = map['filterResults'] is Map
+        ? (map['filterResults'] as Map).map(
+            (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+          )
+        : const <String, Object?>{};
+
+    ModelArmorSdpDeidentifyResult? sdpDeidentifyResult;
+    final Object? rawSdp = filterResults['sdp'];
+    if (rawSdp is Map) {
+      final Object? rawDeidentify =
+          rawSdp['deidentifyResult'] ?? rawSdp['sdpDeidentifyResult'];
+      if (rawDeidentify is Map) {
+        sdpDeidentifyResult = ModelArmorSdpDeidentifyResult(
+          executionState: _parseInvocationResult(
+            rawDeidentify['executionState'],
+          ),
+          matchState: _parseMatchState(rawDeidentify['matchState']),
+          deidentifiedText: rawDeidentify['data']?['text']?.toString() ??
+              rawDeidentify['deidentifiedText']?.toString(),
+        );
+      }
+    }
+
+    return ModelArmorSanitizationResult(
+      filterMatchState: matchState,
+      invocationResult: invocationResult,
+      sdpDeidentifyResult: sdpDeidentifyResult,
+      filterResults: filterResults,
+    );
+  }
+
+  ModelArmorFilterMatchState _parseMatchState(Object? raw) {
+    return switch (raw?.toString()) {
+      'NO_MATCH_FOUND' || 'noMatchFound' => ModelArmorFilterMatchState.noMatchFound,
+      'MATCH_FOUND' || 'matchFound' => ModelArmorFilterMatchState.matchFound,
+      _ => ModelArmorFilterMatchState.unspecified,
+    };
+  }
+
+  ModelArmorInvocationResult _parseInvocationResult(Object? raw) {
+    return switch (raw?.toString()) {
+      'SUCCESS' || 'success' => ModelArmorInvocationResult.success,
+      'PARTIAL' || 'partial' => ModelArmorInvocationResult.partial,
+      'FAILURE' || 'failure' => ModelArmorInvocationResult.failure,
+      _ => ModelArmorInvocationResult.unspecified,
+    };
+  }
+}
+
+Future<({int statusCode, String body})> _defaultModelArmorHttpPost(
+  Uri uri, {
+  required Map<String, String> headers,
+  required String body,
+}) async {
+  final HttpClient client = HttpClient();
+  try {
+    final HttpClientRequest request = await client.postUrl(uri);
+    headers.forEach(request.headers.set);
+    request.write(body);
+    final HttpClientResponse response = await request.close();
+    final String responseBody = await utf8.decoder.bind(response).join();
+    return (statusCode: response.statusCode, body: responseBody);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<Map<String, String>> _defaultModelArmorAuthHeadersProvider() async {
+  final String token = await resolveDefaultGoogleAccessToken(
+    scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+  );
+  return <String, String>{HttpHeaders.authorizationHeader: 'Bearer $token'};
+}
+
 /// Configuration for [ModelArmorPlugin].
 ///
 /// At least one of [promptTemplateName], [responseTemplateName], or
@@ -338,9 +522,9 @@ class ModelArmorPlugin extends BasePlugin {
     ModelArmorClient? client,
     super.name = 'model_armor_plugin',
   }) : _config = config,
-       _client = client ?? InMemoryModelArmorClient() {
-    _extractLocation(_config);
-  }
+       _client =
+           client ??
+           GoogleCloudModelArmorClient(location: _extractLocation(config));
 
   final ModelArmorConfig _config;
   final ModelArmorClient _client;
@@ -420,21 +604,27 @@ class ModelArmorPlugin extends BasePlugin {
 
     if (deidentifiedText != null) {
       final LlmResponse modified = llmResponse.copyWith();
-      if (modified.content != null && modified.content!.parts.isNotEmpty) {
+      bool replacedTranscription = false;
+      final Object? rawTranscription = modified.outputTranscription;
+      if (rawTranscription is Map<String, dynamic> &&
+          rawTranscription['text'] is String &&
+          (rawTranscription['text'] as String).isNotEmpty) {
+        final Map<String, dynamic> transcription = Map<String, dynamic>.from(
+          rawTranscription,
+        );
+        transcription['text'] = deidentifiedText;
+        modified.outputTranscription = transcription;
+        replacedTranscription = true;
+      } else if (rawTranscription is String && rawTranscription.isNotEmpty) {
+        modified.outputTranscription = deidentifiedText;
+        replacedTranscription = true;
+      }
+      if (!replacedTranscription &&
+          modified.content != null &&
+          modified.content!.parts.isNotEmpty) {
         final Content contentCopy = modified.content!.copyWith();
         _replaceTextInContent(contentCopy, deidentifiedText);
         modified.content = contentCopy;
-      }
-      if (modified.outputTranscription is Map<String, dynamic>) {
-        final Map<String, dynamic> transcription =
-            Map<String, dynamic>.from(
-              modified.outputTranscription as Map<String, dynamic>,
-            );
-        if (transcription['text'] is String &&
-            (transcription['text'] as String).isNotEmpty) {
-          transcription['text'] = deidentifiedText;
-          modified.outputTranscription = transcription;
-        }
       }
       modified.customMetadata = <String, dynamic>{
         ...?modified.customMetadata,
@@ -522,7 +712,10 @@ class ModelArmorPlugin extends BasePlugin {
         sanitizationResult.filterMatchState ==
         ModelArmorFilterMatchState.matchFound;
 
-    if (allowDeidentify && matched) {
+    if (allowDeidentify &&
+        matched &&
+        sanitizationResult.invocationResult ==
+            ModelArmorInvocationResult.success) {
       final String? deidentified = _tryExtractDeidentifiedData(
         sanitizationResult,
       );
@@ -621,13 +814,25 @@ bool _subFilterMatched(Object? filterValue) {
     return filterValue;
   }
   if (filterValue is ModelArmorFilterMatchState) {
-    return filterValue == ModelArmorFilterMatchState.matchFound;
+    return filterValue != ModelArmorFilterMatchState.noMatchFound;
   }
   if (filterValue is Map) {
-    final Object? matchState = filterValue['matchState'];
-    if (matchState == ModelArmorFilterMatchState.matchFound ||
-        matchState == 'MATCH_FOUND' ||
-        matchState == true) {
+    final Object? matchState =
+        filterValue['matchState'] ?? filterValue['match_state'];
+    if (matchState is ModelArmorFilterMatchState) {
+      return matchState != ModelArmorFilterMatchState.noMatchFound;
+    }
+    if (matchState is String) {
+      return matchState != 'NO_MATCH_FOUND';
+    }
+    if (matchState is bool) {
+      return matchState;
+    }
+    final Object? executionState =
+        filterValue['executionState'] ?? filterValue['execution_state'];
+    if (executionState != null &&
+        executionState != ModelArmorInvocationResult.success &&
+        executionState != 'EXECUTION_STATE_SUCCESS') {
       return true;
     }
   }
@@ -715,6 +920,9 @@ List<String> _chunkText(
     final int end =
         (start + maxChars) < text.length ? (start + maxChars) : text.length;
     chunks.add(text.substring(start, end));
+    if (end >= text.length) {
+      break;
+    }
   }
   return chunks;
 }

@@ -126,7 +126,7 @@ void main() {
           isA<ArgumentError>().having(
             (ArgumentError error) => '${error.message}',
             'message',
-            contains('requires both client_id and client_secret'),
+            contains('requires client_id'),
           ),
         ),
       );
@@ -164,7 +164,7 @@ void main() {
   );
 
   test(
-    'AuthHandler parseAndStoreAuthResponse stores temp and auth keys',
+    'AuthHandler parseAndStoreAuthResponse stores temp key only',
     () async {
       final Session session = Session(id: 's1', appName: 'app', userId: 'u1');
       final State state = State(
@@ -187,9 +187,8 @@ void main() {
       final Object? temp = state[authTemporaryStateKey('cred_2')];
       final Object? auth = state[authResponseStateKey('cred_2')];
       expect(temp, isA<AuthCredential>());
-      expect(auth, isA<AuthCredential>());
+      expect(auth, isNull);
       expect((temp as AuthCredential).apiKey, 'abc123');
-      expect((auth as AuthCredential).apiKey, 'abc123');
     },
   );
 
@@ -212,17 +211,13 @@ void main() {
       );
 
       final AuthHandler handler = AuthHandler(authConfig: config);
-      await expectLater(
-        handler.parseAndStoreAuthResponse(state),
-        throwsA(isA<StateError>()),
-      );
+      await handler.parseAndStoreAuthResponse(state);
 
       final Object? temp = state[authTemporaryStateKey('cred_exchange')];
       final Object? auth = state[authResponseStateKey('cred_exchange')];
       expect(temp, isA<AuthCredential>());
-      expect(auth, isA<AuthCredential>());
+      expect(auth, isNull);
       expect((temp as AuthCredential).oauth2?.authCode, 'auth-code-123');
-      expect((auth as AuthCredential).oauth2?.authCode, 'auth-code-123');
     },
   );
 }

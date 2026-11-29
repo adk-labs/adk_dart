@@ -47,8 +47,8 @@ class InMemoryArtifactService extends BaseArtifactService {
     }
 
     if (sessionId == null || sessionId.isEmpty) {
-      throw ArgumentError(
-        'sessionId must be provided for session-scoped artifacts.',
+      throw InputValidationError(
+        'Session ID must be provided for session-scoped artifacts.',
       );
     }
     validatePathSegment(sessionId, 'session_id');
@@ -66,6 +66,14 @@ class InMemoryArtifactService extends BaseArtifactService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
+    if (!_fileHasUserNamespace(filename)) {
+      if (sessionId == null || sessionId.isEmpty) {
+        throw InputValidationError(
+          'Session ID must be provided for session-scoped artifacts.',
+        );
+      }
+      validateSessionIdForFlatStorage(sessionId);
+    }
     final String path = _artifactPath(
       appName: appName,
       userId: userId,
@@ -73,21 +81,35 @@ class InMemoryArtifactService extends BaseArtifactService {
       sessionId: sessionId,
     );
 
-    if (isArtifactRef(artifact)) {
-      final ParsedArtifactUri? parsedUri = parseArtifactUri(
-        artifact.fileData!.fileUri,
-      );
-      if (parsedUri == null) {
-        throw InputValidationError(
-          'Invalid artifact reference URI: ${artifact.fileData!.fileUri}',
+    final String? mimeType;
+    if (artifact.inlineData != null) {
+      mimeType = artifact.inlineData!.mimeType.isEmpty
+          ? null
+          : artifact.inlineData!.mimeType;
+    } else if (artifact.text != null) {
+      mimeType = 'text/plain';
+    } else if (artifact.fileData != null) {
+      if (isArtifactRef(artifact)) {
+        final ParsedArtifactUri? parsedUri = parseArtifactUri(
+          artifact.fileData!.fileUri,
         );
+        if (parsedUri == null) {
+          throw InputValidationError(
+            'Invalid artifact reference URI: ${artifact.fileData!.fileUri}',
+          );
+        }
+        validateArtifactReferenceScope(
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+          parsedUri: parsedUri,
+        );
+        mimeType = null;
+      } else {
+        mimeType = artifact.fileData!.mimeType;
       }
-      validateArtifactReferenceScope(
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-        parsedUri: parsedUri,
-      );
+    } else {
+      throw InputValidationError('Not supported artifact type.');
     }
 
     final List<_ArtifactEntry> versions = _artifacts.putIfAbsent(
@@ -105,8 +127,8 @@ class InMemoryArtifactService extends BaseArtifactService {
       canonicalUri: canonicalUri,
       customMetadata: customMetadata == null
           ? null
-          : Map<String, Object?>.from(customMetadata),
-      mimeType: _detectMimeType(artifact),
+          : _deepCopyMap(customMetadata),
+      mimeType: mimeType,
     );
 
     versions.add(
@@ -311,18 +333,24 @@ class InMemoryArtifactService extends BaseArtifactService {
     return entries[index].artifactVersion.copyWith();
   }
 
-  String? _detectMimeType(Part artifact) {
-    if (artifact.inlineData != null &&
-        artifact.inlineData!.mimeType.isNotEmpty) {
-      return artifact.inlineData!.mimeType;
+  Map<String, Object?> _deepCopyMap(Map<String, Object?> source) {
+    return source.map(
+      (String key, Object? value) =>
+          MapEntry<String, Object?>(key, _deepCopyValue(value)),
+    );
+  }
+
+  Object? _deepCopyValue(Object? value) {
+    if (value is Map) {
+      return value.map(
+        (Object? k, Object? v) =>
+            MapEntry<String, Object?>(k.toString(), _deepCopyValue(v)),
+      );
     }
-    if (artifact.fileData != null && artifact.fileData!.mimeType != null) {
-      return artifact.fileData!.mimeType;
+    if (value is List) {
+      return value.map(_deepCopyValue).toList();
     }
-    if (artifact.text != null) {
-      return 'text/plain';
-    }
-    return null;
+    return value;
   }
 
   bool _isEmptyPart(Part artifact) {

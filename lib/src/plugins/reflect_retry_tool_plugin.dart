@@ -200,7 +200,14 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     this.trackingScope = TrackingScope.invocation,
     this.reflectionGuidance,
     this.retryExceededGuidance,
-  }) : assert(maxRetries >= 0, 'maxRetries must be non-negative') {
+  }) {
+    if (maxRetries < 0) {
+      throw ArgumentError.value(
+        maxRetries,
+        'maxRetries',
+        'maxRetries must be non-negative',
+      );
+    }
     _validateGuidance(reflectionGuidance, 'reflectionGuidance');
     _validateGuidance(retryExceededGuidance, 'retryExceededGuidance');
   }
@@ -374,34 +381,38 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
       return _getToolRetryExceedMessage(tool, toolArgs, toolContext, error);
     }
 
-    final String scopeKey = _getScopeKey(toolContext);
-    return _synchronized<Map<String, dynamic>?>(() async {
+    final String scopeKey = getScopeKey(toolContext);
+    final int currentRetries = await _synchronized<int>(() {
       final Map<String, int> toolFailureCounter = _scopedFailureCounters
           .putIfAbsent(scopeKey, () => <String, int>{});
-      final int currentRetries = (toolFailureCounter[tool.name] ?? 0) + 1;
-      toolFailureCounter[tool.name] = currentRetries;
-
-      if (currentRetries <= maxRetries) {
-        return _createToolReflectionResponse(
-          tool,
-          toolArgs,
-          toolContext,
-          error,
-          currentRetries,
-        );
+      final int next = (toolFailureCounter[tool.name] ?? 0) + 1;
+      toolFailureCounter[tool.name] = next;
+      if (next > maxRetries &&
+          throwExceptionIfRetryExceeded &&
+          fromOnToolError) {
+        _declinedCalls[toolContext] = true;
       }
-
-      if (throwExceptionIfRetryExceeded) {
-        if (fromOnToolError) {
-          _declinedCalls[toolContext] = true;
-        }
-        throw _ensureException(error);
-      }
-      return _getToolRetryExceedMessage(tool, toolArgs, toolContext, error);
+      return next;
     });
+
+    if (currentRetries <= maxRetries) {
+      return _createToolReflectionResponse(
+        tool,
+        toolArgs,
+        toolContext,
+        error,
+        currentRetries,
+      );
+    }
+
+    if (throwExceptionIfRetryExceeded) {
+      throw _ensureException(error);
+    }
+    return _getToolRetryExceedMessage(tool, toolArgs, toolContext, error);
   }
 
-  String _getScopeKey(ToolContext toolContext) {
+  /// Returns the tracking scope key for [toolContext].
+  String getScopeKey(ToolContext toolContext) {
     switch (trackingScope) {
       case TrackingScope.invocation:
         return toolContext.invocationId;
@@ -414,7 +425,7 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     ToolContext toolContext,
     String toolName,
   ) async {
-    final String scopeKey = _getScopeKey(toolContext);
+    final String scopeKey = getScopeKey(toolContext);
     await _synchronized<void>(() {
       final Map<String, int>? state = _scopedFailureCounters[scopeKey];
       state?.remove(toolName);
@@ -456,7 +467,7 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     } else {
       return null;
     }
-    return result as String?;
+    return result as String;
   }
 
   String _getDefaultReflectionGuidance(

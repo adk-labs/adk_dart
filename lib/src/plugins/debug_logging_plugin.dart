@@ -7,6 +7,8 @@ import 'dart:io';
 import '../agents/base_agent.dart';
 import '../agents/callback_context.dart';
 import '../agents/invocation_context.dart';
+import '../auth/auth_credential.dart';
+import '../auth/auth_tool.dart';
 import '../events/event.dart';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -15,6 +17,93 @@ import '../tools/tool_context.dart';
 import '../types/content.dart';
 import 'base_plugin.dart';
 import 'callback_helpers.dart';
+
+const String _redacted = '[REDACTED]';
+const int _maxWalkDepth = 20;
+
+const Set<String> _sensitiveKeys = <String>{
+  'access_token',
+  'api_key',
+  'auth_code',
+  'auth_response_uri',
+  'authorization',
+  'client_secret',
+  'code_verifier',
+  'google_access_id',
+  'id_token',
+  'password',
+  'private_key',
+  'private_key_id',
+  'proxy_authorization',
+  'refresh_token',
+  'secret',
+  'sig',
+  'signature',
+  'token',
+  'x_amz_credential',
+  'x_amz_signature',
+  'x_api_key',
+  'x_goog_credential',
+  'x_goog_security_token',
+  'x_goog_signature',
+};
+
+const List<String> _sensitiveSubstrings = <String>[
+  'api_key',
+  'credentials',
+  'passwd',
+  'password',
+  'private_key',
+  'secret',
+];
+
+const List<String> _sensitiveSuffixes = <String>['_token'];
+const List<String> _statePrefixes = <String>['app:', 'user:'];
+final RegExp _camelBoundary = RegExp(
+  r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])',
+);
+final RegExp _privateKeyBlock = RegExp(
+  r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.*?(-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)',
+  dotAll: true,
+);
+
+bool _isSensitiveKey(Object? key) {
+  if (key is! String) {
+    return false;
+  }
+  String normalized = key
+      .replaceAllMapped(_camelBoundary, (_) => '_')
+      .toLowerCase()
+      .replaceAll('-', '_');
+  if (normalized.startsWith('temp:')) {
+    return true;
+  }
+  for (final String prefix in _statePrefixes) {
+    if (normalized.startsWith(prefix)) {
+      normalized = normalized.substring(prefix.length);
+      break;
+    }
+  }
+  if (_sensitiveKeys.contains(normalized) ||
+      _sensitiveSuffixes.any(normalized.endsWith)) {
+    return true;
+  }
+  return _sensitiveSubstrings.any(normalized.contains);
+}
+
+String _redactString(String value) {
+  return value.replaceAll(_privateKeyBlock, _redacted);
+}
+
+bool _isCredentialModel(Object? value) {
+  return value is AuthCredential ||
+      value is HttpAuth ||
+      value is HttpCredentials ||
+      value is OAuth2Auth ||
+      value is ServiceAccountAuth ||
+      value is ServiceAccountCredential ||
+      value is AuthConfig;
+}
 
 /// One debug log entry recorded during an invocation.
 class _DebugEntry {
@@ -107,7 +196,7 @@ class DebugLoggingPlugin extends BasePlugin {
     for (final Part part in content.parts) {
       final Map<String, Object?> partData = <String, Object?>{};
       if (part.text != null) {
-        partData['text'] = part.text;
+        partData['text'] = _redactString(part.text!);
       }
       if (part.functionCall != null) {
         partData['function_call'] = <String, Object?>{
@@ -160,25 +249,45 @@ class DebugLoggingPlugin extends BasePlugin {
     };
   }
 
-  Object? _safeSerialize(Object? value) {
-    if (value == null || value is String || value is num || value is bool) {
+  Object? _safeSerialize(Object? value, {int depth = 0}) {
+    if (value == null || value is num || value is bool) {
       return value;
     }
+    if (value is String) {
+      return _redactString(value);
+    }
+    if (_isCredentialModel(value)) {
+      return _redacted;
+    }
+    if (depth >= _maxWalkDepth) {
+      return '<truncated>';
+    }
     if (value is List) {
-      return value.map(_safeSerialize).toList(growable: false);
+      return value
+          .map((Object? item) => _safeSerialize(item, depth: depth + 1))
+          .toList(growable: false);
     }
     if (value is Set) {
-      return value.map(_safeSerialize).toList(growable: false);
+      return value
+          .map((Object? item) => _safeSerialize(item, depth: depth + 1))
+          .toList(growable: false);
     }
     if (value is Map) {
-      return value.map(
-        (Object? key, Object? item) => MapEntry('$key', _safeSerialize(item)),
-      );
+      final Map<String, Object?> result = <String, Object?>{};
+      value.forEach((Object? key, Object? item) {
+        final String keyStr = '$key';
+        if (_isSensitiveKey(keyStr)) {
+          result[keyStr] = _redacted;
+        } else {
+          result[keyStr] = _safeSerialize(item, depth: depth + 1);
+        }
+      });
+      return result;
     }
     if (value is DateTime) {
       return value.toIso8601String();
     }
-    return '$value';
+    return _redactString('$value');
   }
 
   void _addEntry(
@@ -353,6 +462,11 @@ class DebugLoggingPlugin extends BasePlugin {
         mode: FileMode.append,
         flush: true,
       );
+      if (!Platform.isWindows) {
+        try {
+          Process.runSync('chmod', <String>['600', _outputFile.path]);
+        } catch (_) {}
+      }
     } catch (writeError) {
       stderr.writeln('Failed to write debug data: $writeError');
     } finally {

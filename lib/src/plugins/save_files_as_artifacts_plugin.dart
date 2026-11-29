@@ -53,19 +53,26 @@ class SaveFilesAsArtifactsPlugin extends BasePlugin {
         continue;
       }
 
+      final String fileName = (inlineData.displayName != null &&
+              inlineData.displayName!.isNotEmpty)
+          ? inlineData.displayName!
+          : 'artifact_${invocationContext.invocationId}_$i';
+      final String displayName = fileName;
+
       if (inlineData.data.length > maxArtifactSizeBytes) {
-        throw ArgumentError(
-          'File "${inlineData.displayName ?? 'inline_data'}" size (${inlineData.data.length} bytes) exceeds maximum artifact size limit of $maxArtifactSizeBytes bytes (20MB).',
-        );
+        final String fileSizeMb =
+            (inlineData.data.length / (1024 * 1024)).toStringAsFixed(2);
+        final String limitMb =
+            (maxArtifactSizeBytes / (1024 * 1024)).toStringAsFixed(0);
+        final String errorMessage =
+            'File $displayName ($fileSizeMb MB) exceeds the maximum supported '
+            'size of ${limitMb}MB. Please upload a smaller file.';
+        newParts.add(Part.text('[Upload Error: $errorMessage]'));
+        modified = true;
+        continue;
       }
 
       try {
-        String fileName = inlineData.displayName ?? '';
-        if (fileName.isEmpty) {
-          fileName = 'artifact_${invocationContext.invocationId}_$i';
-        }
-        final String displayName = fileName;
-
         final int version = await artifactService.saveArtifact(
           appName: invocationContext.appName,
           userId: invocationContext.userId,
@@ -160,7 +167,9 @@ class SaveFilesAsArtifactsPlugin extends BasePlugin {
 
     return Part.fromFileData(
       fileUri: artifactVersion.canonicalUri,
-      mimeType: mimeType ?? artifactVersion.mimeType,
+      mimeType: (mimeType != null && mimeType.isNotEmpty)
+          ? mimeType
+          : artifactVersion.mimeType,
       displayName: displayName,
     );
   }

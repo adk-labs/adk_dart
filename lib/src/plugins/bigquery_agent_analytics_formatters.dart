@@ -741,11 +741,23 @@ class HybridContentParser {
   }
 }
 
-String _getToolOrigin(BaseTool tool) {
+String _getToolOrigin(
+  BaseTool tool, {
+  Map<String, dynamic>? toolArgs,
+  ToolContext? toolContext,
+}) {
   if (tool is McpTool) {
     return 'MCP';
   }
   if (tool is TransferToAgentTool) {
+    final Object? agentName = toolArgs?['agent_name'];
+    if (agentName is String && agentName.isNotEmpty && toolContext != null) {
+      final BaseAgent? target = toolContext.invocationContext.agent.rootAgent
+          .findAgent(agentName);
+      if (target is RemoteA2aAgent) {
+        return 'TRANSFER_A2A';
+      }
+    }
     return 'TRANSFER_AGENT';
   }
   if (tool is AgentTool) {

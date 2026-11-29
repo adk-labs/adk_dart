@@ -30,15 +30,7 @@ class InMemoryCredentialService extends BaseCredentialService {
     final Map<String, AuthCredential> bucket = _bucketFor(callbackContext);
     final AuthCredential? exchanged = authConfig.exchangedAuthCredential;
     if (exchanged == null) {
-      if (bucket.containsKey(authConfig.credentialKey)) {
-        bucket.remove(authConfig.credentialKey);
-        return;
-      }
-      final AuthCredential? fallback = authConfig.rawAuthCredential;
-      if (fallback == null) {
-        return;
-      }
-      bucket[authConfig.credentialKey] = fallback.copyWith();
+      bucket.remove(authConfig.credentialKey);
       return;
     }
     bucket[authConfig.credentialKey] = exchanged.copyWith();

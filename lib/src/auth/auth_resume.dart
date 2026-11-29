@@ -1,6 +1,8 @@
 /// Shared helpers for finding auth requests and storing auth responses.
 library;
 
+import 'dart:convert';
+
 import '../events/event.dart';
 import '../flows/llm_flows/functions.dart' as flow_functions;
 import '../sessions/state.dart';
@@ -144,16 +146,64 @@ AuthCredential? _buildCredentialFromValue(
   Object? value,
 ) {
   final AuthCredential? rawCred = authConfig.rawAuthCredential;
-  if (rawCred != null &&
-      rawCred.authType == AuthCredentialType.apiKey &&
-      (value is String || value is num) &&
-      value is! bool) {
-    return AuthCredential(
-      authType: AuthCredentialType.apiKey,
-      apiKey: '$value',
+  if ((value is String && value.isNotEmpty) ||
+      (value is num && value is! bool)) {
+    final String stringValue = '$value';
+    if (rawCred?.authType == AuthCredentialType.apiKey) {
+      return AuthCredential(
+        authType: AuthCredentialType.apiKey,
+        apiKey: stringValue,
+      );
+    }
+    if (rawCred?.authType == AuthCredentialType.http) {
+      return AuthCredential(
+        authType: AuthCredentialType.http,
+        http: HttpAuth(
+          scheme: rawCred?.http?.scheme ?? 'bearer',
+          credentials: HttpCredentials(token: stringValue),
+        ),
+      );
+    }
+    final Map<String, Object?>? schemeMap = _tryParseSchemeMap(
+      authConfig.authScheme,
     );
+    final String? schemeType = schemeMap?['type']?.toString();
+    if (schemeType == 'apiKey') {
+      return AuthCredential(
+        authType: AuthCredentialType.apiKey,
+        apiKey: stringValue,
+      );
+    }
+    if (schemeType == 'http') {
+      return AuthCredential(
+        authType: AuthCredentialType.http,
+        http: HttpAuth(
+          scheme: schemeMap?['scheme']?.toString() ?? 'bearer',
+          credentials: HttpCredentials(token: stringValue),
+        ),
+      );
+    }
   }
   return parseAuthCredentialPayload(value);
+}
+
+Map<String, Object?>? _tryParseSchemeMap(String authScheme) {
+  final String trimmed = authScheme.trim();
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+  try {
+    final Object? decoded = jsonDecode(trimmed);
+    if (decoded is Map) {
+      return decoded.map(
+        (Object? key, Object? value) =>
+            MapEntry<String, Object?>('$key', value),
+      );
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
 }
 
 String? _readFunctionCallId(Map<String, dynamic> args) {

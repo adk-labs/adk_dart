@@ -31,11 +31,25 @@ class ParsedArtifactUri {
   final int version;
 }
 
+final RegExp _windowsDriveRe = RegExp(r'^[A-Za-z]:');
+
+const Set<String> _reservedPathSegments = <String>{
+  'apps',
+  'users',
+  'sessions',
+  'artifacts',
+  'versions',
+};
+
+const String _reservedSegmentsLookahead =
+    r'(?!/(?:apps|artifacts|sessions|users|versions)/)';
+const String _pathSegmentPattern = '(?:$_reservedSegmentsLookahead.)+?';
+
 final RegExp _sessionScopedArtifactUriRe = RegExp(
-  r'^artifact://apps/([^/]+)/users/([^/]+)/sessions/([^/]+)/artifacts/([^/]+)/versions/(\d+)$',
+  '^artifact://apps/($_pathSegmentPattern)/users/($_pathSegmentPattern)/sessions/($_pathSegmentPattern)/artifacts/(.+)/versions/(\\d+)\$',
 );
 final RegExp _userScopedArtifactUriRe = RegExp(
-  r'^artifact://apps/([^/]+)/users/([^/]+)/artifacts/([^/]+)/versions/(\d+)$',
+  '^artifact://apps/($_pathSegmentPattern)/users/($_pathSegmentPattern)/artifacts/(.+)/versions/(\\d+)\$',
 );
 
 /// Parses [uri] into a [ParsedArtifactUri] when it matches known formats.
@@ -127,10 +141,25 @@ void validateArtifactReferenceScope({
   }
 }
 
+/// Validates a `sessionId` used by flat storage artifact backends.
+///
+/// In addition to [validatePathSegment], rejects values whose first path
+/// segment is `'user'`, which flat storage backends reserve for user-scoped
+/// artifacts.
+void validateSessionIdForFlatStorage(String sessionId) {
+  validatePathSegment(sessionId, 'sessionId');
+  if (sessionId.replaceAll('\\', '/').split('/').first == 'user') {
+    throw InputValidationError(
+      "sessionId must not be or start with the reserved value 'user'.",
+    );
+  }
+}
+
 /// Rejects values that could alter the constructed path.
 ///
 /// Throws [InputValidationError] if [value] contains traversal segments, null
-/// bytes, is empty, or starts with a slash or backslash.
+/// bytes, is empty, starts with a slash or backslash, is drive-qualified, or
+/// contains slashes along with reserved path segments.
 void validatePathSegment(String value, String fieldName) {
   if (value.trim().isEmpty) {
     throw InputValidationError('$fieldName must not be empty.');
@@ -143,13 +172,29 @@ void validatePathSegment(String value, String fieldName) {
       '$fieldName "$value" must not be an absolute path or start with a slash.',
     );
   }
+  if (_windowsDriveRe.hasMatch(value)) {
+    throw InputValidationError(
+      '$fieldName "$value" must not be drive-qualified.',
+    );
+  }
   if (value == '.' ||
       value == '..' ||
-      value.split('/').contains('..') ||
-      value.split('\\').contains('..')) {
+      value.replaceAll('\\', '/').split('/').contains('..')) {
     throw InputValidationError(
       '$fieldName "$value" must not contain traversal segments.',
     );
+  }
+  if (value.contains('/') || value.contains('\\')) {
+    final Set<String> segments = value
+        .replaceAll('\\', '/')
+        .split('/')
+        .map((String s) => s.toLowerCase())
+        .toSet();
+    if (segments.intersection(_reservedPathSegments).isNotEmpty) {
+      throw InputValidationError(
+        '$fieldName "$value" must not contain reserved path segments.',
+      );
+    }
   }
 }
 

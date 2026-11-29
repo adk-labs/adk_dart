@@ -68,7 +68,7 @@ void main() {
       final Map<String, Object?> flows = Map<String, Object?>.from(
         json['flows']! as Map,
       );
-      expect(flows.containsKey('authorization_code'), isTrue);
+      expect(flows.containsKey('authorizationCode'), isTrue);
     });
   });
 

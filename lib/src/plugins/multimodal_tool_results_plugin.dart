@@ -55,15 +55,22 @@ Map<String, Object?> _partToJson(Part part) {
 }
 
 Part _partFromJson(Map<String, Object?> map) {
+  final Object? rawSig = map['thought_signature'] ?? map['thoughtSignature'];
+  final List<int>? thoughtSignature = rawSig is List
+      ? rawSig.whereType<int>().toList()
+      : null;
   final Object? fileDataObj = map['file_data'] ?? map['fileData'];
   if (fileDataObj is Map) {
-    return Part.fromFileData(
-      fileUri: (fileDataObj['file_uri'] ?? fileDataObj['fileUri'] ?? '')
-          .toString(),
-      mimeType: (fileDataObj['mime_type'] ?? fileDataObj['mimeType'])
-          ?.toString(),
-      displayName: (fileDataObj['display_name'] ?? fileDataObj['displayName'])
-          ?.toString(),
+    return Part(
+      fileData: FileData(
+        fileUri: (fileDataObj['file_uri'] ?? fileDataObj['fileUri'] ?? '')
+            .toString(),
+        mimeType: (fileDataObj['mime_type'] ?? fileDataObj['mimeType'])
+            ?.toString(),
+        displayName: (fileDataObj['display_name'] ?? fileDataObj['displayName'])
+            ?.toString(),
+      ),
+      thoughtSignature: thoughtSignature,
     );
   }
   final Object? inlineDataObj = map['inline_data'] ?? map['inlineData'];
@@ -72,17 +79,24 @@ Part _partFromJson(Map<String, Object?> map) {
     final List<int> bytes = rawData is List
         ? rawData.whereType<int>().toList()
         : <int>[];
-    return Part.fromInlineData(
-      mimeType: (inlineDataObj['mime_type'] ?? inlineDataObj['mimeType'] ?? '')
-          .toString(),
-      data: bytes,
-      displayName:
-          (inlineDataObj['display_name'] ?? inlineDataObj['displayName'])
-              ?.toString(),
+    return Part(
+      inlineData: InlineData(
+        mimeType: (inlineDataObj['mime_type'] ?? inlineDataObj['mimeType'] ?? '')
+            .toString(),
+        data: bytes,
+        displayName:
+            (inlineDataObj['display_name'] ?? inlineDataObj['displayName'])
+                ?.toString(),
+      ),
+      thoughtSignature: thoughtSignature,
     );
   }
   final String? text = map['text']?.toString();
-  return Part.text(text ?? '', thought: map['thought'] == true);
+  return Part.text(
+    text ?? '',
+    thought: map['thought'] == true,
+    thoughtSignature: thoughtSignature,
+  );
 }
 
 List<Part>? _extractParts(Object? value) {
@@ -140,7 +154,9 @@ bool _isSamePart(Part a, Part b) {
     return a.text == b.text && a.thought == b.thought;
   }
   if (a.fileData != null && b.fileData != null) {
-    return a.fileData!.fileUri == b.fileData!.fileUri;
+    return a.fileData!.fileUri == b.fileData!.fileUri &&
+        a.fileData!.mimeType == b.fileData!.mimeType &&
+        a.fileData!.displayName == b.fileData!.displayName;
   }
   return false;
 }

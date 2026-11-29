@@ -50,7 +50,7 @@ class SecurityScheme {
   /// OpenID Connect discovery URL.
   final String? openIdConnectUrl;
 
-  /// Serializes this scheme to JSON.
+  /// Serializes this scheme to OpenAPI JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
       'type': type.name,
@@ -58,8 +58,8 @@ class SecurityScheme {
       if (name != null) 'name': name,
       if (inLocation != null) 'in': inLocation,
       if (scheme != null) 'scheme': scheme,
-      if (bearerFormat != null) 'bearer_format': bearerFormat,
-      if (openIdConnectUrl != null) 'open_id_connect_url': openIdConnectUrl,
+      if (bearerFormat != null) 'bearerFormat': bearerFormat,
+      if (openIdConnectUrl != null) 'openIdConnectUrl': openIdConnectUrl,
     };
   }
 }
@@ -67,8 +67,12 @@ class SecurityScheme {
 /// One OAuth flow configuration.
 class OAuthFlow {
   /// Creates an OAuth flow descriptor.
-  OAuthFlow({this.authorizationUrl, this.tokenUrl, Map<String, String>? scopes})
-    : scopes = scopes ?? const <String, String>{};
+  OAuthFlow({
+    this.authorizationUrl,
+    this.tokenUrl,
+    this.refreshUrl,
+    Map<String, String>? scopes,
+  }) : scopes = scopes ?? const <String, String>{};
 
   /// Authorization URL for the flow.
   final String? authorizationUrl;
@@ -76,14 +80,18 @@ class OAuthFlow {
   /// Token URL for the flow.
   final String? tokenUrl;
 
+  /// Refresh URL for the flow.
+  final String? refreshUrl;
+
   /// Scope dictionary supported by the flow.
   final Map<String, String> scopes;
 
-  /// Serializes this flow to JSON.
+  /// Serializes this flow to OpenAPI JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      if (authorizationUrl != null) 'authorization_url': authorizationUrl,
-      if (tokenUrl != null) 'token_url': tokenUrl,
+      if (authorizationUrl != null) 'authorizationUrl': authorizationUrl,
+      if (tokenUrl != null) 'tokenUrl': tokenUrl,
+      if (refreshUrl != null) 'refreshUrl': refreshUrl,
       if (scopes.isNotEmpty) 'scopes': scopes,
     };
   }
@@ -110,6 +118,18 @@ class OAuthFlows {
 
   /// Password flow.
   final OAuthFlow? password;
+
+  /// Serializes this OAuth flows bundle to OpenAPI JSON.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      if (clientCredentials != null)
+        'clientCredentials': clientCredentials!.toJson(),
+      if (authorizationCode != null)
+        'authorizationCode': authorizationCode!.toJson(),
+      if (implicit != null) 'implicit': implicit!.toJson(),
+      if (password != null) 'password': password!.toJson(),
+    };
+  }
 }
 
 /// Supported OAuth grant types.
@@ -216,19 +236,12 @@ class ExtendedOAuth2 extends SecurityScheme {
   /// Optional issuer URL.
   final String? issuerUrl;
 
-  /// Serializes this scheme to JSON.
+  /// Serializes this scheme to OpenAPI JSON.
   @override
   Map<String, Object?> toJson() {
     return <String, Object?>{
       ...super.toJson(),
-      'flows': <String, Object?>{
-        if (flows.clientCredentials != null)
-          'client_credentials': flows.clientCredentials!.toJson(),
-        if (flows.authorizationCode != null)
-          'authorization_code': flows.authorizationCode!.toJson(),
-        if (flows.implicit != null) 'implicit': flows.implicit!.toJson(),
-        if (flows.password != null) 'password': flows.password!.toJson(),
-      },
+      'flows': flows.toJson(),
       if (issuerUrl != null) 'issuer_url': issuerUrl,
     };
   }
@@ -239,12 +252,19 @@ class CustomAuthScheme extends SecurityScheme {
   /// Creates a [CustomAuthScheme].
   CustomAuthScheme({
     super.type = AuthSchemeType.http,
+    this.customType,
     super.description,
     super.name,
     Map<String, Object?>? extraFields,
   }) : extraFields = extraFields == null
            ? const <String, Object?>{}
            : Map<String, Object?>.unmodifiable(extraFields);
+
+  /// Optional arbitrary scheme type string overriding `type.name`.
+  final String? customType;
+
+  /// Effective scheme type string.
+  String get schemeType => customType ?? type.name;
 
   /// Additional scheme configuration fields.
   final Map<String, Object?> extraFields;
@@ -253,6 +273,7 @@ class CustomAuthScheme extends SecurityScheme {
   Map<String, Object?> toJson() {
     return <String, Object?>{
       ...super.toJson(),
+      'type': schemeType,
       ...extraFields,
     };
   }

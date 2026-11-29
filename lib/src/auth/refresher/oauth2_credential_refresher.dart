@@ -1,9 +1,11 @@
 /// OAuth2-based credential refresh helpers.
 library;
 
+import 'dart:convert';
 import 'dart:developer' as developer;
 
 import '../auth_credential.dart';
+import '../oauth2_credential_util.dart';
 import 'base_credential_refresher.dart';
 
 /// Callback signature for refreshing OAuth2 tokens.
@@ -80,17 +82,16 @@ class OAuth2CredentialRefresher extends BaseCredentialRefresher {
       return authCredential;
     }
 
-    final OAuth2RefreshHandler? handler = refreshHandler;
-    if (handler == null) {
-      return authCredential;
-    }
+    final OAuth2RefreshHandler handler =
+        refreshHandler ?? _defaultRefreshHandler;
 
     try {
       final Map<String, Object?> tokens = await handler(oauth2, authScheme);
+      if (tokens.isEmpty) {
+        return authCredential;
+      }
       return _applyTokens(authCredential, tokens);
     } on CredentialRevokedError {
-      rethrow;
-    } on CredentialRefresherError {
       rethrow;
     } catch (error) {
       if (_isInvalidGrantError(error)) {
@@ -98,8 +99,85 @@ class OAuth2CredentialRefresher extends BaseCredentialRefresher {
           'OAuth2 refresh token was rejected: $error',
         );
       }
-      throw CredentialRefresherError('Failed to refresh OAuth2 token: $error');
+      developer.log(
+        'Failed to refresh OAuth2 tokens: $error',
+        name: 'adk_dart.oauth2_credential_refresher',
+      );
+      return authCredential;
     }
+  }
+
+  Future<Map<String, Object?>> _defaultRefreshHandler(
+    OAuth2Auth oauth2,
+    String? authScheme,
+  ) async {
+    final String? tokenEndpoint = _resolveTokenEndpoint(authScheme);
+    final String? clientId = oauth2.clientId;
+    final String? refreshToken = oauth2.refreshToken;
+    if (tokenEndpoint == null ||
+        tokenEndpoint.isEmpty ||
+        clientId == null ||
+        clientId.isEmpty ||
+        refreshToken == null ||
+        refreshToken.isEmpty) {
+      return const <String, Object?>{};
+    }
+    return defaultOAuth2TokenPost(
+      tokenEndpoint: tokenEndpoint,
+      clientId: clientId,
+      clientSecret: oauth2.clientSecret,
+      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
+      formParams: <String, String>{
+        'grant_type': 'refresh_token',
+        'refresh_token': refreshToken,
+      },
+    );
+  }
+
+  String? _resolveTokenEndpoint(String? authScheme) {
+    if (authScheme == null || authScheme.trim().isEmpty) {
+      return null;
+    }
+    final String trimmed = authScheme.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) {
+      return null;
+    }
+    final Object? rawFlows = decoded['flows'];
+    if (rawFlows is Map) {
+      final Object? ac =
+          rawFlows['authorizationCode'] ?? rawFlows['authorization_code'];
+      if (ac is Map) {
+        final String? tokenUrl = (ac['tokenUrl'] ?? ac['token_url'])
+            ?.toString();
+        if (tokenUrl != null && tokenUrl.isNotEmpty) {
+          return tokenUrl;
+        }
+      }
+      final Object? cc =
+          rawFlows['clientCredentials'] ?? rawFlows['client_credentials'];
+      if (cc is Map) {
+        final String? tokenUrl = (cc['tokenUrl'] ?? cc['token_url'])
+            ?.toString();
+        if (tokenUrl != null && tokenUrl.isNotEmpty) {
+          return tokenUrl;
+        }
+      }
+    }
+    final String? oidcTokenEndpoint =
+        (decoded['tokenEndpoint'] ?? decoded['token_endpoint'])?.toString();
+    if (oidcTokenEndpoint != null && oidcTokenEndpoint.isNotEmpty) {
+      return oidcTokenEndpoint;
+    }
+    return null;
   }
 
   bool _isInvalidGrantError(Object error) {
@@ -124,15 +202,7 @@ class OAuth2CredentialRefresher extends BaseCredentialRefresher {
       return original;
     }
 
-    final OAuth2Auth updated = OAuth2Auth(
-      clientId: oauth2.clientId,
-      clientSecret: oauth2.clientSecret,
-      authUri: oauth2.authUri,
-      nonce: oauth2.nonce,
-      state: oauth2.state,
-      redirectUri: oauth2.redirectUri,
-      authResponseUri: oauth2.authResponseUri,
-      authCode: oauth2.authCode,
+    final OAuth2Auth updated = oauth2.copyWith(
       accessToken: _readToken(tokens, 'access_token') ?? oauth2.accessToken,
       refreshToken: _readToken(tokens, 'refresh_token') ?? oauth2.refreshToken,
       idToken: _readToken(tokens, 'id_token') ?? oauth2.idToken,
@@ -140,10 +210,6 @@ class OAuth2CredentialRefresher extends BaseCredentialRefresher {
           _readInt(tokens, 'expires_at') ??
           _deriveExpiresAt(_readInt(tokens, 'expires_in'), oauth2.expiresAt),
       expiresIn: _readInt(tokens, 'expires_in') ?? oauth2.expiresIn,
-      audience: oauth2.audience,
-      codeVerifier: oauth2.codeVerifier,
-      codeChallengeMethod: oauth2.codeChallengeMethod,
-      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
     );
 
     return original.copyWith(oauth2: updated);

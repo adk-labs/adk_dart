@@ -1,16 +1,96 @@
 /// OAuth2 credential utility helpers.
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'auth_credential.dart';
 import 'auth_schemes.dart';
+
+/// Default timeout for OAuth2 token endpoint requests.
+const Duration oauth2TokenRequestTimeout = Duration(seconds: 10);
+
+/// Exception thrown when an OAuth2 token endpoint returns an error response.
+class OAuth2TokenEndpointException implements Exception {
+  /// Creates an [OAuth2TokenEndpointException].
+  OAuth2TokenEndpointException({
+    required this.message,
+    this.error,
+    this.statusCode,
+  });
+
+  /// Human-readable error message.
+  final String message;
+
+  /// OAuth2 error code (e.g. `'invalid_grant'`), if returned by the server.
+  final String? error;
+
+  /// HTTP status code, if available.
+  final int? statusCode;
+
+  @override
+  String toString() => error != null ? '$error: $message' : message;
+}
+
+/// Returns a deep copy of [credential] with `oauth2.clientSecret` cleared.
+AuthCredential? credentialWithoutClientSecret(AuthCredential? credential) {
+  if (credential == null) {
+    return null;
+  }
+  final AuthCredential redacted = credential.copyWith();
+  if (redacted.oauth2 != null) {
+    redacted.oauth2 = redacted.oauth2!.copyWith(clientSecret: null);
+  }
+  return redacted;
+}
+
+/// Returns [credential] with `oauth2.clientSecret` restored from [rawCredential].
+AuthCredential? withConfiguredClientSecret({
+  required AuthCredential? credential,
+  required AuthCredential? rawCredential,
+}) {
+  if (rawCredential == null ||
+      rawCredential.oauth2 == null ||
+      credential == null ||
+      credential.oauth2 == null) {
+    return credential;
+  }
+  final AuthCredential restored = credential.copyWith();
+  restored.oauth2 = restored.oauth2!.copyWith(
+    clientSecret: rawCredential.oauth2!.clientSecret,
+  );
+  return restored;
+}
+
+/// Returns [credential] with both `clientId` and `clientSecret` pinned from
+/// [rawCredential].
+AuthCredential? withConfiguredClient({
+  required AuthCredential? credential,
+  required AuthCredential? rawCredential,
+}) {
+  final AuthCredential? restored = withConfiguredClientSecret(
+    credential: credential,
+    rawCredential: rawCredential,
+  );
+  if (rawCredential == null ||
+      rawCredential.oauth2 == null ||
+      restored == null ||
+      restored.oauth2 == null) {
+    return restored;
+  }
+  restored.oauth2 = restored.oauth2!.copyWith(
+    clientId: rawCredential.oauth2!.clientId,
+  );
+  return restored;
+}
 
 /// OAuth2 session input used for token endpoint requests.
 class OAuth2SessionData {
   /// Creates OAuth2 session data.
   OAuth2SessionData({
     required this.clientId,
-    required this.clientSecret,
-    required this.scope,
+    this.clientSecret,
+    this.scope,
     this.redirectUri,
     this.state,
     this.tokenEndpointAuthMethod,
@@ -21,11 +101,11 @@ class OAuth2SessionData {
   /// OAuth2 client ID.
   final String clientId;
 
-  /// OAuth2 client secret.
-  final String clientSecret;
+  /// OAuth2 client secret (null for public clients).
+  final String? clientSecret;
 
-  /// Space-separated scope string.
-  final String scope;
+  /// Optional space-separated scope string.
+  final String? scope;
 
   /// Optional redirect URI.
   final String? redirectUri;
@@ -61,20 +141,16 @@ OAuth2SessionResult createOAuth2Session({
   required AuthCredential authCredential,
 }) {
   String? tokenEndpoint;
-  List<String> scopes = <String>[];
 
   if (authScheme is OpenIdConnectWithConfig) {
     tokenEndpoint = authScheme.tokenEndpoint;
-    scopes = List<String>.from(authScheme.scopes);
   } else if (authScheme is ExtendedOAuth2) {
     final OAuthFlow? authorizationCode = authScheme.flows.authorizationCode;
     final OAuthFlow? clientCredentials = authScheme.flows.clientCredentials;
     if ((authorizationCode?.tokenUrl ?? '').isNotEmpty) {
       tokenEndpoint = authorizationCode!.tokenUrl;
-      scopes = authorizationCode.scopes.keys.toList();
     } else if ((clientCredentials?.tokenUrl ?? '').isNotEmpty) {
       tokenEndpoint = clientCredentials!.tokenUrl;
-      scopes = clientCredentials.scopes.keys.toList();
     } else {
       return OAuth2SessionResult();
     }
@@ -85,24 +161,110 @@ OAuth2SessionResult createOAuth2Session({
   final OAuth2Auth? oauth2 = authCredential.oauth2;
   if (oauth2 == null ||
       (oauth2.clientId ?? '').isEmpty ||
-      (oauth2.clientSecret ?? '').isEmpty ||
       (tokenEndpoint ?? '').isEmpty) {
     return OAuth2SessionResult();
+  }
+
+  String tokenEndpointAuthMethod = oauth2.tokenEndpointAuthMethod;
+  final String? clientSecret = oauth2.clientSecret;
+  if (clientSecret == null || clientSecret.isEmpty) {
+    if (tokenEndpointAuthMethod == 'private_key_jwt') {
+      return OAuth2SessionResult();
+    }
+    if (tokenEndpointAuthMethod == 'client_secret_basic' ||
+        tokenEndpointAuthMethod == 'client_secret_post' ||
+        tokenEndpointAuthMethod == 'client_secret_jwt') {
+      tokenEndpointAuthMethod = 'none';
+    }
   }
 
   return OAuth2SessionResult(
     session: OAuth2SessionData(
       clientId: oauth2.clientId!,
-      clientSecret: oauth2.clientSecret!,
-      scope: scopes.join(' '),
+      clientSecret: (clientSecret == null || clientSecret.isEmpty)
+          ? null
+          : clientSecret,
       redirectUri: oauth2.redirectUri,
       state: oauth2.state,
-      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
+      tokenEndpointAuthMethod: tokenEndpointAuthMethod,
       codeVerifier: oauth2.codeVerifier,
       codeChallengeMethod: oauth2.codeChallengeMethod,
     ),
     tokenEndpoint: tokenEndpoint,
   );
+}
+
+/// Executes an OAuth2 form-urlencoded POST to [tokenEndpoint] with a 10s
+/// timeout, supporting `client_secret_basic`, `client_secret_post`, and `none`.
+Future<Map<String, Object?>> defaultOAuth2TokenPost({
+  required String tokenEndpoint,
+  required String clientId,
+  String? clientSecret,
+  required String tokenEndpointAuthMethod,
+  required Map<String, String> formParams,
+  Duration timeout = oauth2TokenRequestTimeout,
+}) async {
+  final Uri uri = Uri.parse(tokenEndpoint);
+  final Map<String, String> body = Map<String, String>.from(formParams);
+  final Map<String, String> headers = <String, String>{
+    HttpHeaders.contentTypeHeader: 'application/x-www-form-urlencoded',
+    HttpHeaders.acceptHeader: 'application/json',
+  };
+
+  final String effectiveMethod = (clientSecret == null || clientSecret.isEmpty)
+      ? 'none'
+      : tokenEndpointAuthMethod;
+  if (effectiveMethod == 'client_secret_basic') {
+    final String credentials = base64Encode(
+      utf8.encode('$clientId:${clientSecret ?? ''}'),
+    );
+    headers[HttpHeaders.authorizationHeader] = 'Basic $credentials';
+  } else if (effectiveMethod == 'client_secret_post') {
+    body['client_id'] = clientId;
+    if (clientSecret != null && clientSecret.isNotEmpty) {
+      body['client_secret'] = clientSecret;
+    }
+  } else {
+    body['client_id'] = clientId;
+  }
+
+  final HttpClient client = HttpClient()..connectionTimeout = timeout;
+  try {
+    final HttpClientRequest request = await client
+        .postUrl(uri)
+        .timeout(timeout);
+    headers.forEach(request.headers.set);
+    final String encodedBody = Uri(queryParameters: body).query;
+    request.write(encodedBody);
+    final HttpClientResponse response = await request.close().timeout(timeout);
+    final String rawBody = await utf8.decoder
+        .bind(response)
+        .join()
+        .timeout(timeout);
+    final Object? decoded = rawBody.trim().isEmpty
+        ? const <String, Object?>{}
+        : jsonDecode(rawBody);
+    final Map<String, Object?> map = decoded is Map
+        ? decoded.map(
+            (Object? key, Object? value) =>
+                MapEntry<String, Object?>('$key', value),
+          )
+        : <String, Object?>{};
+    final String? oauthError = map['error']?.toString();
+    if (response.statusCode >= 400 ||
+        (oauthError != null && oauthError.isNotEmpty)) {
+      throw OAuth2TokenEndpointException(
+        message:
+            map['error_description']?.toString() ??
+            'Token request failed with status ${response.statusCode}',
+        error: oauthError,
+        statusCode: response.statusCode,
+      );
+    }
+    return map;
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// Updates [authCredential] in place with exchanged token fields.

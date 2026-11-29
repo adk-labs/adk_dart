@@ -48,7 +48,7 @@ export 'callback_helpers.dart'
 
 part 'bigquery_agent_analytics_models.dart';
 part 'bigquery_agent_analytics_formatters.dart';
-const String _schemaVersion = '1';
+const String _schemaVersion = '2';
 const String _schemaVersionLabelKey = 'adk_schema_version';
 const String _cycleDetectedMessage = '[cycle detected]';
 
@@ -58,18 +58,27 @@ const Map<String, String> _hitlEventMap = <String, String>{
   requestInputFunctionCallName: 'HITL_INPUT_REQUEST',
 };
 
+const Map<String, String> _hitlPauseKindMap = <String, String>{
+  requestEucFunctionCallName: 'hitl_credential',
+  requestConfirmationFunctionCallName: 'hitl_confirmation',
+  requestInputFunctionCallName: 'hitl_input',
+};
+
 const List<String> _analyticsViewEventTypes = <String>[
   'INVOCATION_STARTING',
   'INVOCATION_COMPLETED',
   'INVOCATION_ERROR',
   'AGENT_STARTING',
   'AGENT_COMPLETED',
+  'AGENT_ERROR',
+  'AGENT_TRANSFER',
   'LLM_REQUEST',
   'LLM_RESPONSE',
   'LLM_ERROR',
   'TOOL_STARTING',
   'TOOL_COMPLETED',
   'TOOL_ERROR',
+  'TOOL_PAUSED',
   'STATE_DELTA',
   'AGENT_RESPONSE',
   'USER_MESSAGE_RECEIVED',
@@ -163,6 +172,15 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         this.config.responseTextKey,
         'responseTextKey',
         'response_text_key must be a non-empty str or None.',
+      );
+    }
+    final List<String>? allowlist = this.config.customMetadataAllowlist;
+    if (allowlist != null &&
+        allowlist.isNotEmpty &&
+        _deniedColumns.contains('attributes')) {
+      throw ArgumentError(
+        "customMetadataAllowlist captures into the 'attributes' column, "
+        'which is in payloadColumnDenylist.',
       );
     }
     if (this.config.createEvalViews) {
@@ -664,55 +682,119 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         }
       }
 
-      final Content? content = event.content;
-      if (content == null) {
-        return null;
+      if (event.actions.transferToAgent != null &&
+          event.actions.transferToAgent!.isNotEmpty) {
+        await _logEvent(
+          'AGENT_TRANSFER',
+          callbackContext,
+          rawContent: <String, Object?>{
+            'from_agent': event.author,
+            'to_agent': event.actions.transferToAgent,
+          },
+          eventData: EventData(sourceEvent: event),
+        );
       }
 
-      for (final Part part in content.parts) {
-        final FunctionCall? functionCall = part.functionCall;
-        if (functionCall != null) {
-          final String? hitlEvent = _hitlEventMap[functionCall.name];
-          if (hitlEvent != null) {
-            final _TruncateResult args = _recursiveSmartTruncate(
-              functionCall.args,
-              config.maxContentLength,
-            );
-            await _logEvent(
-              hitlEvent,
-              callbackContext,
-              rawContent: <String, Object?>{
-                'tool': functionCall.name,
-                'args': args.value,
-              },
-              isTruncated: args.isTruncated,
-            );
-          }
-        }
+      final Set<String> longRunningIds =
+          event.longRunningToolIds?.toSet() ?? const <String>{};
+      final Set<String> pausedIdsEmitted = <String>{};
 
-        final FunctionResponse? functionResponse = part.functionResponse;
-        if (functionResponse != null) {
-          if (functionResponse.name == finishTaskToolName &&
-              isFinishTaskTerminalFr(event)) {
-            _TraceManager.popTaskAgentSpan(callbackContext, event.author);
+      final Content? content = event.content;
+      if (content != null) {
+        for (final Part part in content.parts) {
+          final FunctionCall? functionCall = part.functionCall;
+          if (functionCall != null) {
+            final String? hitlEvent = _hitlEventMap[functionCall.name];
+            if (hitlEvent != null) {
+              final _TruncateResult args = _recursiveSmartTruncate(
+                functionCall.args,
+                config.maxContentLength,
+              );
+              await _logEvent(
+                hitlEvent,
+                callbackContext,
+                rawContent: <String, Object?>{
+                  'tool': functionCall.name,
+                  'args': args.value,
+                },
+                isTruncated: args.isTruncated,
+                eventData: EventData(sourceEvent: event),
+              );
+            }
+            final String? functionCallId = functionCall.id;
+            if (functionCallId != null &&
+                longRunningIds.contains(functionCallId)) {
+              pausedIdsEmitted.add(functionCallId);
+              final String pauseKind =
+                  _hitlPauseKindMap[functionCall.name] ?? 'tool';
+              final _TruncateResult args = _recursiveSmartTruncate(
+                functionCall.args,
+                config.maxContentLength,
+              );
+              await _logEvent(
+                'TOOL_PAUSED',
+                callbackContext,
+                rawContent: <String, Object?>{
+                  'tool': functionCall.name,
+                  'args': args.value,
+                },
+                isTruncated: args.isTruncated,
+                eventData: EventData(
+                  sourceEvent: event,
+                  adkExtras: <String, Object?>{
+                    'pause_kind': pauseKind,
+                    'function_call_id': functionCallId,
+                  },
+                ),
+              );
+            }
           }
-          final String? hitlEvent = _hitlEventMap[functionResponse.name];
-          if (hitlEvent != null) {
-            final _TruncateResult result = _recursiveSmartTruncate(
-              functionResponse.response,
-              config.maxContentLength,
-            );
-            await _logEvent(
-              '${hitlEvent}_COMPLETED',
-              callbackContext,
-              rawContent: <String, Object?>{
-                'tool': functionResponse.name,
-                'result': result.value,
-              },
-              isTruncated: result.isTruncated,
-            );
+
+          final FunctionResponse? functionResponse = part.functionResponse;
+          if (functionResponse != null) {
+            if (functionResponse.name == finishTaskToolName &&
+                isFinishTaskTerminalFr(event)) {
+              _TraceManager.popTaskAgentSpan(callbackContext, event.author);
+            }
+            final String? hitlEvent = _hitlEventMap[functionResponse.name];
+            if (hitlEvent != null) {
+              final _TruncateResult result = _recursiveSmartTruncate(
+                functionResponse.response,
+                config.maxContentLength,
+              );
+              await _logEvent(
+                '${hitlEvent}_COMPLETED',
+                callbackContext,
+                rawContent: <String, Object?>{
+                  'tool': functionResponse.name,
+                  'result': result.value,
+                },
+                isTruncated: result.isTruncated,
+                eventData: EventData(sourceEvent: event),
+              );
+            }
           }
         }
+      }
+
+      for (final String orphanPauseId
+          in longRunningIds.difference(pausedIdsEmitted)) {
+        await _logEvent(
+          'TOOL_PAUSED',
+          callbackContext,
+          rawContent: const <String, Object?>{'tool': null, 'args': null},
+          eventData: EventData(
+            sourceEvent: event,
+            adkExtras: <String, Object?>{
+              'pause_kind': 'tool',
+              'function_call_id': orphanPauseId,
+            },
+          ),
+        );
+      }
+
+      if (content == null) {
+        return null;
       }
 
       final bool isAgentResponse =
@@ -831,7 +913,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         );
       } finally {
         _workflowSegments.remove(invocationContext.invocationId);
-        await flush();
+        if (config.flushOnRunEnd) {
+          await flush();
+        }
         _TraceManager.clear(callbackContext);
       }
     });
@@ -872,7 +956,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         );
       } finally {
         _workflowSegments.remove(invocationContext.invocationId);
-        await flush();
+        if (config.flushOnRunEnd) {
+          await flush();
+        }
         _TraceManager.clear(callbackContext);
       }
     });
@@ -1150,7 +1236,11 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         rawContent: <String, Object?>{
           'tool': tool.name,
           'args': args.value,
-          'tool_origin': _getToolOrigin(tool),
+          'tool_origin': _getToolOrigin(
+            tool,
+            toolArgs: toolArgs,
+            toolContext: toolContext,
+          ),
         },
         isTruncated: args.isTruncated,
       );
@@ -1171,7 +1261,11 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         return null;
       }
 
-      final String toolOrigin = _getToolOrigin(tool);
+      final String toolOrigin = _getToolOrigin(
+        tool,
+        toolArgs: toolArgs,
+        toolContext: toolContext,
+      );
       final _PopResult popResult = _TraceManager.popSpan(
         toolContext,
         expectedKind: 'tool',
@@ -1303,7 +1397,11 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
           rawContent: <String, Object?>{
             'tool': tool.name,
             'args': args.value,
-            'tool_origin': _getToolOrigin(tool),
+            'tool_origin': _getToolOrigin(
+              tool,
+              toolArgs: toolArgs,
+              toolContext: toolContext,
+            ),
           },
           isTruncated: args.isTruncated,
           eventData: EventData(
@@ -1732,6 +1830,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
       'dataset_id': datasetId,
       'table_id': tableId,
       'location': location,
+      if (config.exactlyOnceDelivery)
+        'insert_id':
+            '${callbackContext.invocationId}_${eventType}_${DateTime.now().microsecondsSinceEpoch}',
     };
 
     try {
@@ -1749,7 +1850,7 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
   }
 
   String _buildAnalyticsViewStatement(String eventType) {
-    final String viewName = 'v_${eventType.toLowerCase()}';
+    final String viewName = '${config.viewPrefix}_${eventType.toLowerCase()}';
     final String escapedEventType = eventType.replaceAll("'", "\\'");
     final List<String> extraColumns = switch (eventType) {
       'NODE_OUTPUT' => const <String>[
@@ -1915,6 +2016,34 @@ WHERE event_type = '$escapedEventType'
       'parent_run_id': nodeInfo.parentRunId,
     };
     adk['branch'] = sourceEvent.branch;
+    if (sourceEvent.isolationScope != null) {
+      adk['scope'] = sourceEvent.isolationScope;
+    }
+    if (sourceEvent.actions.route != null) {
+      adk['route'] = sourceEvent.actions.route;
+    }
+    if (sourceEvent.actions.renderUiWidgets.isNotEmpty) {
+      adk['render_ui_widgets'] = sourceEvent.actions.renderUiWidgets
+          .map((w) => w.toJson())
+          .toList(growable: false);
+    }
+    if (sourceEvent.actions.rewindBeforeInvocationId != null) {
+      adk['rewind_before_invocation_id'] =
+          sourceEvent.actions.rewindBeforeInvocationId;
+    }
+    final List<String>? allowlist = config.customMetadataAllowlist;
+    final Map<String, dynamic>? customMeta = sourceEvent.customMetadata;
+    if (allowlist != null && allowlist.isNotEmpty && customMeta != null) {
+      final Map<String, Object?> captured = <String, Object?>{};
+      for (final String key in allowlist) {
+        if (customMeta.containsKey(key)) {
+          captured[key] = customMeta[key];
+        }
+      }
+      if (captured.isNotEmpty) {
+        adk['custom_metadata'] = captured;
+      }
+    }
     return adk;
   }
 

@@ -1,6 +1,9 @@
 /// Credential orchestration service for auth request/exchange/refresh flows.
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
 import '../agents/context.dart';
 import '../features/_feature_registry.dart';
 import '../integrations/_iam_connectors/gcp_auth_provider.dart';
@@ -15,6 +18,7 @@ import 'exchanger/base_credential_exchanger.dart';
 import 'exchanger/credential_exchanger_registry.dart';
 import 'exchanger/oauth2_credential_exchanger.dart';
 import 'exchanger/service_account_credential_exchanger.dart';
+import 'oauth2_discovery.dart';
 import 'refresher/base_credential_refresher.dart';
 import 'refresher/credential_refresher_registry.dart';
 import 'refresher/oauth2_credential_refresher.dart';
@@ -23,6 +27,8 @@ import 'refresher/oauth2_credential_refresher.dart';
 class CredentialManager {
   static final AuthProviderRegistry _sharedAuthProviderRegistry =
       AuthProviderRegistry();
+  static final Map<String, Future<void>> _credentialLocks =
+      <String, Future<void>>{};
 
   /// Registers [provider] globally for each supported auth scheme.
   static void registerGlobalAuthProvider(BaseAuthProvider provider) {
@@ -42,10 +48,12 @@ class CredentialManager {
     AuthProviderRegistry? authProviderRegistry,
     CredentialExchangerRegistry? exchangerRegistry,
     CredentialRefresherRegistry? refresherRegistry,
+    OAuth2DiscoveryManager? discoveryManager,
   }) : _authConfig = authConfig,
        _authProviderRegistry = authProviderRegistry ?? AuthProviderRegistry(),
        _exchangerRegistry = exchangerRegistry ?? CredentialExchangerRegistry(),
-       _refresherRegistry = refresherRegistry ?? CredentialRefresherRegistry() {
+       _refresherRegistry = refresherRegistry ?? CredentialRefresherRegistry(),
+       _discoveryManager = discoveryManager ?? OAuth2DiscoveryManager() {
     if (authProviderRegistry == null &&
         isFeatureEnabled(FeatureName.gcpIamConnectorAuth)) {
       _authProviderRegistry.register(
@@ -79,10 +87,11 @@ class CredentialManager {
     }
   }
 
-  final AuthConfig _authConfig;
+  AuthConfig _authConfig;
   final AuthProviderRegistry _authProviderRegistry;
   final CredentialExchangerRegistry _exchangerRegistry;
   final CredentialRefresherRegistry _refresherRegistry;
+  final OAuth2DiscoveryManager _discoveryManager;
 
   /// Registers a provider for [authSchemeType].
   void registerAuthProvider(Object authSchemeType, BaseAuthProvider provider) {
@@ -110,6 +119,31 @@ class CredentialManager {
     context.requestCredential(_authConfig);
   }
 
+  Future<T> _withCredentialLock<T>(
+    Context context,
+    Future<T> Function() action,
+  ) async {
+    final String lockKey =
+        '${context.invocationContext.appName}\u0000'
+        '${context.userId}\u0000'
+        '${_authConfig.credentialKey}';
+    final Future<void> previous =
+        _credentialLocks[lockKey] ?? Future<void>.value();
+    final Completer<void> current = Completer<void>();
+    _credentialLocks[lockKey] = current.future;
+    try {
+      await previous;
+      return await action();
+    } finally {
+      if (identical(_credentialLocks[lockKey], current.future)) {
+        _credentialLocks.remove(lockKey);
+      }
+      if (!current.isCompleted) {
+        current.complete();
+      }
+    }
+  }
+
   /// Resolves an auth credential for the active request context.
   Future<AuthCredential?> getAuthCredential(Context context) async {
     final BaseAuthProvider? provider =
@@ -134,84 +168,95 @@ class CredentialManager {
       return providedCredential.copyWith();
     }
 
-    _validateCredentialConfig();
+    return _withCredentialLock(context, () async {
+      await _validateCredentialConfig();
 
-    if (_isCredentialReady()) {
-      return _authConfig.rawAuthCredential?.copyWith();
-    }
-
-    AuthCredential? credential;
-    if (_authConfig.rawAuthCredential?.authType !=
-        AuthCredentialType.serviceAccount) {
-      credential = await _loadExistingCredential(context);
-    }
-    bool wasFromAuthResponse = false;
-
-    if (credential == null) {
-      credential = await _loadFromAuthResponse(context);
-      wasFromAuthResponse = credential != null;
-    }
-
-    if (credential == null) {
-      if (_isClientCredentialsFlow()) {
-        credential = _authConfig.rawAuthCredential?.copyWith();
-      } else {
-        return null;
+      if (_isCredentialReady()) {
+        return _authConfig.rawAuthCredential?.copyWith();
       }
-    }
 
-    AuthCredential current = credential!;
+      AuthCredential? credential;
+      if (_authConfig.rawAuthCredential?.authType !=
+          AuthCredentialType.serviceAccount) {
+        credential = await _loadExistingCredential(context);
+        if (credential != null && _hasUnredeemedAuthCode(credential)) {
+          credential = null;
+        }
+      }
+      bool wasFromAuthResponse = false;
 
-    final ExchangeResult exchangeResult = await _exchangeCredential(current);
-    current = exchangeResult.credential;
-    bool wasExchanged = exchangeResult.wasExchanged;
+      if (credential == null) {
+        credential = await _loadFromAuthResponse(context);
+        wasFromAuthResponse = credential != null;
+      }
 
-    if (_hasUnredeemedAuthCode(current)) {
-      return null;
-    }
-
-    bool wasRefreshed = false;
-    if (!wasExchanged) {
-      try {
-        final _RefreshOutcome refreshResult = await _refreshCredential(current);
-        current = refreshResult.credential;
-        wasRefreshed = refreshResult.wasRefreshed;
-      } on CredentialRevokedError {
-        if (wasFromAuthResponse) {
+      if (credential == null) {
+        if (_isClientCredentialsFlow()) {
+          credential = _authConfig.rawAuthCredential?.copyWith();
+        } else {
           return null;
         }
-        await _saveCredential(context, null);
-        final AuthCredential? fresh = await _loadFromAuthResponse(context);
-        if (fresh == null || _isSameRevokedCredential(fresh, current)) {
-          return null;
-        }
-        wasFromAuthResponse = true;
-        current = fresh;
-        final ExchangeResult reExchange = await _exchangeCredential(current);
-        current = reExchange.credential;
-        wasExchanged = reExchange.wasExchanged;
-        if (_hasUnredeemedAuthCode(current)) {
-          return null;
-        }
-        if (!wasExchanged) {
-          try {
-            final _RefreshOutcome retryRefresh = await _refreshCredential(
-              current,
-            );
-            current = retryRefresh.credential;
-            wasRefreshed = retryRefresh.wasRefreshed;
-          } on CredentialRevokedError {
+      }
+
+      AuthCredential current = credential!;
+
+      final ExchangeResult exchangeResult = await _exchangeCredential(current);
+      current = exchangeResult.credential;
+      bool wasExchanged = exchangeResult.wasExchanged;
+
+      bool wasRefreshed = false;
+      if (!wasExchanged) {
+        try {
+          final _RefreshOutcome refreshResult = await _refreshCredential(
+            current,
+          );
+          current = refreshResult.credential;
+          wasRefreshed = refreshResult.wasRefreshed;
+        } on CredentialRevokedError {
+          if (wasFromAuthResponse) {
             return null;
+          }
+          try {
+            await _saveCredential(context, null);
+          } catch (_) {
+            // A failed eviction only costs one more rejected refresh next turn.
+          }
+          final AuthCredential? fresh = await _loadFromAuthResponse(context);
+          if (fresh == null || _isSameRevokedCredential(fresh, current)) {
+            return null;
+          }
+          wasFromAuthResponse = true;
+          current = fresh;
+          final ExchangeResult reExchange = await _exchangeCredential(current);
+          current = reExchange.credential;
+          wasExchanged = reExchange.wasExchanged;
+          if (!wasExchanged) {
+            try {
+              final _RefreshOutcome retryRefresh = await _refreshCredential(
+                current,
+              );
+              current = retryRefresh.credential;
+              wasRefreshed = retryRefresh.wasRefreshed;
+            } on CredentialRevokedError {
+              return null;
+            }
           }
         }
       }
-    }
 
-    if (wasFromAuthResponse || wasExchanged || wasRefreshed) {
-      await _saveCredential(context, current);
-    }
+      if (_hasUnredeemedAuthCode(current)) {
+        return null;
+      }
 
-    return current;
+      if (wasFromAuthResponse || wasExchanged || wasRefreshed) {
+        if (_authConfig.rawAuthCredential?.authType !=
+            AuthCredentialType.serviceAccount) {
+          await _saveCredential(context, current);
+        }
+      }
+
+      return current;
+    });
   }
 
   bool _isSameRevokedCredential(
@@ -311,11 +356,13 @@ class CredentialManager {
     Context context,
     AuthCredential? credential,
   ) async {
-    _authConfig.exchangedAuthCredential = credential?.copyWith();
+    final AuthConfig authConfigToSave = _authConfig.copyWith(
+      exchangedAuthCredential: credential?.copyWith(),
+    );
 
     final Object? serviceObj = context.invocationContext.credentialService;
     if (serviceObj is BaseCredentialService) {
-      await serviceObj.saveCredential(_authConfig, context);
+      await serviceObj.saveCredential(authConfigToSave, context);
       return;
     }
 
@@ -326,6 +373,9 @@ class CredentialManager {
       }
       context.state[authResponseStateKey(_authConfig.credentialKey)] =
           sanitized;
+    } else {
+      context.state[authResponseStateKey(_authConfig.credentialKey)] = null;
+      context.state[_authConfig.credentialKey] = null;
     }
   }
 
@@ -427,7 +477,8 @@ class CredentialManager {
     }
 
     final String scheme = _authConfig.authScheme.toLowerCase();
-    if (scheme.contains('authorization_code')) {
+    if (scheme.contains('authorization_code') ||
+        scheme.contains('authorizationcode')) {
       return false;
     }
 
@@ -454,7 +505,7 @@ class CredentialManager {
     return hasClientCredentials && !hasAuthorizationResponse;
   }
 
-  void _validateCredentialConfig() {
+  Future<void> _validateCredentialConfig() async {
     final String scheme = _authConfig.authScheme.toLowerCase();
     final bool schemeNeedsRawCredential =
         scheme.contains('oauth2') || scheme.contains('openid');
@@ -465,18 +516,131 @@ class CredentialManager {
     }
 
     final AuthCredential? raw = _authConfig.rawAuthCredential;
-    if (raw == null) {
+    if (raw != null &&
+        (raw.authType == AuthCredentialType.oauth2 ||
+            raw.authType == AuthCredentialType.openIdConnect) &&
+        raw.oauth2 == null) {
+      throw ArgumentError(
+        'authConfig.rawAuthCredential.oauth2 is required for credential '
+        'type `${raw.authType}`.',
+      );
+    }
+
+    await _populateAuthSchemeFromDiscovery();
+  }
+
+  Future<void> _populateAuthSchemeFromDiscovery() async {
+    final String trimmed = _authConfig.authScheme.trim();
+    if (!trimmed.startsWith('{')) {
       return;
     }
-    if (raw.authType == AuthCredentialType.oauth2 ||
-        raw.authType == AuthCredentialType.openIdConnect) {
-      if (raw.oauth2 == null) {
-        throw ArgumentError(
-          'authConfig.rawAuthCredential.oauth2 is required for credential '
-          'type `${raw.authType}`.',
-        );
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return;
+    }
+    if (decoded is! Map) {
+      return;
+    }
+    final Map<String, Object?> schemeMap = decoded.map(
+      (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+    );
+    final String? issuerUrl =
+        (schemeMap['issuer_url'] ?? schemeMap['issuerUrl'])?.toString();
+    if (issuerUrl == null || issuerUrl.isEmpty) {
+      return;
+    }
+    final Object? rawFlows = schemeMap['flows'];
+    if (rawFlows is! Map) {
+      return;
+    }
+    bool missingInfo = false;
+    for (final String key in <String>[
+      'authorizationCode',
+      'authorization_code',
+      'implicit',
+    ]) {
+      final Object? flow = rawFlows[key];
+      if (flow is Map) {
+        final String? authUrl =
+            (flow['authorizationUrl'] ?? flow['authorization_url'])?.toString();
+        if (authUrl == null || authUrl.isEmpty) {
+          missingInfo = true;
+        }
       }
     }
+    for (final String key in <String>[
+      'authorizationCode',
+      'authorization_code',
+      'clientCredentials',
+      'client_credentials',
+      'password',
+    ]) {
+      final Object? flow = rawFlows[key];
+      if (flow is Map) {
+        final String? tokenUrl = (flow['tokenUrl'] ?? flow['token_url'])
+            ?.toString();
+        if (tokenUrl == null || tokenUrl.isEmpty) {
+          missingInfo = true;
+        }
+      }
+    }
+    if (!missingInfo) {
+      return;
+    }
+
+    final AuthorizationServerMetadata? metadata = await _discoveryManager
+        .discoverAuthServerMetadata(issuerUrl);
+    if (metadata == null) {
+      throw ArgumentError(
+        'OAuth scheme info is missing, and auto-discovery has failed to fill them in.',
+      );
+    }
+
+    final Map<String, Object?> updatedFlows = rawFlows.map(
+      (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+    );
+    for (final String key in <String>[
+      'authorizationCode',
+      'authorization_code',
+      'implicit',
+    ]) {
+      final Object? flow = updatedFlows[key];
+      if (flow is Map) {
+        final Map<String, Object?> flowMap = flow.map(
+          (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+        );
+        if ((flowMap['authorizationUrl'] ?? flowMap['authorization_url']) ==
+                null ||
+            '${flowMap['authorizationUrl'] ?? flowMap['authorization_url']}'
+                .isEmpty) {
+          flowMap['authorizationUrl'] = metadata.authorizationEndpoint;
+        }
+        updatedFlows[key] = flowMap;
+      }
+    }
+    for (final String key in <String>[
+      'authorizationCode',
+      'authorization_code',
+      'clientCredentials',
+      'client_credentials',
+      'password',
+    ]) {
+      final Object? flow = updatedFlows[key];
+      if (flow is Map) {
+        final Map<String, Object?> flowMap = flow.map(
+          (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+        );
+        if ((flowMap['tokenUrl'] ?? flowMap['token_url']) == null ||
+            '${flowMap['tokenUrl'] ?? flowMap['token_url']}'.isEmpty) {
+          flowMap['tokenUrl'] = metadata.tokenEndpoint;
+        }
+        updatedFlows[key] = flowMap;
+      }
+    }
+    schemeMap['flows'] = updatedFlows;
+    _authConfig = _authConfig.copyWith(authScheme: jsonEncode(schemeMap));
   }
 }
 

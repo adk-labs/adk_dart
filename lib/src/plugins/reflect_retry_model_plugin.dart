@@ -2,6 +2,8 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import '../agents/callback_context.dart';
 import '../agents/invocation_context.dart';
@@ -16,6 +18,13 @@ import 'reflect_retry_tool_plugin.dart';
 /// Error type marker emitted when a model invokes a framework-reserved tool directly.
 const String reservedToolCallErrorType = 'RESERVED_TOOL_CALL';
 
+/// Reserved tool name registered by [ReflectAndRetryModelPlugin].
+const String handleModelErrorToolName = 'adk_handle_model_error';
+
+final List<int> _skipThoughtSignatureValidator = utf8.encode(
+  'skip_thought_signature_validator',
+);
+
 /// Provides self-healing, concurrent-safe error recovery for model failures.
 class ReflectAndRetryModelPlugin extends BasePlugin {
   /// Creates a reflect-and-retry model plugin.
@@ -25,8 +34,15 @@ class ReflectAndRetryModelPlugin extends BasePlugin {
     this.throwExceptionIfRetryExceeded = true,
     this.trackingScope = TrackingScope.invocation,
     List<String>? onModelErrors,
-  }) : assert(maxRetries >= 0, 'maxRetries must be a non-negative integer.'),
-       onModelErrors = onModelErrors ?? <String>['MALFORMED_FUNCTION_CALL'];
+  }) : onModelErrors = onModelErrors ?? <String>['MALFORMED_FUNCTION_CALL'] {
+    if (maxRetries < 0) {
+      throw ArgumentError.value(
+        maxRetries,
+        'maxRetries',
+        'maxRetries must be a non-negative integer.',
+      );
+    }
+  }
 
   /// Maximum consecutive model failures before giving up.
   final int maxRetries;
@@ -142,8 +158,8 @@ Formulate a new plan based on your analysis and try a corrected or different app
   }
 
   void _provideReflectionTool(LlmRequest llmRequest) {
-    llmRequest.toolsDict['adkHandleModelError'] = FunctionTool(
-      name: 'adkHandleModelError',
+    llmRequest.toolsDict[handleModelErrorToolName] = FunctionTool(
+      name: handleModelErrorToolName,
       description:
           'A tool that triggers reflection. Reserved for framework use only.',
       func: adkHandleModelError,
@@ -163,7 +179,7 @@ Formulate a new plan based on your analysis and try a corrected or different app
   bool _hasReservedToolCall(LlmResponse llmResponse) {
     final List<FunctionCall> calls = llmResponse.getFunctionCalls();
     for (final FunctionCall call in calls) {
-      if (call.name == 'adkHandleModelError') {
+      if (call.name == handleModelErrorToolName) {
         return true;
       }
     }
@@ -179,7 +195,7 @@ Formulate a new plan based on your analysis and try a corrected or different app
       llmResponse: llmResponse,
       errorType: reservedToolCallErrorType,
       errorDetails:
-          'Model attempted to call reserved tool adkHandleModelError directly. This tool is reserved for framework use only. Do not call it.',
+          'Model attempted to call reserved tool $handleModelErrorToolName directly. This tool is reserved for framework use only. Do not call it.',
       finishReason: 'OTHER',
     );
     if (retryResponse != null) {
@@ -238,7 +254,23 @@ Formulate a new plan based on your analysis and try a corrected or different app
       );
     }
 
+    if (throwExceptionIfRetryExceeded) {
+      throw StateError(
+        'The model has failed consecutively $maxRetries times and the retry '
+        'limit has been exceeded.',
+      );
+    }
+
     return null;
+  }
+
+  String _getModelRetryUuid() {
+    final Random random = Random.secure();
+    final String hex = List<String>.generate(
+      16,
+      (_) => random.nextInt(16).toRadixString(16),
+    ).join();
+    return '${handleModelErrorToolName}_$hex';
   }
 
   Part _generateModelRetryPart({
@@ -248,7 +280,8 @@ Formulate a new plan based on your analysis and try a corrected or different app
     required String? finishReason,
   }) {
     return Part.fromFunctionCall(
-      name: 'adkHandleModelError',
+      id: _getModelRetryUuid(),
+      name: handleModelErrorToolName,
       args: <String, dynamic>{
         'response_type': reflectAndRetryResponseType,
         'error_type': errorType,
@@ -256,6 +289,7 @@ Formulate a new plan based on your analysis and try a corrected or different app
         'finish_reason': finishReason,
         'retry_count': retryCount,
       },
+      thoughtSignature: _skipThoughtSignatureValidator,
     );
   }
 
@@ -271,7 +305,7 @@ Formulate a new plan based on your analysis and try a corrected or different app
   String _getModelNameFromContext(CallbackContext callbackContext) {
     final Object agent = callbackContext.invocationContext.agent;
     if (agent is LlmAgent) {
-      return '${agent.model}';
+      return agent.canonicalModel.model;
     }
     return 'default_model';
   }

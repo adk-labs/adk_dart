@@ -16,7 +16,7 @@ void main() {
     'AuthLlmRequestProcessor stores auth response and resumes tool call',
     () async {
       Map<String, Object?> secureTool({ToolContext? toolContext}) {
-        final String key = authResponseStateKey('cred_1');
+        final String key = authTemporaryStateKey('cred_1');
         final Object? credential = toolContext?.state[key];
         if (credential is! AuthCredential) {
           return <String, Object?>{'ok': false};
@@ -127,7 +127,7 @@ void main() {
       expect(responses.first.response['ok'], isTrue);
       expect(responses.first.response['token'], 'token-abc');
 
-      final Object? saved = session.state[authResponseStateKey('cred_1')];
+      final Object? saved = session.state[authTemporaryStateKey('cred_1')];
       expect(saved, isA<AuthCredential>());
       expect((saved as AuthCredential).oauth2?.accessToken, 'token-abc');
       expect(saved.oauth2?.idToken, 'id-token-xyz');

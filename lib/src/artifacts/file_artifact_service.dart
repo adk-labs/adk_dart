@@ -11,6 +11,12 @@ import 'base_artifact_service.dart';
 
 const String _userNamespacePrefix = 'user:';
 const String _metadataFilename = 'metadata.json';
+const String _versionsDirname = 'versions';
+
+bool _isReservedArtifactName(String name) {
+  return name.replaceFirst(RegExp(r'[ .]+$'), '').toLowerCase() ==
+      _metadataFilename;
+}
 
 List<Directory> _iterArtifactDirs(Directory root) {
   if (!root.existsSync()) {
@@ -32,14 +38,6 @@ List<Directory> _iterArtifactDirs(Directory root) {
   return artifactDirs;
 }
 
-File? _fileUriToPath(String uri) {
-  final Uri? parsed = Uri.tryParse(uri);
-  if (parsed == null || parsed.scheme != 'file') {
-    return null;
-  }
-  return File.fromUri(parsed);
-}
-
 bool _fileHasUserNamespace(String filename) {
   return filename.startsWith(_userNamespacePrefix);
 }
@@ -52,7 +50,9 @@ String _stripUserNamespace(String filename) {
 }
 
 bool _isAbsolutePath(String value) {
-  return value.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value);
+  return value.startsWith('/') ||
+      value.startsWith('\\') ||
+      RegExp(r'^[A-Za-z]:').hasMatch(value);
 }
 
 List<String> _toPosixSegments(String value) {
@@ -167,7 +167,24 @@ Directory _sessionArtifactsDir(Directory baseRoot, String sessionId) {
 }
 
 Directory _versionsDir(Directory artifactDir) {
-  return Directory(_appendPath(artifactDir.path, 'versions'));
+  return Directory(_appendPath(artifactDir.path, _versionsDirname));
+}
+
+void _pruneEmptyDirs(Directory leaf, Directory stopAt) {
+  final String stopPath = stopAt.absolute.uri.path;
+  Directory current = leaf.absolute;
+  while (current.uri.path != stopPath &&
+      current.uri.path.startsWith(stopPath)) {
+    try {
+      if (current.listSync().isNotEmpty) {
+        return;
+      }
+      current.deleteSync();
+    } on Object {
+      return;
+    }
+    current = current.parent;
+  }
 }
 
 File _metadataPath(Directory artifactDir, int version) {
@@ -236,7 +253,9 @@ class _FileArtifactMetadata {
     required this.version,
     required this.canonicalUri,
     required this.customMetadata,
+    this.createTime,
     this.mimeType,
+    this.displayName,
   });
 
   /// Original logical filename provided to the service.
@@ -248,39 +267,57 @@ class _FileArtifactMetadata {
   /// Canonical payload URI for this artifact version.
   final String canonicalUri;
 
+  /// Creation timestamp in seconds since epoch.
+  final double? createTime;
+
   /// MIME type when content is binary.
   final String? mimeType;
+
+  /// User-facing filename from `inlineData.displayName` when persisted.
+  final String? displayName;
 
   /// Caller-provided metadata payload.
   final Map<String, Object?> customMetadata;
 
-  /// Serializes this metadata object to JSON.
+  /// Serializes this metadata object to camelCase JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'file_name': fileName,
+      'fileName': fileName,
       'version': version,
-      'canonical_uri': canonicalUri,
-      'mime_type': mimeType,
-      'custom_metadata': customMetadata,
+      'canonicalUri': canonicalUri,
+      'customMetadata': customMetadata,
+      if (createTime != null) 'createTime': createTime,
+      if (mimeType != null) 'mimeType': mimeType,
+      if (displayName != null) 'displayName': displayName,
     };
   }
 
   /// Parses metadata from a JSON string, returning `null` on parse errors.
+  ///
+  /// Accepts both camelCase and legacy snake_case keys.
   static _FileArtifactMetadata? fromJsonString(String jsonString) {
     try {
       final Object? decoded = jsonDecode(jsonString);
       if (decoded is! Map) {
         return null;
       }
+      final Object? rawCreateTime =
+          decoded['createTime'] ?? decoded['create_time'];
+      final Object? rawCustomMetadata =
+          decoded['customMetadata'] ?? decoded['custom_metadata'];
       return _FileArtifactMetadata(
-        fileName: '${decoded['file_name'] ?? ''}',
+        fileName: '${decoded['fileName'] ?? decoded['file_name'] ?? ''}',
         version: decoded['version'] is num
             ? (decoded['version'] as num).toInt()
             : int.tryParse('${decoded['version']}') ?? 0,
-        canonicalUri: '${decoded['canonical_uri'] ?? ''}',
-        mimeType: decoded['mime_type'] as String?,
-        customMetadata: decoded['custom_metadata'] is Map
-            ? (decoded['custom_metadata'] as Map).map(
+        canonicalUri:
+            '${decoded['canonicalUri'] ?? decoded['canonical_uri'] ?? ''}',
+        createTime: rawCreateTime is num ? rawCreateTime.toDouble() : null,
+        mimeType: (decoded['mimeType'] ?? decoded['mime_type']) as String?,
+        displayName:
+            (decoded['displayName'] ?? decoded['display_name']) as String?,
+        customMetadata: rawCustomMetadata is Map
+            ? rawCustomMetadata.map(
                 (Object? key, Object? value) => MapEntry('$key', value),
               )
             : <String, Object?>{},
@@ -298,12 +335,15 @@ void _writeMetadata(
   required int version,
   required String canonicalUri,
   required Map<String, Object?> customMetadata,
+  String? displayName,
 }) {
   final _FileArtifactMetadata metadata = _FileArtifactMetadata(
     fileName: filename,
     mimeType: mimeType,
+    displayName: displayName,
     version: version,
     canonicalUri: canonicalUri,
+    createTime: DateTime.now().millisecondsSinceEpoch / 1000,
     customMetadata: customMetadata,
   );
   path.writeAsStringSync(jsonEncode(metadata.toJson()));
@@ -333,13 +373,27 @@ class FileArtifactService extends BaseArtifactService {
   /// Absolute root directory used for artifact storage.
   final Directory rootDir;
 
-  Directory _baseRoot(String userId) {
-    _validatePathSegment(userId, 'user_id');
-    return Directory(_appendPath(_appendPath(rootDir.path, 'users'), userId));
+  Directory _baseRoot(String appName, String userId) {
+    validatePathSegment(appName, 'app_name');
+    validatePathSegment(userId, 'user_id');
+    return Directory(
+      _appendPath(
+        _appendPath(
+          _appendPath(_appendPath(rootDir.path, 'apps'), appName),
+          'users',
+        ),
+        userId,
+      ),
+    );
   }
 
-  Directory _scopeRoot(String userId, String? sessionId, String filename) {
-    final Directory base = _baseRoot(userId);
+  Directory _scopeRoot(
+    String appName,
+    String userId,
+    String? sessionId,
+    String filename,
+  ) {
+    final Directory base = _baseRoot(appName, userId);
     if (_isUserScoped(sessionId, filename)) {
       return _userArtifactsDir(base);
     }
@@ -352,21 +406,29 @@ class FileArtifactService extends BaseArtifactService {
   }
 
   _ResolvedArtifactPath _artifactPath(
+    String appName,
     String userId,
     String? sessionId,
     String filename,
   ) {
-    final Directory scopeRoot = _scopeRoot(userId, sessionId, filename);
+    final Directory scopeRoot = _scopeRoot(
+      appName,
+      userId,
+      sessionId,
+      filename,
+    );
     return _resolveScopedArtifactPath(scopeRoot, filename);
   }
 
   String _canonicalUri(
+    String appName,
     String userId,
     String? sessionId,
     String filename,
     int version,
   ) {
     final _ResolvedArtifactPath artifactPath = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -391,14 +453,6 @@ class FileArtifactService extends BaseArtifactService {
     return _readMetadata(_metadataPath(artifactDir, versions.last));
   }
 
-  bool _isUnderRootDir(File file) {
-    final String rootPath = rootDir.absolute.uri.path.endsWith('/')
-        ? rootDir.absolute.uri.path
-        : '${rootDir.absolute.uri.path}/';
-    final String candidatePath = file.absolute.uri.path;
-    return candidatePath.startsWith(rootPath);
-  }
-
   /// Saves [artifact] as a new version and returns the created version number.
   @override
   Future<int> saveArtifact({
@@ -409,13 +463,33 @@ class FileArtifactService extends BaseArtifactService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final _ResolvedArtifactPath artifactPath = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
     );
     final Directory artifactDir = artifactPath.artifactDir;
+    final String storedFilename = artifactDir.uri.pathSegments
+        .where((String segment) => segment.isNotEmpty)
+        .last;
+    if (_isReservedArtifactName(storedFilename)) {
+      throw InputValidationError(
+        "Artifact filename '$filename' is reserved: an artifact may not be "
+        "named '$_metadataFilename' (in any casing).",
+      );
+    }
+    final List<String> relativeParts = artifactPath.relativePath.split('/');
+    if (relativeParts.any(
+      (String part) =>
+          part.replaceFirst(RegExp(r'[ .]+$'), '').toLowerCase() ==
+          _versionsDirname,
+    )) {
+      throw InputValidationError(
+        "Artifact filename '$filename' is reserved: an artifact path may not "
+        "contain a '$_versionsDirname' component (in any casing).",
+      );
+    }
     artifactDir.createSync(recursive: true);
 
     final Directory versionsDir = _versionsDir(artifactDir);
@@ -445,18 +519,17 @@ class FileArtifactService extends BaseArtifactService {
       candidate += 1;
     }
 
-    final String storedFilename = artifactDir.uri.pathSegments
-        .where((String segment) => segment.isNotEmpty)
-        .last;
     final File contentPath = File(_appendPath(stagingDir.path, storedFilename));
 
     try {
       String? mimeType;
+      String? displayName;
       if (artifact.inlineData != null) {
         contentPath.writeAsBytesSync(artifact.inlineData!.data);
         mimeType = artifact.inlineData!.mimeType.isEmpty
             ? 'application/octet-stream'
             : artifact.inlineData!.mimeType;
+        displayName = artifact.inlineData!.displayName;
       } else if (artifact.text != null) {
         contentPath.writeAsBytesSync(utf8.encode(artifact.text!));
       } else {
@@ -466,6 +539,7 @@ class FileArtifactService extends BaseArtifactService {
       }
 
       final String canonicalUri = _canonicalUri(
+        appName,
         userId,
         sessionId,
         filename,
@@ -475,6 +549,7 @@ class FileArtifactService extends BaseArtifactService {
         File(_appendPath(stagingDir.path, _metadataFilename)),
         filename: filename,
         mimeType: mimeType,
+        displayName: displayName,
         version: nextVersion,
         canonicalUri: canonicalUri,
         customMetadata: customMetadata ?? <String, Object?>{},
@@ -504,8 +579,8 @@ class FileArtifactService extends BaseArtifactService {
     String? sessionId,
     int? version,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final _ResolvedArtifactPath artifactPath = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -541,19 +616,7 @@ class FileArtifactService extends BaseArtifactService {
     final String storedFilename = artifactDir.uri.pathSegments
         .where((String segment) => segment.isNotEmpty)
         .last;
-    File contentPath = File(_appendPath(versionDir.path, storedFilename));
-
-    if (!contentPath.existsSync() && metadata != null) {
-      final File? fromUri = _fileUriToPath(metadata.canonicalUri);
-      if (fromUri != null && fromUri.existsSync()) {
-        if (!_isUnderRootDir(fromUri)) {
-          throw InputValidationError(
-            "Artifact canonical_uri '${metadata.canonicalUri}' points outside rootDir ${rootDir.path}.",
-          );
-        }
-        contentPath = fromUri;
-      }
-    }
+    final File contentPath = File(_appendPath(versionDir.path, storedFilename));
 
     if (!contentPath.existsSync()) {
       return null;
@@ -561,10 +624,15 @@ class FileArtifactService extends BaseArtifactService {
 
     if (mimeType != null && mimeType.isNotEmpty) {
       try {
-        return Part.fromInlineData(
+        final Part loaded = Part.fromInlineData(
           mimeType: mimeType,
           data: contentPath.readAsBytesSync(),
+          displayName: metadata?.displayName,
         );
+        if (isRewindTombstone(loaded)) {
+          return null;
+        }
+        return loaded;
       } on Object {
         return null;
       }
@@ -584,9 +652,8 @@ class FileArtifactService extends BaseArtifactService {
     required String userId,
     String? sessionId,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final Set<String> filenames = <String>{};
-    final Directory baseRoot = _baseRoot(userId);
+    final Directory baseRoot = _baseRoot(appName, userId);
 
     if (sessionId != null && sessionId.isNotEmpty) {
       final Directory sessionRoot = _sessionArtifactsDir(baseRoot, sessionId);
@@ -628,15 +695,24 @@ class FileArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final Directory artifactDir = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
     ).artifactDir;
-    if (artifactDir.existsSync()) {
-      artifactDir.deleteSync(recursive: true);
+    final Directory versionsDir = _versionsDir(artifactDir);
+    if (!versionsDir.existsSync()) {
+      return;
     }
+    versionsDir.deleteSync(recursive: true);
+    final Directory scopeRoot = _scopeRoot(
+      appName,
+      userId,
+      sessionId,
+      filename,
+    );
+    _pruneEmptyDirs(artifactDir, scopeRoot);
   }
 
   /// Lists available version numbers for [filename].
@@ -647,8 +723,8 @@ class FileArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final Directory artifactDir = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -664,8 +740,8 @@ class FileArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final Directory artifactDir = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -679,6 +755,7 @@ class FileArtifactService extends BaseArtifactService {
       );
       result.add(
         _buildArtifactVersion(
+          appName: appName,
           userId: userId,
           sessionId: sessionId,
           filename: filename,
@@ -699,8 +776,8 @@ class FileArtifactService extends BaseArtifactService {
     String? sessionId,
     int? version,
   }) async {
-    validatePathSegment(appName, 'app_name');
     final Directory artifactDir = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -724,6 +801,7 @@ class FileArtifactService extends BaseArtifactService {
       _metadataPath(artifactDir, versionToRead),
     );
     return _buildArtifactVersion(
+      appName: appName,
       userId: userId,
       sessionId: sessionId,
       filename: filename,
@@ -734,20 +812,27 @@ class FileArtifactService extends BaseArtifactService {
 
   /// Builds an [ArtifactVersion] from filesystem data and optional [metadata].
   ArtifactVersion _buildArtifactVersion({
+    required String appName,
     required String userId,
     required String? sessionId,
     required String filename,
     required int version,
     required _FileArtifactMetadata? metadata,
   }) {
-    final String canonicalUri = metadata?.canonicalUri.isNotEmpty == true
-        ? metadata!.canonicalUri
-        : _canonicalUri(userId, sessionId, filename, version);
-    final Map<String, Object?> customMetadata =
-        metadata?.customMetadata ?? <String, Object?>{};
+    final String canonicalUri = _canonicalUri(
+      appName,
+      userId,
+      sessionId,
+      filename,
+      version,
+    );
+    final Map<String, Object?> customMetadata = Map<String, Object?>.from(
+      metadata?.customMetadata ?? <String, Object?>{},
+    );
     final String? mimeType = metadata?.mimeType;
 
     final Directory artifactDir = _artifactPath(
+      appName,
       userId,
       sessionId,
       filename,
@@ -761,9 +846,11 @@ class FileArtifactService extends BaseArtifactService {
         storedFilename,
       ),
     );
-    final double createTime = payload.existsSync()
-        ? payload.statSync().changed.millisecondsSinceEpoch / 1000
-        : DateTime.now().millisecondsSinceEpoch / 1000;
+    final double createTime =
+        metadata?.createTime ??
+        (payload.existsSync()
+            ? payload.statSync().changed.millisecondsSinceEpoch / 1000
+            : DateTime.now().millisecondsSinceEpoch / 1000);
 
     return ArtifactVersion(
       version: version,
@@ -781,8 +868,16 @@ class FileArtifactVersion extends ArtifactVersion {
   FileArtifactVersion({
     required super.version,
     required super.canonicalUri,
+    this.fileName = '',
+    this.displayName,
     super.customMetadata,
     super.createTime,
     super.mimeType,
   });
+
+  /// Original filename supplied by the caller.
+  final String fileName;
+
+  /// User-facing filename from `inlineData.displayName` when persisted.
+  final String? displayName;
 }

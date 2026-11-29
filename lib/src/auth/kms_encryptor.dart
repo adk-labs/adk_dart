@@ -708,6 +708,7 @@ class KmsEncryptedCredentials {
       universeDomain:
           (infoCopy['universe_domain'] as String?) ?? 'googleapis.com',
       account: infoCopy['account'] as String?,
+      trustBoundary: infoCopy['trust_boundary'],
       enableReauthRefresh: (infoCopy['enable_reauth_refresh'] as bool?) ?? false,
       kmsKeyName: resolvedKmsKeyName,
       wrappedDek: wrappedDek,

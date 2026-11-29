@@ -32,7 +32,7 @@ void main() {
         llmRequest: request,
       );
 
-      expect(request.toolsDict.containsKey('adkHandleModelError'), isTrue);
+      expect(request.toolsDict.containsKey('adk_handle_model_error'), isTrue);
 
       final Map<String, dynamic> result = plugin.adkHandleModelError(
         responseType: 'ERROR_HANDLED_BY_REFLECT_AND_RETRY_PLUGIN',
@@ -69,7 +69,7 @@ void main() {
       expect(retryResponse, isNotNull);
       final List<FunctionCall> calls = retryResponse!.getFunctionCalls();
       expect(calls.length, equals(1));
-      expect(calls.first.name, equals('adkHandleModelError'));
+      expect(calls.first.name, equals('adk_handle_model_error'));
       expect(calls.first.args['retry_count'], equals(1));
     });
 
@@ -87,7 +87,7 @@ void main() {
           role: 'model',
           parts: <Part>[
             Part.fromFunctionCall(
-              name: 'adkHandleModelError',
+              name: 'adk_handle_model_error',
               args: <String, dynamic>{},
             ),
           ],
@@ -102,7 +102,7 @@ void main() {
       expect(retryResponse, isNotNull);
       final List<FunctionCall> calls = retryResponse!.getFunctionCalls();
       expect(calls.length, equals(1));
-      expect(calls.first.name, equals('adkHandleModelError'));
+      expect(calls.first.name, equals('adk_handle_model_error'));
       expect(calls.first.args['error_type'], equals('RESERVED_TOOL_CALL'));
     });
   });

@@ -4,11 +4,15 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
+
 import '../sessions/state.dart';
 import 'auth_credential.dart';
+import 'auth_resume.dart';
 import 'auth_tool.dart';
 import 'exchanger/base_credential_exchanger.dart';
 import 'exchanger/oauth2_credential_exchanger.dart';
+import 'oauth2_credential_util.dart';
 
 /// Builds an [AuthCredential] from a raw token or key string [val] according
 /// to [authScheme].
@@ -147,30 +151,20 @@ class AuthHandler {
 
   /// Parses auth response data and stores normalized credential state.
   Future<void> parseAndStoreAuthResponse(State state) async {
-    final AuthCredential? credential =
+    final AuthCredential? initial =
         authConfig.exchangedAuthCredential ?? authConfig.rawAuthCredential;
-    if (credential == null) {
+    if (initial == null) {
       return;
     }
 
-    final OAuth2Auth? rawOauth2 = authConfig.rawAuthCredential?.oauth2;
-    final OAuth2Auth? exchangedOauth2 =
-        authConfig.exchangedAuthCredential?.oauth2;
-    if (rawOauth2 != null && exchangedOauth2 != null) {
-      if ((exchangedOauth2.clientId == null ||
-              exchangedOauth2.clientId!.isEmpty) &&
-          rawOauth2.clientId != null &&
-          rawOauth2.clientId!.isNotEmpty) {
-        exchangedOauth2.clientId = rawOauth2.clientId;
-      }
-      if ((exchangedOauth2.clientSecret == null ||
-              exchangedOauth2.clientSecret!.isEmpty) &&
-          rawOauth2.clientSecret != null &&
-          rawOauth2.clientSecret!.isNotEmpty) {
-        exchangedOauth2.clientSecret = rawOauth2.clientSecret;
-      }
-    }
+    final AuthCredential pinned =
+        withConfiguredClient(
+          credential: initial,
+          rawCredential: authConfig.rawAuthCredential,
+        ) ??
+        initial.copyWith();
 
+    final OAuth2Auth? exchangedOauth2 = pinned.oauth2;
     if (exchangedOauth2 != null &&
         (exchangedOauth2.authCode == null ||
             exchangedOauth2.authCode!.isEmpty) &&
@@ -184,17 +178,22 @@ class AuthHandler {
       }
     }
 
-    final String tempKey = authTemporaryStateKey(authConfig.credentialKey);
-    final String authKey = authResponseStateKey(authConfig.credentialKey);
-    AuthCredential parsed = credential.copyWith();
-    state[tempKey] = parsed.copyWith();
-    state[authKey] = parsed.copyWith();
+    authConfig.exchangedAuthCredential = pinned;
 
+    final String tempKey = authTemporaryStateKey(authConfig.credentialKey);
+    AuthCredential parsed = pinned.copyWith();
     if (_requiresOAuthExchange(parsed)) {
       parsed = await exchangeAuthToken();
-      state[tempKey] = parsed.copyWith();
-      state[authKey] = parsed.copyWith();
     }
+    state[tempKey] = credentialWithoutClientSecret(parsed);
+  }
+
+  /// Returns whether an auth response is stored in [state], without exchanging it.
+  bool hasAuthResponse(State state) {
+    final (String _, AuthCredential? credential) = _readAuthResponseWithKey(
+      state,
+    );
+    return credential != null;
   }
 
   /// Returns the stored auth response credential, if present.
@@ -217,10 +216,12 @@ class AuthHandler {
       return null;
     }
 
-    final AuthCredential credential = _withConfiguredClient(
-      credential: stored,
-      rawCredential: authConfig.rawAuthCredential,
-    );
+    final AuthCredential credential =
+        withConfiguredClient(
+          credential: stored,
+          rawCredential: authConfig.rawAuthCredential,
+        ) ??
+        stored.copyWith();
     if (!_isExchangeable(credential, allowPublic: true)) {
       return credential;
     }
@@ -229,7 +230,7 @@ class AuthHandler {
       authCredential: credential,
       authScheme: authConfig.authScheme,
     );
-    state[key] = _credentialWithoutClientSecret(result.credential);
+    state[key] = credentialWithoutClientSecret(result.credential);
     return result.credential;
   }
 
@@ -255,7 +256,12 @@ class AuthHandler {
           if (normalized.containsKey('oauth2') ||
               normalized.containsKey('authType') ||
               normalized.containsKey('auth_type')) {
-            return (key, _authCredentialFromMap(normalized));
+            final AuthCredential? parsed = parseAuthCredentialPayload(
+              normalized,
+            );
+            if (parsed != null) {
+              return (key, parsed);
+            }
           }
         } catch (_) {}
       }
@@ -273,85 +279,6 @@ class AuthHandler {
       }
     }
     return ('', null);
-  }
-
-  AuthCredential _authCredentialFromMap(Map<String, Object?> map) {
-    final String rawType =
-        '${map['authType'] ?? map['auth_type'] ?? 'oauth2'}'.toLowerCase();
-    final AuthCredentialType authType = switch (rawType) {
-      'apikey' || 'api_key' => AuthCredentialType.apiKey,
-      'http' => AuthCredentialType.http,
-      'serviceaccount' ||
-      'service_account' => AuthCredentialType.serviceAccount,
-      'openidconnect' || 'open_id_connect' => AuthCredentialType.openIdConnect,
-      _ => AuthCredentialType.oauth2,
-    };
-    OAuth2Auth? oauth2;
-    final Object? rawOauth2 = map['oauth2'];
-    if (rawOauth2 is OAuth2Auth) {
-      oauth2 = rawOauth2.copyWith();
-    } else if (rawOauth2 is Map) {
-      oauth2 = OAuth2Auth(
-        clientId:
-            (rawOauth2['clientId'] ?? rawOauth2['client_id']) as String?,
-        clientSecret:
-            (rawOauth2['clientSecret'] ?? rawOauth2['client_secret'])
-                as String?,
-        authUri: (rawOauth2['authUri'] ?? rawOauth2['auth_uri']) as String?,
-        state: rawOauth2['state'] as String?,
-        redirectUri:
-            (rawOauth2['redirectUri'] ?? rawOauth2['redirect_uri']) as String?,
-        authResponseUri:
-            (rawOauth2['authResponseUri'] ?? rawOauth2['auth_response_uri'])
-                as String?,
-        authCode: (rawOauth2['authCode'] ?? rawOauth2['auth_code']) as String?,
-        accessToken:
-            (rawOauth2['accessToken'] ?? rawOauth2['access_token']) as String?,
-        refreshToken:
-            (rawOauth2['refreshToken'] ?? rawOauth2['refresh_token'])
-                as String?,
-        idToken: (rawOauth2['idToken'] ?? rawOauth2['id_token']) as String?,
-        codeVerifier:
-            (rawOauth2['codeVerifier'] ?? rawOauth2['code_verifier'])
-                as String?,
-        codeChallengeMethod:
-            (rawOauth2['codeChallengeMethod'] ??
-                    rawOauth2['code_challenge_method'])
-                as String?,
-      );
-    }
-    return AuthCredential(
-      authType: authType,
-      apiKey: (map['apiKey'] ?? map['api_key']) as String?,
-      oauth2: oauth2,
-    );
-  }
-
-  AuthCredential _withConfiguredClient({
-    required AuthCredential credential,
-    required AuthCredential? rawCredential,
-  }) {
-    final AuthCredential updated = credential.copyWith();
-    final OAuth2Auth? rawOauth2 = rawCredential?.oauth2;
-    final OAuth2Auth? credOauth2 = updated.oauth2;
-    if (rawOauth2 == null || credOauth2 == null) {
-      return updated;
-    }
-    if (rawOauth2.clientId != null && rawOauth2.clientId!.isNotEmpty) {
-      credOauth2.clientId = rawOauth2.clientId;
-    }
-    if (rawOauth2.clientSecret != null && rawOauth2.clientSecret!.isNotEmpty) {
-      credOauth2.clientSecret = rawOauth2.clientSecret;
-    }
-    return updated;
-  }
-
-  AuthCredential _credentialWithoutClientSecret(AuthCredential credential) {
-    final AuthCredential copy = credential.copyWith();
-    if (copy.oauth2 != null) {
-      copy.oauth2!.clientSecret = null;
-    }
-    return copy;
   }
 
   bool _isExchangeable(
@@ -420,25 +347,32 @@ class AuthHandler {
       );
     }
 
-    final bool hasClientCredentials =
-        (oauth2.clientId?.isNotEmpty ?? false) &&
-        (oauth2.clientSecret?.isNotEmpty ?? false);
-    if (!hasClientCredentials) {
+    if (oauth2.clientId == null || oauth2.clientId!.isEmpty) {
       throw ArgumentError(
-        'Auth scheme `${authConfig.authScheme}` requires both client_id and '
-        'client_secret in auth_credential.oauth2.',
+        'Auth scheme `${authConfig.authScheme}` requires client_id in '
+        'auth_credential.oauth2.',
       );
     }
 
+    final AuthCredential? generated = generateAuthUri();
+    return _redactConfiguredSecrets(
+      authConfig.copyWith(exchangedAuthCredential: generated),
+    );
+  }
+
+  /// Generates an [AuthCredential] containing the authorization URI, state,
+  /// and PKCE parameters for user sign-in.
+  AuthCredential? generateAuthUri() {
+    final AuthCredential? raw = authConfig.rawAuthCredential;
+    final OAuth2Auth? oauth2 = raw?.oauth2;
+    if (raw == null || oauth2 == null) {
+      throw ArgumentError('rawAuthCredential or oauth2 is empty');
+    }
     final OAuth2Auth synthesizedOauth2 = _synthesizeOAuth2Auth(
       oauth2,
       authConfig.authScheme,
     );
-    return _redactConfiguredSecrets(
-      authConfig.copyWith(
-        exchangedAuthCredential: raw.copyWith(oauth2: synthesizedOauth2),
-      ),
-    );
+    return raw.copyWith(oauth2: synthesizedOauth2);
   }
 
   OAuth2Auth _synthesizeOAuth2Auth(OAuth2Auth oauth2, String authScheme) {
@@ -453,9 +387,34 @@ class AuthHandler {
       return oauth2.copyWith();
     }
 
+    String? codeChallengeMethod = oauth2.codeChallengeMethod;
+    if ((oauth2.clientSecret == null || oauth2.clientSecret!.isEmpty) &&
+        (codeChallengeMethod == null || codeChallengeMethod.isEmpty)) {
+      codeChallengeMethod = 'S256';
+    }
+
+    String? codeVerifier = oauth2.codeVerifier;
+    String? codeChallenge;
+    if (codeChallengeMethod != null && codeChallengeMethod.isNotEmpty) {
+      if (codeChallengeMethod != 'S256') {
+        throw ArgumentError(
+          'Unsupported code_challenge_method: $codeChallengeMethod. '
+          "Only 'S256' is supported.",
+        );
+      }
+      if (codeVerifier == null || codeVerifier.isEmpty) {
+        codeVerifier = _generateCodeVerifier(48);
+      }
+      final List<int> digest = sha256.convert(utf8.encode(codeVerifier)).bytes;
+      codeChallenge = base64UrlEncode(digest).replaceAll('=', '');
+    }
+
     final String state = (oauth2.state != null && oauth2.state!.isNotEmpty)
         ? oauth2.state!
         : _generateRandomState();
+    final String prompt = (oauth2.prompt != null && oauth2.prompt!.isNotEmpty)
+        ? oauth2.prompt!
+        : 'consent';
     final Map<String, String> queryParams = <String, String>{
       ...parsedBase.queryParameters,
       'response_type': endpoint.isImplicit ? 'token' : 'code',
@@ -464,16 +423,34 @@ class AuthHandler {
       if (oauth2.redirectUri != null && oauth2.redirectUri!.isNotEmpty)
         'redirect_uri': oauth2.redirectUri!,
       'state': state,
+      'access_type': 'offline',
+      'prompt': prompt,
       if (endpoint.scopes.isNotEmpty) 'scope': endpoint.scopes.join(' '),
       if (oauth2.audience != null && oauth2.audience!.isNotEmpty)
         'audience': oauth2.audience!,
-      if (oauth2.prompt != null && oauth2.prompt!.isNotEmpty)
-        'prompt': oauth2.prompt!,
       if (oauth2.nonce != null && oauth2.nonce!.isNotEmpty)
         'nonce': oauth2.nonce!,
+      'code_challenge': ?codeChallenge,
+      if (codeChallengeMethod != null && codeChallengeMethod.isNotEmpty)
+        'code_challenge_method': codeChallengeMethod,
     };
     final Uri authUri = parsedBase.replace(queryParameters: queryParams);
-    return oauth2.copyWith(authUri: authUri.toString(), state: state);
+    return oauth2.copyWith(
+      authUri: authUri.toString(),
+      state: state,
+      codeVerifier: codeVerifier,
+      codeChallengeMethod: codeChallengeMethod,
+    );
+  }
+
+  String _generateCodeVerifier(int length) {
+    const String chars =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    final Random random = Random.secure();
+    return List<String>.generate(
+      length,
+      (_) => chars[random.nextInt(chars.length)],
+    ).join();
   }
 
   _ExtractedSchemeAuthEndpoint? _extractSchemeAuthorizationEndpoint(

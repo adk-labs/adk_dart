@@ -1,7 +1,10 @@
 /// OAuth2-based credential exchange helpers.
 library;
 
+import 'dart:convert';
+
 import '../auth_credential.dart';
+import '../oauth2_credential_util.dart';
 import 'base_credential_exchanger.dart';
 
 /// Callback signature for OAuth2 token exchange.
@@ -25,6 +28,12 @@ class OAuth2CredentialExchanger extends BaseCredentialExchanger {
     required AuthCredential authCredential,
     String? authScheme,
   }) async {
+    if (authScheme == null || authScheme.trim().isEmpty) {
+      throw CredentialExchangeError(
+        'authScheme is required for OAuth2 credential exchange',
+      );
+    }
+
     if (authCredential.authType != AuthCredentialType.oauth2 &&
         authCredential.authType != AuthCredentialType.openIdConnect) {
       return ExchangeResult(credential: authCredential, wasExchanged: false);
@@ -39,19 +48,120 @@ class OAuth2CredentialExchanger extends BaseCredentialExchanger {
       return ExchangeResult(credential: authCredential, wasExchanged: false);
     }
 
-    final OAuth2ExchangeHandler? handler = exchangeHandler;
-    if (handler == null) {
-      return ExchangeResult(credential: authCredential, wasExchanged: false);
-    }
+    final OAuth2ExchangeHandler handler =
+        exchangeHandler ?? _defaultExchangeHandler;
 
     try {
       final Map<String, Object?> tokens = await handler(oauth2, authScheme);
+      if (tokens.isEmpty) {
+        return ExchangeResult(credential: authCredential, wasExchanged: false);
+      }
       final AuthCredential updated = _applyTokens(authCredential, tokens);
       final bool exchanged = updated.oauth2?.accessToken?.isNotEmpty ?? false;
       return ExchangeResult(credential: updated, wasExchanged: exchanged);
     } catch (_) {
       return ExchangeResult(credential: authCredential, wasExchanged: false);
     }
+  }
+
+  Future<Map<String, Object?>> _defaultExchangeHandler(
+    OAuth2Auth oauth2,
+    String? authScheme,
+  ) async {
+    final ({String tokenEndpoint, String grantType})? resolved =
+        _resolveSchemeEndpointAndGrant(authScheme);
+    if (resolved == null) {
+      return const <String, Object?>{};
+    }
+    final String? clientId = oauth2.clientId;
+    if (clientId == null || clientId.isEmpty) {
+      return const <String, Object?>{};
+    }
+
+    final Map<String, String> formParams = <String, String>{
+      'grant_type': resolved.grantType,
+    };
+    if (resolved.grantType == 'authorization_code') {
+      String? code = oauth2.authCode;
+      if ((code == null || code.isEmpty) &&
+          oauth2.authResponseUri != null &&
+          oauth2.authResponseUri!.isNotEmpty) {
+        code = Uri.tryParse(oauth2.authResponseUri!)?.queryParameters['code'];
+      }
+      if (code == null || code.isEmpty) {
+        return const <String, Object?>{};
+      }
+      formParams['code'] = code;
+      if (oauth2.redirectUri != null && oauth2.redirectUri!.isNotEmpty) {
+        formParams['redirect_uri'] = oauth2.redirectUri!;
+      }
+      if (oauth2.codeVerifier != null && oauth2.codeVerifier!.isNotEmpty) {
+        formParams['code_verifier'] = oauth2.codeVerifier!;
+      }
+    }
+
+    return defaultOAuth2TokenPost(
+      tokenEndpoint: resolved.tokenEndpoint,
+      clientId: clientId,
+      clientSecret: oauth2.clientSecret,
+      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
+      formParams: formParams,
+    );
+  }
+
+  ({String tokenEndpoint, String grantType})? _resolveSchemeEndpointAndGrant(
+    String? authScheme,
+  ) {
+    if (authScheme == null || authScheme.trim().isEmpty) {
+      return null;
+    }
+    final String trimmed = authScheme.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map) {
+      return null;
+    }
+    final Object? rawFlows = decoded['flows'];
+    if (rawFlows is Map) {
+      final Object? cc =
+          rawFlows['clientCredentials'] ?? rawFlows['client_credentials'];
+      if (cc is Map) {
+        final String? tokenUrl = (cc['tokenUrl'] ?? cc['token_url'])
+            ?.toString();
+        if (tokenUrl != null && tokenUrl.isNotEmpty) {
+          return (tokenEndpoint: tokenUrl, grantType: 'client_credentials');
+        }
+      }
+      final Object? ac =
+          rawFlows['authorizationCode'] ?? rawFlows['authorization_code'];
+      if (ac is Map) {
+        final String? tokenUrl = (ac['tokenUrl'] ?? ac['token_url'])
+            ?.toString();
+        if (tokenUrl != null && tokenUrl.isNotEmpty) {
+          return (tokenEndpoint: tokenUrl, grantType: 'authorization_code');
+        }
+      }
+    }
+    final String? oidcTokenEndpoint =
+        (decoded['tokenEndpoint'] ?? decoded['token_endpoint'])?.toString();
+    if (oidcTokenEndpoint != null && oidcTokenEndpoint.isNotEmpty) {
+      final Object? grants =
+          decoded['grantTypesSupported'] ?? decoded['grant_types_supported'];
+      final bool isClientCreds =
+          grants is List && grants.contains('client_credentials');
+      return (
+        tokenEndpoint: oidcTokenEndpoint,
+        grantType: isClientCreds ? 'client_credentials' : 'authorization_code',
+      );
+    }
+    return null;
   }
 
   bool _isTokenAlreadyAvailable(OAuth2Auth oauth2) {
@@ -68,15 +178,7 @@ class OAuth2CredentialExchanger extends BaseCredentialExchanger {
       return original;
     }
 
-    final OAuth2Auth updated = OAuth2Auth(
-      clientId: oauth2.clientId,
-      clientSecret: oauth2.clientSecret,
-      authUri: oauth2.authUri,
-      nonce: oauth2.nonce,
-      state: oauth2.state,
-      redirectUri: oauth2.redirectUri,
-      authResponseUri: oauth2.authResponseUri,
-      authCode: oauth2.authCode,
+    final OAuth2Auth updated = oauth2.copyWith(
       accessToken: _readToken(tokens, 'access_token') ?? oauth2.accessToken,
       refreshToken: _readToken(tokens, 'refresh_token') ?? oauth2.refreshToken,
       idToken: _readToken(tokens, 'id_token') ?? oauth2.idToken,
@@ -84,10 +186,6 @@ class OAuth2CredentialExchanger extends BaseCredentialExchanger {
           _readInt(tokens, 'expires_at') ??
           _deriveExpiresAt(_readInt(tokens, 'expires_in'), oauth2.expiresAt),
       expiresIn: _readInt(tokens, 'expires_in') ?? oauth2.expiresIn,
-      audience: oauth2.audience,
-      codeVerifier: oauth2.codeVerifier,
-      codeChallengeMethod: oauth2.codeChallengeMethod,
-      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
     );
     return original.copyWith(oauth2: updated);
   }

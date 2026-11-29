@@ -73,11 +73,22 @@ class ContextFilterPlugin extends BasePlugin {
     int? numInvocationsToKeep,
     List<Content> Function(List<Content> contents)? customFilter,
     super.name = 'context_filter_plugin',
+    int removeAmount = 1,
   }) : _numInvocationsToKeep = numInvocationsToKeep,
-       _customFilter = customFilter;
+       _customFilter = customFilter,
+       _removeAmount = removeAmount {
+    if (_removeAmount < 1) {
+      throw ArgumentError.value(
+        _removeAmount,
+        'removeAmount',
+        'removeAmount must be at least 1',
+      );
+    }
+  }
 
   final int? _numInvocationsToKeep;
   final List<Content> Function(List<Content> contents)? _customFilter;
+  final int _removeAmount;
 
   /// Applies configured filtering to [llmRequest] contents.
   @override
@@ -94,7 +105,7 @@ class ContextFilterPlugin extends BasePlugin {
           contents,
           llmRequest: llmRequest,
         );
-        if (invocationStartIndices.length > keep) {
+        if (invocationStartIndices.length >= keep + _removeAmount) {
           int splitIndex =
               invocationStartIndices[invocationStartIndices.length - keep];
           splitIndex = _adjustSplitIndexToAvoidOrphanedFunctionResponses(

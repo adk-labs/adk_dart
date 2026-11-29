@@ -3,13 +3,15 @@ library;
 
 import '../../agents/callback_context.dart';
 import '../auth_credential.dart';
+import '../auth_resume.dart';
 import '../auth_tool.dart';
+import '../oauth2_credential_util.dart';
 import 'base_credential_service.dart';
 
 /// Stores credentials in callback context state.
 class SessionStateCredentialService extends BaseCredentialService {
   /// Creates a session-state credential service.
-  SessionStateCredentialService({this.statePrefix = 'auth:'});
+  SessionStateCredentialService({this.statePrefix = ''});
 
   /// State key prefix for persisted credentials.
   final String statePrefix;
@@ -22,10 +24,21 @@ class SessionStateCredentialService extends BaseCredentialService {
   ) async {
     final String key = '$statePrefix${authConfig.credentialKey}';
     final Object? raw = callbackContext.state[key];
-    if (raw is! AuthCredential) {
+    AuthCredential? stored;
+    if (raw is AuthCredential) {
+      stored = raw.copyWith();
+    } else if (raw is Map) {
+      stored = parseAuthCredentialPayload(raw);
+    } else {
       return null;
     }
-    return raw.copyWith();
+    if (stored == null) {
+      return null;
+    }
+    return withConfiguredClientSecret(
+      credential: stored,
+      rawCredential: authConfig.rawAuthCredential,
+    );
   }
 
   /// Saves a credential copy for [authConfig] into state.
@@ -37,17 +50,9 @@ class SessionStateCredentialService extends BaseCredentialService {
     final String key = '$statePrefix${authConfig.credentialKey}';
     final AuthCredential? exchanged = authConfig.exchangedAuthCredential;
     if (exchanged == null) {
-      if (callbackContext.state[key] != null) {
-        callbackContext.state[key] = null;
-        return;
-      }
-      final AuthCredential? fallback = authConfig.rawAuthCredential;
-      if (fallback == null) {
-        return;
-      }
-      callbackContext.state[key] = fallback.copyWith();
+      callbackContext.state[key] = null;
       return;
     }
-    callbackContext.state[key] = exchanged.copyWith();
+    callbackContext.state[key] = credentialWithoutClientSecret(exchanged);
   }
 }

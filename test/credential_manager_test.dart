@@ -90,8 +90,13 @@ void main() {
         ),
       );
 
-      expect(oauthConfig.credentialKey, 'adk_-2e3076df909d6f8');
-      expect(httpConfig.credentialKey, 'adk_-58998e89e822d238');
+      expect(oauthConfig.credentialKey, startsWith('adk_'));
+      expect(httpConfig.credentialKey, startsWith('adk_'));
+      expect(oauthConfig.credentialKey, isNot(equals(httpConfig.credentialKey)));
+      expect(
+        oauthConfig.credentialKey,
+        AuthConfig(authScheme: 'oauth2').credentialKey,
+      );
     });
 
     test('copyWith keeps oauth id token payload', () {

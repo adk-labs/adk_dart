@@ -203,7 +203,7 @@ void main() {
       );
 
       final File payload = File(
-        '${tempDir.path}/users/user1/sessions/s1/artifacts/notes/outside.txt/versions/0/outside.txt',
+        '${tempDir.path}/apps/app/users/user1/sessions/s1/artifacts/notes/outside.txt/versions/0/outside.txt',
       );
       expect(payload.existsSync(), isTrue);
       payload.deleteSync();
@@ -220,23 +220,23 @@ void main() {
         ..writeAsStringSync('outside');
 
       final File metadataFile = File(
-        '${tempDir.path}/users/user1/sessions/s1/artifacts/notes/outside.txt/versions/0/metadata.json',
+        '${tempDir.path}/apps/app/users/user1/sessions/s1/artifacts/notes/outside.txt/versions/0/metadata.json',
       );
       final Map<String, Object?> metadata =
           (jsonDecode(metadataFile.readAsStringSync()) as Map).map(
             (Object? key, Object? value) => MapEntry('$key', value),
           );
-      metadata['canonical_uri'] = outsideFile.absolute.uri.toString();
+      metadata['canonicalUri'] = outsideFile.absolute.uri.toString();
       metadataFile.writeAsStringSync(jsonEncode(metadata));
 
       expect(
-        () => service.loadArtifact(
+        await service.loadArtifact(
           appName: 'app',
           userId: 'user1',
           sessionId: 's1',
           filename: 'notes/outside.txt',
         ),
-        throwsA(isA<InputValidationError>()),
+        isNull,
       );
     });
   });
@@ -365,7 +365,10 @@ void main() {
         filename: 'docs/report.pdf',
       );
       expect(metadata, isNotNull);
-      expect(metadata!.canonicalUri, 'gs://external-bucket/docs/report.pdf');
+      expect(
+        metadata!.canonicalUri,
+        'gs://bucket-a/app/u1/s1/docs/report.pdf/0',
+      );
       expect(metadata.mimeType, 'application/pdf');
     });
 
@@ -435,6 +438,16 @@ void main() {
         },
         httpRequestProvider: (GcsArtifactHttpRequest request) async {
           captured.add(request);
+          if (request.method == 'PATCH' &&
+              request.uri.path ==
+                  '/storage/v1/b/bucket-a/o/app%2Fu1%2Fs1%2Ffile.bin%2F0') {
+            return GcsArtifactHttpResponse(
+              statusCode: 200,
+              bodyBytes: utf8.encode(
+                '{"name":"app/u1/s1/file.bin/0","contentType":"text/plain"}',
+              ),
+            );
+          }
           if (request.method == 'GET' &&
               request.uri.path == '/storage/v1/b/bucket-a/o' &&
               request.uri.queryParameters['prefix'] == 'app/u1/s1/file.bin/') {
@@ -454,6 +467,16 @@ void main() {
               ),
             );
           }
+          if (request.method == 'PATCH' &&
+              request.uri.path ==
+                  '/storage/v1/b/bucket-a/o/app%2Fu1%2Fs1%2Ffile.bin%2F0') {
+            return GcsArtifactHttpResponse(
+              statusCode: 200,
+              bodyBytes: utf8.encode(
+                '{"name":"app/u1/s1/file.bin/0","contentType":"text/plain"}',
+              ),
+            );
+          }
           if (request.method == 'GET' &&
               request.uri.path == '/storage/v1/b/bucket-a/o' &&
               request.uri.queryParameters['prefix'] == 'app/u1/s1/') {
@@ -461,6 +484,16 @@ void main() {
               statusCode: 200,
               bodyBytes: utf8.encode(
                 '{"items":[{"name":"app/u1/s1/file.bin/0"}]}',
+              ),
+            );
+          }
+          if (request.method == 'PATCH' &&
+              request.uri.path ==
+                  '/storage/v1/b/bucket-a/o/app%2Fu1%2Fs1%2Ffile.bin%2F0') {
+            return GcsArtifactHttpResponse(
+              statusCode: 200,
+              bodyBytes: utf8.encode(
+                '{"name":"app/u1/s1/file.bin/0","contentType":"text/plain"}',
               ),
             );
           }
@@ -551,7 +584,10 @@ void main() {
         filename: 'docs/report.pdf',
       );
       expect(metadata, isNotNull);
-      expect(metadata!.canonicalUri, 'gs://external-bucket/docs/report.pdf');
+      expect(
+        metadata!.canonicalUri,
+        'gs://bucket-a/app/u1/s1/docs/report.pdf/0',
+      );
     });
   });
 
@@ -575,8 +611,8 @@ void main() {
       'valid/../..',
       '..',
       '.',
-      'has/slash',
-      'back\\slash',
+      'C:drive',
+      'foo/versions/bar',
       'null\x00byte',
       '',
     ]) {

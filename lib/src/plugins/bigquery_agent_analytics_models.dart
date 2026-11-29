@@ -165,6 +165,9 @@ class BigQueryLoggerConfig {
     this.maxObservationSummariesPerSegment = 200,
     this.toolResultClassifier,
     this.responseTextKey,
+    this.enableOtelCorrelation = false,
+    this.customMetadataAllowlist,
+    this.flushOnRunEnd = true,
     this.onSchemaError,
     this.onSchemaReady,
   }) : clusteringFields =
@@ -288,6 +291,16 @@ class BigQueryLoggerConfig {
   /// Optional JSON object key used to populate `content.text_summary` on
   /// structured `AGENT_RESPONSE` events while keeping `content.response`.
   String? responseTextKey;
+
+  /// Whether to capture ambient OpenTelemetry span context when available.
+  bool enableOtelCorrelation;
+
+  /// Optional allowlist of keys to capture from `event.customMetadata` into
+  /// `attributes.adk.custom_metadata`.
+  List<String>? customMetadataAllowlist;
+
+  /// Whether to flush queued rows synchronously at the end of each run.
+  bool flushOnRunEnd;
 
   /// Optional callback invoked when schema or view setup fails.
   void Function(Object error, StackTrace stackTrace)? onSchemaError;

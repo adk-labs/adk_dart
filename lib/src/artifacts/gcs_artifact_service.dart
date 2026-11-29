@@ -78,6 +78,17 @@ typedef GcsArtifactHttpRequestProvider =
 /// Function that returns auth headers for GCS requests.
 typedef GcsArtifactAuthHeadersProvider = Future<Map<String, String>> Function();
 
+/// Function that generates a signed URL for a GCS object.
+typedef GcsSignedUrlGenerator =
+    Future<String> Function({
+      required String bucketName,
+      required String blobName,
+      required Duration expiration,
+      required String method,
+      String? signingVersion,
+      Map<String, Object?>? extraOptions,
+    });
+
 /// Artifact service implementation backed by Google Cloud Storage.
 class GcsArtifactService extends BaseArtifactService {
   /// Creates a GCS artifact service for [bucketName].
@@ -86,6 +97,7 @@ class GcsArtifactService extends BaseArtifactService {
     GcsArtifactMode mode = GcsArtifactMode.live,
     GcsArtifactHttpRequestProvider? httpRequestProvider,
     GcsArtifactAuthHeadersProvider? authHeadersProvider,
+    GcsSignedUrlGenerator? signedUrlGenerator,
     Uri? apiBaseUri,
     Uri? uploadApiBaseUri,
   }) : bucketName = _normalizeBucketName(bucketName),
@@ -96,27 +108,55 @@ class GcsArtifactService extends BaseArtifactService {
        _authHeadersProvider = mode == GcsArtifactMode.live
            ? (authHeadersProvider ?? _defaultGcsArtifactAuthHeadersProvider)
            : authHeadersProvider,
+       _signedUrlGenerator = signedUrlGenerator,
        _apiBaseUri = apiBaseUri ?? Uri.parse(_defaultApiBaseUri),
        _uploadApiBaseUri =
            uploadApiBaseUri ?? Uri.parse(_defaultUploadApiBaseUri);
 
   /// Creates an in-memory test-mode GCS artifact service.
-  factory GcsArtifactService.inMemory(String bucketName) {
-    return GcsArtifactService(bucketName, mode: GcsArtifactMode.inMemory);
+  factory GcsArtifactService.inMemory(
+    String bucketName, {
+    GcsSignedUrlGenerator? signedUrlGenerator,
+  }) {
+    return GcsArtifactService(
+      bucketName,
+      mode: GcsArtifactMode.inMemory,
+      signedUrlGenerator: signedUrlGenerator,
+    );
   }
 
   static const String _defaultApiBaseUri = 'https://storage.googleapis.com';
   static const String _defaultUploadApiBaseUri =
       'https://storage.googleapis.com/upload/storage/v1';
-  static const String _fileUriMetadataKey = 'adk_artifact_file_uri';
-  static const String _fileMimeTypeMetadataKey = 'adk_artifact_mime_type';
-  static const String _isTextMetadataKey = 'adk_artifact_is_text';
+  static const String _displayNameMetadataKey = 'adkDisplayName';
+  static const String _isTextMetadataKey = 'adkIsText';
+  static const String _fileUriMetadataKey = 'adkFileUri';
+  static const String _fileMimeTypeMetadataKey = 'adkFileMimeType';
+  static const String _legacyFileUriMetadataKey = 'file_uri';
+  static const String _legacyArtifactFileUriMetadataKey =
+      'adk_artifact_file_uri';
+  static const String _legacyArtifactMimeTypeMetadataKey =
+      'adk_artifact_mime_type';
+  static const String _legacyArtifactIsTextMetadataKey =
+      'adk_artifact_is_text';
+  static const Set<String> _internalMetadataKeys = <String>{
+    _displayNameMetadataKey,
+    _isTextMetadataKey,
+    _fileUriMetadataKey,
+    _fileMimeTypeMetadataKey,
+    _legacyFileUriMetadataKey,
+    _legacyArtifactFileUriMetadataKey,
+    _legacyArtifactMimeTypeMetadataKey,
+    _legacyArtifactIsTextMetadataKey,
+  };
+  static const int _maxSaveVersionAttempts = 10;
 
   /// GCS bucket name used for artifact objects.
   final String bucketName;
   final GcsArtifactMode _mode;
   final GcsArtifactHttpRequestProvider? _httpRequestProvider;
   final GcsArtifactAuthHeadersProvider? _authHeadersProvider;
+  final GcsSignedUrlGenerator? _signedUrlGenerator;
   final Uri _apiBaseUri;
   final Uri _uploadApiBaseUri;
   final Map<String, _GcsBlob> _blobs = <String, _GcsBlob>{};
@@ -187,12 +227,51 @@ class GcsArtifactService extends BaseArtifactService {
     );
   }
 
-  String _canonicalUriForBlob(String blobName, _GcsBlob blob) {
-    final String? fileUri = blob.fileUri;
-    if (fileUri != null && fileUri.isNotEmpty) {
-      return fileUri;
-    }
+  String _canonicalUriForBlob(String blobName) {
     return 'gs://$bucketName/$blobName';
+  }
+
+  int? _parseVersion(String blobName, String prefix) {
+    if (!blobName.startsWith(prefix)) {
+      return null;
+    }
+    final String suffix = blobName.substring(prefix.length);
+    if (suffix.isEmpty || suffix.contains('/')) {
+      return null;
+    }
+    if (!RegExp(r'^[0-9]+$').hasMatch(suffix)) {
+      return null;
+    }
+    return int.tryParse(suffix);
+  }
+
+  Map<String, Object?> _userMetadata(Map<String, Object?>? source) {
+    if (source == null || source.isEmpty) {
+      return <String, Object?>{};
+    }
+    final Map<String, Object?> result = <String, Object?>{};
+    source.forEach((String key, Object? value) {
+      if (!_internalMetadataKeys.contains(key)) {
+        result[key] = value;
+      }
+    });
+    return result;
+  }
+
+  String? _getFileUriFromMetadata(Map<String, String> metadata) {
+    return _normalizeMimeType(metadata[_fileUriMetadataKey]) ??
+        _normalizeMimeType(metadata[_legacyArtifactFileUriMetadataKey]) ??
+        _normalizeMimeType(metadata[_legacyFileUriMetadataKey]);
+  }
+
+  String? _getFileMimeTypeFromMetadata(Map<String, String> metadata) {
+    return _normalizeMimeType(metadata[_fileMimeTypeMetadataKey]) ??
+        _normalizeMimeType(metadata[_legacyArtifactMimeTypeMetadataKey]);
+  }
+
+  bool _isTextMetadata(Map<String, String> metadata) {
+    return metadata[_isTextMetadataKey] == 'true' ||
+        metadata[_legacyArtifactIsTextMetadataKey] == 'true';
   }
 
   bool _fileHasUserNamespace(String filename) {
@@ -441,6 +520,14 @@ class GcsArtifactService extends BaseArtifactService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
+    if (!_fileHasUserNamespace(filename)) {
+      if (sessionId == null || sessionId.isEmpty) {
+        throw InputValidationError(
+          'Session ID must be provided for session-scoped artifacts.',
+        );
+      }
+      validateSessionIdForFlatStorage(sessionId);
+    }
     final List<int> versions = await _listVersionsInMemory(
       appName: appName,
       userId: userId,
@@ -452,12 +539,12 @@ class GcsArtifactService extends BaseArtifactService {
     late final List<int> data;
     String? contentType;
     String? fileUri;
+    String? displayName;
     bool isText = false;
     if (artifact.inlineData != null) {
       data = List<int>.from(artifact.inlineData!.data);
-      contentType =
-          _normalizeMimeType(artifact.inlineData!.mimeType) ??
-          'application/octet-stream';
+      contentType = _normalizeMimeType(artifact.inlineData!.mimeType);
+      displayName = artifact.inlineData!.displayName;
     } else if (artifact.text != null) {
       data = utf8.encode(artifact.text!);
       contentType = 'text/plain';
@@ -495,10 +582,9 @@ class GcsArtifactService extends BaseArtifactService {
       data: data,
       contentType: contentType,
       createTime: DateTime.now().toUtc(),
-      metadata: customMetadata == null
-          ? <String, Object?>{}
-          : Map<String, Object?>.from(customMetadata),
+      metadata: _userMetadata(customMetadata),
       fileUri: fileUri,
+      displayName: displayName,
       isText: isText,
     );
 
@@ -513,27 +599,37 @@ class GcsArtifactService extends BaseArtifactService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
+    if (!_fileHasUserNamespace(filename)) {
+      if (sessionId == null || sessionId.isEmpty) {
+        throw InputValidationError(
+          'Session ID must be provided for session-scoped artifacts.',
+        );
+      }
+      validateSessionIdForFlatStorage(sessionId);
+    }
     final List<int> versions = await _listVersionsLive(
       appName: appName,
       userId: userId,
       filename: filename,
       sessionId: sessionId,
     );
-    final int version = versions.isEmpty ? 0 : (versions.last + 1);
+    int version = versions.isEmpty ? 0 : (versions.last + 1);
 
     late final List<int> data;
     String? contentType;
     String? fileUri;
-    bool isText = false;
+    final Map<String, String> metadata = _toGcsMetadata(customMetadata);
     if (artifact.inlineData != null) {
       data = List<int>.from(artifact.inlineData!.data);
-      contentType =
-          _normalizeMimeType(artifact.inlineData!.mimeType) ??
-          'application/octet-stream';
+      contentType = _normalizeMimeType(artifact.inlineData!.mimeType);
+      final String? displayName = artifact.inlineData!.displayName;
+      if (displayName != null && displayName.isNotEmpty) {
+        metadata[_displayNameMetadataKey] = displayName;
+      }
     } else if (artifact.text != null) {
       data = utf8.encode(artifact.text!);
       contentType = 'text/plain';
-      isText = true;
+      metadata[_isTextMetadataKey] = 'true';
     } else if (artifact.fileData != null) {
       final String parsedUri = artifact.fileData!.fileUri.trim();
       if (parsedUri.isEmpty) {
@@ -550,67 +646,73 @@ class GcsArtifactService extends BaseArtifactService {
       data = const <int>[];
       contentType = _normalizeMimeType(artifact.fileData!.mimeType);
       fileUri = _normalizeCanonicalFileUri(parsedUri);
+      metadata[_fileUriMetadataKey] = fileUri;
+      if (contentType != null) {
+        metadata[_fileMimeTypeMetadataKey] = contentType;
+      }
     } else {
       throw InputValidationError(
         'Artifact must have either inline_data, text, or file_data.',
       );
     }
 
-    final String blobName = _getBlobName(
-      appName,
-      userId,
-      filename,
-      version,
-      sessionId,
-    );
-
-    final GcsArtifactHttpResponse uploadResponse = await _sendLiveRequest(
-      method: 'POST',
-      uri: _buildUploadObjectUri(blobName),
-      headers: <String, String>{
-        'content-type': contentType ?? 'application/octet-stream',
-      },
-      bodyBytes: data,
-    );
-    if (uploadResponse.statusCode >= 400) {
-      throw StateError(
-        'GCS artifact upload failed (${uploadResponse.statusCode}) for '
-        'gs://$bucketName/$blobName.',
+    int attemptsLeft = _maxSaveVersionAttempts;
+    while (true) {
+      final String blobName = _getBlobName(
+        appName,
+        userId,
+        filename,
+        version,
+        sessionId,
       );
-    }
 
-    final Map<String, String> metadata = _toGcsMetadata(customMetadata);
-    if (fileUri != null) {
-      metadata[_fileUriMetadataKey] = fileUri;
-    }
-    if (artifact.fileData != null && contentType != null) {
-      metadata[_fileMimeTypeMetadataKey] = contentType;
-    }
-    if (metadata.isNotEmpty) {
-      if (isText) {
-        metadata[_isTextMetadataKey] = 'true';
-      }
-      final Map<String, Object?> patchBody = <String, Object?>{
-        'metadata': metadata,
-      };
-      if (contentType != null) {
-        patchBody['contentType'] = contentType;
-      }
-      final GcsArtifactHttpResponse patchResponse = await _sendLiveRequest(
-        method: 'PATCH',
-        uri: _buildObjectMetadataUri(blobName),
-        headers: const <String, String>{'content-type': 'application/json'},
-        bodyBytes: utf8.encode(jsonEncode(patchBody)),
+      final GcsArtifactHttpResponse uploadResponse = await _sendLiveRequest(
+        method: 'POST',
+        uri: _buildUploadObjectUri(blobName, ifGenerationMatch: 0),
+        headers: <String, String>{'content-type': ?contentType},
+        bodyBytes: data,
       );
-      if (patchResponse.statusCode >= 400) {
+      if (uploadResponse.statusCode == 412) {
+        attemptsLeft -= 1;
+        if (attemptsLeft <= 0) {
+          throw StateError(
+            'GCS artifact upload failed (412 Precondition Failed) for '
+            'gs://$bucketName/$blobName.',
+          );
+        }
+        version += 1;
+        continue;
+      }
+      if (uploadResponse.statusCode >= 400) {
         throw StateError(
-          'GCS artifact metadata patch failed (${patchResponse.statusCode}) '
-          'for gs://$bucketName/$blobName.',
+          'GCS artifact upload failed (${uploadResponse.statusCode}) for '
+          'gs://$bucketName/$blobName.',
         );
       }
-    }
 
-    return version;
+      if (metadata.isNotEmpty) {
+        final Map<String, Object?> patchBody = <String, Object?>{
+          'metadata': metadata,
+        };
+        if (contentType != null) {
+          patchBody['contentType'] = contentType;
+        }
+        final GcsArtifactHttpResponse patchResponse = await _sendLiveRequest(
+          method: 'PATCH',
+          uri: _buildObjectMetadataUri(blobName),
+          headers: const <String, String>{'content-type': 'application/json'},
+          bodyBytes: utf8.encode(jsonEncode(patchBody)),
+        );
+        if (patchResponse.statusCode >= 400) {
+          throw StateError(
+            'GCS artifact metadata patch failed (${patchResponse.statusCode}) '
+            'for gs://$bucketName/$blobName.',
+          );
+        }
+      }
+
+      return version;
+    }
   }
 
   Future<Part?> _loadArtifactInMemory({
@@ -663,14 +765,16 @@ class GcsArtifactService extends BaseArtifactService {
     if (blob.isText) {
       return Part.text(utf8.decode(blob.data, allowMalformed: true));
     }
-    if (blob.data.isEmpty) {
-      return null;
-    }
 
-    return Part.fromInlineData(
+    final Part loaded = Part.fromInlineData(
       mimeType: blob.contentType ?? 'application/octet-stream',
       data: blob.data,
+      displayName: blob.displayName,
     );
+    if (isRewindTombstone(loaded)) {
+      return null;
+    }
+    return loaded;
   }
 
   Future<Part?> _loadArtifactLive({
@@ -710,13 +814,10 @@ class GcsArtifactService extends BaseArtifactService {
     }
 
     final Map<String, String> metadata = _asStringMap(blobMetadata['metadata']);
-    final String? fileUri =
-        _normalizeMimeType(metadata[_fileUriMetadataKey]) ??
-        _normalizeMimeType(metadata['adkFileUri']);
-    final String? resolvedMimeType =
-        _normalizeMimeType(_asNullableString(blobMetadata['contentType'])) ??
-        _normalizeMimeType(metadata[_fileMimeTypeMetadataKey]) ??
-        _normalizeMimeType(metadata['adkFileMimeType']);
+    final String? fileUri = _getFileUriFromMetadata(metadata);
+    final String? blobContentType = _normalizeMimeType(
+      _asNullableString(blobMetadata['contentType']),
+    );
     if (fileUri != null) {
       final Future<Part?>? dereferenced = _dereferenceFileUri(
         fileUri,
@@ -728,6 +829,8 @@ class GcsArtifactService extends BaseArtifactService {
       if (dereferenced != null) {
         return dereferenced;
       }
+      final String? resolvedMimeType =
+          _getFileMimeTypeFromMetadata(metadata) ?? blobContentType;
       return Part.fromFileData(
         fileUri: _normalizeCanonicalFileUri(fileUri),
         mimeType: resolvedMimeType,
@@ -747,23 +850,24 @@ class GcsArtifactService extends BaseArtifactService {
         'gs://$bucketName/$blobName.',
       );
     }
-    final bool isText =
-        metadata[_isTextMetadataKey] == 'true' ||
-        metadata['adkIsText'] == 'true' ||
-        resolvedMimeType == 'text/plain';
-    if (isText) {
+    if (_isTextMetadata(metadata)) {
       return Part.text(
         utf8.decode(mediaResponse.bodyBytes, allowMalformed: true),
       );
     }
-    if (mediaResponse.bodyBytes.isEmpty) {
+
+    final String? displayName = _asNullableString(
+      metadata[_displayNameMetadataKey],
+    );
+    final Part loaded = Part.fromInlineData(
+      mimeType: blobContentType ?? 'application/octet-stream',
+      data: mediaResponse.bodyBytes,
+      displayName: displayName,
+    );
+    if (isRewindTombstone(loaded)) {
       return null;
     }
-
-    return Part.fromInlineData(
-      mimeType: resolvedMimeType ?? 'application/octet-stream',
-      data: mediaResponse.bodyBytes,
-    );
+    return loaded;
   }
 
   Future<List<String>> _listArtifactKeysInMemory({
@@ -902,15 +1006,12 @@ class GcsArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    final String prefix = _getBlobPrefix(appName, userId, filename, sessionId);
+    final String prefix =
+        '${_getBlobPrefix(appName, userId, filename, sessionId)}/';
 
     final List<int> versions = <int>[];
     for (final String blobName in _blobs.keys) {
-      if (!blobName.startsWith('$prefix/')) {
-        continue;
-      }
-      final String tail = blobName.split('/').last;
-      final int? version = int.tryParse(tail);
+      final int? version = _parseVersion(blobName, prefix);
       if (version != null) {
         versions.add(version);
       }
@@ -925,15 +1026,12 @@ class GcsArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    final String prefix = _getBlobPrefix(appName, userId, filename, sessionId);
-    final List<String> blobNames = await _listObjectNames(prefix: '$prefix/');
+    final String prefix =
+        '${_getBlobPrefix(appName, userId, filename, sessionId)}/';
+    final List<String> blobNames = await _listObjectNames(prefix: prefix);
     final List<int> versions = <int>[];
     for (final String blobName in blobNames) {
-      if (!blobName.startsWith('$prefix/')) {
-        continue;
-      }
-      final String tail = blobName.split('/').last;
-      final int? version = int.tryParse(tail);
+      final int? version = _parseVersion(blobName, prefix);
       if (version != null) {
         versions.add(version);
       }
@@ -971,10 +1069,10 @@ class GcsArtifactService extends BaseArtifactService {
       artifactVersions.add(
         ArtifactVersion(
           version: version,
-          canonicalUri: _canonicalUriForBlob(blobName, blob),
+          canonicalUri: _canonicalUriForBlob(blobName),
           createTime: blob.createTime.millisecondsSinceEpoch / 1000,
           mimeType: blob.contentType,
-          customMetadata: Map<String, Object?>.from(blob.metadata),
+          customMetadata: _userMetadata(blob.metadata),
         ),
       );
     }
@@ -1052,10 +1150,10 @@ class GcsArtifactService extends BaseArtifactService {
 
     return ArtifactVersion(
       version: versionToRead,
-      canonicalUri: _canonicalUriForBlob(blobName, blob),
+      canonicalUri: _canonicalUriForBlob(blobName),
       createTime: blob.createTime.millisecondsSinceEpoch / 1000,
       mimeType: blob.contentType,
-      customMetadata: Map<String, Object?>.from(blob.metadata),
+      customMetadata: _userMetadata(blob.metadata),
     );
   }
 
@@ -1095,10 +1193,7 @@ class GcsArtifactService extends BaseArtifactService {
     }
 
     final Map<String, String> metadata = _asStringMap(blobMetadata['metadata']);
-    final String? fileUri = _normalizeMimeType(metadata[_fileUriMetadataKey]);
-    final String canonicalUri = fileUri == null
-        ? 'gs://$bucketName/$blobName'
-        : _normalizeCanonicalFileUri(fileUri);
+    final String canonicalUri = 'gs://$bucketName/$blobName';
 
     return ArtifactVersion(
       version: versionToRead,
@@ -1106,44 +1201,225 @@ class GcsArtifactService extends BaseArtifactService {
       createTime: _resolveCreateTimeSeconds(blobMetadata),
       mimeType:
           _normalizeMimeType(_asNullableString(blobMetadata['contentType'])) ??
-          _normalizeMimeType(metadata[_fileMimeTypeMetadataKey]),
+          _getFileMimeTypeFromMetadata(metadata),
       customMetadata: _toArtifactCustomMetadata(metadata),
     );
   }
 
-  Future<List<String>> _listObjectNames({required String prefix}) async {
-    final GcsArtifactHttpResponse response = await _sendLiveRequest(
-      method: 'GET',
-      uri: _buildListObjectsUri(prefix: prefix),
-    );
-    if (response.statusCode == 404) {
-      return const <String>[];
-    }
-    if (response.statusCode >= 400) {
-      throw StateError(
-        'GCS object list failed (${response.statusCode}) for prefix '
-        '$prefix.',
+  /// Generates an authenticated browser URL for an artifact, or `null` if
+  /// missing or referencing an external non-`artifact://` URI.
+  Future<String?> getAuthenticatedUrl({
+    required String appName,
+    required String userId,
+    required String filename,
+    String? sessionId,
+    int? version,
+    int remainingDepth = maxArtifactReferenceDepth,
+  }) async {
+    int? versionToRead = version;
+    if (versionToRead == null) {
+      final List<int> versions = await listVersions(
+        appName: appName,
+        userId: userId,
+        filename: filename,
+        sessionId: sessionId,
       );
+      if (versions.isEmpty) {
+        return null;
+      }
+      versionToRead = versions.last;
     }
 
-    final Map<String, Object?> decoded = _decodeJsonObject(response.bodyBytes);
-    final List<Object?> items = decoded['items'] is List
-        ? List<Object?>.from(decoded['items'] as List)
-        : const <Object?>[];
-    final List<String> names = <String>[];
-    for (final Object? item in items) {
-      if (item is! Map) {
-        continue;
+    final String blobName = _getBlobName(
+      appName,
+      userId,
+      filename,
+      versionToRead,
+      sessionId,
+    );
+
+    String? fileUri;
+    if (_mode == GcsArtifactMode.inMemory) {
+      final _GcsBlob? blob = _blobs[blobName];
+      if (blob == null) {
+        return null;
       }
-      final Map<String, Object?> map = item.map(
-        (Object? key, Object? value) => MapEntry('$key', value),
+      fileUri = blob.fileUri;
+    } else {
+      final Map<String, Object?>? blobMetadata = await _getObjectMetadata(
+        blobName,
       );
-      final String? name = _asNullableString(map['name']);
-      if (name == null || name.isEmpty) {
-        continue;
+      if (blobMetadata == null) {
+        return null;
       }
-      names.add(name);
+      final Map<String, String> metadata = _asStringMap(
+        blobMetadata['metadata'],
+      );
+      fileUri = _getFileUriFromMetadata(metadata);
     }
+
+    if (fileUri != null && fileUri.isNotEmpty) {
+      if (fileUri.startsWith('artifact://')) {
+        final ParsedArtifactUri parsedUri = resolveArtifactReference(
+          fileUri: fileUri,
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+          remainingDepth: remainingDepth,
+        );
+        return getAuthenticatedUrl(
+          appName: parsedUri.appName,
+          userId: parsedUri.userId,
+          filename: parsedUri.filename,
+          sessionId: parsedUri.sessionId,
+          version: parsedUri.version,
+          remainingDepth: remainingDepth - 1,
+        );
+      }
+      return null;
+    }
+
+    final String quotedBlobName = blobName
+        .split('/')
+        .map(Uri.encodeComponent)
+        .join('/');
+    return 'https://storage.cloud.google.com/$bucketName/$quotedBlobName';
+  }
+
+  /// Generates a time-limited signed URL for an artifact, or `null` if missing
+  /// or referencing an external non-`artifact://` URI.
+  Future<String?> getSignedUrl({
+    required String appName,
+    required String userId,
+    required String filename,
+    String? sessionId,
+    int? version,
+    Duration? expiration,
+    String method = 'GET',
+    String? signingVersion,
+    Map<String, Object?>? extraSigningOptions,
+    int remainingDepth = maxArtifactReferenceDepth,
+  }) async {
+    int? versionToRead = version;
+    if (versionToRead == null) {
+      final List<int> versions = await listVersions(
+        appName: appName,
+        userId: userId,
+        filename: filename,
+        sessionId: sessionId,
+      );
+      if (versions.isEmpty) {
+        return null;
+      }
+      versionToRead = versions.last;
+    }
+
+    final String blobName = _getBlobName(
+      appName,
+      userId,
+      filename,
+      versionToRead,
+      sessionId,
+    );
+
+    String? fileUri;
+    if (_mode == GcsArtifactMode.inMemory) {
+      final _GcsBlob? blob = _blobs[blobName];
+      if (blob == null) {
+        return null;
+      }
+      fileUri = blob.fileUri;
+    } else {
+      final Map<String, Object?>? blobMetadata = await _getObjectMetadata(
+        blobName,
+      );
+      if (blobMetadata == null) {
+        return null;
+      }
+      final Map<String, String> metadata = _asStringMap(
+        blobMetadata['metadata'],
+      );
+      fileUri = _getFileUriFromMetadata(metadata);
+    }
+
+    if (fileUri != null && fileUri.isNotEmpty) {
+      if (fileUri.startsWith('artifact://')) {
+        final ParsedArtifactUri parsedUri = resolveArtifactReference(
+          fileUri: fileUri,
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+          remainingDepth: remainingDepth,
+        );
+        return getSignedUrl(
+          appName: parsedUri.appName,
+          userId: parsedUri.userId,
+          filename: parsedUri.filename,
+          sessionId: parsedUri.sessionId,
+          version: parsedUri.version,
+          expiration: expiration,
+          method: method,
+          signingVersion: signingVersion,
+          extraSigningOptions: extraSigningOptions,
+          remainingDepth: remainingDepth - 1,
+        );
+      }
+      return null;
+    }
+
+    final GcsSignedUrlGenerator? generator = _signedUrlGenerator;
+    if (generator == null) {
+      throw UnsupportedError(
+        'GcsArtifactService.getSignedUrl requires a signedUrlGenerator.',
+      );
+    }
+    return generator(
+      bucketName: bucketName,
+      blobName: blobName,
+      expiration: expiration ?? const Duration(hours: 1),
+      method: method,
+      signingVersion: signingVersion,
+      extraOptions: extraSigningOptions,
+    );
+  }
+
+  Future<List<String>> _listObjectNames({required String prefix}) async {
+    final List<String> names = <String>[];
+    String? pageToken;
+    do {
+      final GcsArtifactHttpResponse response = await _sendLiveRequest(
+        method: 'GET',
+        uri: _buildListObjectsUri(prefix: prefix, pageToken: pageToken),
+      );
+      if (response.statusCode == 404) {
+        return const <String>[];
+      }
+      if (response.statusCode >= 400) {
+        throw StateError(
+          'GCS object list failed (${response.statusCode}) for prefix '
+          '$prefix.',
+        );
+      }
+
+      final Map<String, Object?> decoded = _decodeJsonObject(response.bodyBytes);
+      final List<Object?> items = decoded['items'] is List
+          ? List<Object?>.from(decoded['items'] as List)
+          : const <Object?>[];
+      for (final Object? item in items) {
+        if (item is! Map) {
+          continue;
+        }
+        final Map<String, Object?> map = item.map(
+          (Object? key, Object? value) => MapEntry('$key', value),
+        );
+        final String? name = _asNullableString(map['name']);
+        if (name == null || name.isEmpty) {
+          continue;
+        }
+        names.add(name);
+      }
+      pageToken = _asNullableString(decoded['nextPageToken']);
+    } while (pageToken != null);
     names.sort();
     return names;
   }
@@ -1199,22 +1475,26 @@ class GcsArtifactService extends BaseArtifactService {
     );
   }
 
-  Uri _buildUploadObjectUri(String blobName) {
+  Uri _buildUploadObjectUri(String blobName, {int? ifGenerationMatch}) {
     return _buildUri(
       baseUri: _uploadApiBaseUri,
       pathSegments: <String>['b', bucketName, 'o'],
       queryParameters: <String, String>{
         'uploadType': 'media',
         'name': blobName,
+        if (ifGenerationMatch != null) 'ifGenerationMatch': '$ifGenerationMatch',
       },
     );
   }
 
-  Uri _buildListObjectsUri({required String prefix}) {
+  Uri _buildListObjectsUri({required String prefix, String? pageToken}) {
     return _buildUri(
       baseUri: _apiBaseUri,
       pathSegments: <String>['storage', 'v1', 'b', bucketName, 'o'],
-      queryParameters: <String, String>{'prefix': prefix},
+      queryParameters: <String, String>{
+        'prefix': prefix,
+        if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
+      },
     );
   }
 
@@ -1262,7 +1542,7 @@ class GcsArtifactService extends BaseArtifactService {
     }
     for (final MapEntry<String, Object?> entry in customMetadata.entries) {
       final String key = entry.key.trim();
-      if (key.isEmpty) {
+      if (key.isEmpty || _internalMetadataKeys.contains(key)) {
         continue;
       }
       final Object? value = entry.value;
@@ -1277,13 +1557,7 @@ class GcsArtifactService extends BaseArtifactService {
   Map<String, Object?> _toArtifactCustomMetadata(Map<String, String> metadata) {
     final Map<String, Object?> custom = <String, Object?>{};
     for (final MapEntry<String, String> entry in metadata.entries) {
-      if (entry.key == _fileUriMetadataKey ||
-          entry.key == _fileMimeTypeMetadataKey ||
-          entry.key == _isTextMetadataKey ||
-          entry.key == 'adkFileUri' ||
-          entry.key == 'adkFileMimeType' ||
-          entry.key == 'adkIsText' ||
-          entry.key == 'adkDisplayName') {
+      if (_internalMetadataKeys.contains(entry.key)) {
         continue;
       }
       custom[entry.key] = entry.value;
@@ -1405,6 +1679,7 @@ class _GcsBlob {
     required this.createTime,
     required this.metadata,
     this.fileUri,
+    this.displayName,
     this.isText = false,
   });
 
@@ -1413,6 +1688,7 @@ class _GcsBlob {
   final DateTime createTime;
   final Map<String, Object?> metadata;
   final String? fileUri;
+  final String? displayName;
   final bool isText;
 }
 

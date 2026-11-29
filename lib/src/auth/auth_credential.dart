@@ -49,6 +49,15 @@ class HttpCredentials {
       token: identical(token, _sentinel) ? this.token : token as String?,
     );
   }
+
+  /// Serializes these HTTP credentials to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      if (username != null) 'username': username,
+      if (password != null) 'password': password,
+      if (token != null) 'token': token,
+    };
+  }
 }
 
 /// HTTP authentication configuration.
@@ -81,6 +90,15 @@ class HttpAuth {
       additionalHeaders:
           additionalHeaders ?? Map<String, String>.from(this.additionalHeaders),
     );
+  }
+
+  /// Serializes this HTTP auth configuration to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'scheme': scheme,
+      'credentials': credentials.toJson(),
+      if (additionalHeaders.isNotEmpty) 'additionalHeaders': additionalHeaders,
+    };
   }
 }
 
@@ -235,12 +253,38 @@ class OAuth2Auth {
           tokenEndpointAuthMethod ?? this.tokenEndpointAuthMethod,
     );
   }
+
+  /// Serializes this OAuth2 auth payload to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      if (clientId != null) 'clientId': clientId,
+      if (clientSecret != null) 'clientSecret': clientSecret,
+      if (authUri != null) 'authUri': authUri,
+      if (nonce != null) 'nonce': nonce,
+      if (state != null) 'state': state,
+      if (redirectUri != null) 'redirectUri': redirectUri,
+      if (authResponseUri != null) 'authResponseUri': authResponseUri,
+      if (authCode != null) 'authCode': authCode,
+      if (accessToken != null) 'accessToken': accessToken,
+      if (refreshToken != null) 'refreshToken': refreshToken,
+      if (idToken != null) 'idToken': idToken,
+      if (expiresAt != null) 'expiresAt': expiresAt,
+      if (expiresIn != null) 'expiresIn': expiresIn,
+      if (audience != null) 'audience': audience,
+      if (prompt != null) 'prompt': prompt,
+      if (codeVerifier != null) 'codeVerifier': codeVerifier,
+      if (codeChallengeMethod != null)
+        'codeChallengeMethod': codeChallengeMethod,
+      'tokenEndpointAuthMethod': tokenEndpointAuthMethod,
+    };
+  }
 }
 
 /// Google service account key fields.
 class ServiceAccountCredential {
   /// Creates service-account credentials.
   ServiceAccountCredential({
+    this.type = '',
     required this.projectId,
     required this.privateKeyId,
     required this.privateKey,
@@ -248,7 +292,13 @@ class ServiceAccountCredential {
     required this.clientId,
     required this.authUri,
     required this.tokenUri,
+    this.authProviderX509CertUrl = '',
+    this.clientX509CertUrl = '',
+    this.universeDomain = '',
   });
+
+  /// Credential type (typically `'service_account'`).
+  String type;
 
   /// Project ID from the service account JSON.
   String projectId;
@@ -271,9 +321,19 @@ class ServiceAccountCredential {
   /// Token URI.
   String tokenUri;
 
+  /// URL for auth provider's X.509 cert.
+  String authProviderX509CertUrl;
+
+  /// URL for the client's X.509 cert.
+  String clientX509CertUrl;
+
+  /// The universe domain.
+  String universeDomain;
+
   /// Returns a deep copy of this service-account credential.
   ServiceAccountCredential copyWith() {
     return ServiceAccountCredential(
+      type: type,
       projectId: projectId,
       privateKeyId: privateKeyId,
       privateKey: privateKey,
@@ -281,7 +341,29 @@ class ServiceAccountCredential {
       clientId: clientId,
       authUri: authUri,
       tokenUri: tokenUri,
+      authProviderX509CertUrl: authProviderX509CertUrl,
+      clientX509CertUrl: clientX509CertUrl,
+      universeDomain: universeDomain,
     );
+  }
+
+  /// Serializes this service-account credential to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      if (type.isNotEmpty) 'type': type,
+      'projectId': projectId,
+      'privateKeyId': privateKeyId,
+      'privateKey': privateKey,
+      'clientEmail': clientEmail,
+      'clientId': clientId,
+      'authUri': authUri,
+      'tokenUri': tokenUri,
+      if (authProviderX509CertUrl.isNotEmpty)
+        'authProviderX509CertUrl': authProviderX509CertUrl,
+      if (clientX509CertUrl.isNotEmpty)
+        'clientX509CertUrl': clientX509CertUrl,
+      if (universeDomain.isNotEmpty) 'universeDomain': universeDomain,
+    };
   }
 }
 
@@ -295,6 +377,12 @@ class ServiceAccountAuth {
     this.useIdToken = false,
     this.audience,
   }) : scopes = scopes ?? <String>[] {
+    if (!useDefaultCredential && serviceAccountCredential == null) {
+      throw ArgumentError(
+        'serviceAccountCredential is required when '
+        'useDefaultCredential is false.',
+      );
+    }
     if (useIdToken && (audience == null || audience!.isEmpty)) {
       throw ArgumentError(
         'audience is required when useIdToken is true. '
@@ -327,6 +415,18 @@ class ServiceAccountAuth {
       useIdToken: useIdToken,
       audience: audience,
     );
+  }
+
+  /// Serializes this service-account auth configuration to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      if (serviceAccountCredential != null)
+        'serviceAccountCredential': serviceAccountCredential!.toJson(),
+      'scopes': List<String>.from(scopes),
+      'useDefaultCredential': useDefaultCredential,
+      'useIdToken': useIdToken,
+      if (audience != null) 'audience': audience,
+    };
   }
 }
 
@@ -385,6 +485,18 @@ class AuthCredential {
           ? this.serviceAccount?.copyWith()
           : serviceAccount as ServiceAccountAuth?,
     );
+  }
+
+  /// Serializes this credential payload to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'authType': authType.name,
+      if (resourceRef != null) 'resourceRef': resourceRef,
+      if (apiKey != null) 'apiKey': apiKey,
+      if (http != null) 'http': http!.toJson(),
+      if (oauth2 != null) 'oauth2': oauth2!.toJson(),
+      if (serviceAccount != null) 'serviceAccount': serviceAccount!.toJson(),
+    };
   }
 }
 

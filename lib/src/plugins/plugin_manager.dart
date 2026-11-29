@@ -15,10 +15,16 @@ import 'base_plugin.dart';
 /// Exception thrown for plugin manager callback/close failures.
 class PluginManagerException implements Exception {
   /// Creates a plugin manager exception with [message].
-  PluginManagerException(this.message);
+  PluginManagerException(this.message, {this.cause, this.stackTrace});
 
   /// Error message describing the plugin manager failure.
   final String message;
+
+  /// Underlying exception or error that triggered this failure, if any.
+  final Object? cause;
+
+  /// Stack trace captured when [cause] was thrown, if any.
+  final StackTrace? stackTrace;
 
   @override
   String toString() => 'PluginManagerException: $message';
@@ -66,10 +72,12 @@ class PluginManager {
         if (result != null) {
           return result;
         }
-      } catch (error) {
+      } catch (error, stackTrace) {
         throw PluginManagerException(
           "Error in plugin '${plugin.name}' during "
           "'$callbackName' callback: $error",
+          cause: error,
+          stackTrace: stackTrace,
         );
       }
     }

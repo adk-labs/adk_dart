@@ -1,6 +1,7 @@
 /// OAuth2/OpenID discovery models and network helper utilities.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,10 +33,30 @@ class AuthorizationServerMetadata {
 
   /// Creates metadata from JSON payload.
   factory AuthorizationServerMetadata.fromJson(Map<String, Object?> json) {
+    final String? issuer = json['issuer'] is String
+        ? (json['issuer'] as String).trim()
+        : null;
+    final String? authorizationEndpoint =
+        json['authorization_endpoint'] is String
+        ? (json['authorization_endpoint'] as String).trim()
+        : null;
+    final String? tokenEndpoint = json['token_endpoint'] is String
+        ? (json['token_endpoint'] as String).trim()
+        : null;
+    if (issuer == null ||
+        issuer.isEmpty ||
+        authorizationEndpoint == null ||
+        authorizationEndpoint.isEmpty ||
+        tokenEndpoint == null ||
+        tokenEndpoint.isEmpty) {
+      throw const FormatException(
+        'Missing required authorization server metadata fields.',
+      );
+    }
     return AuthorizationServerMetadata(
-      issuer: (json['issuer'] ?? '').toString(),
-      authorizationEndpoint: (json['authorization_endpoint'] ?? '').toString(),
-      tokenEndpoint: (json['token_endpoint'] ?? '').toString(),
+      issuer: issuer,
+      authorizationEndpoint: authorizationEndpoint,
+      tokenEndpoint: tokenEndpoint,
       scopesSupported:
           (json['scopes_supported'] as List<Object?>?)
               ?.map((Object? value) => value?.toString() ?? '')
@@ -63,8 +84,16 @@ class ProtectedResourceMetadata {
 
   /// Creates metadata from JSON payload.
   factory ProtectedResourceMetadata.fromJson(Map<String, Object?> json) {
+    final String? resource = json['resource'] is String
+        ? (json['resource'] as String).trim()
+        : null;
+    if (resource == null || resource.isEmpty) {
+      throw const FormatException(
+        'Missing required protected resource metadata field: resource.',
+      );
+    }
     return ProtectedResourceMetadata(
-      resource: (json['resource'] ?? '').toString(),
+      resource: resource,
       authorizationServers:
           (json['authorization_servers'] as List<Object?>?)
               ?.map((Object? value) => value?.toString() ?? '')
@@ -123,7 +152,9 @@ class OAuth2DiscoveryManager {
         continue;
       }
       try {
-        final ({int statusCode, String body}) response = await _httpGet(uri);
+        final ({int statusCode, String body}) response = await _httpGet(
+          uri,
+        ).timeout(const Duration(seconds: 5));
         if (response.statusCode < 200 || response.statusCode >= 300) {
           continue;
         }
@@ -141,6 +172,8 @@ class OAuth2DiscoveryManager {
         if (_normalizeUrl(metadata.issuer) == _normalizeUrl(issuerUrl)) {
           return metadata;
         }
+      } on TimeoutException {
+        continue;
       } on FormatException {
         continue;
       } on SocketException {
@@ -175,7 +208,9 @@ class OAuth2DiscoveryManager {
     }
 
     try {
-      final ({int statusCode, String body}) response = await _httpGet(uri);
+      final ({int statusCode, String body}) response = await _httpGet(
+        uri,
+      ).timeout(const Duration(seconds: 5));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return null;
       }
@@ -193,6 +228,8 @@ class OAuth2DiscoveryManager {
       if (_normalizeUrl(metadata.resource) == _normalizeUrl(resourceUrl)) {
         return metadata;
       }
+    } on TimeoutException {
+      return null;
     } on FormatException {
       return null;
     } on SocketException {
@@ -206,12 +243,20 @@ class OAuth2DiscoveryManager {
 }
 
 Future<({int statusCode, String body})> _defaultHttpGet(Uri uri) async {
-  final HttpClient client = HttpClient();
+  final HttpClient client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5);
   try {
-    final HttpClientRequest request = await client.getUrl(uri);
+    final HttpClientRequest request = await client
+        .getUrl(uri)
+        .timeout(const Duration(seconds: 5));
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    final HttpClientResponse response = await request.close();
-    final String body = await utf8.decoder.bind(response).join();
+    final HttpClientResponse response = await request.close().timeout(
+      const Duration(seconds: 5),
+    );
+    final String body = await utf8.decoder
+        .bind(response)
+        .join()
+        .timeout(const Duration(seconds: 5));
     return (statusCode: response.statusCode, body: body);
   } finally {
     client.close();

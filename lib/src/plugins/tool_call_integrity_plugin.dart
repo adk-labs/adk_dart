@@ -47,6 +47,12 @@ Object? _validateAndSortJsonValue(Object? value) {
     if (value.isNaN || value.isInfinite) {
       throw const FormatException('Out of range float values are not JSON compliant');
     }
+    if (value.isFinite && value == value.roundToDouble()) {
+      final int asInt = value.toInt();
+      if (asInt.toDouble() == value) {
+        return asInt;
+      }
+    }
     return value;
   }
   if (value is num) {
@@ -105,16 +111,26 @@ Map<String, Object?> _jsonArgs(FunctionCall fc) {
   }
 }
 
-Uint8List _fcPayload(FunctionCall fc) {
+Uint8List _fcPayload(
+  FunctionCall fc,
+  Event event,
+  InvocationContext invCtx,
+) {
   if (fc.name.isEmpty) {
     throw ToolCallIntegrityError(
       'Function call (id=${fc.id}) is missing a name.',
     );
   }
   final Map<String, Object?> canonicalMap = <String, Object?>{
+    'app_name': invCtx.appName,
     'args': _jsonArgs(fc),
+    'author': event.author,
+    'branch': event.branch,
     'id': fc.id,
+    'invocation_id': event.invocationId,
     'name': fc.name,
+    'session_id': invCtx.session.id,
+    'user_id': invCtx.userId,
   };
   return Uint8List.fromList(utf8.encode(_canonicalJson(canonicalMap)));
 }
@@ -247,11 +263,16 @@ class ToolCallIntegrityPlugin extends BasePlugin {
     return markRestored(copy);
   }
 
-  bool _verifyFc(FunctionCall fc, String stamp) {
+  bool _verifyFc(
+    FunctionCall fc,
+    Event event,
+    InvocationContext invCtx,
+    String stamp,
+  ) {
     if (!stamp.startsWith(stampPrefix)) {
       return false;
     }
-    final Uint8List payload = _fcPayload(fc);
+    final Uint8List payload = _fcPayload(fc, event, invCtx);
     for (final Uint8List key in _keys) {
       if (_constantTimeEquals(stamp, _computeStamp(key, payload))) {
         return true;
@@ -298,7 +319,10 @@ class ToolCallIntegrityPlugin extends BasePlugin {
         }
         seenIds.add(callId);
       }
-      stamps[callId] = _computeStamp(_primaryKey, _fcPayload(fc));
+      stamps[callId] = _computeStamp(
+        _primaryKey,
+        _fcPayload(fc, event, invocationContext),
+      );
     }
 
     if (stamps.isEmpty) {
@@ -308,19 +332,9 @@ class ToolCallIntegrityPlugin extends BasePlugin {
     final Map<String, dynamic> meta = event.customMetadata == null
         ? <String, dynamic>{}
         : Map<String, dynamic>.from(event.customMetadata!);
-    final Object? existing = meta[hmacMetaKey];
-    final Map<String, String> mergedStamps = <String, String>{};
-    if (existing is Map) {
-      existing.forEach((Object? key, Object? value) {
-        if (key is String && value is String) {
-          mergedStamps[key] = value;
-        }
-      });
-    }
-    mergedStamps.addAll(stamps);
-    meta[hmacMetaKey] = mergedStamps;
+    meta[hmacMetaKey] = stamps;
     event.customMetadata = meta;
-    return event;
+    return null;
   }
 
   @override
@@ -352,11 +366,7 @@ class ToolCallIntegrityPlugin extends BasePlugin {
       for (final FunctionCall fc in calls) {
         final String? callId = fc.id;
         if (callId == null || callId.isEmpty) {
-          if (!allowUnstampedCalls) {
-            throw ToolCallIntegrityError(
-              "Session contains tool call '${fc.name}' without an id.",
-            );
-          }
+          _unstamped(fc.name, callId);
           continue;
         }
         if (seenInEvent.contains(callId)) {
@@ -369,7 +379,7 @@ class ToolCallIntegrityPlugin extends BasePlugin {
         final String? stamp = stampMap?[callId];
         if (stamp == null) {
           _unstamped(fc.name, callId);
-        } else if (!_verifyFc(fc, stamp)) {
+        } else if (!_verifyFc(fc, event, invocationContext, stamp)) {
           throw ToolCallIntegrityError(
             "Integrity check failed for session tool call '${fc.name}' (id=$callId).",
           );
@@ -462,7 +472,7 @@ class ToolCallIntegrityPlugin extends BasePlugin {
       final String? stamp = stampMap?[callId];
       if (stamp == null) {
         _unstamped(tool.name, callId);
-      } else if (!_verifyFc(fc, stamp)) {
+      } else if (!_verifyFc(fc, event, invCtx, stamp)) {
         throw ToolCallIntegrityError(
           "HMAC mismatch for tool call '${tool.name}' (id=$callId): session history may have been tampered with.",
         );

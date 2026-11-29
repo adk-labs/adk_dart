@@ -29,7 +29,7 @@ void main() {
       expect(result.tokenEndpoint, 'https://issuer.example.com/token');
       expect(result.session, isNotNull);
       expect(result.session!.clientId, 'client-id');
-      expect(result.session!.scope, 'scope.a scope.b');
+      expect(result.session!.scope, isNull);
       expect(result.session!.tokenEndpointAuthMethod, 'client_secret_post');
       expect(result.session!.codeVerifier, 'verifier-1');
       expect(result.session!.codeChallengeMethod, 'S256');
@@ -57,11 +57,11 @@ void main() {
         authCredential: credential,
       );
       expect(result.tokenEndpoint, 'https://issuer.example.com/token');
-      expect(result.session!.scope, 'scope.read');
+      expect(result.session!.scope, isNull);
     });
 
     test(
-      'createOAuth2Session returns empty result when credentials are missing',
+      'createOAuth2Session returns empty result when clientId is missing',
       () {
         final ExtendedOAuth2 scheme = ExtendedOAuth2(
           flows: OAuthFlows(
@@ -73,7 +73,7 @@ void main() {
         );
         final AuthCredential credential = AuthCredential(
           authType: AuthCredentialType.oauth2,
-          oauth2: OAuth2Auth(clientId: 'client-id'),
+          oauth2: OAuth2Auth(),
         );
 
         final OAuth2SessionResult result = createOAuth2Session(

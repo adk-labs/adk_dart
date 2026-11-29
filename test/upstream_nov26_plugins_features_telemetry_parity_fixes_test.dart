@@ -234,19 +234,20 @@ void main() {
       );
       expect(called, isFalse);
 
-      final ReflectAndRetryToolPlugin fallbackPlugin =
+      final ReflectAndRetryToolPlugin nullReturnPlugin =
           ReflectAndRetryToolPlugin(
             maxRetries: 1,
             reflectionGuidance: (ToolReflectionContext _) => null,
           );
-      final Map<String, dynamic>? resp = await fallbackPlugin
-          .onToolErrorCallback(
-            tool: tool,
-            toolArgs: <String, dynamic>{},
-            toolContext: _newToolContext('inv_null_fallback'),
-            error: Exception('boom'),
-          );
-      expect(resp!['reflection_guidance'], contains('**Reflection Guidance:**'));
+      await expectLater(
+        nullReturnPlugin.onToolErrorCallback(
+          tool: tool,
+          toolArgs: <String, dynamic>{},
+          toolContext: _newToolContext('inv_null_fallback'),
+          error: Exception('boom'),
+        ),
+        throwsA(isA<TypeError>()),
+      );
     });
 
     test('invalid guidance type throws at construction and non-string callback throws TypeError', () async {

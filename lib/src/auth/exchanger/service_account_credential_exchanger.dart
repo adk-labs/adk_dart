@@ -1,6 +1,7 @@
 /// Shared utility and helper APIs for ADK runtime behavior.
 library;
 
+import '../../tools/_google_access_token.dart';
 import '../auth_credential.dart';
 import 'base_credential_exchanger.dart';
 
@@ -33,10 +34,8 @@ class ServiceAccountCredentialExchanger extends BaseCredentialExchanger {
       return ExchangeResult(credential: authCredential, wasExchanged: false);
     }
 
-    final ServiceAccountExchangeHandler? handler = exchangeHandler;
-    if (handler == null) {
-      return ExchangeResult(credential: authCredential, wasExchanged: false);
-    }
+    final ServiceAccountExchangeHandler handler =
+        exchangeHandler ?? _defaultExchangeHandler;
 
     try {
       final AuthCredential? exchanged = await handler(
@@ -50,5 +49,25 @@ class ServiceAccountCredentialExchanger extends BaseCredentialExchanger {
     } catch (_) {
       return ExchangeResult(credential: authCredential, wasExchanged: false);
     }
+  }
+
+  Future<AuthCredential?> _defaultExchangeHandler(
+    ServiceAccountAuth serviceAccount,
+    String? authScheme,
+  ) async {
+    if (!serviceAccount.useDefaultCredential) {
+      return null;
+    }
+    final List<String> scopes = serviceAccount.scopes.isEmpty
+        ? const <String>['https://www.googleapis.com/auth/cloud-platform']
+        : serviceAccount.scopes;
+    final String token = await resolveDefaultGoogleAccessToken(scopes: scopes);
+    if (token.isEmpty) {
+      return null;
+    }
+    return AuthCredential(
+      authType: AuthCredentialType.oauth2,
+      oauth2: OAuth2Auth(accessToken: token),
+    );
   }
 }

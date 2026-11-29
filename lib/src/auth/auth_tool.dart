@@ -55,16 +55,49 @@ class AuthConfig {
           : credentialKey as String?,
     );
   }
+
+  /// Serializes this auth config to a JSON map.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'authScheme': authScheme,
+      if (rawAuthCredential != null)
+        'rawAuthCredential': rawAuthCredential!.toJson(),
+      if (exchangedAuthCredential != null)
+        'exchangedAuthCredential': exchangedAuthCredential!.toJson(),
+      'credentialKey': credentialKey,
+    };
+  }
 }
 
 String _buildCredentialKey({
   required String authScheme,
   required AuthCredential? rawAuthCredential,
 }) {
+  Object? credentialPayload;
+  if (rawAuthCredential != null) {
+    final AuthCredential stripped = rawAuthCredential.copyWith();
+    if (stripped.oauth2 != null) {
+      stripped.oauth2 = stripped.oauth2!.copyWith(
+        authUri: null,
+        state: null,
+        authResponseUri: null,
+        authCode: null,
+        accessToken: null,
+        refreshToken: null,
+        idToken: null,
+        expiresAt: null,
+        expiresIn: null,
+        redirectUri: null,
+        nonce: null,
+        codeVerifier: null,
+        codeChallengeMethod: null,
+      );
+    }
+    credentialPayload = stripped.toJson();
+  }
   final Map<String, Object?> payload = <String, Object?>{
     'authScheme': authScheme,
-    'authType': rawAuthCredential?.authType.name,
-    'resourceRef': rawAuthCredential?.resourceRef,
+    'rawAuthCredential': credentialPayload,
   };
   final String encoded = jsonEncode(payload);
   return 'adk_${_stableFnv1a64Hex(encoded)}';
@@ -91,7 +124,7 @@ class AuthToolArguments {
   Map<String, dynamic> toJson() {
     return <String, dynamic>{
       'function_call_id': functionCallId,
-      'auth_config': authConfig,
+      'auth_config': authConfig.toJson(),
     };
   }
 }
@@ -121,91 +154,7 @@ BigInt _toSignedInt64(BigInt value) {
 }
 
 AuthCredential? _copyCredential(AuthCredential? credential) {
-  if (credential == null) {
-    return null;
-  }
-  return AuthCredential(
-    authType: credential.authType,
-    resourceRef: credential.resourceRef,
-    apiKey: credential.apiKey,
-    http: _copyHttpAuth(credential.http),
-    oauth2: _copyOAuth2Auth(credential.oauth2),
-    serviceAccount: _copyServiceAccountAuth(credential.serviceAccount),
-  );
-}
-
-HttpAuth? _copyHttpAuth(HttpAuth? http) {
-  if (http == null) {
-    return null;
-  }
-  return HttpAuth(
-    scheme: http.scheme,
-    credentials: HttpCredentials(
-      username: http.credentials.username,
-      password: http.credentials.password,
-      token: http.credentials.token,
-    ),
-    additionalHeaders: Map<String, String>.from(http.additionalHeaders),
-  );
-}
-
-OAuth2Auth? _copyOAuth2Auth(OAuth2Auth? oauth2) {
-  if (oauth2 == null) {
-    return null;
-  }
-  return OAuth2Auth(
-    clientId: oauth2.clientId,
-    clientSecret: oauth2.clientSecret,
-    authUri: oauth2.authUri,
-    nonce: oauth2.nonce,
-    state: oauth2.state,
-    redirectUri: oauth2.redirectUri,
-    authResponseUri: oauth2.authResponseUri,
-    authCode: oauth2.authCode,
-    accessToken: oauth2.accessToken,
-    refreshToken: oauth2.refreshToken,
-    idToken: oauth2.idToken,
-    expiresAt: oauth2.expiresAt,
-    expiresIn: oauth2.expiresIn,
-    audience: oauth2.audience,
-    codeVerifier: oauth2.codeVerifier,
-    codeChallengeMethod: oauth2.codeChallengeMethod,
-    tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
-  );
-}
-
-ServiceAccountAuth? _copyServiceAccountAuth(
-  ServiceAccountAuth? serviceAccount,
-) {
-  if (serviceAccount == null) {
-    return null;
-  }
-  return ServiceAccountAuth(
-    serviceAccountCredential: _copyServiceAccountCredential(
-      serviceAccount.serviceAccountCredential,
-    ),
-    scopes: List<String>.from(serviceAccount.scopes),
-    useDefaultCredential: serviceAccount.useDefaultCredential,
-    useIdToken: serviceAccount.useIdToken,
-    audience: serviceAccount.audience,
-  );
-}
-
-ServiceAccountCredential? _copyServiceAccountCredential(
-  ServiceAccountCredential? serviceAccountCredential,
-) {
-  if (serviceAccountCredential == null) {
-    return null;
-  }
-  return ServiceAccountCredential(
-    projectId: serviceAccountCredential.projectId,
-    privateKeyId: serviceAccountCredential.privateKeyId,
-    privateKey: serviceAccountCredential.privateKey,
-    clientEmail: serviceAccountCredential.clientEmail,
-    clientId: serviceAccountCredential.clientId,
-    authUri: serviceAccountCredential.authUri,
-    tokenUri: serviceAccountCredential.tokenUri,
-  );
+  return credential?.copyWith();
 }
 
 const Object _sentinel = Object();

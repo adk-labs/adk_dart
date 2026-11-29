@@ -199,22 +199,19 @@ String? classifyToolResultError({
   return _mcpErrorMessage(fields);
 }
 
-final Expando<WeakReference<ToolContext>> _recordedToolErrorsByPlugin =
-    Expando<WeakReference<ToolContext>>('adk_tool_errors_recorded');
+final Expando<Set<ToolContext>> _recordedToolErrorsByPlugin =
+    Expando<Set<ToolContext>>('adk_tool_errors_recorded');
 
 /// Marks that [plugin] recorded the failure of [toolContext] in
 /// `onToolErrorCallback`.
 void markToolErrorRecorded(Object plugin, ToolContext toolContext) {
-  _recordedToolErrorsByPlugin[plugin] = WeakReference<ToolContext>(toolContext);
+  final Set<ToolContext> contexts =
+      _recordedToolErrorsByPlugin[plugin] ??= Set<ToolContext>.identity();
+  contexts.add(toolContext);
 }
 
 /// Reports and clears whether [plugin] already recorded the failure of
 /// [toolContext].
 bool popToolErrorRecorded(Object plugin, ToolContext toolContext) {
-  final WeakReference<ToolContext>? ref = _recordedToolErrorsByPlugin[plugin];
-  if (ref == null || !identical(ref.target, toolContext)) {
-    return false;
-  }
-  _recordedToolErrorsByPlugin[plugin] = null;
-  return true;
+  return _recordedToolErrorsByPlugin[plugin]?.remove(toolContext) ?? false;
 }
