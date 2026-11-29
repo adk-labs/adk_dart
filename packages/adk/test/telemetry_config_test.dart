@@ -58,13 +58,13 @@ void main() {
         final Map<String, Object?> getBody = jsonDecode(getResp.body) as Map<String, Object?>;
         expect(getBody.containsKey('telemetry'), isTrue);
 
-        // 2. POST /config/telemetry without header should be 403 Forbidden
+        // 2. POST /config/telemetry without header should be 400 Bad Request
         final postNoHeaderResp = await client.post(
           Uri.parse('$baseUrl/config/telemetry'),
           headers: {'content-type': 'application/json'},
           body: jsonEncode({'telemetry': true}),
         );
-        expect(postNoHeaderResp.statusCode, equals(403));
+        expect(postNoHeaderResp.statusCode, equals(400));
 
         // 3. POST /config/telemetry with header
         final postWithHeaderResp = await client.post(

@@ -52,7 +52,7 @@ void main() {
         project: project,
         agentsDir: tempDir.path,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
         evalSetsManager: null,
       );
       addTearDown(() async {
@@ -102,7 +102,7 @@ void main() {
         project: project,
         agentsDir: tempDir.path,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
         evalSetResultsManager: null,
       );
       addTearDown(() async {
@@ -149,7 +149,7 @@ void main() {
         project: project,
         agentsDir: tempDir.path,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
         evalSetsManager: evalSetsManager,
         evalSetResultsManager: null,
       );

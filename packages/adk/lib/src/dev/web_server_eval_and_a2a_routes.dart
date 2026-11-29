@@ -206,6 +206,9 @@ Future<void> _handleCreateEvalSet(
   _AdkDevWebContext context, {
   required String appName,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   final Map<String, dynamic> payload = await _readJsonBody(request);
   final Object? evalSetRaw =
       payload['eval_set'] ?? payload['evalSet'] ?? payload;
@@ -233,6 +236,9 @@ Future<void> _handleCreateEvalSetLegacy(
   required String appName,
   required String evalSetId,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   await context._getEvalSetsManager().createEvalSet(appName, evalSetId);
   await _writeJson(request, context, payload: const <String, Object?>{});
 }
@@ -299,6 +305,9 @@ Future<void> _handleAddSessionToEvalSet(
   required String appName,
   required String evalSetId,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   final EvalSetsManager evalSetsManager = context._getEvalSetsManager();
   final Map<String, dynamic> payload = await _readJsonBody(request);
   final String evalId = _readString(payload, const <String>[
@@ -408,6 +417,9 @@ Future<void> _handleUpdateEvalCase(
   required String evalSetId,
   required String evalCaseId,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   final Map<String, dynamic> payload = await _readJsonBody(request);
   final EvalCase updatedEvalCase = EvalCase.fromJson(
     payload.map((String key, Object? value) => MapEntry(key, value)),
@@ -464,6 +476,9 @@ Future<void> _handleDeleteEvalCase(
   required String evalSetId,
   required String evalCaseId,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   try {
     await context._getEvalSetsManager().deleteEvalCase(
       appName,
@@ -489,6 +504,9 @@ Future<void> _handleRunEval(
   required String evalSetId,
   required bool legacy,
 }) async {
+  if (!await _ensureLocalAgentBuilderClient(request, context)) {
+    return;
+  }
   final EvalSet? evalSet = await context._getEvalSetsManager().getEvalSet(
     appName,
     evalSetId,
@@ -505,7 +523,14 @@ Future<void> _handleRunEval(
 
   final Map<String, dynamic> payload = await _readJsonBody(request);
   final List<String> requestedEvalCaseIds = _parseRunEvalCaseIds(payload);
-  final List<EvalMetric> evalMetrics = _parseRunEvalMetrics(payload);
+  final ({List<EvalMetric> metrics, List<EvalMetricSpec> specs}) parsedMetrics =
+      _parseRunEvalMetricsAndSpecs(payload);
+  final EvalConfig parsedEvalConfig = EvalConfig.fromJson(
+    payload.map((String key, dynamic value) => MapEntry<String, Object?>(key, value)),
+  );
+  final BaseUserSimulatorConfig? userSimulatorConfig =
+      parsedEvalConfig.userSimulatorConfig;
+  final LiveModelConfig? liveModelConfig = parsedEvalConfig.liveModelConfig;
 
   final List<EvalCase> evalCases = requestedEvalCaseIds.isEmpty
       ? List<EvalCase>.from(evalSet.evalCases)
@@ -519,6 +544,13 @@ Future<void> _handleRunEval(
   final LocalEvalService evalService = LocalEvalService(
     rootAgent: runner.agent,
     appName: appName,
+    sessionService: context.sessionService,
+    artifactService: context.artifactService,
+    memoryService: context.memoryService,
+    metricEvaluatorRegistry: getDefaultMetricEvaluatorRegistry(),
+    userSimulatorProvider: UserSimulatorProvider(
+      userSimulatorConfig: userSimulatorConfig,
+    ),
   );
   final List<InferenceResult> inferenceResults = await evalService
       .performInference(
@@ -526,6 +558,12 @@ Future<void> _handleRunEval(
           appName: appName,
           evalCases: evalCases,
           userId: 'eval_user',
+          inferenceConfig: liveModelConfig == null
+              ? null
+              : InferenceConfig(
+                  useLive: true,
+                  liveTimeoutSeconds: liveModelConfig.timeoutSeconds.round(),
+                ),
         ),
       )
       .toList();
@@ -538,7 +576,10 @@ Future<void> _handleRunEval(
         EvaluateRequest(
           inferenceResults: inferenceResults,
           evalCasesById: evalCasesById,
-          evaluateConfig: EvaluateConfig(evalMetrics: evalMetrics),
+          evaluateConfig: EvaluateConfig(
+            evalMetrics: parsedMetrics.metrics,
+            evalMetricSpecs: parsedMetrics.specs,
+          ),
         ),
       )
       .toList();
@@ -620,17 +661,31 @@ List<String> _parseRunEvalCaseIds(Map<String, dynamic> payload) {
 }
 
 List<EvalMetric> _parseRunEvalMetrics(Map<String, dynamic> payload) {
+  final List<EvalMetric> metrics = _parseRunEvalMetricsAndSpecs(payload).metrics;
+  return metrics.isEmpty
+      ? <EvalMetric>[EvalMetric.finalResponseExactMatch]
+      : metrics;
+}
+
+({List<EvalMetric> metrics, List<EvalMetricSpec> specs})
+_parseRunEvalMetricsAndSpecs(Map<String, dynamic> payload) {
   final Object? rawMetrics = payload['eval_metrics'] ?? payload['evalMetrics'];
   if (rawMetrics is! List || rawMetrics.isEmpty) {
-    return <EvalMetric>[EvalMetric.finalResponseExactMatch];
+    return (
+      metrics: <EvalMetric>[EvalMetric.finalResponseExactMatch],
+      specs: const <EvalMetricSpec>[],
+    );
   }
 
   final List<EvalMetric> metrics = <EvalMetric>[];
+  final List<EvalMetricSpec> specs = <EvalMetricSpec>[];
   for (final Object? raw in rawMetrics) {
     if (raw is String) {
       final EvalMetric? parsed = _evalMetricFromName(raw);
       if (parsed != null) {
         metrics.add(parsed);
+      } else if (raw.trim().isNotEmpty) {
+        specs.add(EvalMetricSpec(metricName: raw.trim()));
       }
       continue;
     }
@@ -644,14 +699,29 @@ List<EvalMetric> _parseRunEvalMetrics(Map<String, dynamic> payload) {
       final EvalMetric? parsed = _evalMetricFromName(metricName);
       if (parsed != null) {
         metrics.add(parsed);
+      } else if (metricName.isNotEmpty) {
+        specs.add(
+          EvalMetricSpec.fromJson(
+            <String, Object?>{
+              ...map.map(
+                (String key, dynamic value) =>
+                    MapEntry<String, Object?>(key, value),
+              ),
+              'metric_name': metricName,
+            },
+          ),
+        );
       }
     }
   }
 
-  if (metrics.isEmpty) {
-    return <EvalMetric>[EvalMetric.finalResponseExactMatch];
+  if (metrics.isEmpty && specs.isEmpty) {
+    return (
+      metrics: <EvalMetric>[EvalMetric.finalResponseExactMatch],
+      specs: const <EvalMetricSpec>[],
+    );
   }
-  return metrics;
+  return (metrics: metrics, specs: specs);
 }
 
 EvalMetric? _evalMetricFromName(String raw) {
@@ -721,6 +791,30 @@ Future<void> _handleArtifactsRoute(
           filename: filename,
           version: version,
         );
+      } on InputValidationError catch (error) {
+        await _writeError(
+          request,
+          context,
+          statusCode: HttpStatus.badRequest,
+          message: error.message,
+        );
+        return;
+      } on ArgumentError catch (error) {
+        await _writeError(
+          request,
+          context,
+          statusCode: HttpStatus.badRequest,
+          message: '${error.message}',
+        );
+        return;
+      } on FormatException catch (error) {
+        await _writeError(
+          request,
+          context,
+          statusCode: HttpStatus.badRequest,
+          message: error.message,
+        );
+        return;
       } catch (_) {
         await _writeError(
           request,
@@ -758,55 +852,11 @@ Future<void> _handleArtifactsRoute(
     return;
   }
 
-  final String artifactName = segments[7];
+  final List<String> tail = segments.sublist(7);
 
-  if (segments.length == 8) {
+  if (tail.length >= 2 && tail.last == 'versions') {
+    final String artifactName = tail.sublist(0, tail.length - 1).join('/');
     if (request.method == 'GET') {
-      final int? version = int.tryParse(
-        request.uri.queryParameters['version'] ?? '',
-      );
-      final Part? artifact = await context.artifactService.loadArtifact(
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-        filename: artifactName,
-        version: version,
-      );
-      if (artifact == null) {
-        await _writeError(
-          request,
-          context,
-          statusCode: HttpStatus.notFound,
-          message: 'Artifact not found',
-        );
-        return;
-      }
-      await _writeJson(request, context, payload: _partToJson(artifact));
-      return;
-    }
-
-    if (request.method == 'DELETE') {
-      await context.artifactService.deleteArtifact(
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-        filename: artifactName,
-      );
-      await _writeJson(request, context, payload: const <String, Object?>{});
-      return;
-    }
-
-    await _writeError(
-      request,
-      context,
-      statusCode: HttpStatus.methodNotAllowed,
-      message: 'Method not allowed.',
-    );
-    return;
-  }
-
-  if (segments.length >= 9 && segments[8] == 'versions') {
-    if (segments.length == 9 && request.method == 'GET') {
       final List<int> versions = await context.artifactService.listVersions(
         appName: appName,
         userId: userId,
@@ -816,10 +866,20 @@ Future<void> _handleArtifactsRoute(
       await _writeJson(request, context, payload: versions);
       return;
     }
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.methodNotAllowed,
+      message: 'Method not allowed.',
+    );
+    return;
+  }
 
-    if (segments.length == 10 &&
-        segments[9] == 'metadata' &&
-        request.method == 'GET') {
+  if (tail.length >= 3 &&
+      tail[tail.length - 2] == 'versions' &&
+      tail.last == 'metadata') {
+    final String artifactName = tail.sublist(0, tail.length - 2).join('/');
+    if (request.method == 'GET') {
       final List<ArtifactVersion> metadata = await context.artifactService
           .listArtifactVersions(
             appName: appName,
@@ -836,51 +896,35 @@ Future<void> _handleArtifactsRoute(
       );
       return;
     }
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.methodNotAllowed,
+      message: 'Method not allowed.',
+    );
+    return;
+  }
 
-    if (segments.length == 10 && request.method == 'GET') {
-      final int? versionId = int.tryParse(segments[9]);
-      if (versionId == null) {
-        await _writeError(
-          request,
-          context,
-          statusCode: HttpStatus.badRequest,
-          message: 'Invalid version id: ${segments[9]}',
-        );
-        return;
-      }
-
-      final Part? artifact = await context.artifactService.loadArtifact(
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-        filename: artifactName,
-        version: versionId,
-      );
-      if (artifact == null) {
-        await _writeError(
-          request,
-          context,
-          statusCode: HttpStatus.notFound,
-          message: 'Artifact not found',
-        );
-        return;
-      }
-      await _writeJson(request, context, payload: _partToJson(artifact));
-      return;
-    }
-
-    if (segments.length == 11 &&
-        segments[10] == 'metadata' &&
-        request.method == 'GET') {
-      final int? versionId = int.tryParse(segments[9]);
-      if (versionId == null) {
-        await _writeError(
-          request,
-          context,
-          statusCode: HttpStatus.badRequest,
-          message: 'Invalid version id: ${segments[9]}',
-        );
-        return;
+  if (tail.length >= 4 &&
+      tail[tail.length - 3] == 'versions' &&
+      tail.last == 'metadata') {
+    final String artifactName = tail.sublist(0, tail.length - 3).join('/');
+    final String rawVersionId = tail[tail.length - 2];
+    if (request.method == 'GET') {
+      final int? versionId;
+      if (rawVersionId == 'latest') {
+        versionId = null;
+      } else {
+        versionId = int.tryParse(rawVersionId);
+        if (versionId == null) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.unprocessableEntity,
+            message: 'Invalid version id: $rawVersionId',
+          );
+          return;
+        }
       }
 
       final ArtifactVersion? metadata = await context.artifactService
@@ -908,13 +952,119 @@ Future<void> _handleArtifactsRoute(
       );
       return;
     }
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.methodNotAllowed,
+      message: 'Method not allowed.',
+    );
+    return;
+  }
+
+  if (tail.length >= 3 && tail[tail.length - 2] == 'versions') {
+    final String artifactName = tail.sublist(0, tail.length - 2).join('/');
+    final String rawVersionId = tail.last;
+    if (request.method == 'GET') {
+      final int? versionId;
+      if (rawVersionId == 'latest') {
+        versionId = null;
+      } else {
+        versionId = int.tryParse(rawVersionId);
+        if (versionId == null) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.unprocessableEntity,
+            message: 'Invalid version id: $rawVersionId',
+          );
+          return;
+        }
+      }
+
+      final Part? artifact = await context.artifactService.loadArtifact(
+        appName: appName,
+        userId: userId,
+        sessionId: sessionId,
+        filename: artifactName,
+        version: versionId,
+      );
+      if (artifact == null) {
+        await _writeError(
+          request,
+          context,
+          statusCode: HttpStatus.notFound,
+          message: 'Artifact not found',
+        );
+        return;
+      }
+      await _writeJson(request, context, payload: _partToJson(artifact));
+      return;
+    }
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.methodNotAllowed,
+      message: 'Method not allowed.',
+    );
+    return;
+  }
+
+  final String artifactName = tail.join('/');
+  if (request.method == 'GET') {
+    final String? rawQueryVersion = request.uri.queryParameters['version'];
+    final int? version;
+    if (rawQueryVersion == null ||
+        rawQueryVersion.isEmpty ||
+        rawQueryVersion == 'latest') {
+      version = null;
+    } else {
+      version = int.tryParse(rawQueryVersion);
+      if (version == null) {
+        await _writeError(
+          request,
+          context,
+          statusCode: HttpStatus.unprocessableEntity,
+          message: 'Invalid version id: $rawQueryVersion',
+        );
+        return;
+      }
+    }
+    final Part? artifact = await context.artifactService.loadArtifact(
+      appName: appName,
+      userId: userId,
+      sessionId: sessionId,
+      filename: artifactName,
+      version: version,
+    );
+    if (artifact == null) {
+      await _writeError(
+        request,
+        context,
+        statusCode: HttpStatus.notFound,
+        message: 'Artifact not found',
+      );
+      return;
+    }
+    await _writeJson(request, context, payload: _partToJson(artifact));
+    return;
+  }
+
+  if (request.method == 'DELETE') {
+    await context.artifactService.deleteArtifact(
+      appName: appName,
+      userId: userId,
+      sessionId: sessionId,
+      filename: artifactName,
+    );
+    await _writeJson(request, context, payload: const <String, Object?>{});
+    return;
   }
 
   await _writeError(
     request,
     context,
-    statusCode: HttpStatus.notFound,
-    message: 'Not found.',
+    statusCode: HttpStatus.methodNotAllowed,
+    message: 'Method not allowed.',
   );
 }
 
@@ -986,29 +1136,22 @@ Future<Map<String, Object?>?> _loadA2aAgentCardFromDisk(
 }
 
 String? _extractA2aScopedAppName(String routedPath) {
-  const String suffix = '/.well-known/agent.json';
-  if (routedPath.startsWith('/a2a/') && routedPath.endsWith(suffix)) {
-    final String raw = routedPath.substring(
-      '/a2a/'.length,
-      routedPath.length - suffix.length,
-    );
-    final String appName = Uri.decodeComponent(raw).trim();
-    if (appName.isEmpty || appName.contains('/')) {
-      return null;
+  for (final String suffix in const <String>[
+    '/.well-known/agent.json',
+    '/.well-known/agent-card.json',
+    '/agent-card',
+  ]) {
+    if (routedPath.startsWith('/a2a/') && routedPath.endsWith(suffix)) {
+      final String raw = routedPath.substring(
+        '/a2a/'.length,
+        routedPath.length - suffix.length,
+      );
+      final String appName = Uri.decodeComponent(raw).trim();
+      if (appName.isEmpty || appName.contains('/')) {
+        return null;
+      }
+      return appName;
     }
-    return appName;
-  }
-
-  if (routedPath.startsWith('/a2a/') && routedPath.endsWith('/agent-card')) {
-    final String raw = routedPath.substring(
-      '/a2a/'.length,
-      routedPath.length - '/agent-card'.length,
-    );
-    final String appName = Uri.decodeComponent(raw).trim();
-    if (appName.isEmpty || appName.contains('/')) {
-      return null;
-    }
-    return appName;
   }
 
   return null;
@@ -1293,7 +1436,7 @@ Future<void> _handleA2aRpc(
         final Map<String, Object?> canceled = <String, Object?>{
           ...existing,
           'status': <String, Object?>{
-            'state': 'failed',
+            'state': 'canceled',
             'timestamp': DateTime.now().toUtc().toIso8601String(),
             'message': _a2aMessageToJson(
               A2aMessage(

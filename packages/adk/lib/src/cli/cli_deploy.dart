@@ -396,7 +396,7 @@ Commands / Targets:
 
 Options:
       --target                           Deploy target: cloud_run | docker | agent_engine | gke (default: cloud_run)
-      --service, --service_name          Service/cluster name (default: adk-service)
+      --service, --service_name          Service/cluster name (default: adk-default-service-name)
       --app_name                         App name of the ADK API server
       --project                          Google Cloud project id (default: GOOGLE_CLOUD_PROJECT)
       --region                           Google Cloud region (default: us-central1)
@@ -1265,7 +1265,7 @@ DeployCliOptions _parseDeployOptions(
   String targetRaw = 'cloud_run';
   bool targetExplicitlySet = false;
   bool positionalTargetConsumed = false;
-  String service = 'adk-service';
+  String service = 'adk-default-service-name';
   String? project;
   String region = 'us-central1';
   String? image;
@@ -1645,26 +1645,28 @@ DeployCliOptions _parseDeployOptions(
       continue;
     }
     if (arg == '-a' || arg == '--provider-args' || arg == '--provider_args') {
-      providerArgs.add(_validateKeyValueOption(_nextArg(args, i, arg), arg));
+      final String value = _nextArg(args, i, arg).trim();
+      if (value.isEmpty) {
+        throw ArgumentError('Invalid value for $arg: cannot be empty.');
+      }
+      providerArgs.add(value);
       i += 1;
       continue;
     }
     if (arg.startsWith('--provider-args=')) {
-      providerArgs.add(
-        _validateKeyValueOption(
-          arg.substring('--provider-args='.length),
-          '--provider-args',
-        ),
-      );
+      final String value = arg.substring('--provider-args='.length).trim();
+      if (value.isEmpty) {
+        throw ArgumentError('Invalid value for --provider-args: cannot be empty.');
+      }
+      providerArgs.add(value);
       continue;
     }
     if (arg.startsWith('--provider_args=')) {
-      providerArgs.add(
-        _validateKeyValueOption(
-          arg.substring('--provider_args='.length),
-          '--provider_args',
-        ),
-      );
+      final String value = arg.substring('--provider_args='.length).trim();
+      if (value.isEmpty) {
+        throw ArgumentError('Invalid value for --provider_args: cannot be empty.');
+      }
+      providerArgs.add(value);
       continue;
     }
     if (arg == '-e' || arg == '--env') {
@@ -1912,9 +1914,11 @@ DeployCliOptions _parseDeployOptions(
       (clusterName != null &&
           clusterName.trim().isNotEmpty &&
           resolvedTarget == DeployTarget.gke &&
-          service == 'adk-service')
+          service == 'adk-default-service-name')
       ? clusterName.trim()
-      : (service.trim().isEmpty ? 'adk-service' : service.trim());
+      : (service.trim().isEmpty
+            ? 'adk-default-service-name'
+            : service.trim());
   final String resolvedRegion = region.trim().isEmpty
       ? 'us-central1'
       : region.trim();

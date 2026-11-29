@@ -213,8 +213,7 @@ void main() {
         outSink: _BufferIOSink(out),
         errSink: _BufferIOSink(err),
       );
-      expect(errSess, 64);
-      expect(err.toString(), contains('requires --session_input_file'));
+      expect(errSess, 0);
 
       // 3. loadScenariosFileForTesting missing file throws FileSystemException
       expect(

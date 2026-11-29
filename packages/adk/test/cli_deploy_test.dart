@@ -57,7 +57,7 @@ void main() {
         'gcloud',
         'run',
         'deploy',
-        'adk-service',
+        'adk-default-service-name',
       ]);
       expect(captured, contains('gcr.io/proj-123/adk-service:latest'));
       expect(stdoutText, isEmpty);
@@ -91,7 +91,7 @@ void main() {
 
       expect(exitCode, 0);
       expect(runnerCalled, isFalse);
-      expect(stdoutText, contains('gcloud run deploy adk-service'));
+      expect(stdoutText, contains('gcloud run deploy adk-default-service-name'));
       expect(stdoutText, contains('--region asia-northeast3'));
       expect(stderrText, isEmpty);
     });

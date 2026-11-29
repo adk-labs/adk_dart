@@ -1852,7 +1852,7 @@ void main() {
         final String body = await utf8.decoder.bind(response).join();
 
         expect(response.statusCode, HttpStatus.forbidden);
-        expect(body, 'Forbidden: origin not allowed');
+        expect(body, 'Forbidden: host not allowed');
       },
     );
 

@@ -83,6 +83,8 @@ class _RunCommandContext {
     required this.runtime,
     required this.userId,
     required this.rootAgentName,
+    required this.agentLoader,
+    required this.agentFolderName,
   });
 
   /// Runtime wrapper combining config and runner.
@@ -93,6 +95,12 @@ class _RunCommandContext {
 
   /// Root agent name used for prompt output.
   final String rootAgentName;
+
+  /// Agent loader used for `--reload_agents`.
+  final AgentLoader agentLoader;
+
+  /// Agent directory name inside [agentLoader].
+  final String agentFolderName;
 }
 
 Future<_RunCommandContext> _loadRunCommandContext(
@@ -199,6 +207,8 @@ Future<_RunCommandContext> _loadRunCommandContext(
     runtime: DevAgentRuntime(config: config, runner: runner),
     userId: config.userId,
     rootAgentName: rootAgent.name,
+    agentLoader: agentLoader,
+    agentFolderName: agentFolderName,
   );
 }
 
@@ -249,6 +259,7 @@ Future<int> _runRunCommand(
   final IOSink errSink = err ?? stderr;
   final _RunCommandContext context = await _loadRunCommandContext(command);
   final DevAgentRuntime runtime = context.runtime;
+  Runner activeRunner = runtime.runner;
   final String userId = context.userId;
   final String rootAgentName = context.rootAgentName;
 
@@ -272,7 +283,7 @@ Future<int> _runRunCommand(
         readLine: readLine,
       );
     }
-    await runtime.runner.close();
+    await activeRunner.close();
     return 0;
   }
 
@@ -284,13 +295,19 @@ Future<int> _runRunCommand(
     initialState: command.initialState,
   );
 
-  Future<List<Event>?> sendMessageToSession(String msg) async {
+  Future<List<Event>?> sendContentToSession(
+    Content content, {
+    String? invocationId,
+  }) async {
     try {
-      final Future<List<Event>> future = runtime.sendMessage(
-        userId: userId,
-        sessionId: session.id,
-        message: msg,
-      );
+      final Future<List<Event>> future = activeRunner
+          .runAsync(
+            userId: userId,
+            sessionId: session.id,
+            newMessage: content,
+            invocationId: invocationId,
+          )
+          .toList();
       if (command.timeout != null) {
         return await future.timeout(Duration(seconds: command.timeout!));
       }
@@ -303,10 +320,17 @@ Future<int> _runRunCommand(
     }
   }
 
+  Future<List<Event>?> sendMessageToSession(String msg) {
+    return sendContentToSession(
+      Content(role: 'user', parts: <Part>[Part.text(msg)]),
+    );
+  }
+
   if (command.message != null) {
     final Map<String, OpenInterrupt> openInterrupts =
         indexOpenInterrupts(session.events);
     String? activeInterruptId;
+    Event? interruptEvent;
     for (final Event e in session.events.reversed) {
       final List<String> activeIds = <String>[
         for (final String id in e.longRunningToolIds ?? const <String>{})
@@ -314,19 +338,83 @@ Future<int> _runRunCommand(
       ];
       if (activeIds.isNotEmpty) {
         activeInterruptId = activeIds.first;
+        interruptEvent = e;
         break;
       }
     }
 
-    if (activeInterruptId != null && !command.jsonl) {
-      out.writeln(
-        'Auto-resuming interrupt $activeInterruptId with input: ${command.message}',
+    final Content outboundContent;
+    String? resumeInvocationId;
+    if (activeInterruptId != null && interruptEvent != null) {
+      if (!command.jsonl) {
+        out.writeln(
+          'Auto-resuming interrupt $activeInterruptId with input: ${command.message}',
+        );
+      }
+      resumeInvocationId = interruptEvent.invocationId.isEmpty
+          ? null
+          : interruptEvent.invocationId;
+      FunctionCall? matchedCall;
+      for (final FunctionCall call in interruptEvent.getFunctionCalls()) {
+        if (call.id == activeInterruptId) {
+          matchedCall = call;
+          break;
+        }
+      }
+      if (matchedCall?.name == requestConfirmationFunctionCallName) {
+        Map<String, Object?> responseMap;
+        try {
+          final Object? decoded = jsonDecode(command.message!);
+          if (decoded is Map) {
+            responseMap = decoded.map(
+              (Object? key, Object? value) =>
+                  MapEntry<String, Object?>('$key', value),
+            );
+          } else {
+            responseMap = <String, Object?>{
+              'confirmed': _isPositiveCliResponse(command.message!),
+            };
+          }
+        } on FormatException {
+          responseMap = <String, Object?>{
+            'confirmed': _isPositiveCliResponse(command.message!),
+          };
+        }
+        outboundContent = Content(
+          role: 'user',
+          parts: <Part>[
+            Part.fromFunctionResponse(
+              id: activeInterruptId,
+              name: requestConfirmationFunctionCallName,
+              response: responseMap,
+            ),
+          ],
+        );
+      } else {
+        outboundContent = Content(
+          role: 'user',
+          parts: <Part>[
+            Part.fromFunctionResponse(
+              id: activeInterruptId,
+              name: requestInputFunctionCallName,
+              response: <String, Object?>{'result': command.message!},
+            ),
+          ],
+        );
+      }
+    } else {
+      outboundContent = Content(
+        role: 'user',
+        parts: <Part>[Part.text(command.message!)],
       );
     }
 
-    final List<Event>? events = await sendMessageToSession(command.message!);
+    final List<Event>? events = await sendContentToSession(
+      outboundContent,
+      invocationId: resumeInvocationId,
+    );
     if (events == null) {
-      await runtime.runner.close();
+      await activeRunner.close();
       return 1;
     }
     _writeRunEvents(events, out: out, jsonl: command.jsonl, session: session);
@@ -343,29 +431,20 @@ Future<int> _runRunCommand(
     final bool pausedForInput = events.any(
       (Event event) => (event.longRunningToolIds?.isNotEmpty ?? false),
     );
-    await runtime.runner.close();
+    await activeRunner.close();
     return pausedForInput ? 2 : 0;
   }
 
   if (command.resumeFilePath != null && session.events.isNotEmpty) {
-    final Event lastEvent = session.events.last;
-    if (lastEvent.author == 'user' &&
-        lastEvent.content != null &&
-        _textFromContent(lastEvent.content!).isNotEmpty) {
-      final List<Event>? resumedEvents = await sendMessageToSession(
-        _textFromContent(lastEvent.content!),
-      );
-      if (resumedEvents == null) {
-        await runtime.runner.close();
-        return 1;
-      }
-      _writeRunEvents(
-        resumedEvents,
-        out: out,
-        jsonl: command.jsonl,
-        session: session,
-      );
-    }
+    final List<Event> restoredEvents = session.events
+        .map(markRestored)
+        .toList(growable: false);
+    _writeRunEvents(
+      restoredEvents,
+      out: out,
+      jsonl: command.jsonl,
+      session: session,
+    );
   }
 
   if (!command.jsonl) {
@@ -373,6 +452,7 @@ Future<int> _runRunCommand(
   }
 
   StreamSubscription<FileSystemEvent>? reloadWatchSubscription;
+  Future<void> reloadChain = Future<void>.value();
   if (command.reloadAgents) {
     try {
       final Directory watchDir = Directory(command.projectDir).absolute;
@@ -384,6 +464,37 @@ Future<int> _runRunCommand(
             normalizedPath.endsWith('/.adk')) {
           return;
         }
+        reloadChain = reloadChain.then((_) async {
+          try {
+            context.agentLoader.removeAgentFromCache(context.agentFolderName);
+            final AgentOrApp reloaded = context.agentLoader.loadAgent(
+              context.agentFolderName,
+            );
+            final BaseAgent reloadedRoot = asBaseAgent(reloaded);
+            final Runner oldRunner = activeRunner;
+            final Runner newRunner = reloaded is App
+                ? Runner(
+                    app: reloaded,
+                    appName: oldRunner.appName,
+                    sessionService: oldRunner.sessionService,
+                    artifactService: oldRunner.artifactService,
+                    memoryService: oldRunner.memoryService,
+                    credentialService: oldRunner.credentialService,
+                  )
+                : Runner(
+                    appName: oldRunner.appName,
+                    agent: reloadedRoot,
+                    sessionService: oldRunner.sessionService,
+                    artifactService: oldRunner.artifactService,
+                    memoryService: oldRunner.memoryService,
+                    credentialService: oldRunner.credentialService,
+                  );
+            activeRunner = newRunner;
+            await oldRunner.close();
+          } catch (_) {
+            // Keep existing runner if reload fails mid-edit.
+          }
+        });
       });
     } on FileSystemException {
       // FileSystemEntity.watch is not supported on all platforms/filesystems.
@@ -412,8 +523,7 @@ Future<int> _runRunCommand(
 
       final List<Event>? events = await sendMessageToSession(input);
       if (events == null) {
-        await runtime.runner.close();
-        return 1;
+        continue;
       }
       _writeRunEvents(events, out: out, jsonl: command.jsonl, session: session);
 
@@ -424,6 +534,13 @@ Future<int> _runRunCommand(
         pendingHitl = collectPendingHitlFunctionCalls(latestEvents);
         if (pendingHitl.isEmpty) {
           break;
+        }
+        String? resumeInvocationId;
+        for (final Event event in latestEvents.reversed) {
+          if (event.invocationId.isNotEmpty) {
+            resumeInvocationId = event.invocationId;
+            break;
+          }
         }
         final List<Part> responseParts = <Part>[];
         for (final ({String id, String name, Map<String, Object?> args}) pending
@@ -452,24 +569,14 @@ Future<int> _runRunCommand(
         if (eofReached || responseParts.isEmpty) {
           break;
         }
-        try {
-          final Future<List<Event>> hitlFuture = runtime.runner
-              .runAsync(
-                userId: userId,
-                sessionId: session.id,
-                newMessage: Content(role: 'user', parts: responseParts),
-              )
-              .toList();
-          latestEvents = command.timeout != null
-              ? await hitlFuture.timeout(Duration(seconds: command.timeout!))
-              : await hitlFuture;
-        } on TimeoutException {
-          errSink.writeln(
-            'ERROR: Execution timed out after ${command.timeout} seconds.',
-          );
-          await runtime.runner.close();
-          return 1;
+        final List<Event>? resumedEvents = await sendContentToSession(
+          Content(role: 'user', parts: responseParts),
+          invocationId: resumeInvocationId,
+        );
+        if (resumedEvents == null) {
+          break;
         }
+        latestEvents = resumedEvents;
         _writeRunEvents(
           latestEvents,
           out: out,
@@ -483,6 +590,7 @@ Future<int> _runRunCommand(
     }
   } finally {
     await reloadWatchSubscription?.cancel();
+    await reloadChain;
   }
 
   if (command.saveSession) {
@@ -496,8 +604,20 @@ Future<int> _runRunCommand(
     );
   }
 
-  await runtime.runner.close();
+  await activeRunner.close();
   return 0;
+}
+
+bool _isPositiveCliResponse(String value) {
+  return const <String>{
+    'y',
+    'yes',
+    'true',
+    '1',
+    'ok',
+    'confirm',
+    'confirmed',
+  }.contains(value.trim().toLowerCase());
 }
 
 /// Parsed replay payload for `adk run --replay`.
@@ -767,26 +887,43 @@ Future<int> _runWebCommand(
     command.projectDir,
     validateProjectDir: true,
   );
-  final _LoadedCliAgent loadedAgent = await _loadAgentForCli(
-    command.projectDir,
-  );
   final Directory requestedDir = Directory(command.projectDir).absolute;
+  final bool singleAgentDir = isSingleAgentDirectory(requestedDir);
+  final _LoadedCliAgent? loadedAgent = singleAgentDir
+      ? await _loadAgentForCli(command.projectDir)
+      : null;
+  final String agentsRootPath = loadedAgent != null
+      ? loadedAgent.agentsParentDirPath
+      : requestedDir.path;
   final String agentFolderName = projectDirName(requestedDir.path);
+  final BaseAgent runtimeAgent = loadedAgent != null
+      ? loadedAgent.rootAgent
+      : LlmAgent(
+          name: '__adk_multi_agent_placeholder__',
+          description: 'Multi-agent directory placeholder.',
+        );
+  final String runtimeAppName = loadedAgent != null
+      ? loadedAgent.appName
+      : loadedConfig.appName;
   final DevProjectConfig config = DevProjectConfig(
-    appName: loadedAgent.appName,
-    agentName: loadedAgent.rootAgent.name,
-    description: loadedAgent.rootAgent.description,
+    appName: runtimeAppName,
+    agentName: loadedAgent != null ? runtimeAgent.name : loadedConfig.agentName,
+    description: loadedAgent != null
+        ? runtimeAgent.description
+        : loadedConfig.description,
     userId: command.userId ?? loadedConfig.userId,
   );
   final DevAgentRuntime runtime = DevAgentRuntime(
     config: config,
     runner: Runner(
-      appName: loadedAgent.appName,
-      agent: loadedAgent.rootAgent,
+      appName: runtimeAppName,
+      agent: runtimeAgent,
       sessionService: createSessionServiceFromOptions(
-        baseDir: loadedAgent.agentsParentDirPath,
+        baseDir: agentsRootPath,
         sessionServiceUri: command.sessionServiceUri,
-        appNameToDir: <String, String>{loadedAgent.appName: agentFolderName},
+        appNameToDir: loadedAgent != null
+            ? <String, String>{loadedAgent.appName: agentFolderName}
+            : null,
         useLocalStorage: command.useLocalStorage,
       ),
       artifactService: createArtifactServiceFromOptions(
@@ -795,7 +932,7 @@ Future<int> _runWebCommand(
         useLocalStorage: command.useLocalStorage,
       ),
       memoryService: createMemoryServiceFromOptions(
-        baseDir: loadedAgent.agentsParentDirPath,
+        baseDir: agentsRootPath,
         memoryServiceUri: command.memoryServiceUri,
       ),
       credentialService: InMemoryCredentialService(),
@@ -807,7 +944,7 @@ Future<int> _runWebCommand(
     server = await startAdkDevWebServer(
       runtime: runtime,
       project: config,
-      agentsDir: loadedAgent.agentsParentDirPath,
+      agentsDir: agentsRootPath,
       port: command.port!,
       host: command.host!,
       allowOrigins: command.allowOrigins,

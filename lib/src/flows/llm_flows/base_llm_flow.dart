@@ -570,7 +570,21 @@ class BaseLlmFlow {
           _applyLiveSessionResumptionHandle(context, request);
           _applyLiveInitialHistoryConfig(context, request);
 
-          final BaseLlmConnection connection = _connectLive(llm, request);
+          final BaseLlmConnection connection;
+          try {
+            connection = _connectLive(llm, request);
+          } on UnimplementedError {
+            if (reconnectAttempts > 0) {
+              rethrow;
+            }
+            await for (final Event event in _runLiveFallback(
+              context,
+              liveQueue,
+            )) {
+              yield event;
+            }
+            return;
+          }
           final Completer<void> stopSending = Completer<void>();
           Future<void>? sendTask;
           Future<void>? closeTask;

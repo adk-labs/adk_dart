@@ -113,12 +113,9 @@ class NestedAgentLoader extends AgentLoader {
 
     final Directory agentsPath = Directory(rawPath).absolute;
     if (isValidAgentDir(agentsPath)) {
-      final String resolvedName =
-          singleRootConfiguredAlias(agentsPath) ??
-          projectDirName(agentsPath.path);
       configureAgentMode(
         isSingleAgent: true,
-        singleAgentName: resolvedName,
+        singleAgentName: projectDirName(agentsPath.path),
         agentsDir: agentsPath.parent.path,
       );
     } else {
@@ -296,9 +293,14 @@ class NestedAgentLoader extends AgentLoader {
     final Directory agentDir = Directory('$effectiveAgentsDir$sep$fsRelPath');
     final File rootAgentYaml = File('${agentDir.path}${sep}root_agent.yaml');
     if (rootAgentYaml.existsSync()) {
-      final BaseAgent loaded = config_agent_utils.fromConfig(
-        rootAgentYaml.path,
-      );
+      final BaseAgent loaded;
+      try {
+        loaded = config_agent_utils.fromConfig(rootAgentYaml.path);
+      } on ArgumentError catch (error) {
+        throw AgentLoadError(
+          'Failed to load agent "$agentName" from ${rootAgentYaml.path}: $error',
+        );
+      }
       recordOriginMetadata(
         loaded: loaded,
         expectedAppName: actualAgentName,

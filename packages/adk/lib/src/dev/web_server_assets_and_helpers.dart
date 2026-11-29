@@ -207,23 +207,30 @@ void _setCorsHeaders(
   HttpResponse response,
   _AdkDevWebContext context,
 ) {
-  if (context.allowOrigins.contains('*')) {
+  if (context.allowOrigins.isEmpty) {
+    return;
+  }
+  final bool allowWildcard = context.allowOrigins.contains('*');
+  final String? origin = _firstHeaderValue(request, 'origin');
+  if (allowWildcard) {
     response.headers.set('Access-Control-Allow-Origin', '*');
+  } else if (origin != null && _originAllowed(origin, context.allowOrigins)) {
+    response.headers.set('Access-Control-Allow-Origin', origin);
+    response.headers.set('Vary', 'Origin');
+    response.headers.set('Access-Control-Allow-Credentials', 'true');
   } else {
-    final String? origin = _firstHeaderValue(request, 'origin');
-    if (origin != null && _originAllowed(origin, context.allowOrigins)) {
-      response.headers.set('Access-Control-Allow-Origin', origin);
-      response.headers.set('Vary', 'Origin');
-    }
+    return;
   }
 
+  final String reqHeaders =
+      _firstHeaderValue(request, 'access-control-request-headers') ?? '*';
   response.headers.set(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization',
+    reqHeaders.isEmpty ? '*' : reqHeaders,
   );
   response.headers.set(
     'Access-Control-Allow-Methods',
-    'GET, POST, PATCH, DELETE, OPTIONS',
+    'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   );
 }
 
@@ -248,6 +255,66 @@ bool _originAllowed(String origin, List<String> allowOrigins) {
     }
   }
   return false;
+}
+
+Set<String>? _getAllowedRequestHosts(List<String> allowOrigins) {
+  if (allowOrigins.contains('*')) {
+    return null;
+  }
+  final Set<String> hosts = <String>{};
+  for (final String origin in allowOrigins) {
+    if (origin.startsWith('regex:')) {
+      continue;
+    }
+    final Uri? uri = Uri.tryParse(origin);
+    final String? host = uri?.host;
+    if (host != null && host.isNotEmpty) {
+      hosts.add(host.toLowerCase());
+    }
+  }
+  return hosts;
+}
+
+String _stripPort(String host) {
+  if (host.startsWith('[')) {
+    final int end = host.indexOf(']');
+    if (end != -1) {
+      return host.substring(1, end);
+    }
+  }
+  if (host.split(':').length == 2) {
+    return host.substring(0, host.lastIndexOf(':'));
+  }
+  return host;
+}
+
+bool _isDnsRebindingRequest(HttpRequest request, _AdkDevWebContext context) {
+  final String? bindHost = context.serverHost;
+  if (bindHost == null || !_isLoopbackAddress(bindHost)) {
+    return false;
+  }
+  final Set<String>? allowedHosts = _getAllowedRequestHosts(
+    context.allowOrigins,
+  );
+  if (allowedHosts == null) {
+    return false;
+  }
+  final List<String>? hostValues = request.headers[HttpHeaders.hostHeader];
+  if (hostValues == null || hostValues.isEmpty) {
+    return false;
+  }
+  if (hostValues.length > 1 || hostValues.first.contains(',')) {
+    return true;
+  }
+  final String hostHeader = hostValues.first.trim();
+  if (_isLoopbackAddress(hostHeader)) {
+    return false;
+  }
+  String normalized = _stripPort(hostHeader).toLowerCase();
+  while (normalized.endsWith('.')) {
+    normalized = normalized.substring(0, normalized.length - 1);
+  }
+  return !allowedHosts.contains(normalized);
 }
 
 const Set<String> _safeHttpMethods = <String>{'GET', 'HEAD', 'OPTIONS'};
@@ -1057,6 +1124,18 @@ _RunRequest _parseRunRequest(
       'invocation_id',
       'invocationId',
     ]),
+    customMetadata: _readObjectMap(payload, const <String>[
+      'custom_metadata',
+      'customMetadata',
+    ]),
+    serviceTier: _nullableString(payload, const <String>[
+      'service_tier',
+      'serviceTier',
+    ]),
+    functionCallEventId: _nullableString(payload, const <String>[
+      'function_call_event_id',
+      'functionCallEventId',
+    ]),
   );
 }
 
@@ -1135,16 +1214,28 @@ bool? _readOptionalBoolQuery(HttpRequest request, String key) {
   }
 }
 
-List<String>? _parseModalities(String? raw) {
-  if (raw == null || raw.trim().isEmpty) {
-    return null;
+List<String> _parseModalitiesList(List<String>? rawList) {
+  if (rawList == null || rawList.isEmpty) {
+    return const <String>['AUDIO'];
   }
-  final List<String> values = raw
-      .split(',')
-      .map((String value) => value.trim())
-      .where((String value) => value.isNotEmpty)
-      .toList(growable: false);
-  return values.isEmpty ? null : values;
+  final List<String> values = <String>[];
+  for (final String raw in rawList) {
+    for (final String part in raw.split(',')) {
+      final String trimmed = part.trim().toUpperCase();
+      if (trimmed.isEmpty) {
+        continue;
+      }
+      if (trimmed != 'TEXT' && trimmed != 'AUDIO' && trimmed != 'VIDEO') {
+        throw FormatException(
+          'Invalid modality "$trimmed". Expected TEXT, AUDIO, or VIDEO.',
+        );
+      }
+      if (!values.contains(trimmed)) {
+        values.add(trimmed);
+      }
+    }
+  }
+  return values.isEmpty ? const <String>['AUDIO'] : values;
 }
 
 void _validateLiveContentMap(Map<String, dynamic> contentMap) {
@@ -1889,6 +1980,9 @@ class _RunRequest {
     required this.autoCreateSession,
     required this.stateDelta,
     required this.invocationId,
+    this.customMetadata,
+    this.serviceTier,
+    this.functionCallEventId,
   });
 
   // App name to execute.
@@ -1914,6 +2008,15 @@ class _RunRequest {
 
   // Optional invocation id override.
   final String? invocationId;
+
+  // Optional custom metadata forwarded to RunConfig.
+  final Map<String, Object?>? customMetadata;
+
+  // Optional service tier forwarded to RunConfig.
+  final String? serviceTier;
+
+  // Optional function call event id for long-running resume.
+  final String? functionCallEventId;
 }
 
 /// Internal testing helper for resolving graph target root.

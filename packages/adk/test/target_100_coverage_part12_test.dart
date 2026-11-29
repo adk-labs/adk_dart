@@ -661,12 +661,12 @@ instruction: Agent Two prompt
       expect(res.statusCode, HttpStatus.badRequest);
       await res.drain<void>();
 
-      // 5. Artifact versions error: invalid version string -> 400
+      // 5. Artifact versions error: invalid version string -> 422
       req = await client.getUrl(
         Uri.parse('http://127.0.0.1:${server.port}/apps/app_http/users/u1/sessions/s1/artifacts/art1/versions/not_a_num/metadata'),
       );
       res = await req.close();
-      expect(res.statusCode, HttpStatus.badRequest);
+      expect(res.statusCode, HttpStatus.unprocessableEntity);
       await res.drain<void>();
 
       // 6. Artifact versions not found: version 999 -> 404

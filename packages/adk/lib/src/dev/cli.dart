@@ -22,8 +22,11 @@ import '../cli/cli_eval.dart' as cli_eval;
 import '../cli/conformance/adk_web_server_client.dart';
 import 'package:adk_dart/src/runners/runner.dart';
 import 'package:adk_dart/src/events/event.dart';
+import 'package:adk_dart/src/events/internal_metadata.dart' show markRestored;
 import 'package:adk_dart/src/events/interrupts.dart'
     show indexOpenInterrupts, OpenInterrupt;
+import 'package:adk_dart/src/utils/function_call_names.dart'
+    show requestConfirmationFunctionCallName, requestInputFunctionCallName;
 import 'package:adk_dart/src/sessions/session.dart';
 import 'package:adk_dart/src/sessions/schemas/v0.dart';
 import 'package:adk_dart/src/sessions/migration/migration_runner.dart'
@@ -1239,7 +1242,7 @@ ParsedAdkCommand _parseWebCommand(
   String? logoText;
   String? logoImageUrl;
   String? avatarConfigRaw;
-  int maxLlmCalls = 500;
+  int? maxLlmCalls;
   String? defaultLlmModel;
   String? geminiEnterpriseAppName;
   bool expressMode = false;
@@ -1622,14 +1625,18 @@ ParsedAdkCommand _parseWebCommand(
   final List<String> normalizedOidcServiceAccounts = _normalizeCsvValues(
     triggerOidcServiceAccounts,
   );
+  if (normalizedOidcServiceAccounts.isNotEmpty &&
+      normalizedOidcAudience == null) {
+    throw CliUsageError(
+      '--trigger_oidc_service_accounts requires --trigger_oidc_audience to be set.',
+    );
+  }
   if (normalizedTriggerSources.isNotEmpty &&
       !host.isLoopback &&
-      normalizedOidcAudience == null &&
-      normalizedOidcServiceAccounts.isEmpty) {
+      normalizedOidcAudience == null) {
     throw CliUsageError(
       'When --trigger_sources is used on a non-loopback host (${host.address}), '
-      'at least one of --trigger_oidc_audience or '
-      '--trigger_oidc_service_accounts must be specified.',
+      '--trigger_oidc_audience must be specified.',
     );
   }
 
@@ -1704,7 +1711,7 @@ ParsedAdkCommand _parseWebCommand(
     port: port,
     host: host,
     userId: _emptyToNull(userId),
-    allowOrigins: _normalizeCsvValues(allowOrigins),
+    allowOrigins: _normalizeAllowOrigins(allowOrigins),
     sessionServiceUri: normalizedSessionServiceUri,
     artifactServiceUri: normalizedArtifactServiceUri,
     memoryServiceUri: normalizedMemoryServiceUri,
@@ -1773,6 +1780,27 @@ InternetAddress _parseHost(String rawHost) {
     throw CliUsageError('Invalid host: $rawHost');
   }
   return host;
+}
+
+List<String> _normalizeAllowOrigins(List<String> values) {
+  final List<String> result = <String>[];
+  for (final String value in values) {
+    final String trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      continue;
+    }
+    if (trimmed.startsWith('regex:')) {
+      result.add(trimmed);
+    } else {
+      for (final String part in trimmed.split(',')) {
+        final String partTrimmed = part.trim();
+        if (partTrimmed.isNotEmpty) {
+          result.add(partTrimmed);
+        }
+      }
+    }
+  }
+  return result;
 }
 
 List<String> _normalizeCsvValues(List<String> values) {

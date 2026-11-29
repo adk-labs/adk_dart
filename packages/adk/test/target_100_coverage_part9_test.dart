@@ -337,7 +337,7 @@ void main() {
         Uri.parse('http://127.0.0.1:${server.port}/apps/test_app/users/u1/sessions/s1/artifacts/art1/versions/invalid_ver'),
       );
       final HttpClientResponse artRes = await artReq.close();
-      expect(artRes.statusCode, HttpStatus.badRequest);
+      expect(artRes.statusCode, HttpStatus.unprocessableEntity);
       final String artBody = await utf8.decodeStream(artRes);
       expect(artBody, contains('Invalid version id'));
 

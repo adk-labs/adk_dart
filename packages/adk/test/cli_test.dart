@@ -234,7 +234,7 @@ void main() {
         runtime: runtime,
         project: project,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
         maxLiveSessions: 2,
         maxLiveMessageBytes: 1024,
       );

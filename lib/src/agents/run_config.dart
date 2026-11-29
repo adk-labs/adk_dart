@@ -130,6 +130,7 @@ class RunConfig {
     this.labels,
     this.explicitVadSignal,
     this.serviceTier,
+    this.avatarConfig,
   }) : maxLlmCalls = validateMaxLlmCalls(maxLlmCalls ?? _defaultMaxLlmCalls());
 
   /// Whether CFC behavior is enabled.
@@ -217,6 +218,9 @@ class RunConfig {
   /// Corresponds to [ServiceTier.value] or a custom tier string.
   String? serviceTier;
 
+  /// Optional avatar configuration for live video sessions.
+  Map<String, Object?>? avatarConfig;
+
   /// Validates [value] for [maxLlmCalls].
   static int validateMaxLlmCalls(int value) {
     if (BigInt.from(value) >= _pythonSysMaxSize) {
@@ -261,7 +265,9 @@ class RunConfig {
     Object? modelInputContext = _sentinel,
     bool? includeThoughtsFromOtherAgents,
     Map<String, String>? labels,
+    bool? explicitVadSignal,
     String? serviceTier,
+    Map<String, Object?>? avatarConfig,
   }) {
     return RunConfig(
       supportCfc: supportCfc ?? this.supportCfc,
@@ -333,7 +339,13 @@ class RunConfig {
       labels:
           labels ??
           (this.labels == null ? null : Map<String, String>.from(this.labels!)),
+      explicitVadSignal: explicitVadSignal ?? this.explicitVadSignal,
       serviceTier: serviceTier ?? this.serviceTier,
+      avatarConfig:
+          avatarConfig ??
+          (this.avatarConfig == null
+              ? null
+              : Map<String, Object?>.from(this.avatarConfig!)),
     );
   }
 }

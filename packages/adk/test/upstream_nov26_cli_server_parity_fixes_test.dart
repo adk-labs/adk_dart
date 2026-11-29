@@ -650,7 +650,7 @@ void main() {
         project: project,
         agentsDir: tempDir.path,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
         environment: const <String, String>{
           'GOOGLE_CLOUD_AGENT_ENGINE_ID': 'ae-999',
         },

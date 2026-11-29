@@ -16,6 +16,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:adk_dart/src/events/event.dart';
+import 'package:http/http.dart' as http;
 import 'package:adk_dart/src/runners/runner.dart';
 import 'package:adk_dart/src/sessions/base_session_service.dart';
 import 'package:adk_dart/src/sessions/session.dart';
@@ -91,6 +92,153 @@ class TriggerAuthException implements Exception {
 /// Throw a [TriggerAuthException] to reject the request with a `401` or `403`
 /// status code.
 typedef TriggerAuthVerifier = FutureOr<void> Function(HttpRequest request);
+
+/// Callback that verifies a raw OIDC bearer [token] for [audience] and returns
+/// its decoded claims map.
+typedef OidcTokenVerifier =
+    FutureOr<Map<String, Object?>> Function(String token, String audience);
+
+/// Verifies Google-signed OIDC bearer tokens on incoming trigger requests.
+class GoogleOidcVerifier {
+  /// Creates a [GoogleOidcVerifier] expecting [audience] and optionally
+  /// restricting caller identity to [allowedEmails].
+  GoogleOidcVerifier({
+    required this.audience,
+    List<String>? allowedEmails,
+    OidcTokenVerifier? tokenVerifier,
+    http.Client? httpClient,
+  }) : allowedEmails = allowedEmails
+           ?.map((String email) => email.trim())
+           .where((String email) => email.isNotEmpty)
+           .toList(growable: false),
+       _tokenVerifier = tokenVerifier,
+       _httpClient = httpClient;
+
+  /// Expected OIDC token audience.
+  final String audience;
+
+  /// Optional allowlist of verified service account emails.
+  final List<String>? allowedEmails;
+
+  final OidcTokenVerifier? _tokenVerifier;
+  final http.Client? _httpClient;
+
+  static const Set<String> _validIssuers = <String>{
+    'accounts.google.com',
+    'https://accounts.google.com',
+  };
+
+  /// Verifies the `Authorization: Bearer <token>` header on [request].
+  Future<void> call(HttpRequest request) async {
+    final String authHeader =
+        request.headers.value(HttpHeaders.authorizationHeader) ?? '';
+    final int spaceIndex = authHeader.indexOf(' ');
+    final String scheme = spaceIndex == -1
+        ? ''
+        : authHeader.substring(0, spaceIndex);
+    final String token = spaceIndex == -1
+        ? ''
+        : authHeader.substring(spaceIndex + 1).trim();
+    if (scheme.toLowerCase() != 'bearer' || token.isEmpty) {
+      throw const TriggerAuthException(
+        statusCode: HttpStatus.unauthorized,
+        message: 'Missing or malformed Authorization bearer token.',
+      );
+    }
+
+    final Map<String, Object?> claims;
+    try {
+      if (_tokenVerifier != null) {
+        claims = await _tokenVerifier(token, audience);
+      } else {
+        claims = await _verifyViaTokenInfo(token);
+      }
+    } on TriggerAuthException {
+      rethrow;
+    } catch (error) {
+      throw TriggerAuthException(
+        statusCode: HttpStatus.unauthorized,
+        message: 'OIDC token verification failed: $error',
+      );
+    }
+
+    final Object? audClaim = claims['aud'];
+    final bool audMatches = audClaim is List
+        ? audClaim.map((Object? item) => item?.toString()).contains(audience)
+        : audClaim?.toString() == audience;
+    if (!audMatches) {
+      throw const TriggerAuthException(
+        statusCode: HttpStatus.unauthorized,
+        message: 'OIDC token audience mismatch.',
+      );
+    }
+
+    final Object? expClaim = claims['exp'];
+    if (expClaim != null) {
+      final int? expSeconds = expClaim is int
+          ? expClaim
+          : int.tryParse(expClaim.toString());
+      if (expSeconds != null &&
+          DateTime.now().millisecondsSinceEpoch ~/ 1000 >= expSeconds) {
+        throw const TriggerAuthException(
+          statusCode: HttpStatus.unauthorized,
+          message: 'OIDC token has expired.',
+        );
+      }
+    }
+
+    final List<String>? allowlist = allowedEmails;
+    if (allowlist != null && allowlist.isNotEmpty) {
+      final Object? emailVerified = claims['email_verified'];
+      final bool isVerified = emailVerified == true || emailVerified == 'true';
+      final String? email = claims['email']?.toString();
+      if (!isVerified || email == null || !allowlist.contains(email)) {
+        throw const TriggerAuthException(
+          statusCode: HttpStatus.forbidden,
+          message: 'Untrusted token principal.',
+        );
+      }
+    }
+  }
+
+  Future<Map<String, Object?>> _verifyViaTokenInfo(String token) async {
+    final http.Client client = _httpClient ?? http.Client();
+    final bool ownsClient = _httpClient == null;
+    try {
+      final Uri uri = Uri.https('oauth2.googleapis.com', '/tokeninfo', <String, String>{
+        'id_token': token,
+      });
+      final http.Response response = await client.get(uri);
+      if (response.statusCode != HttpStatus.ok) {
+        throw const TriggerAuthException(
+          statusCode: HttpStatus.unauthorized,
+          message: 'OIDC token verification failed.',
+        );
+      }
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const TriggerAuthException(
+          statusCode: HttpStatus.unauthorized,
+          message: 'Malformed OIDC tokeninfo response.',
+        );
+      }
+      final String? issuer = decoded['iss']?.toString();
+      if (issuer != null && issuer.isNotEmpty && !_validIssuers.contains(issuer)) {
+        throw const TriggerAuthException(
+          statusCode: HttpStatus.unauthorized,
+          message: 'Untrusted OIDC token issuer.',
+        );
+      }
+      return decoded.map(
+        (String key, dynamic value) => MapEntry<String, Object?>(key, value),
+      );
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
+  }
+}
 
 /// Inner message structure inside a Google Cloud Pub/Sub push notification.
 ///

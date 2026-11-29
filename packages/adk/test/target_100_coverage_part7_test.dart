@@ -603,12 +603,12 @@ void main() {
       expect(respEmptyMsg.statusCode, HttpStatus.badRequest);
       await respEmptyMsg.drain<void>();
 
-      // 4. Artifact routes with invalid version id -> 400
+      // 4. Artifact routes with invalid version id -> 422
       final HttpClientRequest reqBadVer = await client.getUrl(
         Uri.parse('http://127.0.0.1:${server.port}/apps/legacy_art_agent/users/u1/sessions/s1/artifacts/art1/versions/not_a_number'),
       );
       final HttpClientResponse respBadVer = await reqBadVer.close();
-      expect(respBadVer.statusCode, HttpStatus.badRequest);
+      expect(respBadVer.statusCode, HttpStatus.unprocessableEntity);
       await respBadVer.drain<void>();
 
       // 5. Artifact route with version not found -> 404

@@ -396,8 +396,8 @@ recordings:
 
       final AgentLoader loader = AgentLoader(tempDir.path);
 
-      // 1. loadAgent throws StateError when neither yaml nor dart exists
-      expect(() => loader.loadAgent('my_app'), throwsStateError);
+      // 1. loadAgent throws ArgumentError when neither yaml nor dart exists
+      expect(() => loader.loadAgent('my_app'), throwsArgumentError);
 
       // 2. listAgentsDetailed returns 'dart' when agent.dart exists
       final File agentDart = File('${appDir.path}${Platform.pathSeparator}agent.dart');

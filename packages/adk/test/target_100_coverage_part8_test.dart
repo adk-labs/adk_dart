@@ -600,7 +600,7 @@ void main() {
       expect(resCancel.statusCode, HttpStatus.ok);
       final Map<String, dynamic> cancelRes =
           jsonDecode(await utf8.decoder.bind(resCancel).join()) as Map<String, dynamic>;
-      expect(cancelRes['result']['status']['state'], 'failed');
+      expect(cancelRes['result']['status']['state'], 'canceled');
 
       // 5. A2A RPC: tasks/pushnotificationconfig/get when config not found -> -32004
       final HttpClientRequest reqGetConfig404 = await client.postUrl(

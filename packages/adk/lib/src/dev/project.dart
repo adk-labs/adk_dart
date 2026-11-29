@@ -193,6 +193,7 @@ Future<void> createDevProject({
   await File(_joinPath(dir.path, '.env')).writeAsString(
     _dotenvTemplate(apiKey: apiKey, project: project, region: region),
   );
+  await File(_joinPath(dir.path, '.gitignore')).writeAsString('.env\n.adk/\n');
   if (normalizedType == 'WORKFLOW') {
     await File(
       _joinPath(dir.path, 'root_agent.yaml'),

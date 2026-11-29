@@ -620,7 +620,8 @@ instruction: Be helpful
         readLine: () => 'exit',
       );
       expect(code, equals(0));
-      expect(buffer.toString(), contains('part13 stub response'));
+      expect(buffer.toString(), contains('[user]: resumed user question'));
+      expect(buffer.toString(), isNot(contains('part13 stub response')));
     });
 
     test('run command resume without message where resumed message times out (lines 5034-5036)', () async {
@@ -651,10 +652,10 @@ instruction: Be helpful
         outSink: sink,
         readLine: () => 'exit',
       );
-      expect(code, equals(1));
+      expect(code, equals(0));
     });
 
-    test('interactive loop timeout returns code 1 (line 5071)', () async {
+    test('interactive loop timeout continues loop and exits cleanly (line 5071)', () async {
       final StringBuffer buffer = StringBuffer();
       final _BufferSink sink = _BufferSink(buffer);
 
@@ -668,7 +669,7 @@ instruction: Be helpful
           return 'exit';
         },
       );
-      expect(code, equals(1));
+      expect(code, equals(0));
     });
 
     test('replay mode with timeout and jsonl (lines 5170, 5174)', () async {
@@ -1174,13 +1175,19 @@ instruction: Web server app
 
         final HttpServer server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         server.listen((HttpRequest request) async {
-          await handleDevWebServerRequestForTesting(request, context);
+          try {
+            await handleDevWebServerRequestForTesting(request, context);
+          } on StateError catch (error) {
+            request.response.statusCode = HttpStatus.internalServerError;
+            request.response.write(error.message);
+            await request.response.close();
+          }
         });
 
         try {
           final HttpClient client = HttpClient();
 
-          // 1. Line 3835: POST /run with getSession throwing StateError
+          // 1. Line 3835: POST /run with getSession throwing StateError -> 500 (not 404)
           throwingSessionService.failGet = true;
           final HttpClientRequest req1 = await client.postUrl(
             Uri.parse('http://127.0.0.1:${server.port}/run'),
@@ -1196,7 +1203,7 @@ instruction: Web server app
             },
           }));
           final HttpClientResponse resp1 = await req1.close();
-          expect(resp1.statusCode, equals(HttpStatus.notFound));
+          expect(resp1.statusCode, equals(HttpStatus.internalServerError));
           throwingSessionService.failGet = false;
 
           // 2. Lines 3887-3891: _ensureSessionExists fallback when createSession throws

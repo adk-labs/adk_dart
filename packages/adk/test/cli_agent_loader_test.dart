@@ -130,7 +130,7 @@ model: gemini-2.5-flash
 
         final AgentLoader loader = AgentLoader(agentsRoot.path);
 
-        expect(loader.listAgents(), <String>['my_agent', 'notes']);
+        expect(loader.listAgents(), <String>['my_agent']);
       },
     );
 

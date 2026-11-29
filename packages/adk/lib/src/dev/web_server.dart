@@ -43,9 +43,12 @@ import '../cli/trigger_routes.dart';
 import '../cli/utils/agent_loader.dart';
 import '../cli/utils/base_agent_loader.dart'
     as base_loader
-    show BaseAgentLoader, asBaseAgent, isStandaloneWorkflowNode;
+    show AgentLoadError, BaseAgentLoader, asBaseAgent, isStandaloneWorkflowNode;
+import 'package:adk_dart/src/errors/already_exists_error.dart';
+import 'package:adk_dart/src/errors/input_validation_error.dart';
 import 'package:adk_dart/src/errors/invocation_not_found_error.dart';
 import 'package:adk_dart/src/errors/session_not_found_error.dart';
+import 'package:adk_dart/src/errors/stale_session_error.dart';
 import 'package:adk_dart/src/events/event.dart';
 import 'package:adk_dart/src/events/internal_metadata.dart';
 import '../cli/utils/evals.dart' as cli_evals;
@@ -56,6 +59,7 @@ import '../cli/plugins/conformance_replay_plugin.dart';
 import '../cli/utils/service_factory.dart';
 import 'package:adk_dart/src/evaluation/base_eval_service.dart';
 import 'package:adk_dart/src/evaluation/eval_case.dart';
+import 'package:adk_dart/src/evaluation/eval_config.dart';
 import 'package:adk_dart/src/evaluation/eval_metric.dart';
 import 'package:adk_dart/src/evaluation/eval_metrics.dart';
 import 'package:adk_dart/src/evaluation/eval_result.dart';
@@ -68,6 +72,7 @@ import 'package:adk_dart/src/evaluation/local_eval_service.dart';
 import 'package:adk_dart/src/evaluation/local_eval_set_results_manager.dart';
 import 'package:adk_dart/src/evaluation/local_eval_sets_manager.dart';
 import 'package:adk_dart/src/evaluation/metric_evaluator_registry.dart';
+import 'package:adk_dart/src/evaluation/simulation/user_simulator_provider.dart';
 import 'package:adk_dart/src/errors/not_found_error.dart';
 import '../version.dart';
 import 'package:adk_dart/src/events/event_actions.dart';
@@ -185,6 +190,7 @@ Future<HttpServer> startAdkDevWebServer({
   int maxLiveMessageBytes = 16 * 1024 * 1024,
   Duration liveKeepaliveTimeout = const Duration(seconds: 40),
   int maxLiveSessions = 0,
+  Set<String>? runnersToClean,
   Object? evalSetsManager = defaultEvalManagerSentinel,
   Object? evalSetResultsManager = defaultEvalManagerSentinel,
 }) async {
@@ -278,6 +284,7 @@ Future<HttpServer> startAdkDevWebServer({
     maxLiveMessageBytes: maxLiveMessageBytes,
     liveKeepaliveTimeout: liveKeepaliveTimeout,
     maxLiveSessions: maxLiveSessions,
+    runnersToClean: runnersToClean,
     evalSetsManager: evalSetsManager,
     evalSetResultsManager: evalSetResultsManager,
   );
@@ -484,7 +491,8 @@ class _AdkDevWebContext {
     this.maxLiveMessageBytes = 16 * 1024 * 1024,
     this.liveKeepaliveTimeout = const Duration(seconds: 40),
     this.maxLiveSessions = 0,
-  });
+    Set<String>? runnersToClean,
+  }) : runnersToClean = runnersToClean ?? <String>{};
 
   final DevAgentRuntime runtime;
   final DevProjectConfig project;
@@ -498,7 +506,7 @@ class _AdkDevWebContext {
   final EvalSetsManager? evalSetsManager;
   final EvalSetResultsManager? evalSetResultsManager;
   final String? evalStorageUri;
-  final SqliteSpanExporter spanExporter;
+  final SqliteSpanExporter? spanExporter;
   final List<String> allowOrigins;
   final String? urlPrefix;
   final bool autoCreateSession;
@@ -525,6 +533,7 @@ class _AdkDevWebContext {
   final int maxLiveMessageBytes;
   final Duration liveKeepaliveTimeout;
   final int maxLiveSessions;
+  final Set<String> runnersToClean;
   int activeLiveSessions = 0;
 
   // Address the server is bound to, set once [HttpServer.bind] resolves.
@@ -591,7 +600,8 @@ class _AdkDevWebContext {
     int maxLiveMessageBytes = 16 * 1024 * 1024,
     Duration liveKeepaliveTimeout = const Duration(seconds: 40),
     int maxLiveSessions = 0,
-    Object? evalSetsManager = defaultEvalManagerSentinel,
+    Set<String>? runnersToClean,
+  Object? evalSetsManager = defaultEvalManagerSentinel,
     Object? evalSetResultsManager = defaultEvalManagerSentinel,
   }) async {
     final bool hasLogoText = logoText != null && logoText.isNotEmpty;
@@ -680,6 +690,27 @@ class _AdkDevWebContext {
         .map((String s) => s.trim().toLowerCase())
         .where((String s) => s.isNotEmpty)
         .toList(growable: false);
+    final String? normalizedTriggerAudience =
+        triggerOidcAudience == null || triggerOidcAudience.trim().isEmpty
+        ? null
+        : triggerOidcAudience.trim();
+    if (triggerOidcServiceAccounts.isNotEmpty &&
+        normalizedTriggerAudience == null &&
+        triggerAuthVerifier == null) {
+      throw ArgumentError(
+        'trigger_oidc_service_accounts requires trigger_oidc_audience to be set.',
+      );
+    }
+    final TriggerAuthVerifier? resolvedTriggerAuthVerifier =
+        triggerAuthVerifier ??
+        (normalizedTriggerAudience != null
+            ? GoogleOidcVerifier(
+                audience: normalizedTriggerAudience,
+                allowedEmails: triggerOidcServiceAccounts.isEmpty
+                    ? null
+                    : triggerOidcServiceAccounts,
+              ).call
+            : null);
     late final _AdkDevWebContext context;
     final TriggerRouter? triggerRouter = customTriggerRouter ??
         (normalizedTriggerSources.isEmpty
@@ -688,7 +719,7 @@ class _AdkDevWebContext {
                 getRunnerAsync: (String appName) => context.getRunner(appName),
                 sessionService: sessionService,
                 triggerSources: normalizedTriggerSources,
-                verifyAuth: triggerAuthVerifier,
+                verifyAuth: resolvedTriggerAuthVerifier,
               ));
     final Map<String, String> resolvedEnvironment =
         environment ?? Platform.environment;
@@ -708,9 +739,10 @@ class _AdkDevWebContext {
       evalSetsManager: resolvedEvalSetsManager,
       evalSetResultsManager: resolvedEvalSetResultsManager,
       evalStorageUri: evalStorageUri,
-      spanExporter: SqliteSpanExporter(
-        dbPath:
-            '${agentsRoot.path}${Platform.pathSeparator}.adk${Platform.pathSeparator}debug_spans.db',
+      spanExporter: _createDebugSpanExporter(
+        agentsRoot: agentsRoot,
+        enableWebUi: enableWebUi,
+        useLocalStorage: useLocalStorage,
       ),
       allowOrigins: allowOrigins,
       urlPrefix: urlPrefix,
@@ -742,12 +774,19 @@ class _AdkDevWebContext {
       maxLiveMessageBytes: maxLiveMessageBytes,
       liveKeepaliveTimeout: liveKeepaliveTimeout,
       maxLiveSessions: maxLiveSessions,
+      runnersToClean: runnersToClean,
     );
     context._startA2aPushDeliveryLoop();
     return context;
   }
 
-  String get defaultAppName => project.appName;
+  String get defaultAppName {
+    final String? envDefault = environment['ADK_DEFAULT_APP_NAME']?.trim();
+    if (envDefault != null && envDefault.isNotEmpty) {
+      return envDefault;
+    }
+    return project.appName;
+  }
   String get defaultUserId => project.userId;
 
   EvalSetsManager _getEvalSetsManager() {
@@ -858,16 +897,18 @@ class _AdkDevWebContext {
       );
     }
 
-    final bool shouldReload = reload || reloadAgents;
-    if (!shouldReload) {
-      final Runner? cached = _runners[resolvedAppName];
-      if (cached != null) {
-        return cached;
-      }
-    } else {
+    if (runnersToClean.remove(resolvedAppName)) {
       final Runner? stale = _runners.remove(resolvedAppName);
       if (stale != null) {
         await stale.close();
+      }
+      if (agentLoader is AgentLoader) {
+        (agentLoader as AgentLoader).removeAgentFromCache(resolvedAppName);
+      }
+    } else {
+      final Runner? cached = _runners[resolvedAppName];
+      if (cached != null) {
+        return cached;
       }
     }
 
@@ -986,7 +1027,8 @@ class _AdkDevWebContext {
 
   List<String> listAppNames() {
     final Set<String> names = agentLoader.listAgents().toSet();
-    if (!hasExplicitAgentLoader) {
+    if (!hasExplicitAgentLoader &&
+        runtime.runner.agent.name != '__adk_multi_agent_placeholder__') {
       names.add(defaultAppName);
     }
     final List<String> sorted = names.toList()..sort();
@@ -1006,7 +1048,9 @@ class _AdkDevWebContext {
         .where((String value) => value.isNotEmpty)
         .toSet();
 
-    if (!hasExplicitAgentLoader && !knownNames.contains(defaultAppName)) {
+    if (!hasExplicitAgentLoader &&
+        runtime.runner.agent.name != '__adk_multi_agent_placeholder__' &&
+        !knownNames.contains(defaultAppName)) {
       final BaseAgent defaultRootAgent = runtime.runner.agent;
       details.add(<String, Object?>{
         'name': defaultAppName,
@@ -1039,7 +1083,7 @@ class _AdkDevWebContext {
     _a2aTaskUpdatesByApp.clear();
     _a2aPushConfigsByApp.clear();
     a2aPushQueue?.close();
-    spanExporter.shutdown();
+    spanExporter?.shutdown();
   }
 
   void upsertA2aTask(String appName, Map<String, Object?> task) {
@@ -1292,7 +1336,7 @@ class _AdkDevWebContext {
     final Map<String, Object?> attributes = Map<String, Object?>.from(
       trace['attributes'] as Map<String, Object?>? ?? const <String, Object?>{},
     );
-    spanExporter.export(<ReadableSpan>[
+    spanExporter?.export(<ReadableSpan>[
       ReadableSpan(
         name: '${trace['name'] ?? 'event'}',
         context: contextSpan,
@@ -1305,7 +1349,7 @@ class _AdkDevWebContext {
   }
 
   Map<String, Object?>? readTraceByEventId(String eventId) {
-    final Map<String, Object?>? persisted = spanExporter.getTraceByEventId(
+    final Map<String, Object?>? persisted = spanExporter?.getTraceByEventId(
       eventId,
     );
     if (persisted != null) {
@@ -1328,9 +1372,8 @@ class _AdkDevWebContext {
   }
 
   List<Map<String, Object?>> readTraceBySessionId(String sessionId) {
-    final List<ReadableSpan> persisted = spanExporter.getAllSpansForSession(
-      sessionId,
-    );
+    final List<ReadableSpan> persisted =
+        spanExporter?.getAllSpansForSession(sessionId) ?? const <ReadableSpan>[];
     if (persisted.isNotEmpty) {
       return persisted
           .map<Map<String, Object?>>((ReadableSpan span) {
@@ -1435,6 +1478,34 @@ class _AdkDevWebContext {
   }
 }
 
+SqliteSpanExporter? _createDebugSpanExporter({
+  required Directory agentsRoot,
+  required bool enableWebUi,
+  required bool useLocalStorage,
+}) {
+  if (!enableWebUi || !useLocalStorage) {
+    return null;
+  }
+  try {
+    final Directory adkDir = Directory(
+      '${agentsRoot.path}${Platform.pathSeparator}.adk',
+    );
+    if (!adkDir.existsSync()) {
+      adkDir.createSync(recursive: true);
+    }
+    final File probe = File(
+      '${adkDir.path}${Platform.pathSeparator}.write_probe_$pid',
+    );
+    probe.writeAsStringSync('');
+    probe.deleteSync();
+    return SqliteSpanExporter(
+      dbPath: '${adkDir.path}${Platform.pathSeparator}debug_spans.db',
+    );
+  } on FileSystemException {
+    return null;
+  }
+}
+
 Map<String, Object?> _traceFromEvent({
   required String appName,
   required String userId,
@@ -1530,7 +1601,36 @@ Future<void> _handleRequests(
             statusCode: HttpStatus.badRequest,
             message: error.message,
           );
+        } on base_loader.AgentLoadError catch (error) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.internalServerError,
+            message: 'Failed to load agent',
+            detail: error.message,
+          );
         } on InvocationNotFoundError catch (error) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.notFound,
+            message: error.message,
+          );
+        } on AlreadyExistsError catch (error) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.conflict,
+            message: error.message,
+          );
+        } on StaleSessionError catch (error) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.conflict,
+            message: error.message,
+          );
+        } on NotFoundError catch (error) {
           await _writeError(
             request,
             context,
@@ -1545,13 +1645,6 @@ Future<void> _handleRequests(
             message: '${error.message}',
           );
         } on StateError catch (error) {
-          await _writeError(
-            request,
-            context,
-            statusCode: HttpStatus.notFound,
-            message: error.message,
-          );
-        } on SessionNotFoundError catch (error) {
           await _writeError(
             request,
             context,
@@ -1595,6 +1688,17 @@ Future<void> _handleRequest(
     return;
   }
 
+  if (_isDnsRebindingRequest(request, context)) {
+    await _writeText(
+      request,
+      context,
+      statusCode: HttpStatus.forbidden,
+      text: 'Forbidden: host not allowed',
+      includeCorsHeaders: false,
+    );
+    return;
+  }
+
   if (request.method == 'OPTIONS') {
     await _writeJson(request, context, payload: const <String, Object?>{});
     return;
@@ -1614,6 +1718,7 @@ Future<void> _handleRequest(
   if (context.a2a &&
       request.method == 'GET' &&
       (routedPath == '/.well-known/agent.json' ||
+          routedPath == '/.well-known/agent-card.json' ||
           routedPath == '/a2a/agent-card')) {
     await _handleA2aAgentCard(request, context);
     return;
@@ -1672,7 +1777,7 @@ Future<void> _handleRequest(
     return;
   }
 
-  if (routedPath == '/config/telemetry') {
+  if (context.enableWebUi && routedPath == '/config/telemetry') {
     if (request.method == 'GET') {
       await _writeJson(
         request,
@@ -1690,11 +1795,11 @@ Future<void> _handleRequest(
       final String? headerVal =
           request.headers.value('x-adk-telemetry-request');
       if (headerVal != 'true') {
-        await _writeText(
+        await _writeError(
           request,
           context,
-          statusCode: HttpStatus.forbidden,
-          text: 'Forbidden: missing x-adk-telemetry-request header',
+          statusCode: HttpStatus.badRequest,
+          message: 'Bad Request: missing x-adk-telemetry-request header',
         );
         return;
       }
@@ -1719,7 +1824,9 @@ Future<void> _handleRequest(
     }
   }
 
-  if (request.method == 'GET' && routedPath.startsWith('/debug/trace/')) {
+  if (context.enableWebUi &&
+      request.method == 'GET' &&
+      routedPath.startsWith('/debug/trace/')) {
     final List<String> traceSegments = Uri(
       path: routedPath,
     ).pathSegments.where((String s) => s.isNotEmpty).toList(growable: false);
@@ -1805,7 +1912,8 @@ Future<void> _handleRequest(
     return;
   }
 
-  if (await _handleDevReplayTestsRoutes(request, context, routedPath)) {
+  if (context.enableWebUi &&
+      await _handleDevReplayTestsRoutes(request, context, routedPath)) {
     return;
   }
 
@@ -1858,7 +1966,8 @@ Future<void> _handleRequest(
     return;
   }
 
-  if (segments.length == 3 &&
+  if (context.enableWebUi &&
+      segments.length == 3 &&
       segments[0] == 'dev' &&
       segments[1] == 'build_graph' &&
       request.method == 'GET') {
@@ -1866,7 +1975,8 @@ Future<void> _handleRequest(
     return;
   }
 
-  if (segments.length == 3 &&
+  if (context.enableWebUi &&
+      segments.length == 3 &&
       segments[0] == 'dev' &&
       segments[1] == 'build_graph_image' &&
       request.method == 'GET') {
@@ -1925,7 +2035,8 @@ Future<bool> _handlePythonStyleRoutes(
     );
   }
   final List<String> segments =
-      (rawSegments.length >= 3 &&
+      (context.enableWebUi &&
+          rawSegments.length >= 3 &&
           rawSegments[0] == 'dev' &&
           rawSegments[1] == 'apps')
       ? rawSegments.sublist(1)
@@ -1973,7 +2084,8 @@ Future<bool> _handlePythonStyleRoutes(
     await _handleScreencast(request, context, appName: appName);
     return true;
   }
-  if (segments.length == 3 &&
+  if (context.enableWebUi &&
+      segments.length == 3 &&
       (segments[2] == 'graph' || segments[2] == 'build_graph') &&
       request.method == 'GET') {
     await _handleGetAppGraph(
@@ -1984,13 +2096,15 @@ Future<bool> _handlePythonStyleRoutes(
     );
     return true;
   }
-  if (segments.length == 3 &&
+  if (context.enableWebUi &&
+      segments.length == 3 &&
       segments[2] == 'build_graph_image' &&
       request.method == 'GET') {
     await _handleGetAppGraphImage(request, context, appName: appName);
     return true;
   }
-  if (segments.length == 5 &&
+  if (context.enableWebUi &&
+      segments.length == 5 &&
       segments[2] == 'debug' &&
       segments[3] == 'trace' &&
       segments[4] != 'session' &&
@@ -1998,7 +2112,8 @@ Future<bool> _handlePythonStyleRoutes(
     await _handleGetTraceDict(request, context, eventId: segments[4]);
     return true;
   }
-  if (segments.length == 6 &&
+  if (context.enableWebUi &&
+      segments.length == 6 &&
       segments[2] == 'debug' &&
       segments[3] == 'trace' &&
       segments[4] == 'session' &&
@@ -2006,7 +2121,8 @@ Future<bool> _handlePythonStyleRoutes(
     await _handleGetSessionTrace(request, context, sessionId: segments[5]);
     return true;
   }
-  if (await _handleEvalRoutes(request, context, segments, appName: appName)) {
+  if (context.enableWebUi &&
+      await _handleEvalRoutes(request, context, segments, appName: appName)) {
     return true;
   }
 
@@ -2124,7 +2240,8 @@ Future<bool> _handlePythonStyleRoutes(
     return true;
   }
 
-  if (segments.length == 9 &&
+  if (context.enableWebUi &&
+      segments.length == 9 &&
       segments[6] == 'events' &&
       segments[8] == 'graph' &&
       request.method == 'GET') {

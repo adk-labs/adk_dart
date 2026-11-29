@@ -93,7 +93,9 @@ void main() {
     test('3655990f6: validateAgentName and adk create reject non-identifiers and reserved keywords', () async {
       // Valid identifiers succeed.
       expect(() => validateAgentName('my_agent'), returnsNormally);
-      expect(() => validateAgentName('_agent_2'), returnsNormally);
+      expect(() => validateAgentName('agent_2'), returnsNormally);
+      expect(() => validateAgentName('_agent_2'), throwsArgumentError);
+      expect(() => validateAgentName('user'), throwsArgumentError);
 
       // Non-identifiers are rejected.
       for (final String bad in <String>[
@@ -213,7 +215,7 @@ void main() {
         runtime: runtime,
         project: project,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
       );
       try {
         final Uri baseUri = Uri.parse('http://127.0.0.1:${server.port}');
@@ -291,7 +293,7 @@ void main() {
         runtime: runtime,
         project: project,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
       );
       try {
         final Uri baseUri = Uri.parse('http://127.0.0.1:${server.port}');
@@ -452,7 +454,7 @@ void main() {
         runtime: runtime,
         project: project,
         port: 0,
-        enableWebUi: false,
+        enableWebUi: true,
       );
       try {
         final Uri baseUri = Uri.parse('http://127.0.0.1:${server.port}');

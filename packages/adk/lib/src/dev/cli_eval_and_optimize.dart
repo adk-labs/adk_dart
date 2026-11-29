@@ -167,7 +167,8 @@ class _ParsedEvalSetGenerateEvalCasesCommand {
     required this.agentPath,
     required this.evalSetId,
     required this.conversationGenerationConfigFilePath,
-    required this.sessionInputFilePath,
+    this.sessionInputFilePath,
+    this.userSimulationConfigFilePath,
     this.repeatNum = 1,
     this.evalStorageUri,
     this.logLevel,
@@ -182,8 +183,11 @@ class _ParsedEvalSetGenerateEvalCasesCommand {
   /// Conversation generation config file path.
   final String conversationGenerationConfigFilePath;
 
-  /// Session input file path.
-  final String sessionInputFilePath;
+  /// Optional session input file path.
+  final String? sessionInputFilePath;
+
+  /// Optional user simulation config file path.
+  final String? userSimulationConfigFilePath;
 
   /// Number of times to repeat generation.
   final int repeatNum;
@@ -634,12 +638,20 @@ Future<int> _runEvalSetCliCommand(
               label: 'conversation generation config file',
             ),
           );
-      final SessionInput sessionInput = SessionInput.fromJson(
+      final SessionInput sessionInput = command.sessionInputFilePath != null
+          ? SessionInput.fromJson(
+              await _readJsonObjectFile(
+                command.sessionInputFilePath!,
+                label: 'session input file',
+              ),
+            )
+          : SessionInput(appName: appName, userId: 'user');
+      if (command.userSimulationConfigFilePath != null) {
         await _readJsonObjectFile(
-          command.sessionInputFilePath,
-          label: 'session input file',
-        ),
-      );
+          command.userSimulationConfigFilePath!,
+          label: 'user simulation config file',
+        );
+      }
       try {
         await managers.evalSetsManager.createEvalSet(
           appName,
@@ -1519,6 +1531,7 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
   bool verbose = false;
   String? configFilePath;
   String? sessionInputFilePath;
+  String? userSimulationConfigFilePath;
   int repeatNum = 1;
   final List<String> positionals = <String>[];
   for (int i = 0; i < args.length; i += 1) {
@@ -1569,6 +1582,21 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
       sessionInputFilePath = arg.substring('--session_input_file='.length);
       continue;
     }
+    if (arg == '--user_simulation_config_file') {
+      userSimulationConfigFilePath = _nextArg(
+        args,
+        i,
+        '--user_simulation_config_file',
+      );
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--user_simulation_config_file=')) {
+      userSimulationConfigFilePath = arg.substring(
+        '--user_simulation_config_file='.length,
+      );
+      continue;
+    }
     if (arg == '--repeat_num') {
       final String rawRepeat = _nextArg(args, i, '--repeat_num');
       final int? parsed = int.tryParse(rawRepeat.trim());
@@ -1605,11 +1633,6 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
       'eval_set generate_eval_cases requires --conversation_generation_config_file.',
     );
   }
-  if (_emptyToNull(sessionInputFilePath) == null) {
-    throw CliUsageError(
-      'eval_set generate_eval_cases requires --session_input_file.',
-    );
-  }
   final String? resolvedLogLevel = (logLevel != null || verbose)
       ? _resolveCliLogLevel(explicit: _emptyToNull(logLevel), verbose: verbose)
       : null;
@@ -1617,7 +1640,8 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
     agentPath: positionals[0],
     evalSetId: positionals[1],
     conversationGenerationConfigFilePath: _emptyToNull(configFilePath)!,
-    sessionInputFilePath: _emptyToNull(sessionInputFilePath)!,
+    sessionInputFilePath: _emptyToNull(sessionInputFilePath),
+    userSimulationConfigFilePath: _emptyToNull(userSimulationConfigFilePath),
     repeatNum: repeatNum,
     evalStorageUri: _emptyToNull(evalStorageUri),
     logLevel: resolvedLogLevel,

@@ -212,6 +212,15 @@ Future<void> _handleGetAppInfo(
   final Runner runner;
   try {
     runner = await context.getRunner(appName, request: request);
+  } on base_loader.AgentLoadError catch (error) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.internalServerError,
+      message: 'Failed to load agent',
+      detail: error.message,
+    );
+    return;
   } on ArgumentError catch (error) {
     await _writeError(
       request,
@@ -512,6 +521,15 @@ Future<void> _handleScreencast(
   final Runner runner;
   try {
     runner = await context.getRunner(appName, request: request);
+  } on base_loader.AgentLoadError catch (error) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.internalServerError,
+      message: 'Failed to load agent',
+      detail: error.message,
+    );
+    return;
   } on ArgumentError catch (error) {
     await _writeError(
       request,
@@ -1135,6 +1153,65 @@ Future<void> _handleGetSession(
   );
 }
 
+const String _evalSessionIdPrefix = 'adk-eval-session-';
+const String _legacyEvalSessionIdPrefix = '___eval___session___';
+
+bool _isEvalSessionId(String sessionId) {
+  return sessionId.startsWith(_evalSessionIdPrefix) ||
+      sessionId.startsWith(_legacyEvalSessionIdPrefix);
+}
+
+bool _isAdkReservedFunctionName(String? name) {
+  if (name == null || name.isEmpty) {
+    return false;
+  }
+  return name.startsWith('adk_') ||
+      name == 'transfer_to_agent' ||
+      name == 'escalate';
+}
+
+bool _hasNonDefaultEventActions(EventActions actions) {
+  return actions.skipSummarization != null ||
+      actions.stateDelta.isNotEmpty ||
+      actions.artifactDelta.isNotEmpty ||
+      actions.transferToAgent != null ||
+      actions.escalate != null ||
+      actions.requestedAuthConfigs.isNotEmpty ||
+      actions.requestedToolConfirmations.isNotEmpty ||
+      actions.compaction != null;
+}
+
+void _validateSessionInitializationEvents(List<Event> events) {
+  for (int i = 0; i < events.length; i++) {
+    final Event event = events[i];
+    if (event.longRunningToolIds != null &&
+        event.longRunningToolIds!.isNotEmpty) {
+      throw FormatException(
+        'Invalid initialization event at index $i: long-running tool IDs are not allowed.',
+      );
+    }
+    if (_hasNonDefaultEventActions(event.actions)) {
+      throw FormatException(
+        'Invalid initialization event at index $i: event actions are not allowed.',
+      );
+    }
+    for (final FunctionCall fc in event.getFunctionCalls()) {
+      if (_isAdkReservedFunctionName(fc.name)) {
+        throw FormatException(
+          'Invalid initialization event at index $i: ADK protocol function calls are not allowed.',
+        );
+      }
+    }
+    for (final FunctionResponse fr in event.getFunctionResponses()) {
+      if (_isAdkReservedFunctionName(fr.name)) {
+        throw FormatException(
+          'Invalid initialization event at index $i: ADK protocol function calls are not allowed.',
+        );
+      }
+    }
+  }
+}
+
 Future<void> _handleListSessions(
   HttpRequest request,
   _AdkDevWebContext context, {
@@ -1148,6 +1225,7 @@ Future<void> _handleListSessions(
     request,
     context,
     payload: response.sessions
+        .where((Session value) => !_isEvalSessionId(value.id))
         .map<Map<String, Object?>>((Session value) => _sessionToApiJson(value))
         .toList(growable: false),
   );
@@ -1167,6 +1245,19 @@ Future<void> _handleCreateSession(
   final String? validatedRequestedSessionId = requestedSessionId == null
       ? null
       : _validatePathIdentifier(requestedSessionId, 'session_id');
+  final Object? rawOptions = payload['options'];
+  if (rawOptions != null && rawOptions is! Map) {
+    throw const FormatException('options must be a JSON object.');
+  }
+  final List<Event> seedEvents = _readEventsFromPayload(
+    payload,
+    appName: appName,
+    userId: userId,
+    sessionId: validatedRequestedSessionId ?? '',
+  );
+  if (seedEvents.isNotEmpty) {
+    _validateSessionInitializationEvents(seedEvents);
+  }
   final Map<String, Object?>? state = _readObjectMap(payload, const <String>[
     'state',
   ]);
@@ -1185,12 +1276,6 @@ Future<void> _handleCreateSession(
     state: mergedState,
   );
 
-  final List<Event> seedEvents = _readEventsFromPayload(
-    payload,
-    appName: appName,
-    userId: userId,
-    sessionId: session.id,
-  );
   for (final Event event in seedEvents) {
     await context.sessionService.appendEvent(
       session: session,
@@ -1219,9 +1304,18 @@ Future<void> _handleCreateSessionWithId(
   required String sessionId,
 }) async {
   final Map<String, dynamic> payload = await _readJsonBody(request);
-  final Map<String, Object?>? state = _readObjectMap(payload, const <String>[
-    'state',
-  ]);
+  final Map<String, Object?>? state;
+  if (payload.containsKey('state') &&
+      payload['state'] is Map &&
+      payload.length == 1) {
+    state = _readObjectMap(payload, const <String>['state']);
+  } else if (payload.isEmpty) {
+    state = null;
+  } else {
+    state = payload.map(
+      (String key, dynamic value) => MapEntry<String, Object?>(key, value),
+    );
+  }
   final Map<String, Object?> initialState = _loadInitialState(context, appName);
   final Map<String, Object?>? mergedState = (initialState.isEmpty && state == null)
       ? null
@@ -1362,6 +1456,33 @@ Future<void> _handleRewindSession(
     required: true,
   );
 
+  final Session? existingSession = await context.sessionService.getSession(
+    appName: appName,
+    userId: userId,
+    sessionId: sessionId,
+  );
+  if (existingSession == null) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.notFound,
+      message: 'Session not found: $sessionId',
+    );
+    return;
+  }
+  final bool hasInvocation = existingSession.events.any(
+    (Event event) => event.invocationId == rewindBeforeInvocationId,
+  );
+  if (!hasInvocation) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.notFound,
+      message: 'Invocation not found: $rewindBeforeInvocationId',
+    );
+    return;
+  }
+
   final Runner runner = await context.getRunner(appName);
   await context.cancelActiveSessionRuns(appName, userId, sessionId);
   try {
@@ -1420,6 +1541,15 @@ Future<void> _handleRun(HttpRequest request, _AdkDevWebContext context) async {
   final Runner runner;
   try {
     runner = await context.getRunner(runRequest.appName, request: request);
+  } on base_loader.AgentLoadError catch (error) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.internalServerError,
+      message: 'Failed to load agent',
+      detail: error.message,
+    );
+    return;
   } on ArgumentError catch (error) {
     await _writeError(
       request,
@@ -1462,16 +1592,22 @@ Future<void> _handleRun(HttpRequest request, _AdkDevWebContext context) async {
     if (shouldAutoCreateSession) {
       await _ensureSessionExists(context, runRequest);
     }
+    final String? effectiveInvocationId = await _resolveEffectiveInvocationId(
+      context,
+      runRequest,
+    );
     events = await runner
         .runAsync(
           userId: runRequest.userId,
           sessionId: runRequest.sessionId,
           newMessage: runRequest.newMessage,
           stateDelta: runRequest.stateDelta,
-          invocationId: runRequest.invocationId,
-          runConfig: context.maxLlmCalls == null
-              ? null
-              : RunConfig(maxLlmCalls: context.maxLlmCalls!),
+          invocationId: effectiveInvocationId,
+          runConfig: RunConfig(
+            maxLlmCalls: context.maxLlmCalls,
+            customMetadata: runRequest.customMetadata,
+            serviceTier: runRequest.serviceTier,
+          ),
           abortSignal: abortController.signal,
         )
         .toList();
@@ -1488,14 +1624,6 @@ Future<void> _handleRun(HttpRequest request, _AdkDevWebContext context) async {
         traceContext: requestTraceContext,
       );
     }
-  } on StateError catch (error) {
-    await _writeError(
-      request,
-      context,
-      statusCode: HttpStatus.notFound,
-      message: error.message,
-    );
-    return;
   } on SessionNotFoundError catch (error) {
     await _writeError(
       request,
@@ -1563,6 +1691,34 @@ Future<void> _ensureSessionExists(
   }
 }
 
+Future<String?> _resolveEffectiveInvocationId(
+  _AdkDevWebContext context,
+  _RunRequest runRequest,
+) async {
+  if (runRequest.invocationId != null &&
+      runRequest.invocationId!.trim().isNotEmpty) {
+    return runRequest.invocationId;
+  }
+  final String? fcEventId = runRequest.functionCallEventId?.trim();
+  if (fcEventId == null || fcEventId.isEmpty) {
+    return null;
+  }
+  final Session? session = await context.sessionService.getSession(
+    appName: runRequest.appName,
+    userId: runRequest.userId,
+    sessionId: runRequest.sessionId,
+  );
+  if (session == null) {
+    return null;
+  }
+  for (final Event event in session.events) {
+    if (event.id == fcEventId && event.invocationId.isNotEmpty) {
+      return event.invocationId;
+    }
+  }
+  return null;
+}
+
 /// Returns true when this `/run_sse` request is resuming a paused tool call.
 bool isFunctionResumeRequest({
   required String? invocationId,
@@ -1606,6 +1762,15 @@ Future<void> _handleRunSse(
   final Runner runner;
   try {
     runner = await context.getRunner(runRequest.appName, request: request);
+  } on base_loader.AgentLoadError catch (error) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.internalServerError,
+      message: 'Failed to load agent',
+      detail: error.message,
+    );
+    return;
   } on ArgumentError catch (error) {
     await _writeError(
       request,
@@ -1655,10 +1820,17 @@ Future<void> _handleRunSse(
   );
   response.headers.set('Cache-Control', 'no-cache');
   response.headers.set('Connection', 'keep-alive');
-  final bool resumeRequest = isFunctionResumeRequest(
-    invocationId: runRequest.invocationId,
-    newMessage: runRequest.newMessage,
+  final String? effectiveInvocationId = await _resolveEffectiveInvocationId(
+    context,
+    runRequest,
   );
+  final bool resumeRequest =
+      isFunctionResumeRequest(
+        invocationId: effectiveInvocationId,
+        newMessage: runRequest.newMessage,
+      ) ||
+      (runRequest.functionCallEventId != null &&
+          runRequest.functionCallEventId!.trim().isNotEmpty);
   final AdkAbortController abortController = AdkAbortController();
   final Completer<void> runCompleter = Completer<void>();
   context.registerActiveSessionRun(
@@ -1689,12 +1861,14 @@ Future<void> _handleRunSse(
       sessionId: runRequest.sessionId,
       newMessage: runRequest.newMessage,
       stateDelta: runRequest.stateDelta,
-      invocationId: runRequest.invocationId,
+      invocationId: effectiveInvocationId,
       runConfig: RunConfig(
         streamingMode: runRequest.streaming
             ? StreamingMode.sse
             : StreamingMode.none,
         maxLlmCalls: context.maxLlmCalls ?? 500,
+        customMetadata: runRequest.customMetadata,
+        serviceTier: runRequest.serviceTier,
       ),
       abortSignal: abortController.signal,
     )) {
@@ -1741,8 +1915,13 @@ Future<void> _handleRunSse(
     }
   } catch (error) {
     if (!clientDisconnected && !abortController.signal.aborted) {
+      final Map<String, Object?> errorDetails = <String, Object?>{
+        'error_type': error.runtimeType.toString(),
+        'error_message': '$error',
+        'timestamp': DateTime.now().millisecondsSinceEpoch / 1000.0,
+      };
       response.write(
-        'data: ${jsonEncode(<String, Object?>{'error': '$error'})}\n\n',
+        'data: ${jsonEncode(<String, Object?>{'error': '${error.runtimeType}: $error', 'error_details': errorDetails})}\n\n',
       );
     }
   } finally {
@@ -1767,6 +1946,22 @@ Future<void> _handleRunLive(
   HttpRequest request,
   _AdkDevWebContext context,
 ) async {
+  if (_isDnsRebindingRequest(request, context)) {
+    if (WebSocketTransformer.isUpgradeRequest(request)) {
+      final WebSocket socket = await WebSocketTransformer.upgrade(request);
+      await socket.close(1008, 'Host not allowed');
+    } else {
+      await _writeText(
+        request,
+        context,
+        statusCode: HttpStatus.forbidden,
+        text: 'Forbidden: host not allowed',
+        includeCorsHeaders: false,
+      );
+    }
+    return;
+  }
+
   final String appName = _readRequiredQuery(request, 'app_name');
   final String userId = _validatePathIdentifier(
     _readRequiredQuery(request, 'user_id'),
@@ -1844,10 +2039,21 @@ Future<void> _handleRunLive(
     );
     final bool saveLiveBlob =
         _readOptionalBoolQuery(request, 'save_live_blob') ?? false;
+    final bool? explicitVadSignal = _readOptionalBoolQuery(
+      request,
+      'explicit_vad_signal',
+    );
+    final List<String> modalities = _parseModalitiesList(
+      request.uri.queryParametersAll['modalities'],
+    );
+    final Map<String, Object?>? resolvedAvatarConfig =
+        modalities.contains('VIDEO')
+        ? (context.avatarConfig == null
+              ? const <String, Object?>{'avatarName': 'default'}
+              : Map<String, Object?>.from(context.avatarConfig!))
+        : null;
     final RunConfig runConfig = RunConfig(
-      responseModalities: _parseModalities(
-        request.uri.queryParameters['modalities'],
-      ),
+      responseModalities: modalities,
       proactivity: proactiveAudio == null
           ? null
           : <String, Object?>{'proactiveAudio': proactiveAudio},
@@ -1856,6 +2062,8 @@ Future<void> _handleRunLive(
           ? null
           : <String, Object?>{'transparent': enableSessionResumption},
       saveLiveBlob: saveLiveBlob,
+      explicitVadSignal: explicitVadSignal,
+      avatarConfig: resolvedAvatarConfig,
       maxLlmCalls: context.maxLlmCalls ?? 500,
     );
 

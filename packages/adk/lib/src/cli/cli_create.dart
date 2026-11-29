@@ -78,6 +78,7 @@ const Set<String> _reservedAgentNameKeywords = <String>{
   'throw',
   'true',
   'try',
+  'user',
   'var',
   'void',
   'while',
@@ -85,7 +86,7 @@ const Set<String> _reservedAgentNameKeywords = <String>{
   'yield',
 };
 
-final RegExp _identifierPattern = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]*$');
+final RegExp _identifierPattern = RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$');
 
 /// Validates that [appName] is a valid identifier and not a reserved keyword.
 ///

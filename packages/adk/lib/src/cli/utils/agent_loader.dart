@@ -7,10 +7,8 @@ import 'dart:io';
 import 'package:adk_dart/src/agents/base_agent.dart';
 import 'package:adk_dart/src/agents/config_agent_utils.dart'
     as config_agent_utils;
-import 'package:adk_dart/src/tools/base_tool.dart';
-import 'package:adk_dart/src/tools/base_toolset.dart';
+import 'package:adk_dart/src/agents/llm_agent.dart';
 import 'package:adk_dart/src/tools/computer_use/computer_use_toolset.dart';
-import 'package:adk_dart/src/tools/function_tool.dart';
 import '../../dev/project.dart' show DevProjectConfig, projectDirName;
 import '../../dev/runtime.dart';
 import 'base_agent_loader.dart';
@@ -172,9 +170,14 @@ class AgentLoader extends BaseAgentLoader {
       '${target.agentDir.path}${Platform.pathSeparator}root_agent.yaml',
     );
     if (rootAgentYaml.existsSync()) {
-      final BaseAgent loaded = config_agent_utils.fromConfig(
-        rootAgentYaml.path,
-      );
+      final BaseAgent loaded;
+      try {
+        loaded = config_agent_utils.fromConfig(rootAgentYaml.path);
+      } on ArgumentError catch (error) {
+        throw AgentLoadError(
+          'Failed to load agent "$agentName" from ${rootAgentYaml.path}: $error',
+        );
+      }
       recordOriginMetadata(
         loaded: loaded,
         expectedAppName: agentName,
@@ -206,7 +209,7 @@ class AgentLoader extends BaseAgentLoader {
       return loaded;
     }
 
-    throw StateError(
+    throw ArgumentError(
       "No root agent found for '$agentName'. Expected either "
       "'${target.normalizedName}/root_agent.yaml' or "
       "'${target.normalizedName}/agent.dart' under $agentsDir.",
@@ -264,6 +267,9 @@ class AgentLoader extends BaseAgentLoader {
           ? ''
           : entity.uri.pathSegments[entity.uri.pathSegments.length - 2];
       if (name.isEmpty || name.startsWith('.') || name == '__pycache__') {
+        continue;
+      }
+      if (!looksLikeAgentDir(entity)) {
         continue;
       }
       names.add(name);
@@ -329,27 +335,15 @@ class AgentLoader extends BaseAgentLoader {
 
   /// Returns `true` if [agent] configures a [ComputerUseToolset].
   bool isComputerUseAgent(Object agent) {
-    if (agent is! BaseAgent) {
+    if (agent is! LlmAgent) {
       return false;
     }
-    bool hasComputerUse = false;
-    final dynamic dynamicAgent = agent;
-    if (dynamicAgent.tools is List<Object>) {
-      for (final Object tool in (dynamicAgent.tools as List<Object>)) {
-        if (tool is ComputerUseToolset) {
-          hasComputerUse = true;
-          break;
-        }
-        if (tool is BaseToolset) {
-          // Keep a best-effort check without forcing async toolset expansion.
-          continue;
-        }
-        if (tool is BaseTool || tool is FunctionTool) {
-          continue;
-        }
+    for (final Object tool in agent.tools) {
+      if (tool is ComputerUseToolset) {
+        return true;
       }
     }
-    return hasComputerUse;
+    return false;
   }
 
   /// Removes [agentName] from the in-memory loader cache.

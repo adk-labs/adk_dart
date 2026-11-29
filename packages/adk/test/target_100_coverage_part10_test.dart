@@ -723,7 +723,7 @@ user_messages:
         ),
       );
       res = await req.close();
-      expect(res.statusCode, HttpStatus.badRequest);
+      expect(res.statusCode, HttpStatus.unprocessableEntity);
       final String nanErr = await utf8.decoder.bind(res).join();
       expect(nanErr, contains('Invalid version id'));
 
@@ -742,7 +742,7 @@ user_messages:
         ),
       );
       res = await req.close();
-      expect(res.statusCode, HttpStatus.notFound);
+      expect(res.statusCode, HttpStatus.methodNotAllowed);
       await res.drain<void>();
 
       req = await client.putUrl(
