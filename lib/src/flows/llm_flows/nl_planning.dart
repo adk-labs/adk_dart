@@ -16,6 +16,9 @@ import '../llm_flows/base_llm_flow.dart';
 
 /// Applies planner instructions before model invocation.
 class NlPlanningRequestProcessor extends BaseLlmRequestProcessor {
+  @override
+  String get name => 'nl_planning';
+
   /// Mutates [llmRequest] according to the configured planner.
   @override
   Stream<Event> runAsync(
@@ -29,12 +32,12 @@ class NlPlanningRequestProcessor extends BaseLlmRequestProcessor {
 
     if (planner is BuiltInPlanner) {
       planner.applyThinkingConfig(llmRequest);
-    } else if (planner is PlanReActPlanner) {
-      final String planningInstruction = planner.buildPlanningInstruction(
+    } else {
+      final String? planningInstruction = planner.buildPlanningInstruction(
         ReadonlyContext(invocationContext),
         llmRequest,
       );
-      if (planningInstruction.isNotEmpty) {
+      if (planningInstruction != null && planningInstruction.isNotEmpty) {
         llmRequest.appendInstructions(<String>[planningInstruction]);
       }
       _removeThoughtFromRequest(llmRequest);
@@ -44,6 +47,9 @@ class NlPlanningRequestProcessor extends BaseLlmRequestProcessor {
 
 /// Applies planner postprocessing to model responses.
 class NlPlanningResponseProcessor extends BaseLlmResponseProcessor {
+  @override
+  String get name => 'nl_planning';
+
   /// Postprocesses [llmResponse] and emits planner state events when needed.
   @override
   Stream<Event> runAsync(

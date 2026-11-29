@@ -94,6 +94,9 @@ String? _getIncompatibleBuiltinToolError(LlmAgent agent, [String? model]) {
 
 /// Injects transfer instructions/tool declarations into LLM requests.
 class AgentTransferLlmRequestProcessor extends BaseLlmRequestProcessor {
+  @override
+  String get name => 'agent_transfer';
+
   /// Appends transfer guidance and transfer tool configuration.
   @override
   Stream<Event> runAsync(
@@ -110,16 +113,24 @@ class AgentTransferLlmRequestProcessor extends BaseLlmRequestProcessor {
       return;
     }
 
-    final String effectiveModel = llmRequest.model ??
-        (agent.model is String ? agent.model as String : agent.canonicalModel.model);
-    if (transferTargets.any((BaseAgent t) => agent.subAgents.contains(t))) {
-      final String? errMsg = _getIncompatibleBuiltinToolError(
-        agent,
-        effectiveModel,
-      );
-      if (errMsg != null) {
+    final String? liveModelName = invocationContext.liveRequestQueue != null
+        ? _resolveLiveModelName(agent)
+        : null;
+    final String effectiveModel =
+        liveModelName ??
+        llmRequest.model ??
+        (agent.model is String && (agent.model as String).isNotEmpty
+            ? agent.model as String
+            : agent.canonicalModel.model);
+    final String? errMsg = _getIncompatibleBuiltinToolError(
+      agent,
+      effectiveModel,
+    );
+    if (errMsg != null) {
+      if (transferTargets.any((BaseAgent t) => agent.subAgents.contains(t))) {
         throw ArgumentError(errMsg);
       }
+      return;
     }
 
     final TransferToAgentTool transferToAgentTool = TransferToAgentTool(
@@ -307,4 +318,19 @@ bool _usesTaskTransferMode(BaseAgent agent) {
       ? agent.mode
       : null;
   return mode == 'task' || mode == 'single_turn';
+}
+
+String? _resolveLiveModelName(LlmAgent agent) {
+  try {
+    final Object? liveModel = (agent as dynamic).canonicalLiveModel;
+    if (liveModel != null) {
+      final Object? name = (liveModel as dynamic).model;
+      if (name is String && name.isNotEmpty) {
+        return name;
+      }
+    }
+  } on NoSuchMethodError {
+    // canonicalLiveModel not yet declared on LlmAgent.
+  }
+  return null;
 }

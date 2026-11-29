@@ -123,7 +123,7 @@ class _CodeExecutionLoopModel extends BaseLlm {
     callCount += 1;
     if (callCount == 1) {
       yield LlmResponse(
-        content: Content.modelText('Run command:\n```sh\necho hello\n```'),
+        content: Content.modelText('Run command:\n```python\nprint("hello")\n```'),
       );
       return;
     }
@@ -589,7 +589,11 @@ void main() {
         Content content,
       ) {
         return content.parts.any(
-          (Part part) => part.text == 'dynamic instruction',
+          (Part part) =>
+              part.text != null &&
+              part.text!.contains(instructionBegin) &&
+              part.text!.contains('dynamic instruction') &&
+              part.text!.contains(instructionEnd),
         );
       });
       expect(hasDynamicInstructionInContents, isTrue);
@@ -1099,7 +1103,7 @@ void main() {
     () async {
       final Agent agent = Agent(
         name: 'root_agent',
-        model: _NoopModel(),
+        model: Gemini(model: 'gemini-2.5-flash', useInteractionsApi: true),
         disallowTransferToParent: true,
         disallowTransferToPeers: true,
       );

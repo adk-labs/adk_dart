@@ -3,11 +3,15 @@ library;
 
 import '../../agents/invocation_context.dart';
 import '../../events/event.dart';
+import '../../models/cache_metadata.dart';
 import '../../models/llm_request.dart';
 import 'base_llm_flow.dart';
 
 /// Enables context-cache config and cache metadata reuse on requests.
 class ContextCacheRequestProcessor extends BaseLlmRequestProcessor {
+  @override
+  String get name => 'context_cache';
+
   @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
@@ -51,14 +55,45 @@ class ContextCacheRequestProcessor extends BaseLlmRequestProcessor {
     }
 
     if (cacheMetadata == null && event.cacheMetadata != null) {
-      cacheMetadata = event.cacheMetadata;
-      if (event.invocationId != currentInvocationId && cacheMetadata is Map) {
+      final Object rawMeta = event.cacheMetadata!;
+      if (rawMeta is CacheMetadata) {
+        if (event.invocationId.isNotEmpty &&
+            event.invocationId != currentInvocationId &&
+            rawMeta.cacheName != null) {
+          final int? invocationsUsed = rawMeta.invocationsUsed;
+          if (invocationsUsed == null) {
+            throw StateError(
+              'Active cache metadata must include invocationsUsed.',
+            );
+          }
+          cacheMetadata = rawMeta.copyWith(
+            invocationsUsed: invocationsUsed + 1,
+          );
+        } else {
+          cacheMetadata = rawMeta.copyWith();
+        }
+      } else if (rawMeta is Map) {
         final Map<String, dynamic> copied = Map<String, dynamic>.from(
-          cacheMetadata.cast<String, dynamic>(),
+          rawMeta.cast<String, dynamic>(),
         );
-        final int invocationsUsed = _readInt(copied['invocations_used']) ?? 0;
-        copied['invocations_used'] = invocationsUsed + 1;
+        if (event.invocationId.isNotEmpty &&
+            event.invocationId != currentInvocationId &&
+            (copied['cache_name'] ?? copied['cacheName']) != null) {
+          final int invocationsUsed =
+              _readInt(
+                copied['invocations_used'] ?? copied['invocationsUsed'],
+              ) ??
+              0;
+          if (copied.containsKey('invocationsUsed') &&
+              !copied.containsKey('invocations_used')) {
+            copied['invocationsUsed'] = invocationsUsed + 1;
+          } else {
+            copied['invocations_used'] = invocationsUsed + 1;
+          }
+        }
         cacheMetadata = copied;
+      } else {
+        cacheMetadata = rawMeta;
       }
     }
 
@@ -73,13 +108,20 @@ class ContextCacheRequestProcessor extends BaseLlmRequestProcessor {
 }
 
 int? _extractPromptTokenCount(Object? usageMetadata) {
+  if (usageMetadata == null) {
+    return null;
+  }
   if (usageMetadata is Map) {
     final Object? value =
         usageMetadata['promptTokenCount'] ??
         usageMetadata['prompt_token_count'];
     return _readInt(value);
   }
-  return null;
+  try {
+    return _readInt((usageMetadata as dynamic).promptTokenCount);
+  } on NoSuchMethodError {
+    return null;
+  }
 }
 
 int? _readInt(Object? value) {

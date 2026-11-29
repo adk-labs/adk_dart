@@ -606,7 +606,7 @@ void main() {
     );
 
     test(
-      'resumable app stays paused when a long-running call is followed by a function response',
+      'resumable app stays paused when a long-running call has no matching function response',
       () async {
         final MockModel model = MockModel(
           responses: <LlmResponse>[
@@ -660,16 +660,7 @@ void main() {
           event: Event(
             invocationId: 'invocation_pause',
             author: 'root_agent',
-            content: Content(
-              role: 'model',
-              parts: <Part>[
-                Part.fromFunctionResponse(
-                  name: 'lookup_weather',
-                  id: 'call_pause',
-                  response: <String, dynamic>{'pending': true},
-                ),
-              ],
-            ),
+            content: Content.modelText('Still waiting on external task...'),
           ),
         );
 

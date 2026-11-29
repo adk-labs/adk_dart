@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
@@ -9,7 +10,11 @@ import '../../events/event.dart';
 import '../../events/event_actions.dart';
 import '../../events/node_path_builder.dart';
 import '../../events/rewind_events.dart';
+import '../../integrations/openai/openai.dart';
 import '../../models/anthropic_llm.dart';
+import '../../models/base_llm.dart';
+import '../../models/google_llm.dart';
+import '../../models/lite_llm.dart';
 import '../../models/llm_request.dart';
 import '../../types/content.dart';
 import '../../utils/content_utils.dart';
@@ -65,6 +70,9 @@ Set<String> _collectFunctionCallIds(List<Event> events) {
 /// Builds request contents from session events with ADK-level filtering.
 class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'contents';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,
@@ -73,11 +81,18 @@ class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
     final List<Content> instructionContents = llmRequest.contents
         .map((Content content) => content.copyWith())
         .toList(growable: false);
-    final bool preserveFunctionCallIds = agent.canonicalModel is AnthropicLlm;
+    final BaseLlm canonicalModel = agent.canonicalModel;
+    final bool preserveFunctionCallIds =
+        canonicalModel is AnthropicLlm ||
+        canonicalModel is LiteLlm ||
+        canonicalModel is OpenAIResponsesLlm ||
+        (canonicalModel is Gemini && canonicalModel.useInteractionsApi);
     final bool includeThoughtsFromOtherAgents =
         invocationContext.runConfig?.includeThoughtsFromOtherAgents ?? false;
 
-    if (agent.includeContents == 'default') {
+    if (agent.includeContents == 'default' &&
+        (llmRequest.previousInteractionId == null ||
+            llmRequest.previousInteractionId!.isEmpty)) {
       llmRequest.contents = getContents(
         currentBranch: invocationContext.branch,
         events: invocationContext.session.events,
@@ -89,8 +104,9 @@ class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
         includeThoughtsFromOtherAgents: includeThoughtsFromOtherAgents,
         nodePath: invocationContext.nodePath,
       );
-    } else if (agent.includeContents == 'none' ||
-        agent.includeContents == 'current_turn') {
+    } else {
+      // Include current turn context only (no conversation history). Stateful
+      // Interactions requests already retain earlier turns server-side.
       llmRequest.contents = getCurrentTurnContents(
         currentBranch: invocationContext.branch,
         events: invocationContext.session.events,
@@ -99,6 +115,7 @@ class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
         isolationScope: invocationContext.isolationScope,
         isSingleTurn: agent.mode == 'single_turn',
         userContent: invocationContext.userContent,
+        includeThoughtsFromOtherAgents: false,
         nodePath: invocationContext.nodePath,
       );
     }
@@ -148,6 +165,9 @@ List<Content> getContents({
               currentBranch,
               event,
               isolationScope: isolationScope,
+              includeThoughts:
+                  includeThoughtsFromOtherAgents &&
+                  _isOtherAgentReply(agentName, event),
             ) &&
             !isToolSubBranchEvent(
               currentBranch,
@@ -175,13 +195,47 @@ List<Content> getContents({
     eventsToProcess = rawFiltered;
   }
 
+  // Build mapping of function call IDs to their authors.
+  final Map<String, String> fcAuthorById = <String, String>{};
+  for (final Event e in eventsToProcess) {
+    final Content? content = e.content;
+    if (content == null) {
+      continue;
+    }
+    for (final Part part in content.parts) {
+      final String? functionCallId = part.functionCall?.id;
+      if (functionCallId != null && functionCallId.isNotEmpty) {
+        fcAuthorById[functionCallId] = e.author;
+      }
+    }
+  }
+
   eventsToProcess = _mergeTranscriptions(eventsToProcess);
-  eventsToProcess = _dropOrphanedFunctionResponses(eventsToProcess);
-  eventsToProcess = _dropOrphanedFunctionCalls(eventsToProcess);
 
   final List<Event> filtered = <Event>[];
   for (final Event event in eventsToProcess) {
-    if (_isOtherAgentReply(agentName, event)) {
+    bool isOtherReply = _isOtherAgentReply(agentName, event);
+
+    // Check if it's a FunctionResponse for another agent's call.
+    if (!isOtherReply && event.content != null) {
+      for (final Part part in event.content!.parts) {
+        final FunctionResponse? fr = part.functionResponse;
+        if (fr != null) {
+          final String? respId = fr.id;
+          final String? callAuthor = (respId != null && respId.isNotEmpty)
+              ? fcAuthorById[respId]
+              : null;
+          if (callAuthor != null &&
+              callAuthor != agentName &&
+              callAuthor != 'user') {
+            isOtherReply = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (isOtherReply) {
       final Event? converted = _presentOtherAgentMessage(
         event,
         includeThoughts: includeThoughtsFromOtherAgents,
@@ -194,8 +248,16 @@ List<Content> getContents({
     filtered.add(event);
   }
 
+  // Rearrange events for proper function call/response pairing.
+  List<Event> resultEvents = _dropOrphanedFunctionResponses(filtered);
+  resultEvents = _rearrangeEventsForLatestFunctionResponse(resultEvents);
+  resultEvents = _rearrangeEventsForAsyncFunctionResponsesInHistory(
+    resultEvents,
+  );
+  resultEvents = _dropOrphanedFunctionCalls(resultEvents);
+
   final List<Content> contents = <Content>[];
-  for (final Event event in filtered) {
+  for (final Event event in resultEvents) {
     final Content? content = event.content?.copyWith();
     if (content == null) {
       continue;
@@ -231,6 +293,7 @@ List<Content> getCurrentTurnContents({
   String? isolationScope,
   bool isSingleTurn = false,
   Content? userContent,
+  bool includeThoughtsFromOtherAgents = false,
   String? nodePath,
 }) {
   final List<Event> scopedEvents = _filterSingleTurnNodeEvents(
@@ -275,6 +338,9 @@ List<Content> getCurrentTurnContents({
             currentBranch,
             event,
             isolationScope: isolationScope,
+            includeThoughts:
+                includeThoughtsFromOtherAgents &&
+                _isOtherAgentReply(agentName, event),
           ) &&
           (event.author == 'user' || _isOtherAgentReply(agentName, event)) &&
           !_isDirectTransfer(event) &&
@@ -296,6 +362,7 @@ List<Content> getCurrentTurnContents({
           isolationScope: isolationScope,
           isSingleTurn: isSingleTurn,
           userContent: userContent,
+          includeThoughtsFromOtherAgents: includeThoughtsFromOtherAgents,
           nodePath: nodePath,
         );
       }
@@ -370,9 +437,10 @@ bool shouldIncludeEventInContext(
   String? currentBranch,
   Event event, {
   String? isolationScope,
+  bool includeThoughts = false,
 }) {
   return event.isolationScope == isolationScope &&
-      !containsEmptyContent(event) &&
+      !containsEmptyContent(event, includeThoughts: includeThoughts) &&
       isEventBelongsToBranch(currentBranch, event) &&
       !_isAdkFrameworkEvent(event) &&
       !isAuthEvent(event) &&
@@ -430,15 +498,16 @@ String _taskArgsText(Map<String, dynamic> args) {
 }
 
 /// Whether [event] contains no visible content for model context.
-bool containsEmptyContent(Event event) {
+bool containsEmptyContent(Event event, {bool includeThoughts = false}) {
   if (event.actions.compaction != null) {
     return false;
   }
 
-  return !_hasVisibleContent(event) && _transcriptionKind(event) == null;
+  return !_hasVisibleContent(event, includeThoughts: includeThoughts) &&
+      _transcriptionKind(event) == null;
 }
 
-bool _hasVisibleContent(Event event) {
+bool _hasVisibleContent(Event event, {bool includeThoughts = false}) {
   final Content? content = event.content;
   if (content == null ||
       content.role == null ||
@@ -446,7 +515,9 @@ bool _hasVisibleContent(Event event) {
       content.parts.isEmpty) {
     return false;
   }
-  return !content.parts.every(_isPartInvisible);
+  return !content.parts.every(
+    (Part part) => _isPartInvisible(part, includeThoughts: includeThoughts),
+  );
 }
 
 enum _TranscriptionKind {
@@ -604,7 +675,7 @@ bool isToolSubBranchEvent(
   );
 }
 
-bool _isPartInvisible(Part part) {
+bool _isPartInvisible(Part part, {bool includeThoughts = false}) {
   if (isAdkLiveArtifactPart(part)) {
     return true;
   }
@@ -614,7 +685,7 @@ bool _isPartInvisible(Part part) {
   if (part.thoughtSignature != null && part.thoughtSignature!.isNotEmpty) {
     return false;
   }
-  return part.thought ||
+  return (part.thought && !includeThoughts) ||
       !(part.hasText ||
           part.inlineData != null ||
           part.fileData != null ||
@@ -917,49 +988,398 @@ List<Event> _recoverCompactedFunctionCalls(
   return reinjectedCalls.isNotEmpty ? result : events;
 }
 
-List<Event> _dropOrphanedFunctionResponses(List<Event> events) {
-  final Set<String> callIds = <String>{};
-  for (final Event event in events) {
+String? _normalizedCallId(String? id) =>
+    (id == null || id.isEmpty) ? null : id;
+
+Event _mergeFunctionResponseEvents(List<Event> functionResponseEvents) {
+  if (functionResponseEvents.isEmpty) {
+    throw ArgumentError('At least one function_response event is required.');
+  }
+
+  final Event mergedEvent = functionResponseEvents.first.copyWith(
+    content: functionResponseEvents.first.content?.copyWith(),
+  );
+  final Content? mergedContent = mergedEvent.content;
+  if (mergedContent == null || mergedContent.parts.isEmpty) {
+    throw ArgumentError('There should be at least one function_response part.');
+  }
+  final List<Part> partsInMergedEvent = mergedContent.parts;
+
+  final Map<String?, int> partIndicesInMergedEvent = <String?, int>{};
+  for (int idx = 0; idx < partsInMergedEvent.length; idx += 1) {
+    final FunctionResponse? fr = partsInMergedEvent[idx].functionResponse;
+    if (fr != null) {
+      partIndicesInMergedEvent[_normalizedCallId(fr.id)] = idx;
+    }
+  }
+
+  for (final Event event in functionResponseEvents.skip(1)) {
+    final Content? eventContent = event.content;
+    if (eventContent == null || eventContent.parts.isEmpty) {
+      throw ArgumentError('There should be at least one function_response part.');
+    }
+
+    for (final Part part in eventContent.parts) {
+      final FunctionResponse? fr = part.functionResponse;
+      if (fr != null) {
+        final String? functionCallId = _normalizedCallId(fr.id);
+        final int? existingIndex = partIndicesInMergedEvent[functionCallId];
+        if (existingIndex != null) {
+          partsInMergedEvent[existingIndex] = part.copyWith();
+        } else {
+          partsInMergedEvent.add(part.copyWith());
+          partIndicesInMergedEvent[functionCallId] =
+              partsInMergedEvent.length - 1;
+        }
+      } else {
+        partsInMergedEvent.add(part.copyWith());
+      }
+    }
+  }
+
+  return mergedEvent;
+}
+
+bool _isStaleTextReply(Event event, String invocationId) {
+  final Content? content = event.content;
+  return event.invocationId == invocationId &&
+      event.author != 'user' &&
+      content != null &&
+      content.role == 'model' &&
+      event.getFunctionCalls().isEmpty &&
+      event.actions.compaction == null &&
+      content.parts.any(
+        (Part part) => part.text != null && part.text!.isNotEmpty,
+      );
+}
+
+int _bisectLeftInt(List<int> sortedValues, int target) {
+  int lo = 0;
+  int hi = sortedValues.length;
+  while (lo < hi) {
+    final int mid = (lo + hi) >> 1;
+    if (sortedValues[mid] < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+List<Event> _rearrangeEventsForAsyncFunctionResponsesInHistory(
+  List<Event> events,
+) {
+  final Map<String?, List<int>> callEventIndicesById = <String?, List<int>>{};
+  for (int i = 0; i < events.length; i += 1) {
+    final Event event = events[i];
+    if (event.getFunctionResponses().isNotEmpty) {
+      continue;
+    }
     for (final FunctionCall functionCall in event.getFunctionCalls()) {
-      if (functionCall.id != null && functionCall.id!.isNotEmpty) {
-        callIds.add(functionCall.id!);
+      final String? key = _normalizedCallId(functionCall.id);
+      (callEventIndicesById[key] ??= <int>[]).add(i);
+    }
+  }
+
+  final Map<(String?, int), List<int>> responseEventIndicesByCall =
+      <(String?, int), List<int>>{};
+  bool historyHasFunctionResponses = false;
+  for (int i = 0; i < events.length; i += 1) {
+    final Event event = events[i];
+    for (final FunctionResponse functionResponse
+        in event.getFunctionResponses()) {
+      historyHasFunctionResponses = true;
+      final String? key = _normalizedCallId(functionResponse.id);
+      final List<int>? callEventIndices = callEventIndicesById[key];
+      if (callEventIndices == null || callEventIndices.isEmpty) {
+        continue;
+      }
+      final int precedingCalls = _bisectLeftInt(callEventIndices, i);
+      final int clampedPos = precedingCalls > 0 ? precedingCalls - 1 : 0;
+      final int owningCallEventIndex = callEventIndices[clampedPos];
+      final (String?, int) callKey = (key, owningCallEventIndex);
+      (responseEventIndicesByCall[callKey] ??= <int>[]).add(i);
+    }
+  }
+
+  if (!historyHasFunctionResponses) {
+    return events;
+  }
+
+  final Set<int> staleModelEventIndices = <int>{};
+  for (final List<int> responseEventIndices
+      in responseEventIndicesByCall.values) {
+    for (int k = 0; k + 1 < responseEventIndices.length; k += 1) {
+      final int curIdx = responseEventIndices[k];
+      final int nextIdx = responseEventIndices[k + 1];
+      if (events[curIdx].invocationId != events[nextIdx].invocationId) {
+        continue;
+      }
+      if (events[curIdx].author != events[nextIdx].author) {
+        continue;
+      }
+      if (events[curIdx].actions.requestedToolConfirmations.isNotEmpty ||
+          events[curIdx].actions.requestedAuthConfigs.isNotEmpty) {
+        continue;
+      }
+      if (curIdx + 1 < nextIdx) {
+        bool allStale = true;
+        for (int idx = curIdx + 1; idx < nextIdx; idx += 1) {
+          if (!_isStaleTextReply(events[idx], events[curIdx].invocationId)) {
+            allStale = false;
+            break;
+          }
+        }
+        if (allStale) {
+          for (int idx = curIdx + 1; idx < nextIdx; idx += 1) {
+            staleModelEventIndices.add(idx);
+          }
+        }
       }
     }
   }
 
   final List<Event> resultEvents = <Event>[];
-  for (final Event event in events) {
-    final Content? content = event.content;
-    final List<Part>? parts = content?.parts;
-    if (parts == null || event.getFunctionResponses().isEmpty) {
-      resultEvents.add(event);
+  for (int i = 0; i < events.length; i += 1) {
+    if (staleModelEventIndices.contains(i)) {
       continue;
     }
-
-    final List<Part> keptParts = <Part>[];
-    for (final Part part in parts) {
-      final FunctionResponse? response = part.functionResponse;
-      if (response != null &&
-          response.id != null &&
-          response.id!.isNotEmpty &&
-          !callIds.contains(response.id)) {
+    final Event event = events[i];
+    if (event.getFunctionResponses().isNotEmpty) {
+      continue;
+    } else if (event.getFunctionCalls().isNotEmpty) {
+      final Set<int> functionResponseEventIndices = <int>{};
+      for (final FunctionCall functionCall in event.getFunctionCalls()) {
+        final List<int>? responseIndices =
+            responseEventIndicesByCall[(_normalizedCallId(functionCall.id), i)];
+        if (responseIndices != null && responseIndices.isNotEmpty) {
+          functionResponseEventIndices.add(responseIndices.last);
+        }
+      }
+      resultEvents.add(event);
+      if (functionResponseEventIndices.isEmpty) {
         continue;
       }
-      keptParts.add(part);
-    }
-
-    if (keptParts.isEmpty) {
-      continue;
-    }
-    if (keptParts.length != parts.length) {
-      final Event updatedEvent = event.copyWith(
-        content: content?.copyWith(parts: keptParts),
-      );
-      resultEvents.add(updatedEvent);
+      if (functionResponseEventIndices.length == 1) {
+        resultEvents.add(events[functionResponseEventIndices.first]);
+      } else {
+        final List<int> sortedIndices = functionResponseEventIndices.toList()
+          ..sort();
+        resultEvents.add(
+          _mergeFunctionResponseEvents(
+            sortedIndices.map((int idx) => events[idx]).toList(growable: false),
+          ),
+        );
+      }
     } else {
       resultEvents.add(event);
     }
   }
+
+  return resultEvents;
+}
+
+int _findOwningCallEventIndex(
+  List<Event> historyEvents,
+  FunctionResponse response,
+) {
+  final String? responseId = _normalizedCallId(response.id);
+  for (int idx = historyEvents.length - 1; idx >= 0; idx -= 1) {
+    final List<FunctionCall> calls = historyEvents[idx].getFunctionCalls();
+    for (final FunctionCall c in calls) {
+      final String? callId = _normalizedCallId(c.id);
+      if (responseId != null) {
+        if (callId == responseId) {
+          return idx;
+        }
+      } else if (callId == null &&
+          response.name.isNotEmpty &&
+          c.name == response.name) {
+        return idx;
+      }
+    }
+  }
+  return -1;
+}
+
+List<Event> _rearrangeEventsForLatestFunctionResponse(List<Event> events) {
+  events = _dropOrphanedFunctionResponses(events);
+  if (events.length < 2 || events.last.getFunctionResponses().isEmpty) {
+    return events;
+  }
+
+  final Event trailing = events.last;
+  final Content? trailingContent = trailing.content;
+  final List<Part>? parts = trailingContent?.parts;
+  if (parts == null || parts.isEmpty) {
+    return events;
+  }
+
+  final List<Event> historyEvents = events.sublist(0, events.length - 1);
+  final Map<int, List<Part>> partsByCallIdx = <int, List<Part>>{};
+  final List<Part> nonFrParts = <Part>[];
+
+  for (final Part part in parts) {
+    final FunctionResponse? fr = part.functionResponse;
+    if (fr != null) {
+      final int callIdx = _findOwningCallEventIndex(historyEvents, fr);
+      if (callIdx != -1) {
+        (partsByCallIdx[callIdx] ??= <Part>[]).add(part.copyWith());
+      }
+    } else {
+      nonFrParts.add(part.copyWith());
+    }
+  }
+
+  if (partsByCallIdx.isEmpty) {
+    return events;
+  }
+
+  int latestCallIdx = partsByCallIdx.keys.first;
+  for (final int idx in partsByCallIdx.keys) {
+    if (idx > latestCallIdx) {
+      latestCallIdx = idx;
+    }
+  }
+  partsByCallIdx[latestCallIdx]!.addAll(nonFrParts);
+
+  if (latestCallIdx == events.length - 2 && partsByCallIdx.length == 1) {
+    return events;
+  }
+
+  Event mergedResponseForCall(int callIdx) {
+    final Event splitEvent = trailing.copyWith(
+      content: trailing.content?.copyWith(parts: partsByCallIdx[callIdx]),
+    );
+    final List<Event> intermediate = <Event>[];
+    for (int evIdx = callIdx + 1; evIdx < events.length - 1; evIdx += 1) {
+      final Event ev = events[evIdx];
+      final List<Part>? evParts = ev.content?.parts;
+      if (evParts == null || ev.getFunctionResponses().isEmpty) {
+        continue;
+      }
+      final bool isCallEvent = ev.getFunctionCalls().isNotEmpty;
+      final List<Part> matchedParts = <Part>[];
+      for (final Part p in evParts) {
+        if (p.functionResponse != null) {
+          if (_findOwningCallEventIndex(
+                events.sublist(0, evIdx),
+                p.functionResponse!,
+              ) ==
+              callIdx) {
+            matchedParts.add(p.copyWith());
+          }
+        } else if (!isCallEvent) {
+          matchedParts.add(p.copyWith());
+        }
+      }
+      if (matchedParts.any((Part p) => p.functionResponse != null)) {
+        final Event matchedEv = matchedParts.length != evParts.length
+            ? ev.copyWith(content: ev.content?.copyWith(parts: matchedParts))
+            : ev;
+        intermediate.add(matchedEv);
+      }
+    }
+    final List<Event> allResps = <Event>[...intermediate, splitEvent];
+    return allResps.length > 1
+        ? _mergeFunctionResponseEvents(allResps)
+        : allResps.first;
+  }
+
+  final List<Event> resultEvents = <Event>[];
+  for (int idx = 0; idx <= latestCallIdx; idx += 1) {
+    Event ev = events[idx];
+    final List<Part>? evParts = ev.content?.parts;
+    if (evParts != null && ev.getFunctionResponses().isNotEmpty) {
+      final List<Part> keptParts = <Part>[];
+      for (final Part p in evParts) {
+        if (p.functionResponse == null ||
+            !partsByCallIdx.containsKey(
+              _findOwningCallEventIndex(
+                events.sublist(0, idx),
+                p.functionResponse!,
+              ),
+            )) {
+          keptParts.add(p.copyWith());
+        }
+      }
+      if (!keptParts.any(
+        (Part p) => p.functionResponse != null || p.functionCall != null,
+      )) {
+        continue;
+      }
+      if (keptParts.length != evParts.length) {
+        ev = ev.copyWith(content: ev.content?.copyWith(parts: keptParts));
+      }
+    }
+    resultEvents.add(ev);
+    if (partsByCallIdx.containsKey(idx)) {
+      resultEvents.add(mergedResponseForCall(idx));
+    }
+  }
+
+  return resultEvents;
+}
+
+List<Event> _dropOrphanedFunctionResponses(List<Event> events) {
+  final Set<String> seenCallIds = <String>{};
+  final Set<String> seenIdlessCallNames = <String>{};
+  final List<String> orphanedIds = <String>[];
+  final List<Event> resultEvents = <Event>[];
+
+  for (final Event event in events) {
+    final Content? content = event.content;
+    final List<Part>? parts = content?.parts;
+    if (parts != null && event.getFunctionResponses().isNotEmpty) {
+      final List<Part> keptParts = <Part>[];
+      for (final Part part in parts) {
+        final FunctionResponse? response = part.functionResponse;
+        if (response != null) {
+          final String? respId = _normalizedCallId(response.id);
+          final bool isMatched = respId != null
+              ? seenCallIds.contains(respId)
+              : (response.name.isNotEmpty &&
+                    seenIdlessCallNames.contains(response.name));
+          if (!isMatched) {
+            orphanedIds.add(respId ?? '<missing-id>');
+            continue;
+          }
+        }
+        keptParts.add(part);
+      }
+
+      if (keptParts.isNotEmpty) {
+        if (keptParts.length != parts.length) {
+          resultEvents.add(
+            event.copyWith(content: content?.copyWith(parts: keptParts)),
+          );
+        } else {
+          resultEvents.add(event);
+        }
+      }
+    } else {
+      resultEvents.add(event);
+    }
+
+    for (final FunctionCall fc in event.getFunctionCalls()) {
+      final String? fcId = _normalizedCallId(fc.id);
+      if (fcId != null) {
+        seenCallIds.add(fcId);
+      } else if (fc.name.isNotEmpty) {
+        seenIdlessCallNames.add(fc.name);
+      }
+    }
+  }
+
+  if (orphanedIds.isNotEmpty) {
+    developer.log(
+      'Dropping function responses with no matching function call: $orphanedIds',
+      name: 'adk_dart.flows',
+      level: 900,
+    );
+  }
+
   return resultEvents;
 }
 

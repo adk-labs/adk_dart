@@ -527,7 +527,7 @@ void main() {
           ..sendContent(Content.userText('call tool'))
           ..close();
 
-        final List<Event> events = await BaseLlmFlow()
+        final List<Event> events = await SingleFlow()
             .runLive(context)
             .toList();
 
@@ -584,7 +584,7 @@ void main() {
         };
         context.liveSessionResumptionHandle = 'resume-token';
 
-        final List<Event> events = await BaseLlmFlow()
+        final List<Event> events = await SingleFlow()
             .runLive(context)
             .toList();
 
@@ -648,7 +648,7 @@ void main() {
         });
       };
 
-      await BaseLlmFlow().runLive(context).toList();
+      await SingleFlow().runLive(context).toList();
 
       expect(connection.historySent, hasLength(1));
       final Object? historyConfig =
@@ -691,7 +691,7 @@ void main() {
           });
         };
 
-        await BaseLlmFlow().runLive(context).toList();
+        await SingleFlow().runLive(context).toList();
 
         final Object? historyConfig =
             model.connectedRequest!.liveConnectConfig.historyConfig;
@@ -746,7 +746,7 @@ void main() {
           });
         };
 
-        final List<Event> events = await BaseLlmFlow()
+        final List<Event> events = await SingleFlow()
             .runLive(context)
             .toList();
 
@@ -816,7 +816,7 @@ void main() {
           });
         };
 
-        final List<Event> events = await BaseLlmFlow()
+        final List<Event> events = await SingleFlow()
             .runLive(context)
             .toList();
 
@@ -851,7 +851,7 @@ void main() {
           ..sendContent(Content.userText('close after one turn'))
           ..close();
 
-        await BaseLlmFlow().runLive(context).toList();
+        await SingleFlow().runLive(context).toList();
 
         expect(connection.closeCount, 1);
       },
@@ -885,7 +885,7 @@ void main() {
           ..sendContent(Content.userText('say hello'))
           ..close();
 
-        final List<Event> events = await BaseLlmFlow()
+        final List<Event> events = await SingleFlow()
             .runLive(context)
             .toList();
         final Event inputEvent = events.firstWhere(

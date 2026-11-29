@@ -26,9 +26,11 @@ class SingleFlow extends BaseLlmFlow {
       InstructionsLlmRequestProcessor(),
       IdentityLlmRequestProcessor(),
       CompactionRequestProcessor(),
+      // Extract the Interactions chain id before contents. Chained requests
+      // only need the current turn because the service retains prior state.
+      InteractionsRequestProcessor(),
       ContentsLlmRequestProcessor(),
       ContextCacheRequestProcessor(),
-      InteractionsRequestProcessor(),
       NlPlanningRequestProcessor(),
       CodeExecutionRequestProcessor(),
       OutputSchemaRequestProcessor(),

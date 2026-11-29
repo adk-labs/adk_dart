@@ -24,10 +24,13 @@ import '../../live/cascade_live_connection.dart' show LiveTranscription;
 import '../../models/base_llm.dart';
 import '../../models/base_llm_connection.dart';
 import '../../models/conformance_replay_llm.dart';
+import '../../models/registry.dart';
+import '../../plugins/base_plugin.dart';
 import '../../plugins/conformance/conformance_recordings_schema.dart';
 import '../../platform/time.dart';
 import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
+import '../../tools/agent_tool.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
 import '../../tools/mcp_tool/mcp_tool.dart';
@@ -40,6 +43,7 @@ import 'functions.dart' as flow_functions;
 import 'instructions.dart' show labelDynamicInstruction;
 import 'output_schema_processor.dart' as output_schema;
 import 'persist_barrier.dart';
+import 'resume.dart';
 
 bool _routesIntoContents(InvocationContext invocationContext) {
   if (invocationContext.liveRequestQueue != null) {
@@ -93,6 +97,9 @@ class DynamicInstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
   DynamicInstructionsLlmRequestProcessor();
 
   @override
+  String get name => 'dynamic_instructions';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext context,
     LlmRequest request,
@@ -101,14 +108,63 @@ class DynamicInstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
   }
 }
 
+class _ToolsetAuthLlmRequestProcessor extends BaseLlmRequestProcessor {
+  _ToolsetAuthLlmRequestProcessor(this._flow);
+
+  final BaseLlmFlow _flow;
+
+  @override
+  String get name => 'toolset_auth';
+
+  @override
+  Stream<Event> runAsync(
+    InvocationContext context,
+    LlmRequest request,
+  ) => _flow._resolveToolsetAuth(context);
+}
+
+class _AgentToolsLlmRequestProcessor extends BaseLlmRequestProcessor {
+  _AgentToolsLlmRequestProcessor(this._flow);
+
+  final BaseLlmFlow _flow;
+
+  @override
+  String get name => 'agent_tools';
+
+  @override
+  Stream<Event> runAsync(
+    InvocationContext context,
+    LlmRequest request,
+  ) async* {
+    await _flow._processAgentTools(context, request);
+  }
+}
+
 /// Contract for preprocessing a model request into emitted events.
 abstract class BaseLlmRequestProcessor {
+  /// Stable identifier for this processor within a flow's request pipeline.
+  ///
+  /// Defaults to `''` for anonymous processors (which cannot be looked up by
+  /// name), while mapping built-in processors that are defined outside this
+  /// library.
+  String get name => switch (runtimeType.toString()) {
+    'AuthLlmRequestProcessor' => 'auth',
+    'RequestConfirmationLlmRequestProcessor' => 'request_confirmation',
+    'IdentityLlmRequestProcessor' => 'identity',
+    'CompactionRequestProcessor' => 'compaction',
+    'OutputSchemaRequestProcessor' => 'output_schema',
+    _ => '',
+  };
+
   /// Runs the processor with [context] and mutable [request].
   Stream<Event> runAsync(InvocationContext context, LlmRequest request);
 }
 
 /// Contract for postprocessing a model response into emitted events.
 abstract class BaseLlmResponseProcessor {
+  /// Stable identifier for this processor within `responseProcessors`.
+  String get name => '';
+
   /// Runs the processor with [context] and [response].
   Stream<Event> runAsync(InvocationContext context, LlmResponse response);
 }
@@ -164,9 +220,141 @@ class BaseLlmFlow {
   final List<BaseLlmRequestProcessor> requestProcessors =
       <BaseLlmRequestProcessor>[];
 
+  /// Tool-resolution request processors run immediately after [requestProcessors].
+  late final List<BaseLlmRequestProcessor> toolRequestProcessors =
+      <BaseLlmRequestProcessor>[
+        _ToolsetAuthLlmRequestProcessor(this),
+        _AgentToolsLlmRequestProcessor(this),
+        DynamicInstructionsLlmRequestProcessor(),
+      ];
+
   /// Response processors applied after model generation.
   final List<BaseLlmResponseProcessor> responseProcessors =
       <BaseLlmResponseProcessor>[];
+
+  List<List<BaseLlmRequestProcessor>> _requestProcessorLists() {
+    return <List<BaseLlmRequestProcessor>>[
+      requestProcessors,
+      toolRequestProcessors,
+    ];
+  }
+
+  Iterable<BaseLlmRequestProcessor> _iterRequestProcessors() sync* {
+    for (final List<BaseLlmRequestProcessor> processors
+        in _requestProcessorLists()) {
+      yield* processors;
+    }
+  }
+
+  (List<BaseLlmRequestProcessor>, int) _locateRequestProcessor(String name) {
+    if (name.isEmpty) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'Processor name must be non-empty; anonymous processors cannot be '
+            'looked up by name.',
+      );
+    }
+
+    final List<(List<BaseLlmRequestProcessor>, int)> matches =
+        <(List<BaseLlmRequestProcessor>, int)>[];
+    for (final List<BaseLlmRequestProcessor> processors
+        in _requestProcessorLists()) {
+      for (int i = 0; i < processors.length; i += 1) {
+        if (processors[i].name == name) {
+          matches.add((processors, i));
+        }
+      }
+    }
+
+    if (matches.isEmpty) {
+      final List<String> available =
+          _iterRequestProcessors()
+              .map((BaseLlmRequestProcessor p) => p.name)
+              .where((String n) => n.isNotEmpty)
+              .toList()
+            ..sort();
+      throw ArgumentError.value(
+        name,
+        'name',
+        "No request processor named '$name'. Available names: $available.",
+      );
+    }
+
+    if (matches.length > 1) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        "Found ${matches.length} request processors named '$name'; the name "
+            'is ambiguous.',
+      );
+    }
+
+    return matches.first;
+  }
+
+  void _rejectDuplicateName(BaseLlmRequestProcessor processor) {
+    if (processor.name.isNotEmpty &&
+        _iterRequestProcessors().any(
+          (BaseLlmRequestProcessor p) => p.name == processor.name,
+        )) {
+      throw ArgumentError(
+        "A request processor named '${processor.name}' already exists; "
+        'cannot insert duplicate name.',
+      );
+    }
+  }
+
+  /// Returns the request processor with [name].
+  BaseLlmRequestProcessor getRequestProcessor(String name) {
+    final (List<BaseLlmRequestProcessor> processors, int index) =
+        _locateRequestProcessor(name);
+    return processors[index];
+  }
+
+  /// Replaces the named request processor in-place and returns the old one.
+  BaseLlmRequestProcessor replaceRequestProcessor(
+    String name,
+    BaseLlmRequestProcessor replacement,
+  ) {
+    final (List<BaseLlmRequestProcessor> processors, int index) =
+        _locateRequestProcessor(name);
+    if (replacement.name != name) {
+      _rejectDuplicateName(replacement);
+    }
+    final BaseLlmRequestProcessor oldProcessor = processors[index];
+    processors[index] = replacement;
+    return oldProcessor;
+  }
+
+  /// Inserts [processor] immediately before [targetName].
+  void insertRequestProcessorBefore(
+    String targetName,
+    BaseLlmRequestProcessor processor,
+  ) {
+    final (List<BaseLlmRequestProcessor> processors, int index) =
+        _locateRequestProcessor(targetName);
+    _rejectDuplicateName(processor);
+    processors.insert(index, processor);
+  }
+
+  /// Inserts [processor] immediately after [targetName].
+  void insertRequestProcessorAfter(
+    String targetName,
+    BaseLlmRequestProcessor processor,
+  ) {
+    final (List<BaseLlmRequestProcessor> processors, int index) =
+        _locateRequestProcessor(targetName);
+    _rejectDuplicateName(processor);
+    processors.insert(index + 1, processor);
+  }
+
+  /// Removes and returns the named request processor.
+  BaseLlmRequestProcessor removeRequestProcessor(String name) {
+    final (List<BaseLlmRequestProcessor> processors, int index) =
+        _locateRequestProcessor(name);
+    return processors.removeAt(index);
+  }
 
   /// Cache manager used for live audio blob handling.
   final AudioCacheManager audioCacheManager = AudioCacheManager();
@@ -336,7 +524,7 @@ class BaseLlmFlow {
       return;
     }
 
-    final BaseLlm llm = _getLlm(context);
+    final BaseLlm llm = await _getLlm(context);
     if (!_supportsLiveConnect(llm)) {
       try {
         await for (final Event event in _runLiveFallback(context, liveQueue)) {
@@ -1436,6 +1624,24 @@ class BaseLlmFlow {
     }
   }
 
+  Stream<Event> _replayFunctionCalls(
+    InvocationContext context,
+    Event modelResponseEvent,
+    LlmRequest request,
+  ) async* {
+    await for (final Event event in _postprocessHandleFunctionCallsAsync(
+      context,
+      modelResponseEvent,
+      request,
+    )) {
+      if (context.isAborted) {
+        return;
+      }
+      event.id = Event.newId();
+      yield event;
+    }
+  }
+
   Stream<Event> _runOneStepAsync(InvocationContext context) async* {
     if (context.isAborted) {
       return;
@@ -1443,45 +1649,34 @@ class BaseLlmFlow {
 
     final LlmRequest request = LlmRequest();
 
+    bool preprocessYieldedFinalResponse = false;
     await for (final Event event in _preprocessAsync(context, request)) {
       if (context.isAborted) {
         return;
       }
+      if (event.getFunctionResponses().isNotEmpty && event.isFinalResponse()) {
+        preprocessYieldedFinalResponse = true;
+      }
       yield event;
     }
 
-    if (context.endInvocation || context.isAborted) {
+    if (context.endInvocation ||
+        context.isAborted ||
+        preprocessYieldedFinalResponse) {
       return;
     }
 
-    final List<Event> events = context.getEvents(
-      currentInvocation: true,
-      currentBranch: true,
+    final ResumeDecision resumeDecision = decideStepResume(
+      context,
+      request.toolsDict,
     );
-
-    final bool shouldPauseForLongRunning =
-        context.isResumable &&
-        events.isNotEmpty &&
-        (context.shouldPauseInvocation(events.last) ||
-            (events.length > 1 &&
-                _hasUnansweredPauseCalls(
-                  context,
-                  events[events.length - 2],
-                  events.last,
-                )));
-    if (shouldPauseForLongRunning) {
+    if (resumeDecision.action == ResumeAction.pause) {
       return;
     }
-
-    if (context.isResumable &&
-        events.isNotEmpty &&
-        events.last.partial != true &&
-        events.last.getFunctionCalls().isNotEmpty &&
-        events.last.author == context.agent.name) {
-      final Event functionCallEvent = events.last;
-      await for (final Event event in _postprocessHandleFunctionCallsAsync(
+    if (resumeDecision.action == ResumeAction.replayCalls) {
+      await for (final Event event in _replayFunctionCalls(
         context,
-        functionCallEvent,
+        resumeDecision.replayEvent(),
         request,
       )) {
         if (context.isAborted) {
@@ -1534,30 +1729,19 @@ class BaseLlmFlow {
     }
   }
 
-  bool _hasUnansweredPauseCalls(
-    InvocationContext context,
-    Event pauseEvent,
-    Event trailingEvent,
-  ) {
-    if (!context.shouldPauseInvocation(pauseEvent)) {
-      return false;
+  HttpOptions? _readRunConfigHttpOptions(RunConfig? runConfig) {
+    if (runConfig == null) {
+      return null;
     }
-    if (trailingEvent.author != 'user' && trailingEvent.errorCode == null) {
-      return true;
+    try {
+      final Object? value = (runConfig as dynamic).httpOptions;
+      if (value is HttpOptions) {
+        return value.copyWith();
+      }
+    } on NoSuchMethodError {
+      // RunConfig does not declare httpOptions yet.
     }
-    final Set<String> pauseIds = <String>{
-      ...?pauseEvent.longRunningToolIds,
-      for (final FunctionCall call in pauseEvent.getFunctionCalls())
-        if (call.id != null &&
-            (call.name == 'adk_request_input' ||
-                call.name == 'adk_request_credential'))
-          call.id!,
-    };
-    final Set<String> answeredIds = <String>{
-      for (final FunctionResponse fr in trailingEvent.getFunctionResponses())
-        if (fr.id != null) fr.id!,
-    };
-    return pauseIds.difference(answeredIds).isNotEmpty;
+    return null;
   }
 
   Stream<Event> _preprocessAsync(
@@ -1565,8 +1749,17 @@ class BaseLlmFlow {
     LlmRequest request, {
     bool live = false,
   }) async* {
-    for (final BaseLlmRequestProcessor processor in requestProcessors) {
-      if (live && processor is output_schema.OutputSchemaRequestProcessor) {
+    final HttpOptions? runConfigHttpOptions = _readRunConfigHttpOptions(
+      context.runConfig,
+    );
+    if (runConfigHttpOptions != null) {
+      request.config.httpOptions = runConfigHttpOptions;
+    }
+
+    for (final BaseLlmRequestProcessor processor in _iterRequestProcessors()) {
+      if (live &&
+          (processor.name == 'output_schema' ||
+              processor is output_schema.OutputSchemaRequestProcessor)) {
         continue;
       }
       await for (final Event event in processor.runAsync(context, request)) {
@@ -1575,46 +1768,10 @@ class BaseLlmFlow {
         }
         yield event;
       }
-    }
-
-    if (context.endInvocation || context.isAborted) {
-      return;
-    }
-
-    await for (final Event event in _resolveToolsetAuth(context)) {
-      if (context.isAborted) {
+      if (context.endInvocation || context.isAborted) {
         return;
       }
-      yield event;
     }
-
-    if (context.endInvocation || context.isAborted) {
-      return;
-    }
-
-    if (request.contents.isEmpty) {
-      final LlmAgent agent = context.agent as LlmAgent;
-      final List<Event> sourceEvents = switch (agent.includeContents) {
-        'none' => const <Event>[],
-        'current_turn' => context.getEvents(
-          currentInvocation: true,
-          currentBranch: true,
-        ),
-        _ => context.getEvents(currentBranch: true),
-      };
-
-      for (final Event event in sourceEvents.where(
-        (Event event) => event.isolationScope == context.isolationScope,
-      )) {
-        final Content? content = event.content;
-        if (content != null) {
-          request.contents.add(content.copyWith());
-        }
-      }
-    }
-
-    await _processAgentTools(context, request);
-    await finalizeDynamicInstructions(context, request);
   }
 
   Stream<Event> _resolveToolsetAuth(InvocationContext context) async* {
@@ -1738,12 +1895,35 @@ class BaseLlmFlow {
     }
   }
 
+  void _applyEmptyResponsePolicy(
+    InvocationContext context,
+    LlmResponse response,
+  ) {
+    final bool hasParts =
+        response.content != null && response.content!.parts.isNotEmpty;
+    if (response.partial != true &&
+        response.errorCode == null &&
+        response.finishReason == 'STOP' &&
+        !hasMeaningfulContent(response) &&
+        (context.runConfig?.streamingMode != StreamingMode.sse ||
+            (hasParts &&
+                isFeatureEnabled(FeatureName.progressiveSseStreaming)))) {
+      response.errorCode = 'MODEL_RETURNED_NO_CONTENT';
+      final String defaultMessage = hasParts
+          ? 'The model returned no actionable content (finish_reason=STOP with thought-only or whitespace-only parts).'
+          : 'The model returned no content (finish_reason=STOP with empty parts).';
+      response.errorMessage = response.errorMessage ?? defaultMessage;
+    }
+  }
+
   Stream<Event> _postprocessAsync(
     InvocationContext context,
     LlmRequest request,
     LlmResponse response,
     Event modelResponseEvent,
   ) async* {
+    _applyEmptyResponsePolicy(context, response);
+
     await for (final Event event in _postprocessRunProcessorsAsync(
       context,
       response,
@@ -1756,21 +1936,6 @@ class BaseLlmFlow {
 
     if (context.isAborted) {
       return;
-    }
-
-    final bool hasParts =
-        response.content != null && response.content!.parts.isNotEmpty;
-    if (response.partial != true &&
-        response.errorCode == null &&
-        response.finishReason == 'STOP' &&
-        !hasMeaningfulContent(response) &&
-        (context.runConfig?.streamingMode != StreamingMode.sse ||
-            (hasParts && isFeatureEnabled(FeatureName.progressiveSseStreaming)))) {
-      response.errorCode = 'MODEL_RETURNED_NO_CONTENT';
-      final String defaultMessage = hasParts
-          ? 'The model returned no actionable content (finish_reason=STOP with thought-only or whitespace-only parts).'
-          : 'The model returned no content (finish_reason=STOP with empty parts).';
-      response.errorMessage = response.errorMessage ?? defaultMessage;
     }
 
     if (response.content == null &&
@@ -1926,11 +2091,12 @@ class BaseLlmFlow {
 
     request.config.labels['adk_agent_name'] ??= context.agent.name;
 
-    final BaseLlm llm = _getLlm(context);
+    final BaseLlm llm = await _getLlm(context);
     context.incrementLlmCallCount();
 
     bool streamCompleted = false;
     bool notifiedOnCancel = false;
+    bool hasUnfinishedPartialStream = false;
     try {
       if (context.runConfig?.supportCfc == true) {
         if (context.liveRequestQueue == null ||
@@ -1950,6 +2116,7 @@ class BaseLlmFlow {
             );
             return;
           }
+          hasUnfinishedPartialStream = event.partial == true;
           final LlmResponse? altered = await _handleAfterModelCallback(
             context,
             event,
@@ -2000,6 +2167,7 @@ class BaseLlmFlow {
           );
           return;
         }
+        hasUnfinishedPartialStream = response.partial == true;
         final LlmResponse? altered = await _handleAfterModelCallback(
           context,
           response,
@@ -2053,13 +2221,16 @@ class BaseLlmFlow {
       }
       rethrow;
     } finally {
-      if (!streamCompleted && !notifiedOnCancel) {
+      if (!streamCompleted &&
+          !notifiedOnCancel &&
+          (context.isAborted || hasUnfinishedPartialStream)) {
         await _notifyModelCancelled(
           context,
           request,
           modelResponseEvent,
           AdkAbortException(
-            context.abortSignal?.reason ?? 'Model call cancelled',
+            context.abortSignal?.reason ??
+                'Model response stream closed before completion.',
           ),
         );
       }
@@ -2078,14 +2249,24 @@ class BaseLlmFlow {
       eventActions: modelResponseEvent.actions,
     );
 
-    try {
-      await context.pluginManager.runOnModelErrorCallback(
-        callbackContext: callbackContext,
-        llmRequest: request,
-        error: cancelled,
-      );
-    } catch (_) {
-      // Ignore callback errors during cancellation cleanup.
+    for (final BasePlugin plugin in context.pluginManager.plugins) {
+      try {
+        await runWithCallbackScope<LlmResponse?>(
+          CallbackInfo(
+            type: CallbackType.onModelError,
+            name: 'on_model_error_callback',
+            pluginName: plugin.name,
+          ),
+          () => plugin.onModelErrorCallback(
+            callbackContext: callbackContext,
+            llmRequest: request,
+            error: cancelled,
+          ),
+          callbackContext: callbackContext,
+        );
+      } catch (_) {
+        // Ignore callback errors during cancellation cleanup.
+      }
     }
 
     for (final OnModelErrorCallback callback
@@ -2242,11 +2423,7 @@ class BaseLlmFlow {
       tools = await agent.canonicalTools(ReadonlyContext(context));
       context.canonicalToolsCache = tools;
     }
-    final bool hasGroundingTool = tools.any(
-      (BaseTool tool) =>
-          tool.name == 'google_search_agent' ||
-          (tool is McpTool && tool.propagateGroundingMetadata),
-    );
+    final bool hasGroundingTool = tools.any(_toolPropagatesGroundingMetadata);
     if (!hasGroundingTool) {
       return override;
     }
@@ -2416,7 +2593,24 @@ class BaseLlmFlow {
     return const <Event>[];
   }
 
-  BaseLlm _getLlm(InvocationContext context) {
+  static bool _toolPropagatesGroundingMetadata(BaseTool tool) {
+    if (tool is McpTool) {
+      return tool.propagateGroundingMetadata;
+    }
+    if (tool is AgentTool) {
+      return tool.propagateGroundingMetadata;
+    }
+    if (tool.name == 'google_search_agent') {
+      return true;
+    }
+    try {
+      return (tool as dynamic).propagateGroundingMetadata == true;
+    } on NoSuchMethodError {
+      return false;
+    }
+  }
+
+  Future<BaseLlm> _getLlm(InvocationContext context) async {
     final LlmAgent agent = context.agent as LlmAgent;
     final Object? rawConfig = context.session.state['_adk_replay_config'];
     if (rawConfig is Map) {
@@ -2439,6 +2633,58 @@ class BaseLlmFlow {
       config['_adk_replay_indexes'] = replayIndexes;
       return ConformanceReplayLlm(config: config, agentName: agent.name);
     }
+
+    final ReadonlyContext ctx = ReadonlyContext(context);
+    if (context.liveRequestQueue != null) {
+      try {
+        final Object? resolved = await (agent as dynamic).canonicalLiveModelAsync(
+          ctx,
+        );
+        if (resolved is BaseLlm) {
+          return resolved;
+        }
+      } on NoSuchMethodError {
+        // Fall through to synchronous lookup.
+      }
+      return _resolveCanonicalLiveModel(agent);
+    }
+
+    try {
+      final Object? resolved = await (agent as dynamic).canonicalModelAsync(ctx);
+      if (resolved is BaseLlm) {
+        return resolved;
+      }
+    } on NoSuchMethodError {
+      // Fall through to synchronous property.
+    }
+    return agent.canonicalModel;
+  }
+
+  BaseLlm _resolveCanonicalLiveModel(LlmAgent agent) {
+    try {
+      final Object? resolved = (agent as dynamic).canonicalLiveModel;
+      if (resolved is BaseLlm) {
+        return resolved;
+      }
+    } on NoSuchMethodError {
+      // canonicalLiveModel not yet declared on LlmAgent.
+    }
+
+    if (agent.model is BaseLlm) {
+      return agent.model as BaseLlm;
+    }
+    if (agent.model is String && (agent.model as String).isNotEmpty) {
+      return LLMRegistry.newLlm(agent.model as String);
+    }
+
+    BaseAgent? ancestor = agent.parentAgent;
+    while (ancestor != null) {
+      if (ancestor is LlmAgent) {
+        return _resolveCanonicalLiveModel(ancestor);
+      }
+      ancestor = ancestor.parentAgent;
+    }
+
     return agent.canonicalModel;
   }
 

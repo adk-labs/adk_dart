@@ -35,6 +35,9 @@ String labelDynamicInstruction(String instruction) {
 /// Appends global/static/dynamic instructions into the LLM request.
 class InstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'instructions';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,
@@ -82,7 +85,10 @@ class InstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
       );
       if (instruction.isNotEmpty) {
         llmRequest.contents.add(
-          Content(role: 'user', parts: <Part>[Part.text(instruction)]),
+          Content(
+            role: 'user',
+            parts: <Part>[Part.text(labelDynamicInstruction(instruction))],
+          ),
         );
       }
     }
