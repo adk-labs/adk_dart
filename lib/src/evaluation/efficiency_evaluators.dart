@@ -23,15 +23,6 @@ import 'eval_metrics.dart';
 import 'eval_result.dart';
 import 'evaluator.dart';
 
-class _InvocationTiming {
-  double? duration;
-  double? modelDuration;
-  double? toolDuration;
-}
-
-final Expando<_InvocationTiming> _invocationTimingExpando =
-    Expando<_InvocationTiming>('efficiency_invocation_timing');
-
 class _PerInvocationEfficiencyDetails {
   TokenUsageDetails? tokenUsageDetails;
   DurationDetails? durationDetails;
@@ -60,96 +51,14 @@ class TimedInvocation extends Invocation {
     super.creationTimestamp,
     super.rubrics,
     super.appDetails,
-    double? duration,
-    double? modelDuration,
-    double? toolDuration,
-  }) : _duration = duration,
-       _modelDuration = modelDuration,
-       _toolDuration = toolDuration;
-
-  double? _duration;
-  double? _modelDuration;
-  double? _toolDuration;
+    super.duration,
+    super.modelDuration,
+    super.toolDuration,
+  });
 }
 
 /// Timing accessors on [Invocation] used by [InvocationDurationV1Evaluator].
 extension EfficiencyInvocationTimingX on Invocation {
-  /// Total wall-clock seconds this invocation took, or `null` if untimed.
-  double? get duration {
-    if (this is TimedInvocation) {
-      return (this as TimedInvocation)._duration;
-    }
-    final _InvocationTiming? timing = _invocationTimingExpando[this];
-    if (timing != null && timing.duration != null) {
-      return timing.duration;
-    }
-    if (intermediateData is Map) {
-      return asNullableDouble((intermediateData as Map)['duration']);
-    }
-    return null;
-  }
-
-  /// Sets total wall-clock seconds this invocation took.
-  set duration(double? value) {
-    if (this is TimedInvocation) {
-      (this as TimedInvocation)._duration = value;
-      return;
-    }
-    (_invocationTimingExpando[this] ??= _InvocationTiming()).duration = value;
-  }
-
-  /// Seconds spent with at least one model call in flight, or `null` if unsplit.
-  double? get modelDuration {
-    if (this is TimedInvocation) {
-      return (this as TimedInvocation)._modelDuration;
-    }
-    final _InvocationTiming? timing = _invocationTimingExpando[this];
-    if (timing != null && timing.modelDuration != null) {
-      return timing.modelDuration;
-    }
-    if (intermediateData is Map) {
-      final Map<Object?, Object?> map = intermediateData as Map<Object?, Object?>;
-      return asNullableDouble(map['model_duration'] ?? map['modelDuration']);
-    }
-    return null;
-  }
-
-  /// Sets seconds spent awaiting model inference.
-  set modelDuration(double? value) {
-    if (this is TimedInvocation) {
-      (this as TimedInvocation)._modelDuration = value;
-      return;
-    }
-    (_invocationTimingExpando[this] ??= _InvocationTiming()).modelDuration =
-        value;
-  }
-
-  /// Seconds spent inside tools excluding model calls, or `null` if unsplit.
-  double? get toolDuration {
-    if (this is TimedInvocation) {
-      return (this as TimedInvocation)._toolDuration;
-    }
-    final _InvocationTiming? timing = _invocationTimingExpando[this];
-    if (timing != null && timing.toolDuration != null) {
-      return timing.toolDuration;
-    }
-    if (intermediateData is Map) {
-      final Map<Object?, Object?> map = intermediateData as Map<Object?, Object?>;
-      return asNullableDouble(map['tool_duration'] ?? map['toolDuration']);
-    }
-    return null;
-  }
-
-  /// Sets seconds spent executing tools.
-  set toolDuration(double? value) {
-    if (this is TimedInvocation) {
-      (this as TimedInvocation)._toolDuration = value;
-      return;
-    }
-    (_invocationTimingExpando[this] ??= _InvocationTiming()).toolDuration =
-        value;
-  }
-
   /// Returns a [TimedInvocation] copy carrying the specified timing values.
   TimedInvocation withTiming({
     double? duration,
@@ -198,13 +107,21 @@ class _EfficiencyTokenUsageDetails extends TokenUsageDetails {
          totalTokenCount: totalTokens == null ? 0 : (totalTokens ~/ 1),
        );
 
+  @override
   final double? totalTokens;
+  @override
   final double? inputTokens;
+  @override
   final double? promptTokens;
+  @override
   final double? cachedTokens;
+  @override
   final double? toolUseTokens;
+  @override
   final double? outputTokens;
+  @override
   final double? candidatesTokens;
+  @override
   final double? reasoningTokens;
 
   @override
@@ -304,9 +221,13 @@ class _EfficiencyDurationDetails extends DurationDetails {
          frameworkDurationSeconds: frameworkSeconds ?? 0.0,
        );
 
+  @override
   final double? totalSeconds;
+  @override
   final double? modelSeconds;
+  @override
   final double? toolSeconds;
+  @override
   final double? frameworkSeconds;
 
   @override

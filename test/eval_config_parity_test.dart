@@ -39,7 +39,7 @@ void main() {
 
       final EvalConfig config = getEvaluationCriteriaOrDefault(file.path);
       final List<EvalMetricSpec> metrics = getEvalMetricsFromConfig(config);
-      expect(metrics, hasLength(2));
+      expect(metrics, hasLength(6));
       final EvalMetricSpec custom = metrics.firstWhere(
         (EvalMetricSpec value) => value.metricName == 'custom_metric',
       );

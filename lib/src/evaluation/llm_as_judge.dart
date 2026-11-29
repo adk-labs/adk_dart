@@ -10,6 +10,7 @@ import '_retry_options_utils.dart';
 import 'conversation_scenarios.dart';
 import 'eval_case.dart';
 import 'eval_metrics.dart';
+import 'eval_result.dart';
 import 'eval_rubrics.dart';
 import 'evaluator.dart';
 import 'llm_as_judge_utils.dart';
@@ -34,19 +35,24 @@ class AutoRaterScore {
 }
 
 /// Base evaluator that delegates scoring to a judge LLM.
-abstract class LlmAsJudge extends Evaluator {
+abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
   /// Creates a judge-based evaluator from [evalMetric].
   LlmAsJudge({
     required EvalMetricSpec evalMetric,
     required this.expectedInvocationsRequired,
+    C Function(BaseCriterion)? parseCriterion,
     AutoRaterInvoker? autoRaterInvoker,
-  }) : _autoRaterInvoker = autoRaterInvoker {
+  }) : _autoRaterInvoker = autoRaterInvoker,
+       _evalMetric = evalMetric {
     if (evalMetric.criterion == null) {
       throw ArgumentError(
         '`${evalMetric.metricName}` metric requires criterion for judge-based evaluation.',
       );
     }
-    _criterion = evalMetric.criterion!;
+    final BaseCriterion rawCriterion = evalMetric.criterion!;
+    _criterion = parseCriterion != null
+        ? parseCriterion(rawCriterion)
+        : rawCriterion as C;
     _judgeModelOptions = _extractJudgeOptions(_criterion);
     _judgeModel = _setupAutoRater();
   }
@@ -54,13 +60,14 @@ abstract class LlmAsJudge extends Evaluator {
   /// Whether this evaluator requires expected invocations.
   final bool expectedInvocationsRequired;
   final AutoRaterInvoker? _autoRaterInvoker;
+  final EvalMetricSpec _evalMetric;
 
-  late final BaseCriterion _criterion;
+  late final C _criterion;
   late final JudgeModelOptions _judgeModelOptions;
   late final BaseLlm _judgeModel;
 
   /// Criterion used to interpret judge scores.
-  BaseCriterion get criterion => _criterion;
+  C get criterion => _criterion;
 
   /// Judge model settings used for auto-rater requests.
   JudgeModelOptions get judgeModelOptions => _judgeModelOptions;
@@ -88,8 +95,9 @@ abstract class LlmAsJudge extends Evaluator {
       return response;
     }
 
-    // Keep deterministic fallback for non-emitting model adapters.
-    return LlmResponse(content: Content.modelText(prompt));
+    throw StateError(
+      'LLM evaluation failed: no response received from judge model',
+    );
   }
 
   BaseLlm _setupAutoRater() {
@@ -142,6 +150,7 @@ abstract class LlmAsJudge extends Evaluator {
     if (expectedInvocationsRequired && expectedInvocations == null) {
       throw ArgumentError('expectedInvocations is needed by this metric.');
     }
+    validateInvocationLengths(actualInvocations, expectedInvocations);
 
     final List<Invocation?> expected = expectedInvocations == null
         ? List<Invocation?>.filled(actualInvocations.length, null)
@@ -157,8 +166,8 @@ abstract class LlmAsJudge extends Evaluator {
     final JudgeEvaluationSemaphore semaphore = JudgeEvaluationSemaphore(
       _judgeModelOptions.parallelismLimit,
     );
-    final List<Future<PerInvocationResult>> sampleTasks =
-        <Future<PerInvocationResult>>[];
+    final List<Future<(PerInvocationResult?, Object?)>> sampleTasks =
+        <Future<(PerInvocationResult?, Object?)>>[];
     final List<int> invocationIndices = <int>[];
 
     for (int i = 0; i < count; i += 1) {
@@ -173,41 +182,68 @@ abstract class LlmAsJudge extends Evaluator {
         invocationIndices.add(i);
         sampleTasks.add(
           semaphore.withPermit(() async {
-            final LlmResponse autoRaterResponse = await _invokeAutoRater(
-              prompt,
-            );
-            final AutoRaterScore score =
-                convertAutoRaterResponseToScoreForInvocation(
-                  autoRaterResponse,
-                  actual: actual,
-                  expected: expectedInvocation,
-                );
-            return PerInvocationResult(
-              actualInvocation: actual,
-              expectedInvocation: expectedInvocation,
-              score: score.score,
-              evalStatus: getEvalStatus(score.score, _criterion.threshold),
-              rubricScores: score.rubricScores,
-            );
+            try {
+              final LlmResponse autoRaterResponse = await _invokeAutoRater(
+                prompt,
+              );
+              final AutoRaterScore score =
+                  convertAutoRaterResponseToScoreForInvocation(
+                    autoRaterResponse,
+                    actual: actual,
+                    expected: expectedInvocation,
+                  );
+              return (
+                PerInvocationResult(
+                  actualInvocation: actual,
+                  expectedInvocation: expectedInvocation,
+                  score: score.score,
+                  evalStatus: getEvalStatus(
+                    score.score,
+                    _evalMetric.threshold ?? _criterion.threshold,
+                  ),
+                  rubricScores: score.rubricScores,
+                ),
+                null,
+              );
+            } catch (error) {
+              return (null, error);
+            }
           }),
         );
       }
     }
 
-    final List<PerInvocationResult> allSamples = await gatherCancellingOnError(
-      sampleTasks,
-    );
+    final List<(PerInvocationResult?, Object?)> allSamples =
+        await Future.wait(sampleTasks);
     final Map<int, List<PerInvocationResult>> samplesByInvocation =
         <int, List<PerInvocationResult>>{};
+    final Set<int> failedInvocations = <int>{};
     for (int idx = 0; idx < allSamples.length; idx += 1) {
-      samplesByInvocation
-          .putIfAbsent(invocationIndices[idx], () => <PerInvocationResult>[])
-          .add(allSamples[idx]);
+      final int invIdx = invocationIndices[idx];
+      final (PerInvocationResult? sample, Object? error) = allSamples[idx];
+      if (error != null || sample == null) {
+        failedInvocations.add(invIdx);
+      } else {
+        samplesByInvocation
+            .putIfAbsent(invIdx, () => <PerInvocationResult>[])
+            .add(sample);
+      }
     }
 
     final List<PerInvocationResult> perInvocationResults =
         <PerInvocationResult>[];
     for (int i = 0; i < count; i += 1) {
+      if (failedInvocations.contains(i)) {
+        perInvocationResults.add(
+          PerInvocationResult(
+            actualInvocation: actualInvocations[i],
+            expectedInvocation: expected[i],
+            score: null,
+            evalStatus: EvalStatus.notEvaluated,
+          ),
+        );
+        continue;
+      }
       final List<PerInvocationResult>? samples = samplesByInvocation[i];
       if (samples != null && samples.isNotEmpty) {
         perInvocationResults.add(aggregatePerInvocationSamples(samples));
@@ -234,5 +270,15 @@ JudgeModelOptions _extractJudgeOptions(BaseCriterion criterion) {
   if (criterion is LlmBackedUserSimulatorCriterion) {
     return criterion.judgeModelOptions;
   }
-  return JudgeModelOptions(numSamples: 1);
+  final Object? rawOptions =
+      criterion.extra['judge_model_options'] ??
+      criterion.extra['judgeModelOptions'];
+  if (rawOptions is Map) {
+    return JudgeModelOptions.fromJson(
+      rawOptions.map(
+        (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+      ),
+    );
+  }
+  return JudgeModelOptions();
 }

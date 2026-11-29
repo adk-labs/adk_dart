@@ -149,16 +149,15 @@ String getLlmBackedUserSimulatorPrompt({
     userPersona: userPersona,
   );
 
-  final Map<String, String> values = <String, String>{
-    'stop_signal': stopSignal,
-    'conversation_plan': conversationPlan,
-    'conversation_history': conversationHistory,
-  };
+  final Map<String, String> values = <String, String>{};
   if (userPersona != null) {
     values['persona'] = _renderPersona(userPersona);
     values['persona.description'] = userPersona.description;
     values['persona.behaviors'] = _renderPersonaBehaviors(userPersona);
   }
+  values['stop_signal'] = stopSignal;
+  values['conversation_plan'] = conversationPlan;
+  values['conversation_history'] = conversationHistory;
 
   return _renderTemplate(template, values);
 }

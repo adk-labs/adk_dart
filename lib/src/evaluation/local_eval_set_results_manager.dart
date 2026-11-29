@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../errors/not_found_error.dart';
+import '_path_validation.dart';
 import 'eval_result.dart';
 import 'eval_set_results_manager.dart';
 import 'eval_set_results_manager_utils.dart';
@@ -26,6 +27,8 @@ class LocalEvalSetResultsManager extends EvalSetResultsManager {
     List<EvalCaseResult> evalCaseResults, {
     List<MultiRunCaseSummary>? multiRunCaseSummaries,
   }) async {
+    validatePathSegment(appName, 'app_name');
+    validatePathSegment(evalSetId, 'eval_set_id');
     final EvalSetResult evalSetResult = createEvalSetResult(
       appName,
       evalSetId,
@@ -48,6 +51,7 @@ class LocalEvalSetResultsManager extends EvalSetResultsManager {
     String appName,
     String evalSetResultId,
   ) async {
+    validatePathSegment(evalSetResultId, 'eval_set_result_id');
     final String filePath =
         '${_getEvalHistoryDir(appName)}/$evalSetResultId$_evalSetResultFileExtension';
     final File file = File(filePath);
@@ -85,6 +89,7 @@ class LocalEvalSetResultsManager extends EvalSetResultsManager {
   }
 
   String _getEvalHistoryDir(String appName) {
+    validatePathSegment(appName, 'app_name');
     return '$_agentsDir/$appName/$_adkEvalHistoryDir';
   }
 }

@@ -121,7 +121,10 @@ class RubricBasedToolUseV1Evaluator extends RubricBasedEvaluator {
       actualInvocation.intermediateData,
     );
     final String rubricsText = getEffectiveRubricsList()
-        .map((Rubric rubric) => '*  ${rubric.rubricContent.textProperty ?? ''}')
+        .map(
+          (Rubric rubric) =>
+              '*  [id: ${rubric.rubricId}] ${rubric.rubricContent.textProperty ?? ''}',
+        )
         .join('\n');
 
     String toolDeclarations = 'Agent has no tools.';

@@ -1,6 +1,8 @@
 /// Static conversation simulator for deterministic evaluation.
 library;
 
+import 'dart:convert';
+
 import '../../events/event.dart';
 import '../../types/content.dart';
 import '../eval_case.dart';
@@ -76,6 +78,68 @@ Content _contentFromEvalJson(Map<String, Object?> content) {
                 ? (functionCall['args'] as Map).cast<String, dynamic>()
                 : <String, dynamic>{},
             id: functionCall['id']?.toString(),
+          ),
+        );
+        continue;
+      }
+      final Object? rawFunctionResponse =
+          part['function_response'] ?? part['functionResponse'];
+      if (rawFunctionResponse is Map) {
+        final Map<String, Object?> functionResponse = rawFunctionResponse.map(
+          (Object? key, Object? value) =>
+              MapEntry<String, Object?>(key.toString(), value),
+        );
+        parts.add(
+          Part.fromFunctionResponse(
+            name: (functionResponse['name'] ?? '').toString(),
+            response: (functionResponse['response'] is Map)
+                ? (functionResponse['response'] as Map).cast<String, dynamic>()
+                : <String, dynamic>{},
+            id: functionResponse['id']?.toString(),
+          ),
+        );
+        continue;
+      }
+      final Object? rawInlineData = part['inline_data'] ?? part['inlineData'];
+      if (rawInlineData is Map) {
+        final Map<String, Object?> inlineData = rawInlineData.map(
+          (Object? key, Object? value) =>
+              MapEntry<String, Object?>(key.toString(), value),
+        );
+        final Object? data = inlineData['data'];
+        if (data is String) {
+          parts.add(
+            Part.fromInlineData(
+              mimeType:
+                  (inlineData['mime_type'] ?? inlineData['mimeType'] ?? '')
+                      .toString(),
+              data: base64Decode(data),
+            ),
+          );
+        } else if (data is List<int>) {
+          parts.add(
+            Part.fromInlineData(
+              mimeType:
+                  (inlineData['mime_type'] ?? inlineData['mimeType'] ?? '')
+                      .toString(),
+              data: data,
+            ),
+          );
+        }
+        continue;
+      }
+      final Object? rawFileData = part['file_data'] ?? part['fileData'];
+      if (rawFileData is Map) {
+        final Map<String, Object?> fileData = rawFileData.map(
+          (Object? key, Object? value) =>
+              MapEntry<String, Object?>(key.toString(), value),
+        );
+        parts.add(
+          Part.fromFileData(
+            fileUri:
+                (fileData['file_uri'] ?? fileData['fileUri'] ?? '').toString(),
+            mimeType:
+                (fileData['mime_type'] ?? fileData['mimeType']) as String?,
           ),
         );
       }

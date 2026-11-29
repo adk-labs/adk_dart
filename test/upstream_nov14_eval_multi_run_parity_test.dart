@@ -85,9 +85,20 @@ class _ScoreEvaluator extends Evaluator {
   }) {
     final double score = _scores[_callIndex % _scores.length];
     _callIndex += 1;
+    final EvalStatus status =
+        score >= 0.8 ? EvalStatus.passed : EvalStatus.failed;
     return EvaluationResult(
       overallScore: score,
-      overallEvalStatus: score >= 0.8 ? EvalStatus.passed : EvalStatus.failed,
+      overallEvalStatus: status,
+      perInvocationResults: actualInvocations
+          .map(
+            (Invocation inv) => PerInvocationResult(
+              actualInvocation: inv,
+              score: score,
+              evalStatus: status,
+            ),
+          )
+          .toList(),
     );
   }
 }

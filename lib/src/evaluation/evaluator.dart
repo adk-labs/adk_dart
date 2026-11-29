@@ -76,3 +76,18 @@ abstract class Evaluator {
     ConversationScenario? conversationScenario,
   });
 }
+
+/// Validates that [actualInvocations] and [expectedInvocations] have equal
+/// length when [expectedInvocations] is provided.
+void validateInvocationLengths(
+  List<Invocation> actualInvocations,
+  List<Invocation>? expectedInvocations,
+) {
+  if (expectedInvocations != null &&
+      actualInvocations.length != expectedInvocations.length) {
+    throw ArgumentError(
+      'Length of actual_invocations (${actualInvocations.length}) and '
+      'expected_invocations (${expectedInvocations.length}) must match.',
+    );
+  }
+}

@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'conversation_scenarios.dart';
 import 'eval_case.dart';
 import 'eval_result.dart';
+import 'eval_rubrics.dart';
 import 'evaluator.dart';
 import 'llm_as_judge_utils.dart';
 
@@ -22,6 +23,48 @@ Platform.environment['GOOGLE_CLOUD_LOCATION'] = <LOCATION>
 Platform.environment['GOOGLE_CLOUD_PROJECT'] = <PROJECT ID>
 ''';
 
+/// Individual rubric verdict returned by Vertex AI Eval.
+class VertexAiRubricVerdict {
+  /// Creates a rubric verdict payload.
+  VertexAiRubricVerdict({
+    this.rubricId,
+    this.description,
+    this.reasoning,
+    this.verdict,
+  });
+
+  /// Rubric identifier.
+  final String? rubricId;
+
+  /// Human-readable rubric description.
+  final String? description;
+
+  /// Judge reasoning for the verdict.
+  final String? reasoning;
+
+  /// Whether the rubric was satisfied.
+  final bool? verdict;
+}
+
+/// Per-metric detail result returned by Vertex AI Eval.
+class VertexAiEvalMetricResult {
+  /// Creates a per-metric result payload.
+  VertexAiEvalMetricResult({
+    List<VertexAiRubricVerdict>? rubricVerdicts,
+    this.explanation,
+    this.errorMessage,
+  }) : rubricVerdicts = rubricVerdicts ?? <VertexAiRubricVerdict>[];
+
+  /// Individual rubric verdicts.
+  final List<VertexAiRubricVerdict> rubricVerdicts;
+
+  /// Overall judge explanation.
+  final String? explanation;
+
+  /// Error message if scoring failed.
+  final String? errorMessage;
+}
+
 /// Summary metric returned by Vertex AI Eval.
 class VertexAiEvalSummaryMetric {
   /// Creates a summary metric payload.
@@ -34,11 +77,17 @@ class VertexAiEvalSummaryMetric {
 /// Output payload returned by a Vertex AI Eval invocation.
 class VertexAiEvalOutput {
   /// Creates a Vertex AI Eval output payload.
-  VertexAiEvalOutput({List<VertexAiEvalSummaryMetric>? summaryMetrics})
-    : summaryMetrics = summaryMetrics ?? <VertexAiEvalSummaryMetric>[];
+  VertexAiEvalOutput({
+    List<VertexAiEvalSummaryMetric>? summaryMetrics,
+    List<VertexAiEvalMetricResult>? metricResults,
+  }) : summaryMetrics = summaryMetrics ?? <VertexAiEvalSummaryMetric>[],
+       metricResults = metricResults ?? <VertexAiEvalMetricResult>[];
 
   /// Summary metrics returned by Vertex AI Eval.
   final List<VertexAiEvalSummaryMetric> summaryMetrics;
+
+  /// Detailed metric results (verdicts, explanations, errors).
+  final List<VertexAiEvalMetricResult> metricResults;
 }
 
 /// Function signature that performs a Vertex AI Eval request.
@@ -76,6 +125,7 @@ class VertexAiEvalFacade extends Evaluator {
     if (_expectedInvocationsRequired && expectedInvocations == null) {
       throw ArgumentError('expectedInvocations is needed by this metric.');
     }
+    validateInvocationLengths(actualInvocations, expectedInvocations);
     // Intentionally unsupported in this facade: only per-invocation evaluation.
     if (conversationScenario != null) {
       // no-op
@@ -108,12 +158,14 @@ class VertexAiEvalFacade extends Evaluator {
         metrics: <String>[_metricName],
       );
       final double? score = _extractScore(evalOutput);
+      final List<RubricScore>? rubricScores = _extractRubricScores(evalOutput);
       perInvocationResults.add(
         PerInvocationResult(
           actualInvocation: actual,
           expectedInvocation: expectedInvocation,
           score: score,
           evalStatus: _getEvalStatus(score),
+          rubricScores: rubricScores,
         ),
       );
 
@@ -259,22 +311,28 @@ class MultiTurnVertexAiEvalFacade extends Evaluator {
       metrics: <String>[_metricName],
     );
     final double? score = _extractScore(evalOutput);
+    final List<RubricScore>? rubricScores = _extractRubricScores(evalOutput);
     perInvocationResults.add(
       PerInvocationResult(
         actualInvocation: actual,
         expectedInvocation: expectedInvocation,
         score: score,
         evalStatus: _getEvalStatus(score),
+        rubricScores: rubricScores,
       ),
     );
     if (score == null) {
-      return EvaluationResult(perInvocationResults: perInvocationResults);
+      return EvaluationResult(
+        perInvocationResults: perInvocationResults,
+        overallRubricScores: rubricScores,
+      );
     }
 
     return EvaluationResult(
       overallScore: score,
       overallEvalStatus: _getEvalStatus(score),
       perInvocationResults: perInvocationResults,
+      overallRubricScores: rubricScores,
     );
   }
 
@@ -383,11 +441,42 @@ double _tokenOverlap(String reference, String response) {
   return overlap / math.max(responseTokens.length, 1);
 }
 
+List<RubricScore>? _extractRubricScores(VertexAiEvalOutput output) {
+  if (output.metricResults.isEmpty) {
+    return null;
+  }
+  final List<RubricScore> scores = <RubricScore>[];
+  for (final VertexAiEvalMetricResult result in output.metricResults) {
+    for (int i = 0; i < result.rubricVerdicts.length; i += 1) {
+      final VertexAiRubricVerdict v = result.rubricVerdicts[i];
+      final String id = v.description ?? v.rubricId ?? 'rubric_$i';
+      scores.add(
+        RubricScore(
+          rubricId: id,
+          rationale: v.reasoning,
+          score: v.verdict == true ? 1.0 : 0.0,
+        ),
+      );
+    }
+    if (result.explanation != null && result.explanation!.isNotEmpty) {
+      scores.add(
+        RubricScore(rubricId: 'explanation', rationale: result.explanation),
+      );
+    }
+    if (result.errorMessage != null && result.errorMessage!.isNotEmpty) {
+      scores.add(
+        RubricScore(rubricId: 'error', rationale: result.errorMessage),
+      );
+    }
+  }
+  return scores.isEmpty ? null : scores;
+}
+
 List<String> _tokenize(String text) {
   return text
       .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9\\s]'), ' ')
-      .split(RegExp(r'\\s+'))
+      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+      .split(RegExp(r'\s+'))
       .where((String token) => token.isNotEmpty)
       .toList();
 }

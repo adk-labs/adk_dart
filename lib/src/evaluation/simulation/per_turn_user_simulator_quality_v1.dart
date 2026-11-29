@@ -104,8 +104,15 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     Invocation firstInvocation,
     ConversationScenario conversationScenario,
   ) {
-    final String message =
-        (getTextFromContent(firstInvocation.userContent) ?? '').trim();
+    final String? userText = getTextFromContent(firstInvocation.userContent);
+    if (userText == null) {
+      return PerInvocationResult(
+        actualInvocation: firstInvocation,
+        score: null,
+        evalStatus: EvalStatus.notEvaluated,
+      );
+    }
+    final String message = userText.trim();
     final String expected = conversationScenario.startingPrompt.trim();
     final double score = message == expected ? 1.0 : 0.0;
     final double threshold = _evalMetric.threshold ?? _criterion.threshold;
@@ -208,11 +215,7 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
   }
 
   AutoRaterScore _convertLlmResponseToScore(LlmResponse llmResponse) {
-    final String responseText =
-        llmResponse.content?.parts
-            .map((Part part) => part.text ?? '')
-            .join('\n') ??
-        '';
+    final String responseText = getTextFromContent(llmResponse.content) ?? '';
     if (responseText.trim().isEmpty) {
       return AutoRaterScore();
     }
@@ -311,6 +314,7 @@ Label _parseLlmResponse(String response) {
       label == Label.falseLabel.value ||
       label == Label.almost.value ||
       label == 'partially' ||
+      label == 'partially valid' ||
       label == 'partially_valid') {
     return Label.invalid;
   }

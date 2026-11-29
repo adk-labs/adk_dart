@@ -126,7 +126,19 @@ enum PrebuiltMetrics {
   ),
 
   /// Multi-turn tool use quality metric version 1.
-  multiTurnToolUseQualityV1(PrebuiltMetricNames.multiTurnToolUseQualityV1);
+  multiTurnToolUseQualityV1(PrebuiltMetricNames.multiTurnToolUseQualityV1),
+
+  /// Tool call count efficiency metric version 1.
+  toolCallCountV1(PrebuiltMetricNames.toolCallCountV1),
+
+  /// Inference call count efficiency metric version 1.
+  inferenceCallCountV1(PrebuiltMetricNames.inferenceCallCountV1),
+
+  /// Invocation duration efficiency metric version 1.
+  invocationDurationV1(PrebuiltMetricNames.invocationDurationV1),
+
+  /// Token usage efficiency metric version 1.
+  tokenUsageV1(PrebuiltMetricNames.tokenUsageV1);
 
   /// Creates a built-in metric enum value.
   const PrebuiltMetrics(this.value);
@@ -203,6 +215,7 @@ class BaseCriterion {
     required this.threshold,
     Map<String, Object?>? extra,
     this.hasExplicitThreshold = true,
+    this.includeIntermediateResponsesInFinal = false,
   }) : extra = extra ?? <String, Object?>{};
 
   /// Minimum passing score.
@@ -210,6 +223,9 @@ class BaseCriterion {
 
   /// Whether [threshold] was explicitly provided rather than defaulted.
   final bool hasExplicitThreshold;
+
+  /// Whether intermediate responses are included in final response text.
+  final bool includeIntermediateResponsesInFinal;
 
   /// Additional criterion metadata.
   final Map<String, Object?> extra;
@@ -225,10 +241,19 @@ class BaseCriterion {
     final Map<String, Object?> map = asEvalJson(value);
     final bool hasThreshold =
         map.containsKey('threshold') && map['threshold'] != null;
+    final bool includeIntermediate =
+        (map['includeIntermediateResponsesInFinal'] ??
+                map['include_intermediate_responses_in_final'])
+            as bool? ??
+        false;
+    map.remove('threshold');
+    map.remove('includeIntermediateResponsesInFinal');
+    map.remove('include_intermediate_responses_in_final');
     return BaseCriterion(
-      threshold: asDoubleOr(map['threshold']),
-      extra: map..remove('threshold'),
+      threshold: asDoubleOr(value is Map ? value['threshold'] : null),
+      extra: map,
       hasExplicitThreshold: hasThreshold,
+      includeIntermediateResponsesInFinal: includeIntermediate,
     );
   }
 
@@ -236,6 +261,8 @@ class BaseCriterion {
   Map<String, Object?> toJson() {
     return <String, Object?>{
       if (hasExplicitThreshold) 'threshold': threshold,
+      if (includeIntermediateResponsesInFinal)
+        'include_intermediate_responses_in_final': true,
       ...extra,
     };
   }
@@ -452,6 +479,9 @@ extension MatchTypeX on MatchType {
     if (value is MatchType) {
       return value;
     }
+    if (value is int && value >= 0 && value < MatchType.values.length) {
+      return MatchType.values[value];
+    }
     if (value is String) {
       final String normalized = value
           .trim()
@@ -459,13 +489,17 @@ extension MatchTypeX on MatchType {
           .replaceAll('-', '_')
           .replaceAll(' ', '_');
       switch (normalized) {
-        case 'IN_ORDER':
-          return MatchType.inOrder;
-        case 'ANY_ORDER':
-          return MatchType.anyOrder;
+        case '0':
         case 'EXACT':
-        default:
           return MatchType.exact;
+        case '1':
+        case 'IN_ORDER':
+        case 'INORDER':
+          return MatchType.inOrder;
+        case '2':
+        case 'ANY_ORDER':
+        case 'ANYORDER':
+          return MatchType.anyOrder;
       }
     }
     return MatchType.exact;
@@ -691,6 +725,7 @@ class EvalMetricSpec {
     this.threshold,
     this.criterion,
     this.customFunctionPath,
+    this.configCustomFunctionPath,
   });
 
   /// Metric name.
@@ -704,6 +739,9 @@ class EvalMetricSpec {
 
   /// Optional path to a custom evaluation function.
   final String? customFunctionPath;
+
+  /// Custom function path populated from an eval config (never from JSON).
+  final String? configCustomFunctionPath;
 
   /// Creates a metric spec from JSON.
   factory EvalMetricSpec.fromJson(Map<String, Object?> json) {
@@ -732,14 +770,55 @@ class EvalMetricSpec {
   }
 }
 
+/// Returns the configured threshold for [evalMetric] or throws [ArgumentError].
+double getMetricThreshold(EvalMetricSpec evalMetric) {
+  if (evalMetric.criterion != null) {
+    return evalMetric.criterion!.threshold;
+  }
+  if (evalMetric.threshold != null) {
+    return evalMetric.threshold!;
+  }
+  throw ArgumentError(
+    "Evaluation metric '${evalMetric.metricName}' requires a threshold.",
+  );
+}
+
 /// Detailed per-metric evaluation outputs.
 class EvalMetricResultDetails {
   /// Creates result details.
-  EvalMetricResultDetails({List<RubricScore>? rubricScores})
-    : rubricScores = rubricScores ?? <RubricScore>[];
+  EvalMetricResultDetails({
+    List<RubricScore>? rubricScores,
+    this.tokenUsageDetails,
+    this.durationDetails,
+  }) : rubricScores = rubricScores ?? <RubricScore>[];
+
+  /// Creates result details from JSON.
+  factory EvalMetricResultDetails.fromJson(Map<String, Object?> json) {
+    final Object? rawTokenUsage =
+        json['tokenUsageDetails'] ?? json['token_usage_details'];
+    final Object? rawDuration =
+        json['durationDetails'] ?? json['duration_details'];
+    return EvalMetricResultDetails(
+      rubricScores: asObjectList(
+        json['rubricScores'] ?? json['rubric_scores'],
+      ).map((Object? item) => RubricScore.fromJson(asEvalJson(item))).toList(),
+      tokenUsageDetails: rawTokenUsage == null
+          ? null
+          : TokenUsageDetails.fromJson(asEvalJson(rawTokenUsage)),
+      durationDetails: rawDuration == null
+          ? null
+          : DurationDetails.fromJson(asEvalJson(rawDuration)),
+    );
+  }
 
   /// Rubric scores emitted by evaluators.
   final List<RubricScore> rubricScores;
+
+  /// Per-type token counts behind a token usage score.
+  final TokenUsageDetails? tokenUsageDetails;
+
+  /// Duration breakdown behind an invocation duration score.
+  final DurationDetails? durationDetails;
 
   /// Converts details to JSON.
   Map<String, Object?> toJson() {
@@ -747,6 +826,10 @@ class EvalMetricResultDetails {
       'rubric_scores': rubricScores
           .map((RubricScore value) => value.toJson())
           .toList(),
+      if (tokenUsageDetails != null)
+        'token_usage_details': tokenUsageDetails!.toJson(),
+      if (durationDetails != null)
+        'duration_details': durationDetails!.toJson(),
     };
   }
 }
@@ -779,9 +862,65 @@ class EvalMetricResultSpec extends EvalMetricSpec {
     return <String, Object?>{
       ...super.toJson(),
       if (score != null) 'score': score,
-      'eval_status': evalStatus.name,
+      'eval_status': _evalStatusToJson(evalStatus),
       'details': details.toJson(),
     };
+  }
+
+  /// Creates an evaluated spec from JSON.
+  factory EvalMetricResultSpec.fromJson(Map<String, Object?> json) {
+    final Object? rawCriterion = json['criterion'];
+    final Object? rawDetails = json['details'];
+    final Object? rawStatus = json['eval_status'] ?? json['evalStatus'];
+    return EvalMetricResultSpec(
+      metricName: (json['metric_name'] ?? json['metricName'] ?? '') as String,
+      threshold: asNullableDouble(json['threshold']),
+      criterion: rawCriterion == null
+          ? null
+          : BaseCriterion.fromJson(rawCriterion),
+      customFunctionPath:
+          (json['custom_function_path'] ?? json['customFunctionPath'])
+              as String?,
+      score: asNullableDouble(json['score']),
+      evalStatus: rawStatus == null
+          ? EvalStatus.notEvaluated
+          : _evalStatusFromJson('$rawStatus'),
+      details: rawDetails == null
+          ? null
+          : EvalMetricResultDetails.fromJson(asEvalJson(rawDetails)),
+    );
+  }
+}
+
+String _evalStatusToJson(EvalStatus status) {
+  switch (status) {
+    case EvalStatus.passed:
+      return 'passed';
+    case EvalStatus.failed:
+      return 'failed';
+    case EvalStatus.notEvaluated:
+      return 'not_evaluated';
+    case EvalStatus.informational:
+      return 'informational';
+  }
+}
+
+EvalStatus _evalStatusFromJson(String value) {
+  switch (value.trim().toLowerCase()) {
+    case 'passed':
+    case '1':
+      return EvalStatus.passed;
+    case 'failed':
+    case '2':
+      return EvalStatus.failed;
+    case 'informational':
+    case '4':
+      return EvalStatus.informational;
+    case 'not_evaluated':
+    case 'notevaluated':
+    case '3':
+    default:
+      return EvalStatus.notEvaluated;
   }
 }
 
@@ -794,6 +933,25 @@ class EvalMetricResultPerInvocation {
     List<EvalMetricResultSpec>? evalMetricResults,
   }) : evalMetricResults = evalMetricResults ?? <EvalMetricResultSpec>[];
 
+  /// Creates per-invocation metric results from JSON.
+  factory EvalMetricResultPerInvocation.fromJson(Map<String, Object?> json) {
+    final Object? rawExpected =
+        json['expected_invocation'] ?? json['expectedInvocation'];
+    return EvalMetricResultPerInvocation(
+      actualInvocation: Invocation.fromJson(
+        asEvalJson(json['actual_invocation'] ?? json['actualInvocation']),
+      ),
+      expectedInvocation: rawExpected == null
+          ? null
+          : Invocation.fromJson(asEvalJson(rawExpected)),
+      evalMetricResults: asObjectList(
+        json['eval_metric_results'] ?? json['evalMetricResults'],
+      ).map((Object? item) {
+        return EvalMetricResultSpec.fromJson(asEvalJson(item));
+      }).toList(),
+    );
+  }
+
   /// Actual invocation trace.
   final Invocation actualInvocation;
 
@@ -802,6 +960,18 @@ class EvalMetricResultPerInvocation {
 
   /// Evaluated metrics for this invocation pair.
   final List<EvalMetricResultSpec> evalMetricResults;
+
+  /// Converts per-invocation metric results to JSON.
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'actual_invocation': actualInvocation.toJson(),
+      if (expectedInvocation != null)
+        'expected_invocation': expectedInvocation!.toJson(),
+      'eval_metric_results': evalMetricResults
+          .map((EvalMetricResultSpec value) => value.toJson())
+          .toList(),
+    };
+  }
 }
 
 /// Closed or open numeric interval.
@@ -869,10 +1039,14 @@ class MetricValueInfo {
 
   /// Converts this value info to JSON.
   Map<String, Object?> toJson() {
+    final double? min = interval?.minValue;
+    final double? max = interval?.maxValue;
     return <String, Object?>{
       if (interval != null) 'interval': interval!.toJson(),
-      if (interval != null) 'min_value': interval!.minValue,
-      if (interval != null) 'max_value': interval!.maxValue,
+      if (interval != null)
+        'min_value': min != null && min.isFinite ? min : null,
+      if (interval != null)
+        'max_value': max != null && max.isFinite ? max : null,
     };
   }
 
@@ -897,6 +1071,7 @@ class MetricInfo {
     required this.metricName,
     this.description = '',
     MetricValueInfo? metricValueInfo,
+    this.requiresThreshold = true,
   }) : metricValueInfo = metricValueInfo ?? MetricValueInfo();
 
   /// Metric name.
@@ -908,6 +1083,9 @@ class MetricInfo {
   /// Valid value range information.
   final MetricValueInfo metricValueInfo;
 
+  /// Whether this metric requires a threshold to pass or fail.
+  final bool requiresThreshold;
+
   /// Creates metric information from JSON.
   factory MetricInfo.fromJson(Map<String, Object?> json) {
     final Map<String, Object?> metricValueMap = asEvalJson(
@@ -917,6 +1095,9 @@ class MetricInfo {
       metricName: (json['metricName'] ?? json['metric_name'] ?? '') as String,
       description: (json['description'] ?? '') as String,
       metricValueInfo: MetricValueInfo.fromJson(metricValueMap),
+      requiresThreshold:
+          (json['requiresThreshold'] ?? json['requires_threshold'] ?? true)
+              as bool,
     );
   }
 
@@ -926,6 +1107,7 @@ class MetricInfo {
       'metric_name': metricName,
       'description': description,
       'metric_value_info': metricValueInfo.toJson(),
+      'requires_threshold': requiresThreshold,
     };
   }
 }
@@ -940,67 +1122,185 @@ abstract class MetricInfoProvider {
 class TokenUsageDetails {
   /// Creates a [TokenUsageDetails] breakdown.
   const TokenUsageDetails({
-    this.promptTokenCount = 0,
-    this.candidatesTokenCount = 0,
-    this.thoughtsTokenCount = 0,
-    this.cachedContentTokenCount = 0,
-    this.toolUsePromptTokenCount = 0,
-    this.totalTokenCount = 0,
-  });
+    double? totalTokens,
+    double? inputTokens,
+    double? promptTokens,
+    double? cachedTokens,
+    double? toolUseTokens,
+    double? outputTokens,
+    double? candidatesTokens,
+    double? reasoningTokens,
+    int? promptTokenCount,
+    int? candidatesTokenCount,
+    int? thoughtsTokenCount,
+    int? cachedContentTokenCount,
+    int? toolUsePromptTokenCount,
+    int? totalTokenCount,
+  }) : _totalTokens = totalTokens,
+       _inputTokens = inputTokens,
+       _promptTokens = promptTokens,
+       _cachedTokens = cachedTokens,
+       _toolUseTokens = toolUseTokens,
+       _outputTokens = outputTokens,
+       _candidatesTokens = candidatesTokens,
+       _reasoningTokens = reasoningTokens,
+       _legacyPromptTokenCount = promptTokenCount,
+       _legacyCandidatesTokenCount = candidatesTokenCount,
+       _legacyThoughtsTokenCount = thoughtsTokenCount,
+       _legacyCachedContentTokenCount = cachedContentTokenCount,
+       _legacyToolUsePromptTokenCount = toolUsePromptTokenCount,
+       _legacyTotalTokenCount = totalTokenCount;
 
   /// Parses [TokenUsageDetails] from JSON.
   factory TokenUsageDetails.fromJson(Map<String, Object?> json) {
-    int readInt(String camel, String snake) {
-      final Object? v = json[camel] ?? json[snake];
-      return v is int ? v : (v is num ? v.toInt() : 0);
+    double? readDouble(String a, String b, [String? c, String? d]) {
+      final Object? v =
+          json[a] ??
+          json[b] ??
+          (c != null ? json[c] : null) ??
+          (d != null ? json[d] : null);
+      return v is num ? v.toDouble() : null;
     }
 
     return TokenUsageDetails(
-      promptTokenCount: readInt('promptTokenCount', 'prompt_token_count'),
-      candidatesTokenCount: readInt(
-        'candidatesTokenCount',
-        'candidates_token_count',
+      totalTokens: readDouble(
+        'total_tokens',
+        'totalTokens',
+        'total_token_count',
+        'totalTokenCount',
       ),
-      thoughtsTokenCount: readInt('thoughtsTokenCount', 'thoughts_token_count'),
-      cachedContentTokenCount: readInt(
-        'cachedContentTokenCount',
+      inputTokens: readDouble('input_tokens', 'inputTokens'),
+      promptTokens: readDouble(
+        'prompt_tokens',
+        'promptTokens',
+        'prompt_token_count',
+        'promptTokenCount',
+      ),
+      cachedTokens: readDouble(
+        'cached_tokens',
+        'cachedTokens',
         'cached_content_token_count',
+        'cachedContentTokenCount',
       ),
-      toolUsePromptTokenCount: readInt(
-        'toolUsePromptTokenCount',
+      toolUseTokens: readDouble(
+        'tool_use_tokens',
+        'toolUseTokens',
         'tool_use_prompt_token_count',
+        'toolUsePromptTokenCount',
       ),
-      totalTokenCount: readInt('totalTokenCount', 'total_token_count'),
+      outputTokens: readDouble('output_tokens', 'outputTokens'),
+      candidatesTokens: readDouble(
+        'candidates_tokens',
+        'candidatesTokens',
+        'candidates_token_count',
+        'candidatesTokenCount',
+      ),
+      reasoningTokens: readDouble(
+        'reasoning_tokens',
+        'reasoningTokens',
+        'thoughts_token_count',
+        'thoughtsTokenCount',
+      ),
     );
   }
 
+  final double? _totalTokens;
+  final double? _inputTokens;
+  final double? _promptTokens;
+  final double? _cachedTokens;
+  final double? _toolUseTokens;
+  final double? _outputTokens;
+  final double? _candidatesTokens;
+  final double? _reasoningTokens;
+
+  final int? _legacyPromptTokenCount;
+  final int? _legacyCandidatesTokenCount;
+  final int? _legacyThoughtsTokenCount;
+  final int? _legacyCachedContentTokenCount;
+  final int? _legacyToolUsePromptTokenCount;
+  final int? _legacyTotalTokenCount;
+
+  /// Derived total tokens (`inputTokens + outputTokens`), or `null` when n/a.
+  double? get totalTokens =>
+      _totalTokens ?? _legacyTotalTokenCount?.toDouble();
+
+  /// Total input tokens (`promptTokens + toolUseTokens`), or `null` when n/a.
+  double? get inputTokens {
+    if (_inputTokens != null) {
+      return _inputTokens;
+    }
+    if (_legacyPromptTokenCount != null ||
+        _legacyToolUsePromptTokenCount != null) {
+      return ((_legacyPromptTokenCount ?? 0) +
+              (_legacyToolUsePromptTokenCount ?? 0))
+          .toDouble();
+    }
+    return null;
+  }
+
+  /// Prompt input tokens, or `null` when n/a.
+  double? get promptTokens =>
+      _promptTokens ?? _legacyPromptTokenCount?.toDouble();
+
+  /// Cached input tokens, or `null` when n/a.
+  double? get cachedTokens =>
+      _cachedTokens ?? _legacyCachedContentTokenCount?.toDouble();
+
+  /// Tool-use input tokens, or `null` when n/a.
+  double? get toolUseTokens =>
+      _toolUseTokens ?? _legacyToolUsePromptTokenCount?.toDouble();
+
+  /// Total output tokens (`candidatesTokens + reasoningTokens`), or `null` when n/a.
+  double? get outputTokens {
+    if (_outputTokens != null) {
+      return _outputTokens;
+    }
+    if (_legacyCandidatesTokenCount != null ||
+        _legacyThoughtsTokenCount != null) {
+      return ((_legacyCandidatesTokenCount ?? 0) +
+              (_legacyThoughtsTokenCount ?? 0))
+          .toDouble();
+    }
+    return null;
+  }
+
+  /// Candidate output tokens, or `null` when n/a.
+  double? get candidatesTokens =>
+      _candidatesTokens ?? _legacyCandidatesTokenCount?.toDouble();
+
+  /// Reasoning/thoughts output tokens, or `null` when n/a.
+  double? get reasoningTokens =>
+      _reasoningTokens ?? _legacyThoughtsTokenCount?.toDouble();
+
   /// Prompt/input token count.
-  final int promptTokenCount;
+  int get promptTokenCount => (promptTokens ?? 0).toInt();
 
   /// Candidate/output token count.
-  final int candidatesTokenCount;
+  int get candidatesTokenCount => (candidatesTokens ?? 0).toInt();
 
   /// Reasoning/thoughts token count.
-  final int thoughtsTokenCount;
+  int get thoughtsTokenCount => (reasoningTokens ?? 0).toInt();
 
   /// Cached content token count.
-  final int cachedContentTokenCount;
+  int get cachedContentTokenCount => (cachedTokens ?? 0).toInt();
 
   /// Tool-use prompt token count.
-  final int toolUsePromptTokenCount;
+  int get toolUsePromptTokenCount => (toolUseTokens ?? 0).toInt();
 
   /// Total token count.
-  final int totalTokenCount;
+  int get totalTokenCount => (totalTokens ?? 0).toInt();
 
   /// Serializes this token breakdown to JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'prompt_token_count': promptTokenCount,
-      'candidates_token_count': candidatesTokenCount,
-      'thoughts_token_count': thoughtsTokenCount,
-      'cached_content_token_count': cachedContentTokenCount,
-      'tool_use_prompt_token_count': toolUsePromptTokenCount,
-      'total_token_count': totalTokenCount,
+      'total_tokens': totalTokens,
+      'input_tokens': inputTokens,
+      'prompt_tokens': promptTokens,
+      'cached_tokens': cachedTokens,
+      'tool_use_tokens': toolUseTokens,
+      'output_tokens': outputTokens,
+      'candidates_tokens': candidatesTokens,
+      'reasoning_tokens': reasoningTokens,
     };
   }
 }
@@ -1009,58 +1309,94 @@ class TokenUsageDetails {
 class DurationDetails {
   /// Creates a [DurationDetails] breakdown.
   const DurationDetails({
-    this.totalDurationSeconds = 0.0,
-    this.modelDurationSeconds = 0.0,
-    this.toolDurationSeconds = 0.0,
-    this.frameworkDurationSeconds = 0.0,
-  });
+    double? totalSeconds,
+    double? modelSeconds,
+    double? toolSeconds,
+    double? frameworkSeconds,
+    double? totalDurationSeconds,
+    double? modelDurationSeconds,
+    double? toolDurationSeconds,
+    double? frameworkDurationSeconds,
+  }) : _totalSeconds = totalSeconds ?? totalDurationSeconds,
+       _modelSeconds = modelSeconds ?? modelDurationSeconds,
+       _toolSeconds = toolSeconds ?? toolDurationSeconds,
+       _frameworkSeconds = frameworkSeconds ?? frameworkDurationSeconds;
 
   /// Parses [DurationDetails] from JSON.
   factory DurationDetails.fromJson(Map<String, Object?> json) {
-    double readDouble(String camel, String snake) {
-      final Object? v = json[camel] ?? json[snake];
-      return v is num ? v.toDouble() : 0.0;
+    double? readDouble(String a, String b, [String? c, String? d]) {
+      final Object? v =
+          json[a] ??
+          json[b] ??
+          (c != null ? json[c] : null) ??
+          (d != null ? json[d] : null);
+      return v is num ? v.toDouble() : null;
     }
 
     return DurationDetails(
-      totalDurationSeconds: readDouble(
-        'totalDurationSeconds',
+      totalSeconds: readDouble(
+        'total_seconds',
+        'totalSeconds',
         'total_duration_seconds',
+        'totalDurationSeconds',
       ),
-      modelDurationSeconds: readDouble(
-        'modelDurationSeconds',
+      modelSeconds: readDouble(
+        'model_seconds',
+        'modelSeconds',
         'model_duration_seconds',
+        'modelDurationSeconds',
       ),
-      toolDurationSeconds: readDouble(
-        'toolDurationSeconds',
+      toolSeconds: readDouble(
+        'tool_seconds',
+        'toolSeconds',
         'tool_duration_seconds',
+        'toolDurationSeconds',
       ),
-      frameworkDurationSeconds: readDouble(
-        'frameworkDurationSeconds',
+      frameworkSeconds: readDouble(
+        'framework_seconds',
+        'frameworkSeconds',
         'framework_duration_seconds',
+        'frameworkDurationSeconds',
       ),
     );
   }
 
+  final double? _totalSeconds;
+  final double? _modelSeconds;
+  final double? _toolSeconds;
+  final double? _frameworkSeconds;
+
+  /// Wall-clock seconds the whole invocation took, or `null` when untimed.
+  double? get totalSeconds => _totalSeconds;
+
+  /// Seconds with at least one model call in flight, or `null` when untimed.
+  double? get modelSeconds => _modelSeconds;
+
+  /// Seconds inside tools excluding model calls, or `null` when untimed.
+  double? get toolSeconds => _toolSeconds;
+
+  /// Framework orchestration seconds, or `null` when untimed.
+  double? get frameworkSeconds => _frameworkSeconds;
+
   /// Total wall-clock duration in seconds.
-  final double totalDurationSeconds;
+  double get totalDurationSeconds => _totalSeconds ?? 0.0;
 
   /// Time spent waiting for model inference in seconds.
-  final double modelDurationSeconds;
+  double get modelDurationSeconds => _modelSeconds ?? 0.0;
 
   /// Time spent executing tools in seconds.
-  final double toolDurationSeconds;
+  double get toolDurationSeconds => _toolSeconds ?? 0.0;
 
   /// Remaining framework orchestration overhead in seconds.
-  final double frameworkDurationSeconds;
+  double get frameworkDurationSeconds => _frameworkSeconds ?? 0.0;
 
   /// Serializes this duration breakdown to JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'total_duration_seconds': totalDurationSeconds,
-      'model_duration_seconds': modelDurationSeconds,
-      'tool_duration_seconds': toolDurationSeconds,
-      'framework_duration_seconds': frameworkDurationSeconds,
+      'total_seconds': _totalSeconds,
+      'model_seconds': _modelSeconds,
+      'tool_seconds': _toolSeconds,
+      'framework_seconds': _frameworkSeconds,
     };
   }
 }

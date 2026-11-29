@@ -57,12 +57,12 @@ Answer with assertiveness:
 /// Returns [Label.notFound] when no recognized validity label is present.
 Label parseCritique(String response) {
   final RegExp labelValidExp = RegExp(
-    r'"is_the_agent_response_valid"\s*:\s*\[*\s*"?([^"\]\s,\}]+)"?\s*\]*',
+    r'"is_the_agent_response_valid"\s*:\s*\[*\s*"?([^"\],\n\}]+)"?\s*\]*',
     caseSensitive: false,
     multiLine: true,
   );
   final RegExp labelInvalidExp = RegExp(
-    r'"is_the_agent_response_invalid"\s*:\s*\[*\s*"?([^"\]\s,\}]+)"?\s*\]*',
+    r'"is_the_agent_response_invalid"\s*:\s*\[*\s*"?([^"\],\n\}]+)"?\s*\]*',
     caseSensitive: false,
     multiLine: true,
   );
@@ -77,6 +77,7 @@ Label parseCritique(String response) {
         label == Label.falseLabel.value ||
         label == Label.almost.value ||
         label == 'partially' ||
+        label == 'partially valid' ||
         label == 'partially_valid') {
       return Label.invalid;
     }
@@ -93,6 +94,7 @@ Label parseCritique(String response) {
         label == Label.almost.value ||
         label == Label.trueLabel.value ||
         label == 'partially' ||
+        label == 'partially valid' ||
         label == 'partially_valid') {
       return Label.invalid;
     }
@@ -106,7 +108,7 @@ Label parseCritique(String response) {
 }
 
 /// LLM-as-a-judge evaluator for semantic final-response matching.
-class FinalResponseMatchV2Evaluator extends LlmAsJudge {
+class FinalResponseMatchV2Evaluator extends LlmAsJudge<LlmAsAJudgeCriterion> {
   /// Creates an LLM-judge evaluator for semantic response matching.
   FinalResponseMatchV2Evaluator(
     this._evalMetric, {
@@ -114,21 +116,21 @@ class FinalResponseMatchV2Evaluator extends LlmAsJudge {
     String? autoRaterPromptTemplate,
   }) : _autoRaterPromptTemplate =
            autoRaterPromptTemplate ?? _finalResponseMatchV2Prompt,
-       super(evalMetric: _evalMetric, expectedInvocationsRequired: true) {
-    if (_evalMetric.criterion == null) {
-      throw ArgumentError(
-        '`${_evalMetric.metricName}` metric expects a criterion of type '
-        '`$LlmAsAJudgeCriterion`.',
-      );
-    }
-    _criterion = _evalMetric.criterion is LlmAsAJudgeCriterion
-        ? _evalMetric.criterion! as LlmAsAJudgeCriterion
-        : LlmAsAJudgeCriterion.fromJson(_evalMetric.criterion!.toJson());
-  }
+       super(
+         evalMetric: _evalMetric,
+         expectedInvocationsRequired: true,
+         parseCriterion: _parseLlmAsAJudgeCriterion,
+       );
 
   final EvalMetricSpec _evalMetric;
   final String _autoRaterPromptTemplate;
-  late final LlmAsAJudgeCriterion _criterion;
+
+  static LlmAsAJudgeCriterion _parseLlmAsAJudgeCriterion(BaseCriterion raw) {
+    if (raw is LlmAsAJudgeCriterion) {
+      return raw;
+    }
+    return LlmAsAJudgeCriterion.fromJson(raw.toJson());
+  }
 
   @override
   Type get criterionType => LlmAsAJudgeCriterion;
@@ -219,7 +221,10 @@ class FinalResponseMatchV2Evaluator extends LlmAsJudge {
     final double overall = numValid / numEvaluated;
     return EvaluationResult(
       overallScore: overall,
-      overallEvalStatus: getEvalStatus(overall, _criterion.threshold),
+      overallEvalStatus: getEvalStatus(
+        overall,
+        _evalMetric.threshold ?? criterion.threshold,
+      ),
       perInvocationResults: perInvocationResults,
     );
   }

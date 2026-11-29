@@ -6,13 +6,18 @@ import 'dart:io';
 
 import '../agents/base_agent.dart';
 import '../apps/app.dart';
+import '../artifacts/base_artifact_service.dart';
 import 'base_eval_service.dart';
+import 'constants.dart';
 import 'eval_case.dart';
 import 'eval_config.dart';
+import 'eval_metric.dart';
 import 'eval_metrics.dart';
 import 'eval_result.dart';
 import 'eval_set.dart';
-import 'evaluation_generator.dart';
+import 'eval_set_results_manager.dart';
+import 'in_memory_eval_sets_manager.dart';
+import 'local_eval_service.dart';
 import 'local_eval_sets_manager.dart' as local_eval_sets_manager;
 import 'metric_evaluator_registry.dart';
 import 'simulation/user_simulator_provider.dart';
@@ -149,10 +154,12 @@ class AgentEvaluator {
   static Future<List<InferenceResult>> generateInferences({
     required BaseEvalService evalService,
     required InferenceRequest inferenceRequest,
-    int repeatNum = numRuns,
+    int? numRuns,
+    int? repeatNum,
   }) async {
+    final int effectiveNumRuns = numRuns ?? repeatNum ?? AgentEvaluator.numRuns;
     final List<InferenceResult> inferenceResults = <InferenceResult>[];
-    for (int i = 0; i < repeatNum; i += 1) {
+    for (int i = 0; i < effectiveNumRuns; i += 1) {
       await for (final InferenceResult inference
           in evalService.performInference(inferenceRequest)) {
         inferenceResults.add(
@@ -183,7 +190,8 @@ class AgentEvaluator {
     BaseAgent? rootAgent,
     Object? agentModule,
     required String evalDatasetFilePathOrDir,
-    int repeatNum = numRuns,
+    int? numRuns,
+    int? repeatNum,
     int? parallelism,
     String? agentName,
     String? initialSessionFile,
@@ -191,11 +199,13 @@ class AgentEvaluator {
     bool failOnFailure = true,
     MetricEvaluatorRegistry? metricRegistry,
     AgentModuleLoader? agentModuleLoader,
+    BaseArtifactService? artifactService,
   }) async {
-    if (repeatNum < 1) {
+    final int resolvedNumRuns = numRuns ?? repeatNum ?? AgentEvaluator.numRuns;
+    if (resolvedNumRuns < 1) {
       throw ArgumentError.value(
-        repeatNum,
-        'repeatNum',
+        resolvedNumRuns,
+        numRuns != null ? 'numRuns' : 'repeatNum',
         'Input should be greater than or equal to 1',
       );
     }
@@ -206,12 +216,13 @@ class AgentEvaluator {
         'Input should be greater than or equal to 1',
       );
     }
-    final BaseAgent agentForEval = await _getAgentForEval(
-      rootAgent: rootAgent,
-      agentModule: agentModule,
-      agentName: agentName,
-      agentModuleLoader: agentModuleLoader,
-    );
+    final (BaseAgent agentForEval, App? appForEval) =
+        await _getAgentAndAppForEval(
+          rootAgent: rootAgent,
+          agentModule: agentModule,
+          agentName: agentName,
+          agentModuleLoader: agentModuleLoader,
+        );
 
     final List<String> testFiles = _discoverTestFiles(evalDatasetFilePathOrDir);
     final Map<String, Object?> initialSession = _getInitialSession(
@@ -230,13 +241,16 @@ class AgentEvaluator {
       );
 
       final List<AgentEvalCaseSummary> summaries = await evaluateEvalSet(
-        rootAgent: agentForEval,
+        rootAgent: appForEval == null ? agentForEval : null,
+        agentModule: appForEval ?? agentModule,
         evalSet: evalSet,
         evalConfig: evalConfig,
-        repeatNum: repeatNum,
+        numRuns: resolvedNumRuns,
         parallelism: parallelism,
         printDetailedResults: printDetailedResults,
         metricRegistry: metricRegistry,
+        artifactService: artifactService,
+        agentModuleLoader: agentModuleLoader,
       );
       allSummaries.addAll(summaries);
 
@@ -246,6 +260,9 @@ class AgentEvaluator {
             final String label = _agentLabel(agentModule, summary.evalCaseId);
             final List<String> metricFailures = <String>[];
             for (final AgentMetricAggregate metric in summary.metrics) {
+              if (metric.evalStatus == EvalStatus.informational) {
+                continue;
+              }
               if (metric.evalStatus == EvalStatus.notEvaluated) {
                 metricFailures.add(
                   '${metric.metricName} for $label was not evaluated. '
@@ -261,11 +278,17 @@ class AgentEvaluator {
             }
             final String metricDump = metricFailures.isNotEmpty
                 ? metricFailures.join('; ')
-                : summary.metrics
-                      .map((AgentMetricAggregate metric) {
-                        return '${metric.metricName}(${metric.averageScore} < ${metric.threshold})';
-                      })
-                      .join(', ');
+                : (summary.metrics.isEmpty
+                      ? 'Agent run failed or crashed during inference.'
+                      : summary.metrics
+                            .where(
+                              (AgentMetricAggregate m) =>
+                                  m.evalStatus != EvalStatus.informational,
+                            )
+                            .map((AgentMetricAggregate metric) {
+                              return '${metric.metricName}(${metric.averageScore} < ${metric.threshold})';
+                            })
+                            .join(', '));
             failures.add(
               'Eval case `${summary.evalCaseId}` failed in `$testFile`: $metricDump',
             );
@@ -292,17 +315,22 @@ class AgentEvaluator {
     required EvalSet evalSet,
     Map<String, double>? criteria,
     EvalConfig? evalConfig,
-    int repeatNum = numRuns,
+    int? numRuns,
+    int? repeatNum,
     int? parallelism,
     String? agentName,
     bool printDetailedResults = true,
     MetricEvaluatorRegistry? metricRegistry,
     AgentModuleLoader? agentModuleLoader,
+    BaseArtifactService? artifactService,
+    String? appName,
+    EvalSetResultsManager? evalSetResultsManager,
   }) async {
-    if (repeatNum < 1) {
+    final int resolvedNumRuns = numRuns ?? repeatNum ?? AgentEvaluator.numRuns;
+    if (resolvedNumRuns < 1) {
       throw ArgumentError.value(
-        repeatNum,
-        'repeatNum',
+        resolvedNumRuns,
+        numRuns != null ? 'numRuns' : 'repeatNum',
         'Input should be greater than or equal to 1',
       );
     }
@@ -313,12 +341,19 @@ class AgentEvaluator {
         'Input should be greater than or equal to 1',
       );
     }
-    final BaseAgent agentForEval = await _getAgentForEval(
-      rootAgent: rootAgent,
-      agentModule: agentModule,
-      agentName: agentName,
-      agentModuleLoader: agentModuleLoader,
-    );
+    if (evalSetResultsManager != null &&
+        (appName == null || appName.isEmpty)) {
+      throw ArgumentError(
+        'appName is required when evalSetResultsManager is provided.',
+      );
+    }
+    final (BaseAgent agentForEval, App? appForEval) =
+        await _getAgentAndAppForEval(
+          rootAgent: rootAgent,
+          agentModule: agentModule,
+          agentName: agentName,
+          agentModuleLoader: agentModuleLoader,
+        );
 
     final EvalConfig effectiveConfig;
     if (criteria != null && criteria.isNotEmpty) {
@@ -327,6 +362,9 @@ class AgentEvaluator {
           (String key, double value) => MapEntry(key, value),
         ),
         parallelism: evalConfig?.parallelism,
+        liveModelConfig: evalConfig?.liveModelConfig,
+        userSimulatorConfig: evalConfig?.userSimulatorConfig,
+        multiRunConfig: evalConfig?.multiRunConfig,
       );
     } else {
       effectiveConfig = evalConfig ?? getEvaluationCriteriaOrDefault(null);
@@ -338,74 +376,175 @@ class AgentEvaluator {
     final UserSimulatorProvider userSimulatorProvider = UserSimulatorProvider(
       userSimulatorConfig: effectiveConfig.userSimulatorConfig,
     );
-    final MetricEvaluatorRegistry registry =
-        metricRegistry ?? defaultMetricEvaluatorRegistry.fork();
+    final MetricEvaluatorRegistry registry = registerCustomMetricsFromConfig(
+      effectiveConfig,
+      metricRegistry ?? defaultMetricEvaluatorRegistry.fork(),
+    );
 
-    final List<EvalCaseResponses> generated =
-        await EvaluationGenerator.generateResponses(
-          evalSet: evalSet,
-          rootAgent: agentForEval,
-          repeatNum: repeatNum,
-          userSimulatorProvider: userSimulatorProvider,
-          parallelism: parallelism ?? effectiveConfig.parallelism,
-        );
+    final String resolvedAppName =
+        (appName != null && appName.isNotEmpty) ? appName : 'test_app';
+    final InMemoryEvalSetsManager evalSetsManager = InMemoryEvalSetsManager();
+    final String resolvedEvalSetId = evalSet.evalSetId.isNotEmpty
+        ? evalSet.evalSetId
+        : 'eval_set';
+    await evalSetsManager.createEvalSet(resolvedAppName, resolvedEvalSetId);
+    for (final EvalCase evalCase in evalSet.evalCases) {
+      final EvalCase normalizedCase =
+          (evalCase.conversation != null ||
+              evalCase.conversationScenario != null)
+          ? evalCase
+          : EvalCase(
+              evalId: evalCase.evalId,
+              input: evalCase.input,
+              expectedOutput: evalCase.expectedOutput,
+              conversation: _resolveExpectedInvocations(evalCase),
+              sessionInput: evalCase.sessionInput,
+              creationTimestamp: evalCase.creationTimestamp,
+              rubrics: evalCase.rubrics,
+            );
+      await evalSetsManager.addEvalCase(
+        resolvedAppName,
+        resolvedEvalSetId,
+        normalizedCase,
+      );
+    }
+
+    final LocalEvalService localEvalService = LocalEvalService(
+      rootAgent: agentForEval,
+      app: appForEval,
+      appName: resolvedAppName,
+      evalSetsManager: evalSetsManager,
+      evalSetResultsManager: evalSetResultsManager,
+      artifactService: artifactService,
+      metricEvaluatorRegistry: registry,
+      userSimulatorProvider: userSimulatorProvider,
+    );
+
+    final int effectiveParallelism =
+        parallelism ?? effectiveConfig.parallelism ?? 4;
+    final LiveModelConfig? liveModelConfig = effectiveConfig.liveModelConfig;
+
+    final List<InferenceResult> inferenceResults = await localEvalService
+        .performInference(
+          InferenceRequest(
+            appName: resolvedAppName,
+            evalSetId: resolvedEvalSetId,
+            inferenceConfig: InferenceConfig(
+              numRuns: resolvedNumRuns,
+              parallelism: effectiveParallelism,
+              useLive: liveModelConfig != null,
+              liveTimeoutSeconds:
+                  liveModelConfig?.timeoutSeconds ?? defaultLiveTimeoutSeconds,
+            ),
+          ),
+        )
+        .toList();
+
+    final List<EvalCaseResult> evalCaseResults = await localEvalService
+        .evaluate(
+          EvaluateRequest(
+            inferenceResults: inferenceResults,
+            evaluateConfig: EvaluateConfig(
+              evalMetricSpecs: evalMetrics,
+              parallelism: effectiveParallelism,
+              multiRunConfig: effectiveConfig.multiRunConfig,
+            ),
+          ),
+        )
+        .toList();
+
+    final Map<String, List<EvalCaseResult>> resultsByEvalId =
+        <String, List<EvalCaseResult>>{};
+    for (final EvalCaseResult result in evalCaseResults) {
+      resultsByEvalId
+          .putIfAbsent(result.evalId, () => <EvalCaseResult>[])
+          .add(result);
+    }
+
+    final Map<String, MetricInfo> metricInfoByName = <String, MetricInfo>{
+      for (final MetricInfo info in registry.getRegisteredMetrics())
+        info.metricName: info,
+    };
 
     final List<AgentEvalCaseSummary> summaries = <AgentEvalCaseSummary>[];
-    for (final EvalCaseResponses evalCaseResponses in generated) {
-      final EvalCase evalCase = evalCaseResponses.evalCase;
-      final List<Invocation> expectedInvocations = _resolveExpectedInvocations(
-        evalCase,
+    for (final EvalCase evalCase in evalSet.evalCases) {
+      final List<EvalCaseResult> caseResults =
+          resultsByEvalId[evalCase.evalId] ?? const <EvalCaseResult>[];
+      final bool hasCrashedRun = caseResults.any(
+        (EvalCaseResult r) =>
+            r.finalEvalStatus == EvalStatus.failed &&
+            r.overallEvalMetricResults.isEmpty,
       );
+
       final List<AgentMetricAggregate> metricSummaries =
           <AgentMetricAggregate>[];
-
       for (final EvalMetricSpec metric in evalMetrics) {
-        final evaluator = registry.getEvaluator(metric);
         final List<double> runScores = <double>[];
-        for (final List<Invocation> runInvocations
-            in evalCaseResponses.responses) {
-          final evaluationResult = await evaluator.evaluateInvocations(
-            actualInvocations: runInvocations,
-            expectedInvocations: expectedInvocations.isEmpty
-                ? null
-                : expectedInvocations,
-            conversationScenario: evalCase.conversationScenario,
-          );
-          if (evaluationResult.overallScore != null) {
-            runScores.add(evaluationResult.overallScore!);
+        final List<EvalStatus> runStatuses = <EvalStatus>[];
+        for (final EvalCaseResult runResult in caseResults) {
+          final List<EvalMetricResultSpec> overallMetrics =
+              runResult.overallEvalMetricResults;
+          for (final EvalMetricResultSpec m in overallMetrics) {
+            if (m.metricName == metric.metricName) {
+              runStatuses.add(m.evalStatus);
+              if (m.score != null) {
+                runScores.add(m.score!);
+              }
+            }
           }
         }
+
         final double? average = runScores.isEmpty
             ? null
             : runScores.reduce((double a, double b) => a + b) /
                   runScores.length;
         final double threshold =
             metric.threshold ?? metric.criterion?.threshold ?? 0.0;
+
+        final bool allInformational =
+            runStatuses.isNotEmpty &&
+            runStatuses.every((EvalStatus s) => s == EvalStatus.informational);
         final EvalStatus status;
-        if (average != null) {
-          status = average >= threshold ? EvalStatus.passed : EvalStatus.failed;
+        if (allInformational) {
+          status = EvalStatus.informational;
+        } else if (average != null) {
+          final MetricInfo? info = metricInfoByName[metric.metricName];
+          final bool lowerIsBetter =
+              info != null &&
+              info.metricValueInfo.interval != null &&
+              info.metricValueInfo.interval!.maxValue <
+                  info.metricValueInfo.interval!.minValue;
+          final bool meetsThreshold = lowerIsBetter
+              ? average <= threshold
+              : average >= threshold;
+          status = meetsThreshold ? EvalStatus.passed : EvalStatus.failed;
         } else {
           status = EvalStatus.notEvaluated;
         }
+
         metricSummaries.add(
           AgentMetricAggregate(
             metricName: metric.metricName,
             threshold: threshold,
             averageScore: average ?? 0.0,
             hasScore: average != null,
-            passed: status == EvalStatus.passed,
+            passed:
+                status == EvalStatus.passed ||
+                status == EvalStatus.informational,
             evalStatus: status,
           ),
         );
       }
 
+      final bool allMetricsPassed = metricSummaries.every(
+        (AgentMetricAggregate metric) =>
+            metric.passed || metric.evalStatus == EvalStatus.informational,
+      );
       summaries.add(
         AgentEvalCaseSummary(
           evalCaseId: evalCase.evalId,
           metrics: metricSummaries,
-          passed: metricSummaries.every(
-            (AgentMetricAggregate metric) => metric.passed,
-          ),
+          passed: !hasCrashedRun && allMetricsPassed,
         ),
       );
     }
@@ -510,12 +649,19 @@ class AgentEvaluator {
     );
   }
 
-  static Future<BaseAgent> _getAgentForEval({
+  static Future<(BaseAgent, App?)> _getAgentAndAppForEval({
     BaseAgent? rootAgent,
     Object? agentModule,
     String? agentName,
     AgentModuleLoader? agentModuleLoader,
   }) async {
+    App? resolvedApp;
+    if (agentModule is App) {
+      resolvedApp = agentModule;
+    } else if (agentModule is Map && agentModule['app'] is App) {
+      resolvedApp = agentModule['app'] as App;
+    }
+
     final BaseAgent resolvedRoot = await _resolveRootAgent(
       rootAgent: rootAgent,
       agentModule: agentModule,
@@ -523,14 +669,14 @@ class AgentEvaluator {
     );
 
     if (agentName == null || agentName.isEmpty) {
-      return resolvedRoot;
+      return (resolvedRoot, resolvedApp);
     }
 
     final BaseAgent? target = resolvedRoot.findAgent(agentName);
     if (target == null) {
       throw ArgumentError('Sub-Agent `$agentName` not found.');
     }
-    return target;
+    return (target, null);
   }
 
   static Future<BaseAgent> _resolveRootAgent({

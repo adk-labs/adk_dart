@@ -6,10 +6,22 @@ import 'dart:collection';
 import 'dart:convert';
 
 import '../agents/base_agent.dart';
+import '../agents/callback_context.dart';
+import '../agents/live_request_queue.dart';
+import '../agents/run_config.dart';
+import '../apps/app.dart';
+import '../artifacts/base_artifact_service.dart';
+import '../artifacts/in_memory_artifact_service.dart';
 import '../events/event.dart';
+import '../memory/base_memory_service.dart';
 import '../models/llm_request.dart';
+import '../models/llm_response.dart';
 import '../plugins/base_plugin.dart';
 import '../runners/runner.dart';
+import '../sessions/base_session_service.dart';
+import '../sessions/in_memory_session_service.dart';
+import '../tools/base_tool.dart';
+import '../tools/tool_context.dart';
 import '../types/content.dart';
 import 'app_details.dart';
 import 'common.dart';
@@ -188,31 +200,114 @@ class EvaluationGenerator {
     required String appName,
     required String userId,
   }) async {
+    return generateInferencesFromRootAgent(
+      rootAgent: rootAgent,
+      userSimulator: userSimulator,
+      evalCase: evalCase,
+      initialSession: evalCase.sessionInput,
+      appName: appName,
+      userId: userId,
+    );
+  }
+
+  /// Generates evaluation [Invocation]s by running [rootAgent] (or [app])
+  /// against [userSimulator] or [evalCase].
+  static Future<List<Invocation>> generateInferencesFromRootAgent({
+    required BaseAgent rootAgent,
+    UserSimulator? userSimulator,
+    EvalCase? evalCase,
+    SessionInput? initialSession,
+    String? sessionId,
+    BaseSessionService? sessionService,
+    BaseArtifactService? artifactService,
+    BaseMemoryService? memoryService,
+    App? app,
+    String? appName,
+    String? userId,
+  }) async {
+    final (String resolvedAppName, String resolvedUserId) =
+        initialSession != null
+        ? getEvalSessionAppNameAndUserId(initialSession)
+        : (
+            appName ?? app?.name ?? defaultEvalAppName,
+            userId ?? defaultEvalUserId,
+          );
+    final BaseSessionService resolvedSessionService =
+        sessionService ?? InMemorySessionService();
+    final BaseArtifactService resolvedArtifactService =
+        artifactService ?? InMemoryArtifactService();
     final RequestIntercepterPlugin requestIntercepterPlugin =
         RequestIntercepterPlugin();
     final EnsureRetryOptionsPlugin ensureRetryOptionsPlugin =
         EnsureRetryOptionsPlugin();
+    final _InvocationTimingPlugin timingPlugin = _InvocationTimingPlugin();
     final List<BasePlugin> plugins = <BasePlugin>[
       requestIntercepterPlugin,
       ensureRetryOptionsPlugin,
+      timingPlugin,
     ];
-    final InMemoryRunner runner = InMemoryRunner(
-      agent: rootAgent,
-      appName: appName,
-      plugins: plugins,
-    );
+    final Runner runner = app != null
+        ? Runner(
+            app: app,
+            plugins: plugins,
+            sessionService: resolvedSessionService,
+            artifactService: resolvedArtifactService,
+            memoryService: memoryService,
+          )
+        : Runner(
+            appName: resolvedAppName,
+            agent: rootAgent,
+            plugins: plugins,
+            sessionService: resolvedSessionService,
+            artifactService: resolvedArtifactService,
+            memoryService: memoryService,
+          );
 
     try {
-      final String sessionId =
-          'eval_${DateTime.now().microsecondsSinceEpoch}_${evalCase.evalId}';
-      await runner.sessionService.createSession(
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-        state: evalCase.sessionInput?.state,
+      final String? pinnedSessionId = initialSession?.sessionId;
+      final String effectiveSessionId =
+          pinnedSessionId != null && pinnedSessionId.isNotEmpty
+          ? pinnedSessionId
+          : (sessionId ??
+                'eval_${DateTime.now().microsecondsSinceEpoch}_${evalCase?.evalId ?? 'case'}');
+
+      final existing = await resolvedSessionService.getSession(
+        appName: runner.appName,
+        userId: resolvedUserId,
+        sessionId: effectiveSessionId,
       );
+      if (existing == null) {
+        await resolvedSessionService.createSession(
+          appName: runner.appName,
+          userId: resolvedUserId,
+          sessionId: effectiveSessionId,
+          state: initialSession?.state,
+        );
+      }
 
       final List<Event> allEvents = <Event>[];
+      final Map<String, double> durationsByInvocationId = <String, double>{};
+
+      Future<void> runSingleTurn(Content userContent) async {
+        final Stopwatch turnWatch = Stopwatch()..start();
+        String? turnInvocationId;
+        await for (final Event event
+            in _generateInferencesForSingleUserInvocation(
+              runner: runner,
+              userId: resolvedUserId,
+              sessionId: effectiveSessionId,
+              userContent: userContent,
+            )) {
+          turnInvocationId ??= event.invocationId;
+          allEvents.add(event);
+        }
+        turnWatch.stop();
+        if (turnInvocationId != null) {
+          durationsByInvocationId[turnInvocationId] = _round3(
+            turnWatch.elapsedMicroseconds / 1e6,
+          );
+        }
+      }
 
       if (userSimulator != null) {
         while (true) {
@@ -222,29 +317,12 @@ class EvaluationGenerator {
               nextUserMessage.userMessage == null) {
             break;
           }
-
-          await for (final Event event
-              in _generateInferencesForSingleUserInvocation(
-                runner: runner,
-                userId: userId,
-                sessionId: sessionId,
-                userContent: nextUserMessage.userMessage!,
-              )) {
-            allEvents.add(event);
-          }
+          await runSingleTurn(nextUserMessage.userMessage!);
         }
-      } else {
+      } else if (evalCase != null) {
         final List<Content> userMessages = _collectUserMessages(evalCase);
         for (final Content userContent in userMessages) {
-          await for (final Event event
-              in _generateInferencesForSingleUserInvocation(
-                runner: runner,
-                userId: userId,
-                sessionId: sessionId,
-                userContent: userContent,
-              )) {
-            allEvents.add(event);
-          }
+          await runSingleTurn(userContent);
         }
       }
 
@@ -254,6 +332,168 @@ class EvaluationGenerator {
       return convertEventsToEvalInvocations(
         allEvents,
         appDetailsPerInvocation: appDetailsByInvocationId,
+        durationsPerInvocation: durationsByInvocationId,
+        modelDurationsPerInvocation: timingPlugin.modelDurationsSeconds(),
+        toolDurationsPerInvocation: timingPlugin.toolDurationsSeconds(),
+      );
+    } finally {
+      await runner.close();
+    }
+  }
+
+  /// Generates evaluation [Invocation]s in Live (bidirectional streaming) mode.
+  static Future<List<Invocation>> generateInferencesFromRootAgentLive({
+    required BaseAgent rootAgent,
+    UserSimulator? userSimulator,
+    EvalCase? evalCase,
+    SessionInput? initialSession,
+    String? sessionId,
+    BaseSessionService? sessionService,
+    BaseArtifactService? artifactService,
+    BaseMemoryService? memoryService,
+    App? app,
+    String? appName,
+    String? userId,
+    int liveTimeoutSeconds = 30,
+  }) async {
+    final (String resolvedAppName, String resolvedUserId) =
+        initialSession != null
+        ? getEvalSessionAppNameAndUserId(initialSession)
+        : (
+            appName ?? app?.name ?? defaultEvalAppName,
+            userId ?? defaultEvalUserId,
+          );
+    final BaseSessionService resolvedSessionService =
+        sessionService ?? InMemorySessionService();
+    final BaseArtifactService resolvedArtifactService =
+        artifactService ?? InMemoryArtifactService();
+    final RequestIntercepterPlugin requestIntercepterPlugin =
+        RequestIntercepterPlugin();
+    final EnsureRetryOptionsPlugin ensureRetryOptionsPlugin =
+        EnsureRetryOptionsPlugin();
+    final _InvocationTimingPlugin timingPlugin = _InvocationTimingPlugin();
+    final List<BasePlugin> plugins = <BasePlugin>[
+      requestIntercepterPlugin,
+      ensureRetryOptionsPlugin,
+      timingPlugin,
+    ];
+    final Runner runner = app != null
+        ? Runner(
+            app: app,
+            plugins: plugins,
+            sessionService: resolvedSessionService,
+            artifactService: resolvedArtifactService,
+            memoryService: memoryService,
+          )
+        : Runner(
+            appName: resolvedAppName,
+            agent: rootAgent,
+            plugins: plugins,
+            sessionService: resolvedSessionService,
+            artifactService: resolvedArtifactService,
+            memoryService: memoryService,
+          );
+
+    try {
+      final String? pinnedSessionId = initialSession?.sessionId;
+      final String effectiveSessionId =
+          pinnedSessionId != null && pinnedSessionId.isNotEmpty
+          ? pinnedSessionId
+          : (sessionId ??
+                'eval_live_${DateTime.now().microsecondsSinceEpoch}_${evalCase?.evalId ?? 'case'}');
+
+      final existing = await resolvedSessionService.getSession(
+        appName: runner.appName,
+        userId: resolvedUserId,
+        sessionId: effectiveSessionId,
+      );
+      if (existing == null) {
+        await resolvedSessionService.createSession(
+          appName: runner.appName,
+          userId: resolvedUserId,
+          sessionId: effectiveSessionId,
+          state: initialSession?.state,
+        );
+      }
+
+      final List<Event> allEvents = <Event>[];
+      final Map<String, double> durationsByInvocationId = <String, double>{};
+
+      Future<void> runLiveTurn(Content userContent) async {
+        final LiveRequestQueue queue = LiveRequestQueue()
+          ..sendContent(userContent)
+          ..close();
+        final Stopwatch turnWatch = Stopwatch()..start();
+        String? turnInvocationId;
+        await for (final Event event in runner
+            .runLive(
+              userId: resolvedUserId,
+              sessionId: effectiveSessionId,
+              liveRequestQueue: queue,
+              runConfig: RunConfig(
+                streamingMode: StreamingMode.bidi,
+                responseModalities: const <String>['TEXT'],
+              ),
+            )
+            .timeout(Duration(seconds: liveTimeoutSeconds))) {
+          if (turnInvocationId == null) {
+            turnInvocationId = event.invocationId;
+            allEvents.add(
+              Event(
+                invocationId: turnInvocationId,
+                author: userAuthor,
+                content: userContent.copyWith(),
+              ),
+            );
+          }
+          allEvents.add(event);
+        }
+        turnWatch.stop();
+        if (turnInvocationId == null) {
+          final String syntheticId = 'e-${Event.newId()}';
+          allEvents.add(
+            Event(
+              invocationId: syntheticId,
+              author: userAuthor,
+              content: userContent.copyWith(),
+            ),
+          );
+          durationsByInvocationId[syntheticId] = _round3(
+            turnWatch.elapsedMicroseconds / 1e6,
+          );
+        } else {
+          durationsByInvocationId[turnInvocationId] = _round3(
+            turnWatch.elapsedMicroseconds / 1e6,
+          );
+        }
+      }
+
+      if (userSimulator != null) {
+        while (true) {
+          final NextUserMessage nextUserMessage = await userSimulator
+              .getNextUserMessage(_cloneEvents(allEvents));
+          if (nextUserMessage.status != Status.success ||
+              nextUserMessage.userMessage == null) {
+            break;
+          }
+          await runLiveTurn(nextUserMessage.userMessage!);
+        }
+      } else if (evalCase != null) {
+        final List<Content> userMessages = _collectUserMessages(evalCase);
+        for (final Content userContent in userMessages) {
+          await runLiveTurn(userContent);
+        }
+      }
+
+      final Map<String, AppDetails> appDetailsByInvocationId =
+          _getAppDetailsByInvocationId(allEvents, requestIntercepterPlugin);
+
+      return convertEventsToEvalInvocations(
+        allEvents,
+        appDetailsPerInvocation: appDetailsByInvocationId,
+        durationsPerInvocation: durationsByInvocationId,
+        modelDurationsPerInvocation: timingPlugin.modelDurationsSeconds(),
+        toolDurationsPerInvocation: timingPlugin.toolDurationsSeconds(),
       );
     } finally {
       await runner.close();
@@ -262,7 +502,7 @@ class EvaluationGenerator {
 
   /// Runs one user invocation and yields normalized user/agent events.
   static Stream<Event> _generateInferencesForSingleUserInvocation({
-    required InMemoryRunner runner,
+    required Runner runner,
     required String userId,
     required String sessionId,
     required Content userContent,
@@ -318,6 +558,9 @@ class EvaluationGenerator {
   static List<Invocation> convertEventsToEvalInvocations(
     List<Event> events, {
     Map<String, AppDetails>? appDetailsPerInvocation,
+    Map<String, double>? durationsPerInvocation,
+    Map<String, double>? modelDurationsPerInvocation,
+    Map<String, double>? toolDurationsPerInvocation,
   }) {
     final Map<String, List<Event>> eventsByInvocationId =
         _collectEventsByInvocationId(events);
@@ -377,7 +620,9 @@ class EvaluationGenerator {
             event.modelVersion ?? pairedUsage?.modelVersion;
 
         if (identical(event, finalEvent) && idx == finalEventIdx) {
-          if (event.groundingMetadata != null || effectiveUsage != null) {
+          if (event.groundingMetadata != null ||
+              effectiveUsage != null ||
+              effectiveModelVersion != null) {
             eventsToAdd.add(
               InvocationEvent(
                 author: event.author.isEmpty ? defaultAuthor : event.author,
@@ -433,6 +678,9 @@ class EvaluationGenerator {
           finalResponse: finalResponse,
           intermediateData: InvocationEvents(invocationEvents: eventsToAdd),
           creationTimestamp: invocationTimestamp,
+          duration: durationsPerInvocation?[invocationId],
+          modelDuration: modelDurationsPerInvocation?[invocationId],
+          toolDuration: toolDurationsPerInvocation?[invocationId],
           appDetails: appDetailsPerInvocation?[invocationId],
         ),
       );
@@ -614,6 +862,103 @@ class EvaluationGenerator {
 
   static List<Event> _cloneEvents(List<Event> events) {
     return events.map((Event event) => event.copyWith()).toList();
+  }
+}
+
+double _round3(double value) => (value * 1000).roundToDouble() / 1000;
+
+class _InvocationTimingPlugin extends BasePlugin {
+  _InvocationTimingPlugin() : super(name: 'eval_invocation_timing_plugin');
+
+  final Map<String, Stopwatch> _activeModelWatches = <String, Stopwatch>{};
+  final Map<String, Stopwatch> _activeToolWatches = <String, Stopwatch>{};
+  final Map<String, double> _modelSeconds = <String, double>{};
+  final Map<String, double> _toolSeconds = <String, double>{};
+
+  Map<String, double> modelDurationsSeconds() =>
+      _modelSeconds.map((String k, double v) => MapEntry(k, _round3(v)));
+
+  Map<String, double> toolDurationsSeconds() =>
+      _toolSeconds.map((String k, double v) => MapEntry(k, _round3(v)));
+
+  @override
+  Future<LlmResponse?> beforeModelCallback({
+    required CallbackContext callbackContext,
+    required LlmRequest llmRequest,
+  }) async {
+    _activeModelWatches[callbackContext.invocationId] = Stopwatch()..start();
+    return null;
+  }
+
+  @override
+  Future<LlmResponse?> afterModelCallback({
+    required CallbackContext callbackContext,
+    required LlmResponse llmResponse,
+  }) async {
+    _finishModel(callbackContext.invocationId);
+    return null;
+  }
+
+  @override
+  Future<LlmResponse?> onModelErrorCallback({
+    required CallbackContext callbackContext,
+    required LlmRequest llmRequest,
+    required Exception error,
+  }) async {
+    _finishModel(callbackContext.invocationId);
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> beforeToolCallback({
+    required BaseTool tool,
+    required Map<String, dynamic> toolArgs,
+    required ToolContext toolContext,
+  }) async {
+    _activeToolWatches[toolContext.invocationId] = Stopwatch()..start();
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> afterToolCallback({
+    required BaseTool tool,
+    required Map<String, dynamic> toolArgs,
+    required ToolContext toolContext,
+    required Map<String, dynamic> result,
+  }) async {
+    _finishTool(toolContext.invocationId);
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> onToolErrorCallback({
+    required BaseTool tool,
+    required Map<String, dynamic> toolArgs,
+    required ToolContext toolContext,
+    required Exception error,
+  }) async {
+    _finishTool(toolContext.invocationId);
+    return null;
+  }
+
+  void _finishModel(String invocationId) {
+    final Stopwatch? watch = _activeModelWatches.remove(invocationId);
+    if (watch != null) {
+      watch.stop();
+      _modelSeconds[invocationId] =
+          (_modelSeconds[invocationId] ?? 0.0) +
+          watch.elapsedMicroseconds / 1e6;
+    }
+  }
+
+  void _finishTool(String invocationId) {
+    final Stopwatch? watch = _activeToolWatches.remove(invocationId);
+    if (watch != null) {
+      watch.stop();
+      _toolSeconds[invocationId] =
+          (_toolSeconds[invocationId] ?? 0.0) +
+          watch.elapsedMicroseconds / 1e6;
+    }
   }
 }
 

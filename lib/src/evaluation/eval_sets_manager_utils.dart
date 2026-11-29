@@ -64,8 +64,8 @@ EvalSet updateEvalCaseInEvalSet(EvalSet evalSet, EvalCase updatedEvalCase) {
       '`${evalSet.evalSetId}`.',
     );
   }
-  evalSet.evalCases.remove(existing);
-  evalSet.evalCases.add(updatedEvalCase);
+  final int index = evalSet.evalCases.indexOf(existing);
+  evalSet.evalCases[index] = updatedEvalCase;
   return evalSet;
 }
 

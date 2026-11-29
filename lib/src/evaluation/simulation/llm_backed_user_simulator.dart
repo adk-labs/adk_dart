@@ -30,10 +30,12 @@ const Map<String, Object?> _defaultThinkingConfig = <String, Object?>{
 class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
   /// Creates configuration for an LLM-backed user simulator.
   LlmBackedUserSimulatorConfig({
+    this.type = 'llm_backed',
     this.model = 'gemini-2.5-flash',
     GenerateContentConfig? modelConfiguration,
     this.maxAllowedInvocations = 20,
     this.customInstructions,
+    this.includeFunctionCalls = false,
     super.values,
   }) : modelConfiguration =
            modelConfiguration ??
@@ -60,6 +62,9 @@ class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
     }
   }
 
+  /// Discriminator identifying this simulator config type.
+  final String type;
+
   /// Model id used to generate simulated user turns.
   final String model;
 
@@ -72,6 +77,9 @@ class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
   /// Optional custom instruction template for turn generation.
   final String? customInstructions;
 
+  /// Whether tool calls and responses are included in conversation history.
+  final bool includeFunctionCalls;
+
   /// Builds a simulator config from [config].
   factory LlmBackedUserSimulatorConfig.fromBase(
     BaseUserSimulatorConfig config,
@@ -81,17 +89,53 @@ class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
     }
 
     final Map<String, Object?> raw = config.toJson();
+    final Object? rawModelConfig =
+        raw['modelConfiguration'] ?? raw['model_configuration'];
+    GenerateContentConfig? parsedModelConfig;
+    if (rawModelConfig is GenerateContentConfig) {
+      parsedModelConfig = rawModelConfig;
+    } else if (rawModelConfig is Map) {
+      final Map<String, Object?> configMap = rawModelConfig.map(
+        (Object? k, Object? v) => MapEntry('$k', v),
+      );
+      parsedModelConfig = GenerateContentConfig(
+        temperature: (configMap['temperature'] as num?)?.toDouble(),
+        topP: ((configMap['topP'] ?? configMap['top_p']) as num?)?.toDouble(),
+        topK: ((configMap['topK'] ?? configMap['top_k']) as num?)?.toInt(),
+        maxOutputTokens:
+            ((configMap['maxOutputTokens'] ?? configMap['max_output_tokens'])
+                    as num?)
+                ?.toInt(),
+        systemInstruction:
+            (configMap['systemInstruction'] ??
+                    configMap['system_instruction'])
+                as String?,
+        thinkingConfig:
+            (configMap['thinkingConfig'] ?? configMap['thinking_config'])
+                is Map
+            ? ((configMap['thinkingConfig'] ?? configMap['thinking_config'])
+                      as Map)
+                  .map((Object? k, Object? v) => MapEntry('$k', v))
+            : null,
+      );
+    }
     return LlmBackedUserSimulatorConfig(
+      type: (raw['type'] as String?) ?? 'llm_backed',
       model:
           (raw['model'] as String?) ??
           (raw['model_name'] as String?) ??
           'gemini-2.5-flash',
+      modelConfiguration: parsedModelConfig,
       maxAllowedInvocations: _asInt(
         raw['maxAllowedInvocations'] ?? raw['max_allowed_invocations'],
         fallback: 20,
       ),
       customInstructions:
           (raw['customInstructions'] ?? raw['custom_instructions']) as String?,
+      includeFunctionCalls:
+          ((raw['includeFunctionCalls'] ?? raw['include_function_calls'])
+              as bool?) ??
+          false,
       values: raw,
     );
   }
@@ -100,8 +144,10 @@ class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
   Map<String, Object?> toJson() {
     final Map<String, Object?> result = <String, Object?>{
       ...values,
+      'type': type,
       'model': model,
       'max_allowed_invocations': maxAllowedInvocations,
+      'include_function_calls': includeFunctionCalls,
     };
     if (customInstructions != null) {
       result['custom_instructions'] = customInstructions;

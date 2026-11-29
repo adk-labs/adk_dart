@@ -208,6 +208,9 @@ class Invocation {
     this.intermediateData,
     this.creationTimestamp = 0,
     List<EvalJsonMap>? rubrics,
+    this.duration,
+    this.modelDuration,
+    this.toolDuration,
     this.appDetails,
   }) : rubrics = rubrics ?? <EvalJsonMap>[];
 
@@ -228,6 +231,15 @@ class Invocation {
 
   /// Invocation rubrics.
   final List<EvalJsonMap> rubrics;
+
+  /// Total wall-clock seconds this invocation took, or `null` if untimed.
+  final double? duration;
+
+  /// Seconds spent with at least one model call in flight, or `null` if unsplit.
+  final double? modelDuration;
+
+  /// Seconds spent inside tools excluding model calls, or `null` if unsplit.
+  final double? toolDuration;
 
   /// Optional app details metadata.
   final AppDetails? appDetails;
@@ -262,6 +274,13 @@ class Invocation {
         json['creationTimestamp'] ?? json['creation_timestamp'],
       ),
       rubrics: asEvalJsonList(json['rubrics']),
+      duration: asNullableDouble(json['duration']),
+      modelDuration: asNullableDouble(
+        json['modelDuration'] ?? json['model_duration'],
+      ),
+      toolDuration: asNullableDouble(
+        json['toolDuration'] ?? json['tool_duration'],
+      ),
       appDetails: json['appDetails'] == null && json['app_details'] == null
           ? null
           : AppDetails.fromJson(
@@ -286,6 +305,9 @@ class Invocation {
         'intermediate_data': intermediateData,
       'creation_timestamp': creationTimestamp,
       if (rubrics.isNotEmpty) 'rubrics': rubrics,
+      if (duration != null) 'duration': duration,
+      if (modelDuration != null) 'model_duration': modelDuration,
+      if (toolDuration != null) 'tool_duration': toolDuration,
       if (appDetails != null) 'app_details': appDetails!.toJson(),
     };
   }
@@ -298,6 +320,7 @@ class SessionInput {
     required this.appName,
     required this.userId,
     EvalJsonMap? state,
+    this.sessionId,
   }) : state = state ?? <String, Object?>{};
 
   /// App name for session creation.
@@ -308,6 +331,9 @@ class SessionInput {
 
   /// Initial session state.
   final EvalJsonMap state;
+
+  /// Optional pinned session ID for single-run evaluation.
+  final String? sessionId;
 
   /// Creates session input from JSON.
   factory SessionInput.fromJson(EvalJsonMap json) {
@@ -321,6 +347,9 @@ class SessionInput {
           asNullableString(json['user_id']) ??
           '',
       state: asEvalJson(json['state']),
+      sessionId:
+          asNullableString(json['sessionId']) ??
+          asNullableString(json['session_id']),
     );
   }
 
@@ -330,6 +359,7 @@ class SessionInput {
       'app_name': appName,
       'user_id': userId,
       'state': state,
+      if (sessionId != null) 'session_id': sessionId,
     };
   }
 }

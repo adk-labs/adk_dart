@@ -450,7 +450,10 @@ void main() {
         );
 
         final Evaluator evaluator = registry.getEvaluator(
-          EvalMetricSpec(metricName: PrebuiltMetricNames.responseMatchScore),
+          EvalMetricSpec(
+            metricName: PrebuiltMetricNames.responseMatchScore,
+            threshold: 0.8,
+          ),
         );
         expect(evaluator, isA<ResponseEvaluator>());
         expect(
@@ -481,16 +484,17 @@ void main() {
     );
 
     test('custom metric evaluator can execute registered function', () async {
-      final MetricEvaluatorRegistry registry = MetricEvaluatorRegistry();
-      registry.registerEvaluator(
-        metricInfo: MetricInfo(
-          metricName: 'custom_metric',
-          metricValueInfo: MetricValueInfo(
-            interval: Interval(minValue: 0.0, maxValue: 1.0),
+      final EvalConfig evalConfig = EvalConfig(
+        criteria: <String, Object?>{'custom_metric': 0.8},
+        customMetrics: <String, CustomMetricConfig>{
+          'custom_metric': CustomMetricConfig(
+            codeConfig: CodeConfig(name: 'pkg.metrics.customFn'),
           ),
-        ),
-        evaluatorFactory: (EvalMetricSpec evalMetric) =>
-            ResponseEvaluator(evalMetric: evalMetric),
+        },
+      );
+      final MetricEvaluatorRegistry registry = registerCustomMetricsFromConfig(
+        evalConfig,
+        MetricEvaluatorRegistry(),
       );
 
       registerCustomMetricFunction('pkg.metrics.customFn', (
@@ -510,7 +514,7 @@ void main() {
       final Evaluator evaluator = registry.getEvaluator(
         EvalMetricSpec(
           metricName: 'custom_metric',
-          customFunctionPath: 'pkg.metrics.customFn',
+          threshold: 0.8,
         ),
       );
       expect(evaluator, isA<CustomMetricEvaluator>());

@@ -4,20 +4,20 @@ library;
 import 'dart:async';
 
 import '../agents/base_agent.dart';
-import '../agents/live_request_queue.dart';
-import '../agents/run_config.dart';
+import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
 import '../artifacts/in_memory_artifact_service.dart';
-import '../events/event.dart';
-import '../runners/runner.dart';
+import '../errors/not_found_error.dart';
+import '../memory/base_memory_service.dart';
+import '../platform/uuid.dart';
 import '../sessions/base_session_service.dart';
 import '../sessions/in_memory_session_service.dart';
 import '../sessions/session.dart';
-import '../types/content.dart';
 import '../utils/client_labels_utils.dart';
 import '../workflow/workflow.dart';
 import 'base_eval_service.dart';
 import 'conversation_scenarios.dart';
+import 'efficiency_evaluators.dart';
 import 'eval_case.dart';
 import 'eval_case_result_multi_run_aggregator.dart';
 import 'eval_config.dart';
@@ -29,7 +29,10 @@ import 'eval_set_results_manager.dart';
 import 'eval_sets_manager.dart';
 import 'evaluation_generator.dart';
 import 'evaluator.dart';
+import 'llm_as_judge_utils.dart';
 import 'metric_evaluator_registry.dart';
+import 'simulation/user_simulator.dart';
+import 'simulation/user_simulator_provider.dart';
 
 BaseAgent _coerceEvalRootAgent(Object rootAgent) {
   if (rootAgent is BaseAgent) {
@@ -50,6 +53,88 @@ BaseAgent _coerceEvalRootAgent(Object rootAgent) {
   );
 }
 
+/// Prefix used for generated evaluation session IDs.
+const String evalSessionIdPrefix = 'adk-eval-session-';
+
+String _defaultEvalSessionIdSupplier() => '$evalSessionIdPrefix${newUuid()}';
+
+EvalCase _withoutPinnedSessionId(EvalCase evalCase) {
+  final SessionInput? sessionInput = evalCase.sessionInput;
+  if (sessionInput == null ||
+      sessionInput.sessionId == null ||
+      sessionInput.sessionId!.isEmpty) {
+    return evalCase;
+  }
+  return EvalCase(
+    evalId: evalCase.evalId,
+    input: evalCase.input,
+    expectedOutput: evalCase.expectedOutput,
+    conversation: evalCase.conversation,
+    conversationScenario: evalCase.conversationScenario,
+    sessionInput: SessionInput(
+      appName: sessionInput.appName,
+      userId: sessionInput.userId,
+      state: sessionInput.state,
+      sessionId: null,
+    ),
+    creationTimestamp: evalCase.creationTimestamp,
+    rubrics: evalCase.rubrics,
+  );
+}
+
+void _addRubricsToInvocation(
+  Invocation invocation,
+  List<EvalJsonMap> rubricsToAdd,
+) {
+  final Set<String> existingIds = <String>{
+    for (final EvalJsonMap r in invocation.rubrics)
+      if ((r['rubric_id'] ?? r['rubricId']) != null)
+        '${r['rubric_id'] ?? r['rubricId']}',
+  };
+  for (final EvalJsonMap rubric in rubricsToAdd) {
+    final String rubricId = '${rubric['rubric_id'] ?? rubric['rubricId'] ?? ''}';
+    if (rubricId.isNotEmpty && existingIds.contains(rubricId)) {
+      throw ArgumentError("Rubric with rubric_id '$rubricId' already exists.");
+    }
+    invocation.rubrics.add(rubric);
+    if (rubricId.isNotEmpty) {
+      existingIds.add(rubricId);
+    }
+  }
+}
+
+void _copyEvalCaseRubricsToActualInvocations(
+  EvalCase? evalCase,
+  List<Invocation> actualInvocations,
+) {
+  if (evalCase == null || evalCase.rubrics.isEmpty) {
+    return;
+  }
+  for (final Invocation invocation in actualInvocations) {
+    _addRubricsToInvocation(invocation, evalCase.rubrics);
+  }
+}
+
+void _copyInvocationRubricsToActualInvocations(
+  List<Invocation>? expectedInvocations,
+  List<Invocation> actualInvocations,
+) {
+  if (expectedInvocations == null) {
+    return;
+  }
+  final int count = actualInvocations.length < expectedInvocations.length
+      ? actualInvocations.length
+      : expectedInvocations.length;
+  for (int i = 0; i < count; i += 1) {
+    if (expectedInvocations[i].rubrics.isNotEmpty) {
+      _addRubricsToInvocation(
+        actualInvocations[i],
+        expectedInvocations[i].rubrics,
+      );
+    }
+  }
+}
+
 /// Local evaluation service that runs eval cases with an in-memory runner.
 class LocalEvalService extends BaseEvalService {
   /// Creates a local eval service bound to [rootAgent] ([BaseAgent] or [BaseNode]).
@@ -60,23 +145,36 @@ class LocalEvalService extends BaseEvalService {
     EvalSetResultsManager? evalSetResultsManager,
     BaseSessionService? sessionService,
     BaseArtifactService? artifactService,
+    BaseMemoryService? memoryService,
     MetricEvaluatorRegistry? metricEvaluatorRegistry,
+    String Function()? sessionIdSupplier,
+    UserSimulatorProvider? userSimulatorProvider,
+    App? app,
   }) : _rootAgent = _coerceEvalRootAgent(rootAgent),
-       _defaultAppName = appName,
+       _app = app,
+       _defaultAppName = app?.name ?? appName,
        _sessionService = sessionService ?? InMemorySessionService(),
        _artifactService = artifactService ?? InMemoryArtifactService(),
+       _memoryService = memoryService,
        _evalSetsManager = evalSetsManager,
        _evalSetResultsManager = evalSetResultsManager,
        _metricEvaluatorRegistry =
-           metricEvaluatorRegistry ?? defaultMetricEvaluatorRegistry;
+           metricEvaluatorRegistry ?? defaultMetricEvaluatorRegistry,
+       _sessionIdSupplier = sessionIdSupplier ?? _defaultEvalSessionIdSupplier,
+       _userSimulatorProvider =
+           userSimulatorProvider ?? UserSimulatorProvider();
 
   final BaseAgent _rootAgent;
+  final App? _app;
   final String _defaultAppName;
   final BaseSessionService _sessionService;
   final BaseArtifactService _artifactService;
+  final BaseMemoryService? _memoryService;
   final EvalSetsManager? _evalSetsManager;
   final EvalSetResultsManager? _evalSetResultsManager;
   final MetricEvaluatorRegistry _metricEvaluatorRegistry;
+  final String Function() _sessionIdSupplier;
+  final UserSimulatorProvider _userSimulatorProvider;
 
   /// Session service used to store and retrieve evaluation sessions.
   BaseSessionService get sessionService => _sessionService;
@@ -84,10 +182,12 @@ class LocalEvalService extends BaseEvalService {
   @override
   Stream<InferenceResult> performInference(InferenceRequest request) async* {
     final int numRuns = request.inferenceConfig.numRuns;
-    final int effectiveParallelism =
-        request.inferenceConfig.parallelism < 1
-            ? 1
-            : request.inferenceConfig.parallelism;
+    final int parallelism = request.inferenceConfig.parallelism;
+    if (parallelism < 1) {
+      throw ArgumentError(
+        '`parallelism` must be at least 1, got $parallelism.',
+      );
+    }
 
     List<EvalCase> resolvedEvalCases = request.evalCases;
     if (resolvedEvalCases.isEmpty &&
@@ -97,65 +197,91 @@ class LocalEvalService extends BaseEvalService {
         request.appName,
         request.evalSetId,
       );
-      if (evalSet != null) {
-        final Set<String>? filterIds =
-            request.evalCaseIds != null && request.evalCaseIds!.isNotEmpty
-            ? request.evalCaseIds!.toSet()
-            : null;
-        resolvedEvalCases = filterIds == null
-            ? evalSet.evalCases
-            : evalSet.evalCases
-                  .where((EvalCase c) => filterIds.contains(c.evalId))
-                  .toList(growable: false);
+      if (evalSet == null) {
+        throw NotFoundError(
+          'Eval set with id ${request.evalSetId} not found for app '
+          '${request.appName}',
+        );
       }
+      final Set<String>? filterIds =
+          request.evalCaseIds != null && request.evalCaseIds!.isNotEmpty
+          ? request.evalCaseIds!.toSet()
+          : null;
+      resolvedEvalCases = filterIds == null
+          ? evalSet.evalCases
+          : evalSet.evalCases
+                .where((EvalCase c) => filterIds.contains(c.evalId))
+                .toList(growable: false);
+    }
+
+    if (numRuns > 1) {
+      resolvedEvalCases = resolvedEvalCases
+          .map(_withoutPinnedSessionId)
+          .toList(growable: false);
     }
 
     Future<InferenceResult> runOne(EvalCase evalCase, int rep) async {
       final int? repetitionIndex = numRuns > 1 ? rep : null;
-      final (String sessionAppName, String sessionUserId) =
-          evalCase.sessionInput != null
-          ? getEvalSessionAppNameAndUserId(evalCase.sessionInput)
-          : (
-              request.appName.isNotEmpty ? request.appName : _defaultAppName,
-              request.userId,
-            );
-      final Session session = await _sessionService.createSession(
-        appName: sessionAppName,
-        userId: sessionUserId,
-        state: evalCase.sessionInput == null
-            ? null
-            : Map<String, Object?>.from(evalCase.sessionInput!.state),
-      );
-      final Runner caseRunner = Runner(
-        appName: sessionAppName,
-        agent: _rootAgent,
-        sessionService: _sessionService,
-        artifactService: _artifactService,
-      );
+      final SessionInput? initialSession = evalCase.sessionInput;
+      final String? pinnedSessionId = initialSession?.sessionId;
+      final String? generatedSessionId =
+          (pinnedSessionId != null && pinnedSessionId.isNotEmpty)
+          ? null
+          : _sessionIdSupplier();
+      final String sessionId =
+          (pinnedSessionId != null && pinnedSessionId.isNotEmpty)
+          ? pinnedSessionId
+          : generatedSessionId!;
+      final String effectiveAppName = request.appName.isNotEmpty
+          ? request.appName
+          : _defaultAppName;
 
       try {
-        final List<Event> events = request.inferenceConfig.useLive
-            ? await _runLiveInference(
-                runner: caseRunner,
-                request: request,
-                session: session,
-                evalCase: evalCase,
-              )
-            : await caseRunner
-                  .runAsync(
-                    userId: sessionUserId,
-                    sessionId: session.id,
-                    newMessage: Content.userText(evalCase.input),
-                  )
-                  .toList();
-        final String response = _finalAgentText(events);
+        final List<Invocation> inferences = await _runWithEvalClientLabel(() {
+          final UserSimulator? userSimulator =
+              (evalCase.conversation != null ||
+                  evalCase.conversationScenario != null)
+              ? _userSimulatorProvider.provide(evalCase)
+              : null;
+          if (request.inferenceConfig.useLive) {
+            return EvaluationGenerator.generateInferencesFromRootAgentLive(
+              rootAgent: _rootAgent,
+              userSimulator: userSimulator,
+              evalCase: evalCase,
+              initialSession: initialSession,
+              sessionId: generatedSessionId,
+              sessionService: _sessionService,
+              artifactService: _artifactService,
+              memoryService: _memoryService,
+              liveTimeoutSeconds: request.inferenceConfig.liveTimeoutSeconds,
+              app: _app,
+              appName: effectiveAppName,
+              userId: request.userId,
+            );
+          }
+          return EvaluationGenerator.generateInferencesFromRootAgent(
+            rootAgent: _rootAgent,
+            userSimulator: userSimulator,
+            evalCase: evalCase,
+            initialSession: initialSession,
+            sessionId: generatedSessionId,
+            sessionService: _sessionService,
+            artifactService: _artifactService,
+            memoryService: _memoryService,
+            app: _app,
+            appName: effectiveAppName,
+            userId: request.userId,
+          );
+        });
+        final String response = _finalAgentTextFromInvocations(inferences);
         return InferenceResult(
           appName: request.appName,
           evalSetId: request.evalSetId,
           evalCaseId: evalCase.evalId,
           userInput: evalCase.input,
+          inferences: inferences,
           responseText: response,
-          sessionId: session.id,
+          sessionId: sessionId,
           status: InferenceStatus.success,
           repetitionIndex: repetitionIndex,
         );
@@ -165,7 +291,7 @@ class LocalEvalService extends BaseEvalService {
           evalSetId: request.evalSetId,
           evalCaseId: evalCase.evalId,
           userInput: evalCase.input,
-          sessionId: session.id,
+          sessionId: sessionId,
           status: InferenceStatus.failure,
           errorMessage: '$error',
           repetitionIndex: repetitionIndex,
@@ -178,7 +304,7 @@ class LocalEvalService extends BaseEvalService {
         for (int rep = 0; rep < numRuns; rep += 1) (evalCase, rep),
     ];
 
-    if (effectiveParallelism <= 1 || tasks.length <= 1) {
+    if (parallelism == 1 || tasks.length <= 1) {
       for (final (EvalCase evalCase, int rep) in tasks) {
         yield await runOne(evalCase, rep);
       }
@@ -202,8 +328,9 @@ class LocalEvalService extends BaseEvalService {
       }
     }
 
-    final int workerCount =
-        effectiveParallelism < tasks.length ? effectiveParallelism : tasks.length;
+    final int workerCount = parallelism < tasks.length
+        ? parallelism
+        : tasks.length;
     await Future.wait(
       List<Future<void>>.generate(workerCount, (_) => worker()),
     );
@@ -394,6 +521,9 @@ class LocalEvalService extends BaseEvalService {
 
     final List<EvalMetricResultSpec> overallEvalMetricResults =
         <EvalMetricResultSpec>[];
+    final List<EvalMetricResultPerInvocation> evalMetricResultPerInvocation =
+        <EvalMetricResultPerInvocation>[];
+
     if (request.evaluateConfig.evalMetricSpecs.isNotEmpty) {
       final List<Invocation> actualInvocations =
           inference.inferences ??
@@ -416,6 +546,36 @@ class LocalEvalService extends BaseEvalService {
             ),
           ];
       final List<Invocation>? expectedInvocations = evalCase?.conversation;
+      if (inference.inferences != null &&
+          evalCase != null &&
+          evalCase.conversationScenario == null &&
+          expectedInvocations != null &&
+          actualInvocations.length != expectedInvocations.length) {
+        throw ArgumentError(
+          'Inferences should match conversations in eval case. Found '
+          '${actualInvocations.length} inferences and '
+          '${expectedInvocations.length} conversations in eval case.',
+        );
+      }
+
+      for (int idx = 0; idx < actualInvocations.length; idx += 1) {
+        evalMetricResultPerInvocation.add(
+          EvalMetricResultPerInvocation(
+            actualInvocation: actualInvocations[idx],
+            expectedInvocation:
+                expectedInvocations != null && idx < expectedInvocations.length
+                ? expectedInvocations[idx]
+                : null,
+            evalMetricResults: <EvalMetricResultSpec>[],
+          ),
+        );
+      }
+
+      _copyEvalCaseRubricsToActualInvocations(evalCase, actualInvocations);
+      _copyInvocationRubricsToActualInvocations(
+        expectedInvocations,
+        actualInvocations,
+      );
 
       for (final EvalMetricSpec spec
           in request.evaluateConfig.evalMetricSpecs) {
@@ -454,6 +614,11 @@ class LocalEvalService extends BaseEvalService {
             customFunctionPath: spec.customFunctionPath,
             score: score,
             evalStatus: evalStatus,
+            details: EvalMetricResultDetails(
+              rubricScores: evaluationResult.overallRubricScores,
+              tokenUsageDetails: evaluationResult.overallTokenUsageDetails,
+              durationDetails: evaluationResult.overallDurationDetails,
+            ),
           ),
         );
         metrics.add(
@@ -466,23 +631,50 @@ class LocalEvalService extends BaseEvalService {
             passed: evalStatus == EvalStatus.passed,
           ),
         );
+
+        if (evaluationResult.overallEvalStatus != EvalStatus.notEvaluated &&
+            evaluationResult.overallEvalStatus != EvalStatus.informational &&
+            evaluationResult.perInvocationResults.length !=
+                evalMetricResultPerInvocation.length) {
+          throw ArgumentError(
+            'Eval metric should return results for each invocation. Found '
+            '${evaluationResult.perInvocationResults.length} results for '
+            '${evalMetricResultPerInvocation.length} invocations.',
+          );
+        }
+
+        final bool hasPerInvocation =
+            evaluationResult.perInvocationResults.length ==
+            evalMetricResultPerInvocation.length;
+        for (int idx = 0; idx < evalMetricResultPerInvocation.length; idx += 1) {
+          final PerInvocationResult invResult = hasPerInvocation
+              ? evaluationResult.perInvocationResults[idx]
+              : PerInvocationResult(
+                  actualInvocation:
+                      evalMetricResultPerInvocation[idx].actualInvocation,
+                );
+          evalMetricResultPerInvocation[idx].evalMetricResults.add(
+            EvalMetricResultSpec(
+              metricName: spec.metricName,
+              threshold: spec.threshold,
+              criterion: spec.criterion,
+              customFunctionPath: spec.customFunctionPath,
+              score: invResult.score,
+              evalStatus: invResult.evalStatus,
+              details: EvalMetricResultDetails(
+                rubricScores: invResult.rubricScores,
+                tokenUsageDetails: invResult.tokenUsageDetails,
+                durationDetails: invResult.durationDetails,
+              ),
+            ),
+          );
+        }
       }
     }
 
     EvalStatus? finalStatus;
     if (overallEvalMetricResults.isNotEmpty) {
-      finalStatus = EvalStatus.notEvaluated;
-      for (final EvalMetricResultSpec result in overallEvalMetricResults) {
-        if (result.evalStatus == EvalStatus.passed) {
-          finalStatus = EvalStatus.passed;
-        } else if (result.evalStatus == EvalStatus.notEvaluated ||
-            result.evalStatus == EvalStatus.informational) {
-          continue;
-        } else {
-          finalStatus = EvalStatus.failed;
-          break;
-        }
-      }
+      finalStatus = _generateFinalEvalStatus(overallEvalMetricResults);
     }
 
     final Session? sessionDetails = await _lookupSessionDetails(
@@ -500,6 +692,7 @@ class LocalEvalService extends BaseEvalService {
       overallEvalMetricResults: overallEvalMetricResults.isEmpty
           ? null
           : overallEvalMetricResults,
+      evalMetricResultPerInvocation: evalMetricResultPerInvocation,
       finalEvalStatus: finalStatus ?? EvalStatus.notEvaluated,
       sessionId: inference.sessionId ?? '',
       sessionDetails: sessionDetails,
@@ -542,13 +735,29 @@ class LocalEvalService extends BaseEvalService {
     return null;
   }
 
-  Future<EvaluationResult> _runWithEvalClientLabel(
-    Future<EvaluationResult> Function() action,
-  ) {
+  Future<T> _runWithEvalClientLabel<T>(Future<T> Function() action) {
     if (getClientLabels().contains(evalClientLabel)) {
       return action();
     }
     return clientLabelContext(evalClientLabel, action);
+  }
+
+  EvalStatus _generateFinalEvalStatus(
+    List<EvalMetricResultSpec> overallEvalMetricResults,
+  ) {
+    EvalStatus finalEvalStatus = EvalStatus.notEvaluated;
+    for (final EvalMetricResultSpec result in overallEvalMetricResults) {
+      if (result.evalStatus == EvalStatus.passed) {
+        finalEvalStatus = EvalStatus.passed;
+      } else if (result.evalStatus == EvalStatus.notEvaluated ||
+          result.evalStatus == EvalStatus.informational) {
+        continue;
+      } else if (result.evalStatus == EvalStatus.failed) {
+        finalEvalStatus = EvalStatus.failed;
+        break;
+      }
+    }
+    return finalEvalStatus;
   }
 
   Future<EvaluationResult> _evaluateMetric({
@@ -571,67 +780,11 @@ class LocalEvalService extends BaseEvalService {
     });
   }
 
-  Future<List<Event>> _runLiveInference({
-    required Runner runner,
-    required InferenceRequest request,
-    required Session session,
-    required EvalCase evalCase,
-  }) async {
-    final LiveRequestQueue liveRequestQueue = LiveRequestQueue();
-    scheduleMicrotask(() {
-      liveRequestQueue.sendContent(Content.userText(evalCase.input));
-    });
-
-    final List<Event> events = <Event>[];
-    final Stream<Event> stream = runner
-        .runLive(
-          liveRequestQueue: liveRequestQueue,
-          session: session,
-          runConfig: RunConfig(
-            streamingMode: StreamingMode.bidi,
-            responseModalities: <String>['AUDIO'],
-            outputAudioTranscription: <String, Object?>{},
-            inputAudioTranscription: <String, Object?>{},
-          ),
-        )
-        .timeout(
-          Duration(seconds: request.inferenceConfig.liveTimeoutSeconds),
-          onTimeout: (EventSink<Event> sink) {
-            liveRequestQueue.close();
-            sink.close();
-          },
-        );
-
-    try {
-      await for (final Event event in stream) {
-        events.add(event);
-        if (event.turnComplete == true && event.author != 'user') {
-          liveRequestQueue.close();
-          break;
-        }
-      }
-    } finally {
-      liveRequestQueue.close();
-    }
-    return events;
-  }
-
-  String _finalAgentText(List<Event> events) {
-    for (int i = events.length - 1; i >= 0; i -= 1) {
-      final Event event = events[i];
-      final content = event.content;
-      if (content == null) {
-        continue;
-      }
-      final List<String> chunks = <String>[];
-      for (final part in content.parts) {
-        final text = part.text;
-        if (text != null && text.trim().isNotEmpty) {
-          chunks.add(text.trim());
-        }
-      }
-      if (chunks.isNotEmpty) {
-        return chunks.join('\n');
+  String _finalAgentTextFromInvocations(List<Invocation> invocations) {
+    for (int i = invocations.length - 1; i >= 0; i -= 1) {
+      final String? text = getTextFromContent(invocations[i].finalResponse);
+      if (text != null && text.trim().isNotEmpty) {
+        return text.trim();
       }
     }
     return '';

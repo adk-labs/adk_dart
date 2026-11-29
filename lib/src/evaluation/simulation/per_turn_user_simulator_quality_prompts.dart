@@ -192,17 +192,16 @@ String getPerTurnUserSimulatorQualityPrompt({
       ? _latestTurnUserSimulatorEvaluatorPromptTemplate
       : _latestTurnUserSimulatorWithPersonaEvaluatorPromptTemplate;
 
-  final Map<String, String> values = <String, String>{
-    'conversation_plan': conversationPlan,
-    'conversation_history': conversationHistory,
-    'generated_user_response': generatedUserResponse,
-    'stop_signal': stopSignal,
-  };
+  final Map<String, String> values = <String, String>{};
   if (userPersona != null) {
     values['persona.description'] = userPersona.description;
     values['persona.criteria'] = _renderPersonaCriteria(userPersona);
     values['persona'] = _renderPersona(userPersona);
   }
+  values['stop_signal'] = stopSignal;
+  values['conversation_plan'] = conversationPlan;
+  values['conversation_history'] = conversationHistory;
+  values['generated_user_response'] = generatedUserResponse;
   return _renderTemplate(template, values);
 }
 

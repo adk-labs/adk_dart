@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../errors/not_found_error.dart';
+import '../platform/uuid.dart';
+import '_path_validation.dart';
 import 'eval_case.dart';
 import 'eval_set.dart';
 import 'eval_sets_manager.dart';
@@ -41,7 +43,11 @@ EvalSet convertEvalSetToModernSchema(
     final List<Invocation> invocations = _asList(evalCaseMap['data'])
         .whereType<Map>()
         .map((Map value) {
-          return Invocation.fromJson(_castJsonMap(value));
+          final Map<String, Object?> map = _castJsonMap(value);
+          if (map.containsKey('query')) {
+            return _convertLegacyInvocationToModernSchema(map);
+          }
+          return Invocation.fromJson(map);
         })
         .toList();
     final Map<String, Object?> initialSession = _castJsonMap(
@@ -121,6 +127,7 @@ class LocalEvalSetsManager extends EvalSetsManager {
 
   @override
   Future<List<String>> listEvalSets(String appName) async {
+    validatePathSegment(appName, 'app_name');
     final Directory evalSetDir = Directory('$_agentsDir/$appName');
     if (!await evalSetDir.exists()) {
       throw NotFoundError('Eval directory for app `$appName` not found.');
@@ -198,6 +205,8 @@ class LocalEvalSetsManager extends EvalSetsManager {
   }
 
   String _getEvalSetFilePath(String appName, String evalSetId) {
+    validatePathSegment(appName, 'app_name');
+    validatePathSegment(evalSetId, 'eval_set_id');
     return '$_agentsDir/$appName/$evalSetId$_evalSetFileExtension';
   }
 
@@ -260,6 +269,62 @@ List<dynamic> _asList(Object? value) {
     return value;
   }
   return const <dynamic>[];
+}
+
+Invocation _convertLegacyInvocationToModernSchema(
+  Map<String, Object?> legacyMap,
+) {
+  final String query = (legacyMap['query'] ?? '') as String;
+  final String reference = (legacyMap['reference'] ?? '') as String;
+  final List<EvalJsonMap> expectedToolUse = <EvalJsonMap>[];
+  for (final Object? item in _asList(legacyMap['expected_tool_use'])) {
+    if (item is Map) {
+      final Map<String, Object?> toolMap = _castJsonMap(item);
+      expectedToolUse.add(<String, Object?>{
+        'name': toolMap['tool_name'] ?? toolMap['name'] ?? '',
+        'args': _castJsonMap(toolMap['tool_input'] ?? toolMap['args']),
+      });
+    }
+  }
+
+  final List<InvocationResponse> expectedIntermediateAgentResponses =
+      <InvocationResponse>[];
+  for (final Object? item in _asList(
+    legacyMap['expected_intermediate_agent_responses'],
+  )) {
+    if (item is Map) {
+      final Map<String, Object?> respMap = _castJsonMap(item);
+      expectedIntermediateAgentResponses.add(
+        InvocationResponse(
+          author: (respMap['author'] ?? '') as String,
+          parts: <EvalJsonMap>[
+            <String, Object?>{'text': (respMap['text'] ?? '') as String},
+          ],
+        ),
+      );
+    }
+  }
+
+  return Invocation(
+    invocationId: newUuid(),
+    userContent: <String, Object?>{
+      'parts': <EvalJsonMap>[
+        <String, Object?>{'text': query},
+      ],
+      'role': 'user',
+    },
+    finalResponse: <String, Object?>{
+      'parts': <EvalJsonMap>[
+        <String, Object?>{'text': reference},
+      ],
+      'role': 'model',
+    },
+    intermediateData: IntermediateData(
+      toolUses: expectedToolUse,
+      intermediateResponses: expectedIntermediateAgentResponses,
+    ),
+    creationTimestamp: DateTime.now().millisecondsSinceEpoch / 1000,
+  );
 }
 
 Map<String, Object?> _castJsonMap(Object? value) {

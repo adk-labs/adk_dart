@@ -291,6 +291,25 @@ class EvalCaseResult {
         }
       }
     }
+    final Object? rawPerInvocation =
+        json['eval_metric_result_per_invocation'] ??
+        json['evalMetricResultPerInvocation'];
+    final List<EvalMetricResultPerInvocation> perInvocation =
+        <EvalMetricResultPerInvocation>[];
+    if (rawPerInvocation is List) {
+      for (final Object? item in rawPerInvocation) {
+        if (item is Map) {
+          perInvocation.add(
+            EvalMetricResultPerInvocation.fromJson(_castJsonMap(item)),
+          );
+        }
+      }
+    }
+    final Object? rawSessionDetails =
+        json['session_details'] ?? json['sessionDetails'];
+    final Session? sessionDetails = rawSessionDetails is Map
+        ? _sessionFromJson(_castJsonMap(rawSessionDetails))
+        : null;
     final Object? rawRepIndex =
         json['repetitionIndex'] ?? json['repetition_index'];
     return EvalCaseResult(
@@ -299,11 +318,13 @@ class EvalCaseResult {
               .toString(),
       metrics: metrics,
       overallEvalMetricResults: overallSpecs,
+      evalMetricResultPerInvocation: perInvocation,
       evalSetId: (json['evalSetId'] ?? json['eval_set_id'] ?? '').toString(),
       finalEvalStatus: _evalStatusFromString(
         (json['finalEvalStatus'] ?? json['final_eval_status']).toString(),
       ),
       sessionId: (json['sessionId'] ?? json['session_id'] ?? '').toString(),
+      sessionDetails: sessionDetails,
       userId: (json['userId'] ?? json['user_id']) as String?,
       evalSetFile: (json['evalSetFile'] ?? json['eval_set_file']) as String?,
       repetitionIndex: rawRepIndex is int
@@ -317,11 +338,16 @@ class EvalCaseResult {
     return <String, Object?>{
       'eval_id': evalCaseId,
       'eval_set_id': evalSetId,
-      'final_eval_status': finalEvalStatus.name,
-      'overall_eval_metric_results': metrics
-          .map((EvalMetricResult value) => value.toJson())
+      'final_eval_status': _evalStatusToJson(finalEvalStatus),
+      'overall_eval_metric_results': overallEvalMetricResults
+          .map((EvalMetricResultSpec value) => value.toJson())
+          .toList(),
+      'eval_metric_result_per_invocation': evalMetricResultPerInvocation
+          .map((EvalMetricResultPerInvocation value) => value.toJson())
           .toList(),
       'session_id': sessionId,
+      if (sessionDetails != null)
+        'session_details': _sessionToJson(sessionDetails!),
       if (userId != null) 'user_id': userId,
       if (evalSetFile != null) 'eval_set_file': evalSetFile,
       if (repetitionIndex != null) 'repetition_index': repetitionIndex,
@@ -809,6 +835,7 @@ EvalMetricResultSpec _metricResultSpecFromJson(Map<String, Object?> json) {
   final Object? rawThreshold = json['threshold'];
   final Object? rawScore = json['score'];
   final Object? rawCriterion = json['criterion'];
+  final Object? rawDetails = json['details'];
   return EvalMetricResultSpec(
     metricName: metricName,
     threshold: rawThreshold is num ? rawThreshold.toDouble() : null,
@@ -817,6 +844,33 @@ EvalMetricResultSpec _metricResultSpecFromJson(Map<String, Object?> json) {
         (json['custom_function_path'] ?? json['customFunctionPath']) as String?,
     score: rawScore is num ? rawScore.toDouble() : null,
     evalStatus: parsedEvalStatus,
+    details: rawDetails is Map
+        ? EvalMetricResultDetails.fromJson(_castJsonMap(rawDetails))
+        : null,
+  );
+}
+
+Map<String, Object?> _sessionToJson(Session session) {
+  return <String, Object?>{
+    'id': session.id,
+    'app_name': session.appName,
+    'user_id': session.userId,
+    'state': Map<String, Object?>.from(session.state),
+    'last_update_time': session.lastUpdateTime,
+  };
+}
+
+Session _sessionFromJson(Map<String, Object?> json) {
+  return Session(
+    id: (json['id'] ?? '').toString(),
+    appName: (json['app_name'] ?? json['appName'] ?? '').toString(),
+    userId: (json['user_id'] ?? json['userId'] ?? '').toString(),
+    state: json['state'] is Map
+        ? _castJsonMap(json['state']! as Map)
+        : <String, Object?>{},
+    lastUpdateTime: _asDouble(
+      json['last_update_time'] ?? json['lastUpdateTime'],
+    ),
   );
 }
 

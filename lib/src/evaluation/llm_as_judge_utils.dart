@@ -67,14 +67,27 @@ String? getTextFromContent(
   }
   if (content is Invocation) {
     final List<String> texts = <String>[];
-    if (includeIntermediateResponsesInFinal &&
-        content.intermediateData is InvocationEvents) {
-      final InvocationEvents events =
-          content.intermediateData! as InvocationEvents;
-      for (final InvocationEvent event in events.invocationEvents) {
-        final String? eventText = getTextFromContent(event.content);
-        if (eventText != null && eventText.isNotEmpty) {
-          texts.add(eventText);
+    if (includeIntermediateResponsesInFinal) {
+      if (content.intermediateData is InvocationEvents) {
+        final InvocationEvents events =
+            content.intermediateData! as InvocationEvents;
+        for (final InvocationEvent event in events.invocationEvents) {
+          final String? eventText = getTextFromContent(event.content);
+          if (eventText != null && eventText.isNotEmpty) {
+            texts.add(eventText);
+          }
+        }
+      } else if (content.intermediateData is IntermediateData) {
+        final IntermediateData intermediate =
+            content.intermediateData! as IntermediateData;
+        for (final InvocationResponse resp
+            in intermediate.intermediateResponses) {
+          final String? respText = getTextFromContent(<String, Object?>{
+            'parts': resp.parts,
+          });
+          if (respText != null && respText.isNotEmpty) {
+            texts.add(respText);
+          }
         }
       }
     }

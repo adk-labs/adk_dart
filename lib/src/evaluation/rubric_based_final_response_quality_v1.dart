@@ -193,6 +193,9 @@ Verdict: yes
   <final_answer>
   {final_response}
   </final_answer>
+  <grounding_metadata>
+  {grounding_metadata}
+  </grounding_metadata>
 </response>
 
 <properties>
@@ -226,7 +229,10 @@ class RubricBasedFinalResponseQualityV1Evaluator extends RubricBasedEvaluator {
     );
 
     final String rubricsText = getEffectiveRubricsList()
-        .map((Rubric rubric) => '*  ${rubric.rubricContent.textProperty ?? ''}')
+        .map(
+          (Rubric rubric) =>
+              '*  [id: ${rubric.rubricId}] ${rubric.rubricContent.textProperty ?? ''}',
+        )
         .join('\n');
 
     String developerInstructions = '';
@@ -234,22 +240,32 @@ class RubricBasedFinalResponseQualityV1Evaluator extends RubricBasedEvaluator {
 
     final AppDetails? appDetails = actualInvocation.appDetails;
     if (appDetails != null) {
+      String? agentName;
       if (actualInvocation.intermediateData is InvocationEvents) {
         final List<InvocationEvent> events =
             (actualInvocation.intermediateData as InvocationEvents)
                 .invocationEvents;
         if (events.isNotEmpty) {
-          final String agentName = events.first.author;
-          if (agentName.isNotEmpty &&
-              appDetails.agentDetails.containsKey(agentName)) {
-            developerInstructions = appDetails.getDeveloperInstructions(
-              agentName,
-            );
-          }
+          agentName = events.first.author;
         }
+      }
+      if ((agentName == null ||
+              agentName.isEmpty ||
+              !appDetails.agentDetails.containsKey(agentName)) &&
+          appDetails.agentDetails.isNotEmpty) {
+        agentName = appDetails.agentDetails.keys.first;
+      }
+      if (agentName != null &&
+          agentName.isNotEmpty &&
+          appDetails.agentDetails.containsKey(agentName)) {
+        developerInstructions = appDetails.getDeveloperInstructions(agentName);
       }
       toolDeclarations = getToolDeclarationsAsJsonStr(appDetails);
     }
+
+    final String groundingMetadata = getGroundingMetadataAsJsonStr(
+      actualInvocation.intermediateData,
+    );
 
     return _rubricBasedFinalResponseQualityV1Prompt
         .replaceAll('{developer_instructions}', developerInstructions)
@@ -257,6 +273,7 @@ class RubricBasedFinalResponseQualityV1Evaluator extends RubricBasedEvaluator {
         .replaceAll('{user_input}', userInput)
         .replaceAll('{response_steps}', responseSteps)
         .replaceAll('{final_response}', finalResponse)
+        .replaceAll('{grounding_metadata}', groundingMetadata)
         .replaceAll('{rubrics}', rubricsText);
   }
 }

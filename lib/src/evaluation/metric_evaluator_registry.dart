@@ -26,10 +26,15 @@ import 'trajectory_evaluator.dart';
 typedef EvaluatorFactory = Evaluator Function(EvalMetricSpec evalMetric);
 
 class _RegistryEntry {
-  _RegistryEntry({required this.factory, required this.metricInfo});
+  _RegistryEntry({
+    required this.factory,
+    required this.metricInfo,
+    this.isCustom = false,
+  });
 
   final EvaluatorFactory factory;
   final MetricInfo metricInfo;
+  final bool isCustom;
 }
 
 /// Registry mapping metric names to evaluator factories and metadata.
@@ -39,32 +44,37 @@ class MetricEvaluatorRegistry {
 
   /// Returns an evaluator for [evalMetric].
   ///
-  /// When a custom function path was registered from an [EvalConfig] via
-  /// [registerCustomMetricsFromConfig], that path takes precedence over
-  /// [EvalMetricSpec.customFunctionPath].
+  /// For custom metrics, only custom function paths recorded from an
+  /// [EvalConfig] via [registerCustomMetricsFromConfig] or carried on
+  /// [EvalMetricSpec.configCustomFunctionPath] are consulted.
   Evaluator getEvaluator(EvalMetricSpec evalMetric) {
     final _RegistryEntry? entry = _registry[evalMetric.metricName];
     if (entry == null) {
       throw NotFoundError('${evalMetric.metricName} not found in registry.');
     }
 
-    final String? registeredCustomPath =
-        _customFunctionPaths[evalMetric.metricName];
-    if (registeredCustomPath != null && registeredCustomPath.isNotEmpty) {
+    if (entry.isCustom) {
+      final String? customPath = _resolveCustomFunctionPath(evalMetric);
+      if (customPath == null || customPath.isEmpty) {
+        throw NotFoundError(
+          'No custom function registered for ${evalMetric.metricName}.',
+        );
+      }
       return CustomMetricEvaluator(
         evalMetric: evalMetric,
-        customFunctionPath: registeredCustomPath,
+        customFunctionPath: customPath,
       );
     }
 
-    if (evalMetric.customFunctionPath != null &&
-        evalMetric.customFunctionPath!.isNotEmpty) {
-      return CustomMetricEvaluator(
-        evalMetric: evalMetric,
-        customFunctionPath: evalMetric.customFunctionPath!,
-      );
-    }
     return entry.factory(evalMetric);
+  }
+
+  String? _resolveCustomFunctionPath(EvalMetricSpec evalMetric) {
+    final String? registered = _customFunctionPaths[evalMetric.metricName];
+    if (registered != null && registered.isNotEmpty) {
+      return registered;
+    }
+    return evalMetric.configCustomFunctionPath;
   }
 
   /// Registers an evaluator factory for one metric.
@@ -76,6 +86,7 @@ class MetricEvaluatorRegistry {
       metricInfo: metricInfo,
       evaluatorFactory: evaluatorFactory,
       customFunctionPath: null,
+      isCustom: false,
     );
   }
 
@@ -83,10 +94,12 @@ class MetricEvaluatorRegistry {
     required MetricInfo metricInfo,
     required EvaluatorFactory evaluatorFactory,
     required String? customFunctionPath,
+    required bool isCustom,
   }) {
     _registry[metricInfo.metricName] = _RegistryEntry(
       factory: evaluatorFactory,
       metricInfo: metricInfo,
+      isCustom: isCustom,
     );
     if (customFunctionPath != null) {
       _customFunctionPaths[metricInfo.metricName] = customFunctionPath;
@@ -107,6 +120,7 @@ class MetricEvaluatorRegistry {
       copy._registry[name] = _RegistryEntry(
         factory: entry.factory,
         metricInfo: MetricInfo.fromJson(entry.metricInfo.toJson()),
+        isCustom: entry.isCustom,
       );
     });
     copy._customFunctionPaths.addAll(_customFunctionPaths);
@@ -278,6 +292,7 @@ MetricEvaluatorRegistry registerCustomMetricsFromConfig(
         customFunctionPath: functionPath,
       ),
       customFunctionPath: functionPath,
+      isCustom: true,
     );
   });
 

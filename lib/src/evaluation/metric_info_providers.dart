@@ -241,9 +241,8 @@ class ToolCallCountV1MetricInfoProvider extends MetricInfoProvider {
     return MetricInfo(
       metricName: PrebuiltMetricNames.toolCallCountV1,
       description: 'Counts the total number of tool calls per invocation.',
-      metricValueInfo: MetricValueInfo(
-        interval: Interval(minValue: 0.0, maxValue: double.infinity),
-      ),
+      metricValueInfo: MetricValueInfo(),
+      requiresThreshold: false,
     );
   }
 }
@@ -255,9 +254,8 @@ class InferenceCallCountV1MetricInfoProvider extends MetricInfoProvider {
     return MetricInfo(
       metricName: PrebuiltMetricNames.inferenceCallCountV1,
       description: 'Counts the total number of LLM inference calls.',
-      metricValueInfo: MetricValueInfo(
-        interval: Interval(minValue: 0.0, maxValue: double.infinity),
-      ),
+      metricValueInfo: MetricValueInfo(),
+      requiresThreshold: false,
     );
   }
 }
@@ -270,9 +268,8 @@ class InvocationDurationV1MetricInfoProvider extends MetricInfoProvider {
       metricName: PrebuiltMetricNames.invocationDurationV1,
       description:
           'Measures total invocation duration in seconds across model, tool, and framework time.',
-      metricValueInfo: MetricValueInfo(
-        interval: Interval(minValue: 0.0, maxValue: double.infinity),
-      ),
+      metricValueInfo: MetricValueInfo(),
+      requiresThreshold: false,
     );
   }
 }
@@ -284,9 +281,8 @@ class TokenUsageV1MetricInfoProvider extends MetricInfoProvider {
     return MetricInfo(
       metricName: PrebuiltMetricNames.tokenUsageV1,
       description: 'Tracks total token consumption across an invocation.',
-      metricValueInfo: MetricValueInfo(
-        interval: Interval(minValue: 0.0, maxValue: double.infinity),
-      ),
+      metricValueInfo: MetricValueInfo(),
+      requiresThreshold: false,
     );
   }
 }

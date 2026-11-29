@@ -6,7 +6,6 @@ import 'dart:math' as math;
 
 import '../agents/base_agent.dart';
 import '../agents/llm_agent.dart';
-import '../evaluation/efficiency_evaluators.dart';
 import '../evaluation/eval_metrics.dart';
 import '../features/_feature_decorator.dart';
 import '../features/_feature_registry.dart';

@@ -4,7 +4,6 @@ library;
 import 'dart:developer' as developer;
 
 import '../models/llm_response.dart';
-import '../types/content.dart';
 import 'eval_case.dart';
 import 'eval_metrics.dart';
 import 'eval_rubrics.dart';
@@ -268,10 +267,10 @@ String _normalizeText(Object? text) {
 }
 
 /// Base evaluator for rubric-driven LLM-as-a-judge metrics.
-abstract class RubricBasedEvaluator extends LlmAsJudge {
+abstract class RubricBasedEvaluator extends LlmAsJudge<RubricsBasedCriterion> {
   /// Creates a rubric-based evaluator.
   RubricBasedEvaluator({
-    required EvalMetricSpec evalMetric,
+    required super.evalMetric,
     AutoRaterResponseParser? autoRaterResponseParser,
     PerInvocationResultsAggregator? perInvocationResultsAggregator,
     InvocationResultsSummarizer? invocationResultsSummarizer,
@@ -285,17 +284,11 @@ abstract class RubricBasedEvaluator extends LlmAsJudge {
        _invocationResultsSummarizer =
            invocationResultsSummarizer ?? MeanInvocationResultsSummarizer(),
        _evalMetric = evalMetric,
-       super(evalMetric: evalMetric, expectedInvocationsRequired: false) {
-    if (evalMetric.criterion == null) {
-      throw ArgumentError(
-        '`${evalMetric.metricName}` metric expects a criterion of type '
-        '`$RubricsBasedCriterion`.',
-      );
-    }
-    _criterion = evalMetric.criterion is RubricsBasedCriterion
-        ? evalMetric.criterion! as RubricsBasedCriterion
-        : RubricsBasedCriterion.fromJson(evalMetric.criterion!.toJson());
-    _rubrics = _criterion.rubrics;
+       super(
+         expectedInvocationsRequired: false,
+         parseCriterion: _parseRubricsBasedCriterion,
+       ) {
+    _rubrics = criterion.rubrics;
   }
 
   /// Optional rubric type filter.
@@ -305,9 +298,15 @@ abstract class RubricBasedEvaluator extends LlmAsJudge {
   final InvocationResultsSummarizer _invocationResultsSummarizer;
   final EvalMetricSpec _evalMetric;
 
-  late final RubricsBasedCriterion _criterion;
   late final List<Rubric> _rubrics;
   List<Rubric>? _effectiveRubricsList;
+
+  static RubricsBasedCriterion _parseRubricsBasedCriterion(BaseCriterion raw) {
+    if (raw is RubricsBasedCriterion) {
+      return raw;
+    }
+    return RubricsBasedCriterion.fromJson(raw.toJson());
+  }
 
   @override
   Type get criterionType => RubricsBasedCriterion;
@@ -377,10 +376,7 @@ abstract class RubricBasedEvaluator extends LlmAsJudge {
     LlmResponse autoRaterResponse,
   ) {
     final String responseText =
-        autoRaterResponse.content?.parts
-            .map((Part part) => part.text ?? '')
-            .join('\n') ??
-        '';
+        getTextFromContent(autoRaterResponse.content) ?? '';
     final List<RubricResponse> rubricResponses;
     if (responseText.trim().isEmpty) {
       developer.log(
@@ -457,7 +453,7 @@ abstract class RubricBasedEvaluator extends LlmAsJudge {
   PerInvocationResult aggregatePerInvocationSamples(
     List<PerInvocationResult> perInvocationSamples,
   ) {
-    final double threshold = _evalMetric.threshold ?? _criterion.threshold;
+    final double threshold = _evalMetric.threshold ?? criterion.threshold;
     return _perInvocationResultsAggregator.aggregate(
       perInvocationSamples,
       threshold,
@@ -468,7 +464,7 @@ abstract class RubricBasedEvaluator extends LlmAsJudge {
   EvaluationResult aggregateInvocationResults(
     List<PerInvocationResult> perInvocationResults,
   ) {
-    final double threshold = _evalMetric.threshold ?? _criterion.threshold;
+    final double threshold = _evalMetric.threshold ?? criterion.threshold;
     return _invocationResultsSummarizer.summarize(
       perInvocationResults,
       threshold,

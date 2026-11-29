@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../agents/common_configs.dart';
+import 'constants.dart';
 import 'eval_metrics.dart';
 import 'multi_run_aggregation_methods.dart';
 
@@ -789,6 +790,27 @@ EvalConfig getEvaluationCriteriaOrDefault(String? evalConfigFilePath) {
   return _defaultEvalConfig;
 }
 
+const List<String> _defaultEfficiencyMetrics = <String>[
+  PrebuiltMetricNames.toolCallCountV1,
+  PrebuiltMetricNames.inferenceCallCountV1,
+  PrebuiltMetricNames.tokenUsageV1,
+  PrebuiltMetricNames.invocationDurationV1,
+];
+
+/// Returns [evalMetrics] with the informational efficiency metrics added.
+List<EvalMetricSpec> appendDefaultEfficiencyMetrics(
+  List<EvalMetricSpec> evalMetrics,
+) {
+  final Set<String> requested = evalMetrics
+      .map((EvalMetricSpec m) => m.metricName)
+      .toSet();
+  return <EvalMetricSpec>[
+    ...evalMetrics,
+    for (final String metricName in _defaultEfficiencyMetrics)
+      if (!requested.contains(metricName)) EvalMetricSpec(metricName: metricName),
+  ];
+}
+
 /// Converts [evalConfig] criteria into normalized metric specs.
 List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
   final List<EvalMetricSpec> results = <EvalMetricSpec>[];
@@ -808,6 +830,7 @@ List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
           threshold: threshold,
           criterion: BaseCriterion(threshold: threshold),
           customFunctionPath: customFunctionPath,
+          configCustomFunctionPath: customFunctionPath,
         ),
       );
       return;
@@ -821,6 +844,7 @@ List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
           threshold: criterion.threshold,
           criterion: criterion,
           customFunctionPath: customFunctionPath,
+          configCustomFunctionPath: customFunctionPath,
         ),
       );
       return;
@@ -830,7 +854,7 @@ List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
       'Unexpected criterion type `${criterionValue.runtimeType}` for metric `$metricName`.',
     );
   });
-  return results;
+  return appendDefaultEfficiencyMetrics(results);
 }
 
 Map<String, Object?> _castJsonMap(Object? value) {
@@ -848,12 +872,15 @@ class LiveModelConfig {
     this.speechConfig,
     this.enableInputAudioTranscription = true,
     this.enableOutputAudioTranscription = true,
+    this.timeoutSeconds = defaultLiveTimeoutSeconds,
   });
 
   /// Parses a [LiveModelConfig] from JSON.
   factory LiveModelConfig.fromJson(Map<String, Object?> json) {
     final Object? rawModalities =
         json['responseModalities'] ?? json['response_modalities'];
+    final Object? rawTimeout =
+        json['timeoutSeconds'] ?? json['timeout_seconds'];
     return LiveModelConfig(
       responseModalities: rawModalities is Iterable
           ? rawModalities.map((Object? e) => '$e').toList(growable: false)
@@ -871,6 +898,9 @@ class LiveModelConfig {
                   json['enable_output_audio_transcription'])
               as bool? ??
           true,
+      timeoutSeconds: rawTimeout is int
+          ? rawTimeout
+          : (rawTimeout is num ? rawTimeout.toInt() : defaultLiveTimeoutSeconds),
     );
   }
 
@@ -886,6 +916,9 @@ class LiveModelConfig {
   /// Whether output audio transcription is enabled.
   final bool enableOutputAudioTranscription;
 
+  /// Timeout in seconds for live model turn completion.
+  final int timeoutSeconds;
+
   /// Serializes this configuration to JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
@@ -893,6 +926,7 @@ class LiveModelConfig {
       if (speechConfig != null) 'speech_config': speechConfig,
       'enable_input_audio_transcription': enableInputAudioTranscription,
       'enable_output_audio_transcription': enableOutputAudioTranscription,
+      'timeout_seconds': timeoutSeconds,
     };
   }
 }
