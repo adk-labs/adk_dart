@@ -650,10 +650,10 @@ void main() {
       ).readAsStringSync();
 
       final int extraInstallIdx = dockerfile.indexOf(
-        'RUN pip install --no-cache-dir "/tmp/extra_packages/patched-1.0.0-py3-none-any.whl"',
+        'RUN ["pip","install","/tmp/extra_packages/patched-1.0.0-py3-none-any.whl"]',
       );
       final int reqsInstallIdx = dockerfile.indexOf(
-        'RUN pip install --no-cache-dir -r "/app/agents/my_agent/requirements.txt"',
+        'RUN ["pip","install","-r","/app/agents/my_agent/requirements.txt"]',
       );
       final int reinstallIdx = dockerfile.indexOf(
         'RUN ["pip","install","--force-reinstall","--no-deps","/tmp/extra_packages/patched-1.0.0-py3-none-any.whl"]',

@@ -31,18 +31,27 @@ Future<Process> Function(
 devDeployProcessStarterTestingOverride;
 
 final RegExp _controlCharPattern = RegExp(r'[\x00-\x1f\x7f]');
-final RegExp _regionPattern = RegExp(r'^[a-z]+-[a-z]+[0-9]+$');
-final RegExp _projectPattern = RegExp(r'^[a-z][a-z0-9.:-]{4,61}[a-z0-9]$');
+final RegExp _regionPattern = RegExp(
+  r'^(?:global|[a-z][a-z0-9-]{1,30}[a-z0-9])$',
+);
+final RegExp _projectPattern = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]$');
 final RegExp _k8sServiceNamePattern = RegExp(
   r'^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$',
 );
 final RegExp _clusterNamePattern = RegExp(
   r'^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$',
 );
-final RegExp _agentEngineIdPattern = RegExp(r'^[0-9]+$');
+final RegExp _agentEngineIdPattern = RegExp(r'^[a-zA-Z0-9_-]{1,128}$');
+final RegExp _fullResourceNamePattern = RegExp(
+  r'^projects/[^/]+/locations/[^/]+/reasoningEngines/[^/]+$',
+);
 final RegExp _ansiEscapePattern = RegExp(
   r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])',
 );
+
+/// Tracks active in-flight deploys keyed by app name to prevent concurrent
+/// deploys for the same app.
+final Map<String, Object?> _deploysInFlight = <String, Object?>{};
 
 const Set<String> _validLogLevels = <String>{
   'DEBUG',
@@ -138,53 +147,52 @@ typedef DeployDefaults = DeployDefaultsResponse;
 class DeployDefaultsResponse {
   /// Creates a [DeployDefaultsResponse].
   const DeployDefaultsResponse({
-    this.project = '',
-    this.projectSource = 'none',
-    this.region = 'us-central1',
-    this.regionSource = 'default',
-    this.displayName = '',
-    this.description = '',
-    this.serviceName = '',
-    this.envFile = '',
+    this.project,
+    this.projectSource,
+    this.region,
+    this.regionSource,
+    this.displayName,
+    this.description,
+    this.serviceName,
+    this.envFile,
   });
 
-  /// Detected Google Cloud project ID, or empty string if none.
-  final String project;
+  /// Detected Google Cloud project ID, or `null` if none.
+  final String? project;
 
-  /// Source of [project]: `'env'`, `'dotenv'`, `'gcloud'`, or `'none'`.
-  final String projectSource;
+  /// Source of [project]: `'dotenv'`, `'environment'`, `'gcloud'`, or `null`.
+  final String? projectSource;
 
-  /// Detected Google Cloud region (defaults to `'us-central1'`).
-  final String region;
+  /// Detected Google Cloud region, or `null` if none.
+  final String? region;
 
-  /// Source of [region]: `'env'`, `'dotenv'`, `'gcloud'`, or `'default'`.
-  final String regionSource;
+  /// Source of [region]: `'dotenv'`, `'environment'`, or `null`.
+  final String? regionSource;
 
-  /// Default display name derived from the root agent or app name.
-  final String displayName;
+  /// Default display name derived from the root agent, config, or app name.
+  final String? displayName;
 
-  /// Default description derived from the root agent.
-  final String description;
+  /// Default description derived from the root agent or config.
+  final String? description;
 
   /// Sanitized Cloud Run / GKE service name derived from the app name.
-  final String serviceName;
+  final String? serviceName;
 
-  /// Relative `.env` path (`'.env'`) if present in the agent directory, else `''`.
-  final String envFile;
+  /// Path to `.env` that supplied values, or `null` if none was found.
+  final String? envFile;
 
   /// Creates a [DeployDefaultsResponse] from a JSON map.
   factory DeployDefaultsResponse.fromJson(Map<String, Object?> json) {
     return DeployDefaultsResponse(
-      project: '${json['project'] ?? ''}',
+      project: json['project'] as String?,
       projectSource:
-          '${json['projectSource'] ?? json['project_source'] ?? 'none'}',
-      region: '${json['region'] ?? 'us-central1'}',
-      regionSource:
-          '${json['regionSource'] ?? json['region_source'] ?? 'default'}',
-      displayName: '${json['displayName'] ?? json['display_name'] ?? ''}',
-      description: '${json['description'] ?? ''}',
-      serviceName: '${json['serviceName'] ?? json['service_name'] ?? ''}',
-      envFile: '${json['envFile'] ?? json['env_file'] ?? ''}',
+          (json['projectSource'] ?? json['project_source']) as String?,
+      region: json['region'] as String?,
+      regionSource: (json['regionSource'] ?? json['region_source']) as String?,
+      displayName: (json['displayName'] ?? json['display_name']) as String?,
+      description: json['description'] as String?,
+      serviceName: (json['serviceName'] ?? json['service_name']) as String?,
+      envFile: (json['envFile'] ?? json['env_file']) as String?,
     );
   }
 
@@ -207,11 +215,13 @@ class DeployDefaultsResponse {
 abstract class BaseDeployRequest {
   /// Creates a [BaseDeployRequest] and validates common fields.
   BaseDeployRequest({
-    required String project,
+    String? project,
     required String region,
     this.adkVersion,
     this.tempFolder,
-  }) : project = _validateProject(project),
+  }) : project = (project == null || project.trim().isEmpty)
+           ? null
+           : _validateProject(project),
        region = _validateRegion(region) {
     if (adkVersion != null && adkVersion!.isNotEmpty) {
       _rejectFlagAndControlChars(adkVersion!, fieldName: 'adkVersion');
@@ -221,8 +231,8 @@ abstract class BaseDeployRequest {
     }
   }
 
-  /// Target Google Cloud project ID.
-  final String project;
+  /// Target Google Cloud project ID, or `null` when omitted.
+  final String? project;
 
   /// Target Google Cloud region.
   final String region;
@@ -239,7 +249,7 @@ abstract class BaseDeployRequest {
   /// Builds the common CLI flags (`--project`, `--region`, etc.).
   List<String> commonFlags() {
     return <String>[
-      '--project=$project',
+      if (project != null && project!.isNotEmpty) '--project=$project',
       '--region=$region',
       if (adkVersion != null && adkVersion!.isNotEmpty)
         '--adk_version=$adkVersion',
@@ -256,7 +266,7 @@ abstract class BaseDeployRequest {
 class AgentEngineDeployRequest extends BaseDeployRequest {
   /// Creates and validates an [AgentEngineDeployRequest].
   AgentEngineDeployRequest({
-    required super.project,
+    super.project,
     required super.region,
     super.adkVersion,
     super.tempFolder,
@@ -291,11 +301,13 @@ class AgentEngineDeployRequest extends BaseDeployRequest {
     }
     if (agentEngineId.isNotEmpty) {
       _rejectFlagAndControlChars(agentEngineId, fieldName: 'agentEngineId');
-      if (!_agentEngineIdPattern.hasMatch(agentEngineId)) {
+      if (!_agentEngineIdPattern.hasMatch(agentEngineId) &&
+          !_fullResourceNamePattern.hasMatch(agentEngineId)) {
         throw ArgumentError.value(
           agentEngineId,
           'agentEngineId',
-          'agentEngineId must be a numeric ID.',
+          'agentEngineId must be a bare id or a full resource name of the '
+              'form projects/{project}/locations/{location}/reasoningEngines/{id}.',
         );
       }
     }
@@ -351,7 +363,7 @@ class AgentEngineDeployRequest extends BaseDeployRequest {
             .toList() ??
         const <String>[];
     return AgentEngineDeployRequest(
-      project: '${json['project'] ?? ''}',
+      project: json['project'] as String?,
       region: '${json['region'] ?? ''}',
       adkVersion: (json['adkVersion'] ?? json['adk_version']) as String?,
       tempFolder: (json['tempFolder'] ?? json['temp_folder']) as String?,
@@ -416,7 +428,7 @@ class AgentEngineDeployRequest extends BaseDeployRequest {
 class CloudRunDeployRequest extends BaseDeployRequest {
   /// Creates and validates a [CloudRunDeployRequest].
   CloudRunDeployRequest({
-    required super.project,
+    super.project,
     required super.region,
     super.adkVersion,
     super.tempFolder,
@@ -425,6 +437,7 @@ class CloudRunDeployRequest extends BaseDeployRequest {
     this.port = 8000,
     this.traceToCloud = false,
     this.withUi = false,
+    this.allowUnauthenticated = false,
     this.logLevel,
     this.allowOrigins = const <String>[],
     this.sessionServiceUri = '',
@@ -505,6 +518,9 @@ class CloudRunDeployRequest extends BaseDeployRequest {
   /// Whether to deploy with the ADK Dev UI enabled.
   final bool withUi;
 
+  /// Whether the deployed Cloud Run service allows unauthenticated invocations.
+  final bool allowUnauthenticated;
+
   /// Optional server log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`).
   final String? logLevel;
 
@@ -543,7 +559,7 @@ class CloudRunDeployRequest extends BaseDeployRequest {
         ? rawPort
         : (rawPort is num ? rawPort.toInt() : int.tryParse('$rawPort') ?? 8000);
     return CloudRunDeployRequest(
-      project: '${json['project'] ?? ''}',
+      project: json['project'] as String?,
       region: '${json['region'] ?? ''}',
       adkVersion: (json['adkVersion'] ?? json['adk_version']) as String?,
       tempFolder: (json['tempFolder'] ?? json['temp_folder']) as String?,
@@ -553,6 +569,10 @@ class CloudRunDeployRequest extends BaseDeployRequest {
       traceToCloud:
           (json['traceToCloud'] ?? json['trace_to_cloud']) as bool? ?? false,
       withUi: (json['withUi'] ?? json['with_ui']) as bool? ?? false,
+      allowUnauthenticated:
+          (json['allowUnauthenticated'] ?? json['allow_unauthenticated'])
+              as bool? ??
+          false,
       logLevel: (json['logLevel'] ?? json['log_level']) as String?,
       allowOrigins: allowOrigins,
       sessionServiceUri:
@@ -573,6 +593,9 @@ class CloudRunDeployRequest extends BaseDeployRequest {
 
   @override
   List<String> targetFlags() {
+    final String exposure = allowUnauthenticated
+        ? '--allow-unauthenticated'
+        : '--no-allow-unauthenticated';
     return <String>[
       if (serviceName.isNotEmpty) '--service_name=$serviceName',
       if (appName.isNotEmpty) '--app_name=$appName',
@@ -589,6 +612,7 @@ class CloudRunDeployRequest extends BaseDeployRequest {
         '--artifact_service_uri=$artifactServiceUri',
       if (memoryServiceUri.isNotEmpty) '--memory_service_uri=$memoryServiceUri',
       useLocalStorage ? '--use_local_storage' : '--no-use_local_storage',
+      '--provider-args=$exposure',
     ];
   }
 }
@@ -597,7 +621,7 @@ class CloudRunDeployRequest extends BaseDeployRequest {
 class GkeDeployRequest extends BaseDeployRequest {
   /// Creates and validates a [GkeDeployRequest].
   GkeDeployRequest({
-    required super.project,
+    super.project,
     required super.region,
     required String clusterName,
     super.adkVersion,
@@ -737,7 +761,7 @@ class GkeDeployRequest extends BaseDeployRequest {
         ? rawPort
         : (rawPort is num ? rawPort.toInt() : int.tryParse('$rawPort') ?? 8000);
     return GkeDeployRequest(
-      project: '${json['project'] ?? ''}',
+      project: json['project'] as String?,
       region: '${json['region'] ?? ''}',
       clusterName: '${json['clusterName'] ?? json['cluster_name'] ?? ''}',
       adkVersion: (json['adkVersion'] ?? json['adk_version']) as String?,
@@ -768,6 +792,7 @@ class GkeDeployRequest extends BaseDeployRequest {
   List<String> targetFlags() {
     return <String>[
       '--cluster_name=$clusterName',
+      '--service_type=$serviceType',
       if (serviceName.isNotEmpty) '--service_name=$serviceName',
       '--port=$port',
       if (traceToCloud) '--trace_to_cloud',
@@ -927,12 +952,13 @@ String stripAnsi(String text) {
 }
 
 final RegExp _agentEngineResourcePattern = RegExp(
-  r'''(projects/[^\s"'`]+/locations/([a-z0-9-]+)/reasoningEngines/([0-9]+))''',
+  r'''(projects/[^\s/"'`]+/locations/([a-z0-9-]+)/reasoningEngines/([^\s/'"]+))''',
 );
 final RegExp _cloudRunUrlPattern = RegExp(
   r'Service URL:\s*(https://[^\s]+)|(https://[a-z0-9-]+-[a-z0-9]+-[a-z]{2}\.a\.run\.app\b|https://[a-z0-9-]+-[0-9]+\.[a-z0-9-]+\.run\.app\b)',
   caseSensitive: false,
 );
+final RegExp _deployFailedPattern = RegExp(r'^Deploy failed:', multiLine: true);
 
 /// Parses `adk deploy agent_engine` output into a structured result dictionary.
 Map<String, Object?> parseAgentEngineOutput(
@@ -940,34 +966,38 @@ Map<String, Object?> parseAgentEngineOutput(
   required int exitCode,
 }) {
   final String clean = stripAnsi(log);
-  final RegExpMatch? match = _agentEngineResourcePattern.firstMatch(clean);
+  final Iterable<RegExpMatch> matches = _agentEngineResourcePattern.allMatches(
+    clean,
+  );
+  final RegExpMatch? match = matches.isEmpty ? null : matches.last;
   if (exitCode == 0 && match != null) {
     final String resourceName = match.group(1)!;
     final String location = match.group(2)!;
     final String engineId = match.group(3)!;
     final List<String> parts = resourceName.split('/');
     final String project = parts.length > 1 ? parts[1] : '';
-    final String playgroundUrl =
-        'https://console.cloud.google.com/vertex-ai/agents/locations/$location/agent-engines/$engineId/playground?project=$project';
     final String consoleUrl =
-        'https://console.cloud.google.com/vertex-ai/agents/locations/$location/agent-engines/$engineId?project=$project';
+        'https://console.cloud.google.com/vertex-ai/agents/agent-engines/locations/$location/agent-engines/$engineId/playground?project=$project';
     return <String, Object?>{
       'target': 'agent_engine',
       'status': 'succeeded',
       'resourceName': resourceName,
       'agentEngineId': engineId,
-      'playgroundUrl': playgroundUrl,
+      'playgroundUrl': consoleUrl,
       'consoleUrl': consoleUrl,
     };
   }
   if (exitCode == 0) {
     return <String, Object?>{
       'target': 'agent_engine',
-      'status': 'succeeded',
+      'status': 'failed',
       'resourceName': null,
       'agentEngineId': null,
       'playgroundUrl': null,
       'consoleUrl': null,
+      'message':
+          'adk deploy exited cleanly but reported no Agent Runtime resource '
+          'name, so nothing was deployed. Check the log above.',
     };
   }
   return <String, Object?>{
@@ -1026,8 +1056,18 @@ Map<String, Object?> parseGkeOutput(
 }) {
   final String clean = stripAnsi(log);
   if (exitCode == 0) {
+    if (_deployFailedPattern.hasMatch(clean)) {
+      return <String, Object?>{
+        'target': 'gke',
+        'status': 'failed',
+        'serviceName': serviceName,
+        'serviceType': serviceType,
+        'message':
+            'adk deploy reported a failure but exited cleanly. Check the log above.',
+      };
+    }
     final String portForwardCommand =
-        'kubectl port-forward svc/$serviceName $port:$port';
+        'kubectl port-forward svc/$serviceName 8080:80';
     return <String, Object?>{
       'target': 'gke',
       'status': 'succeeded',
@@ -1107,6 +1147,23 @@ Future<String?> _defaultGcloudRunner(List<String> args) async {
   }
 }
 
+File? _findDotEnv(String agentDir) {
+  Directory current = Directory(agentDir).absolute;
+  while (true) {
+    final File candidate = File(
+      '${current.path}${Platform.pathSeparator}.env',
+    );
+    if (candidate.existsSync()) {
+      return candidate;
+    }
+    final Directory parent = current.parent;
+    if (parent.path == current.path) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
 /// Detects default deployment settings for [appName] inside [agentsRoot].
 Future<DeployDefaultsResponse> detectDeployDefaults({
   required String agentsRoot,
@@ -1117,26 +1174,27 @@ Future<DeployDefaultsResponse> detectDeployDefaults({
 }) async {
   final String agentDir = resolveAgentDir(agentsRoot, appName);
   final Map<String, String> env = environment ?? Platform.environment;
-  final File dotEnvFile = File('$agentDir${Platform.pathSeparator}.env');
-  final bool hasDotEnv = dotEnvFile.existsSync();
-  final Map<String, String> dotEnv = _readDotEnvFile(dotEnvFile);
+  final File? dotEnvFile = _findDotEnv(agentDir);
+  final Map<String, String> dotEnv = dotEnvFile != null
+      ? _readDotEnvFile(dotEnvFile)
+      : const <String, String>{};
   final Future<String?> Function(List<String> args) runGcloud =
       gcloudRunner ??
       devDeployGcloudRunnerTestingOverride ??
       _defaultGcloudRunner;
 
-  String project = '';
-  String projectSource = 'none';
-  final String? envProject =
-      env['GOOGLE_CLOUD_PROJECT'] ?? env['GCLOUD_PROJECT'];
+  String? project;
+  String? projectSource;
   final String? dotEnvProject =
       dotEnv['GOOGLE_CLOUD_PROJECT'] ?? dotEnv['GCLOUD_PROJECT'];
-  if (envProject != null && envProject.trim().isNotEmpty) {
-    project = envProject.trim();
-    projectSource = 'env';
-  } else if (dotEnvProject != null && dotEnvProject.trim().isNotEmpty) {
+  final String? envProject =
+      env['GOOGLE_CLOUD_PROJECT'] ?? env['GCLOUD_PROJECT'];
+  if (dotEnvProject != null && dotEnvProject.trim().isNotEmpty) {
     project = dotEnvProject.trim();
     projectSource = 'dotenv';
+  } else if (envProject != null && envProject.trim().isNotEmpty) {
+    project = envProject.trim();
+    projectSource = 'environment';
   } else {
     final String? gcloudProject = await runGcloud(const <String>[
       'config',
@@ -1149,34 +1207,25 @@ Future<DeployDefaultsResponse> detectDeployDefaults({
     }
   }
 
-  String region = 'us-central1';
-  String regionSource = 'default';
-  final String? envRegion =
-      env['GOOGLE_CLOUD_LOCATION'] ?? env['CLOUDSDK_COMPUTE_REGION'];
+  String? region;
+  String? regionSource;
   final String? dotEnvRegion =
       dotEnv['GOOGLE_CLOUD_LOCATION'] ?? dotEnv['CLOUDSDK_COMPUTE_REGION'];
-  if (envRegion != null && envRegion.trim().isNotEmpty) {
-    region = envRegion.trim();
-    regionSource = 'env';
-  } else if (dotEnvRegion != null && dotEnvRegion.trim().isNotEmpty) {
+  final String? envRegion =
+      env['GOOGLE_CLOUD_LOCATION'] ?? env['CLOUDSDK_COMPUTE_REGION'];
+  if (dotEnvRegion != null && dotEnvRegion.trim().isNotEmpty) {
     region = dotEnvRegion.trim();
     regionSource = 'dotenv';
-  } else {
-    final String? gcloudRegion =
-        await runGcloud(const <String>['config', 'get-value', 'run/region']) ??
-        await runGcloud(const <String>[
-          'config',
-          'get-value',
-          'compute/region',
-        ]);
-    if (gcloudRegion != null && gcloudRegion.isNotEmpty) {
-      region = gcloudRegion;
-      regionSource = 'gcloud';
-    }
+  } else if (envRegion != null && envRegion.trim().isNotEmpty) {
+    region = envRegion.trim();
+    regionSource = 'environment';
   }
 
-  String displayName = appName;
-  String description = '';
+  final String folderName = _basename(agentDir).isNotEmpty
+      ? _basename(agentDir)
+      : appName;
+  String displayName = folderName;
+  String? description;
   if (rootAgent != null) {
     try {
       final dynamic dynAgent = rootAgent;
@@ -1191,6 +1240,25 @@ Future<DeployDefaultsResponse> detectDeployDefaults({
     } catch (_) {}
   }
 
+  final File configFile = File(
+    '$agentDir${Platform.pathSeparator}.agent_engine_config.json',
+  );
+  if (configFile.existsSync()) {
+    try {
+      final Object? decoded = jsonDecode(configFile.readAsStringSync());
+      if (decoded is Map) {
+        final Object? cfgDisplay = decoded['display_name'];
+        if (cfgDisplay is String && cfgDisplay.trim().isNotEmpty) {
+          displayName = cfgDisplay.trim();
+        }
+        final Object? cfgDesc = decoded['description'];
+        if (cfgDesc is String && cfgDesc.trim().isNotEmpty) {
+          description = cfgDesc.trim();
+        }
+      }
+    } catch (_) {}
+  }
+
   return DeployDefaultsResponse(
     project: project,
     projectSource: projectSource,
@@ -1198,13 +1266,13 @@ Future<DeployDefaultsResponse> detectDeployDefaults({
     regionSource: regionSource,
     displayName: displayName,
     description: description,
-    serviceName: sanitizeServiceName(appName),
-    envFile: hasDotEnv ? '.env' : '',
+    serviceName: sanitizeServiceName(folderName),
+    envFile: dotEnvFile?.path,
   );
 }
 
 /// Streams a deployment execution over [response] as `text/plain; charset=utf-8`
-/// and appends `[resultMarker]\n<json>\n` at completion.
+/// and appends `\n[resultMarker] <json>\n` at completion.
 Future<void> streamDeploySubprocess({
   required HttpResponse response,
   required BaseDeployRequest request,
@@ -1285,8 +1353,7 @@ Future<void> streamDeploySubprocess({
     logBuffer.toString(),
     exitCode,
   );
-  response.writeln(resultMarker);
-  response.writeln(jsonEncode(resultPayload));
+  response.write('\n$resultMarker ${jsonEncode(resultPayload)}\n');
   await response.flush();
   await response.close();
 }
@@ -1297,6 +1364,7 @@ Future<void> _runDeployInProcess(
   void Function(String line) emitLine,
 ) async {
   final String defaultService = sanitizeServiceName(_basename(agentDir));
+  final String resolvedProject = request.project ?? '';
   List<String> commandArgs;
   if (request is AgentEngineDeployRequest) {
     final String resolvedConfigFile = request.agentEngineConfigFile.isNotEmpty
@@ -1309,9 +1377,9 @@ Future<void> _runDeployInProcess(
     commandArgs = toAgentEngine(
       DeployCommand(
         service: defaultService,
-        project: request.project,
+        project: resolvedProject,
         region: request.region,
-        image: 'gcr.io/${request.project}/$defaultService:latest',
+        image: 'gcr.io/$resolvedProject/$defaultService:latest',
         agentFolder: agentDir,
         adkVersion: request.adkVersion,
         tempFolder: request.tempFolder,
@@ -1332,9 +1400,9 @@ Future<void> _runDeployInProcess(
     commandArgs = toCloudRun(
       DeployCommand(
         service: effectiveService,
-        project: request.project,
+        project: resolvedProject,
         region: request.region,
-        image: 'gcr.io/${request.project}/$effectiveService:latest',
+        image: 'gcr.io/$resolvedProject/$effectiveService:latest',
         agentFolder: agentDir,
         appName: request.appName.isEmpty ? null : request.appName,
         tempFolder: request.tempFolder,
@@ -1364,9 +1432,9 @@ Future<void> _runDeployInProcess(
     commandArgs = toGke(
       DeployCommand(
         service: effectiveService,
-        project: request.project,
+        project: resolvedProject,
         region: request.region,
-        image: 'gcr.io/${request.project}/$effectiveService:latest',
+        image: 'gcr.io/$resolvedProject/$effectiveService:latest',
         clusterName: request.clusterName,
         serviceType: request.serviceType,
         agentFolder: agentDir,
@@ -1546,14 +1614,29 @@ Future<bool> handleDevDeployRoute({
           AgentEngineDeployRequest.fromJson(body);
       // Validate optional files upfront so invalid paths return 422 before streaming.
       deployReq.targetFlags(agentDir: agentDir);
-      await streamDeploySubprocess(
-        response: request.response,
-        request: deployReq,
-        agentDir: agentDir,
-        processStarter: processStarter,
-        parseOutput: (String log, int exitCode) =>
-            parseAgentEngineOutput(log, exitCode: exitCode),
-      );
+      if (_deploysInFlight.containsKey(appName)) {
+        await _writeJsonResponse(
+          request.response,
+          HttpStatus.conflict,
+          <String, Object?>{
+            'detail': 'A deploy of $appName is already running.',
+          },
+        );
+        return true;
+      }
+      _deploysInFlight[appName] = null;
+      try {
+        await streamDeploySubprocess(
+          response: request.response,
+          request: deployReq,
+          agentDir: agentDir,
+          processStarter: processStarter,
+          parseOutput: (String log, int exitCode) =>
+              parseAgentEngineOutput(log, exitCode: exitCode),
+        );
+      } finally {
+        _deploysInFlight.remove(appName);
+      }
       return true;
     }
 
@@ -1561,47 +1644,77 @@ Future<bool> handleDevDeployRoute({
       final CloudRunDeployRequest deployReq = CloudRunDeployRequest.fromJson(
         body,
       );
+      if (_deploysInFlight.containsKey(appName)) {
+        await _writeJsonResponse(
+          request.response,
+          HttpStatus.conflict,
+          <String, Object?>{
+            'detail': 'A deploy of $appName is already running.',
+          },
+        );
+        return true;
+      }
+      _deploysInFlight[appName] = null;
       final String effectiveServiceName = deployReq.serviceName.isNotEmpty
           ? deployReq.serviceName
           : sanitizeServiceName(
               deployReq.appName.isNotEmpty ? deployReq.appName : appName,
             );
-      await streamDeploySubprocess(
-        response: request.response,
-        request: deployReq,
-        agentDir: agentDir,
-        processStarter: processStarter,
-        parseOutput: (String log, int exitCode) => parseCloudRunOutput(
-          log,
-          exitCode: exitCode,
-          serviceName: effectiveServiceName,
-          region: deployReq.region,
-          project: deployReq.project,
-        ),
-      );
+      try {
+        await streamDeploySubprocess(
+          response: request.response,
+          request: deployReq,
+          agentDir: agentDir,
+          processStarter: processStarter,
+          parseOutput: (String log, int exitCode) => parseCloudRunOutput(
+            log,
+            exitCode: exitCode,
+            serviceName: effectiveServiceName,
+            region: deployReq.region,
+            project: deployReq.project,
+          ),
+        );
+      } finally {
+        _deploysInFlight.remove(appName);
+      }
       return true;
     }
 
     if (action == 'gke') {
       final GkeDeployRequest deployReq = GkeDeployRequest.fromJson(body);
+      if (_deploysInFlight.containsKey(appName)) {
+        await _writeJsonResponse(
+          request.response,
+          HttpStatus.conflict,
+          <String, Object?>{
+            'detail': 'A deploy of $appName is already running.',
+          },
+        );
+        return true;
+      }
+      _deploysInFlight[appName] = null;
       final String effectiveServiceName = deployReq.serviceName.isNotEmpty
           ? deployReq.serviceName
           : sanitizeServiceName(
               deployReq.appName.isNotEmpty ? deployReq.appName : appName,
             );
-      await streamDeploySubprocess(
-        response: request.response,
-        request: deployReq,
-        agentDir: agentDir,
-        processStarter: processStarter,
-        parseOutput: (String log, int exitCode) => parseGkeOutput(
-          log,
-          exitCode: exitCode,
-          serviceName: effectiveServiceName,
-          serviceType: deployReq.serviceType,
-          port: deployReq.port,
-        ),
-      );
+      try {
+        await streamDeploySubprocess(
+          response: request.response,
+          request: deployReq,
+          agentDir: agentDir,
+          processStarter: processStarter,
+          parseOutput: (String log, int exitCode) => parseGkeOutput(
+            log,
+            exitCode: exitCode,
+            serviceName: effectiveServiceName,
+            serviceType: deployReq.serviceType,
+            port: deployReq.port,
+          ),
+        );
+      } finally {
+        _deploysInFlight.remove(appName);
+      }
       return true;
     }
   } on ArgumentError catch (error) {

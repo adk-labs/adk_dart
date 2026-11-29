@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 
 import '../version.dart';
+import 'deployers/_cloud_run_deployer.dart';
+import 'deployers/_docker_deployer.dart';
 import 'deployers/_dockerfile_template.dart';
 import 'http_agent_engine_runtimes_client.dart';
 
@@ -383,6 +385,18 @@ typedef DeployCommandRunner =
       required IOSink err,
       required Map<String, String> environment,
     });
+
+/// Signature for pluggable process execution in multi-step deploy workflows.
+typedef DeployProcessRunner =
+    Future<ProcessResult> Function(
+      String executable,
+      List<String> arguments, {
+      String? workingDirectory,
+    });
+
+/// Testing override for multi-step deploy process execution.
+@visibleForTesting
+DeployProcessRunner? deployProcessRunnerTestingOverride;
 
 /// Usage text printed by `adk deploy --help`.
 const String deployUsage = '''
@@ -832,9 +846,14 @@ String buildExtraPackagesSetup({
     '# Copy extra packages - Start',
     ...effectiveCopyLines,
   ];
-  for (final String name in effectiveInstallable) {
-    final String safeName = validateExtraPackageName(name);
-    lines.add('RUN pip install --no-cache-dir "/tmp/extra_packages/$safeName"');
+  if (effectiveInstallable.isNotEmpty) {
+    final List<String> installTargets = effectiveInstallable
+        .map(
+          (String name) =>
+              '/tmp/extra_packages/${validateExtraPackageName(name)}',
+        )
+        .toList();
+    lines.add('RUN ${toExecForm(<String>['pip', 'install', ...installTargets])}');
   }
   if (effectivePlain.isNotEmpty) {
     for (final String name in effectivePlain) {
@@ -1058,6 +1077,7 @@ Future<int> runDeployCommand(
   IOSink? errSink,
   Map<String, String>? environment,
   DeployCommandRunner? commandRunner,
+  DeployProcessRunner? processRunner,
   AgentEngineRuntimesClient? agentEngineClient,
 }) async {
   final IOSink out = outSink ?? stdout;
@@ -1241,13 +1261,71 @@ Future<int> runDeployCommand(
   }
 
   if (options.dryRun) {
-    out.writeln(gcloudCommand.join(' '));
+    if (options.target == DeployTarget.gke) {
+      for (final List<String> step in toGkePlan(command)) {
+        out.writeln(step.join(' '));
+      }
+    } else {
+      out.writeln(gcloudCommand.join(' '));
+    }
     return 0;
   }
 
-  final DeployCommandRunner runner =
-      commandRunner ?? defaultDeployRunnerTestingOverride ?? defaultDeployRunner;
-  return runner(gcloudCommand, out: out, err: err, environment: env);
+  final DeployCommandRunner? customRunner =
+      commandRunner ?? defaultDeployRunnerTestingOverride;
+  if (customRunner != null) {
+    return customRunner(gcloudCommand, out: out, err: err, environment: env);
+  }
+
+  final DeployProcessRunner effectiveProcessRunner =
+      processRunner ?? deployProcessRunnerTestingOverride ?? _defaultProcessRunner;
+  try {
+    switch (options.target) {
+      case DeployTarget.cloudRun:
+        await executeCloudRunDeploy(
+          command,
+          processRunner: effectiveProcessRunner,
+          out: out,
+          err: err,
+        );
+        return 0;
+      case DeployTarget.docker:
+        await executeDockerDeploy(
+          command,
+          processRunner: effectiveProcessRunner,
+          out: out,
+          err: err,
+        );
+        return 0;
+      case DeployTarget.agentEngine:
+        await executeAgentEngineDeploy(
+          command,
+          client: agentEngineClient,
+          processRunner: effectiveProcessRunner,
+          out: out,
+          err: err,
+        );
+        return 0;
+      case DeployTarget.gke:
+        await executeGkeDeploy(
+          command,
+          processRunner: effectiveProcessRunner,
+          out: out,
+          err: err,
+        );
+        return 0;
+    }
+  } on ProcessException catch (error) {
+    err.writeln('Deploy failed: ${error.message}');
+    return error.errorCode == 0 ? 1 : error.errorCode;
+  } on ArgumentError catch (error) {
+    err.writeln('${error.message}');
+    err.writeln(deployUsage);
+    return 64;
+  } on Object catch (error) {
+    err.writeln('Deploy failed: $error');
+    return 1;
+  }
 }
 
 /// Parses [args] into a typed [DeployCliOptions] instance.
@@ -2131,13 +2209,29 @@ List<String> toCloudRun(DeployCommand command) {
     command.project,
     '--region',
     command.region,
-    '--image',
-    command.image,
+    '--port',
+    '${command.port}',
+    if (command.tempFolder != null && command.tempFolder!.isNotEmpty) ...<String>[
+      '--source',
+      command.tempFolder!,
+    ] else ...<String>[
+      '--image',
+      command.image,
+    ],
     if (command.serviceAccount != null) ...<String>[
       '--service-account',
       command.serviceAccount!,
     ],
-    if (command.withCloudRunSandbox) '--execution-environment=gen2',
+    if (command.withCloudRunSandbox) '--sandbox-launcher',
+    '--verbosity',
+    command.logLevel.toLowerCase(),
+    if (command.envVars.isNotEmpty) ...<String>[
+      '--update-env-vars',
+      command.envVars.join(','),
+    ],
+    '--labels',
+    'created-by=adk',
+    ...command.providerArgs,
     ...command.extraArgs,
   ];
 }
@@ -2479,7 +2573,7 @@ Future<String> deployToAgentEngine({
   return resourceName;
 }
 
-/// The `gcloud alpha ai reasoning-engines deploy` command from [command].
+/// The `adk deploy agent_engine` command preview from [command].
 List<String> toAgentEngine(
   DeployCommand command, {
   IOSink? out,
@@ -2528,51 +2622,505 @@ List<String> toAgentEngine(
     resolvedDisplayName = command.displayName;
   }
   return <String>[
-    'gcloud',
-    'alpha',
-    'ai',
-    'reasoning-engines',
+    'adk',
     'deploy',
+    'agent_engine',
     if (command.project.isNotEmpty) ...<String>['--project', command.project],
-    '--region',
-    command.region,
-    '--image',
-    command.image,
+    if (command.region.isNotEmpty) ...<String>['--region', command.region],
     if (resolvedDisplayName != null && resolvedDisplayName.isNotEmpty) ...<String>[
-      '--display-name',
+      '--display_name',
       resolvedDisplayName,
     ],
+    if (command.agentEngineId != null &&
+        command.agentEngineId!.isNotEmpty) ...<String>[
+      '--agent_engine_id',
+      command.agentEngineId!,
+    ],
+    if (command.updateIfExists) '--update_if_exists',
     if (command.serviceAccount != null) ...<String>[
-      '--service-account',
+      '--service_account',
       command.serviceAccount!,
     ],
     if (command.workerPool != null && command.workerPool!.isNotEmpty) ...<String>[
-      '--worker-pool',
+      '--worker_pool',
       command.workerPool!,
     ],
+    if (command.agentFolder != null && command.agentFolder!.isNotEmpty)
+      command.agentFolder!,
     ...command.extraArgs,
   ];
 }
 
-/// The `gcloud container clusters get-credentials` command from [command].
-List<String> toGke(DeployCommand command) {
+/// Returns the ordered GKE deployment commands (`gcloud builds submit`,
+/// `gcloud container clusters get-credentials`, and `kubectl apply`).
+List<List<String>> toGkePlan(DeployCommand command) {
   validateGcloudExtraArgs(command.extraArgs);
   validateExtraPackages(command.extraPackages);
   if (command.pythonVersion != null) {
     validatePythonVersion(command.pythonVersion!);
   }
-  return <String>[
-    'gcloud',
-    'container',
-    'clusters',
-    'get-credentials',
-    command.clusterName?.isNotEmpty == true
-        ? command.clusterName!
-        : command.service,
-    '--project',
-    command.project,
-    '--region',
-    command.region,
-    ...command.extraArgs,
+  final String tempDir = (command.tempFolder != null &&
+          command.tempFolder!.isNotEmpty)
+      ? command.tempFolder!
+      : '.';
+  final String sep = Platform.pathSeparator;
+  final String cluster = command.clusterName?.isNotEmpty == true
+      ? command.clusterName!
+      : command.service;
+  return <List<String>>[
+    <String>[
+      'gcloud',
+      'builds',
+      'submit',
+      '--tag',
+      command.image,
+      '--project',
+      command.project,
+      '--verbosity',
+      command.logLevel.toLowerCase(),
+      tempDir,
+    ],
+    <String>[
+      'gcloud',
+      'container',
+      'clusters',
+      'get-credentials',
+      cluster,
+      '--project',
+      command.project,
+      if (command.region.isNotEmpty) ...<String>['--region', command.region],
+      ...command.extraArgs,
+    ],
+    <String>[
+      'kubectl',
+      'apply',
+      '-f',
+      '$tempDir${sep}deployment.yaml',
+    ],
   ];
+}
+
+/// The `kubectl apply` command from [command] (after `gcloud builds submit`
+/// and `gcloud container clusters get-credentials`).
+List<String> toGke(DeployCommand command) {
+  return toGkePlan(command).last;
+}
+
+Future<ProcessResult> _defaultProcessRunner(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+}) {
+  return Process.run(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory,
+  );
+}
+
+/// Stages agent source files, `agent_engine_app.py`, `requirements.txt`, and
+/// `Dockerfile` into [tempFolder] for Agent Engine deployment.
+Future<Directory> stageAgentEngineFiles(
+  DeployCommand command, {
+  String? tempFolder,
+  String? resourceName,
+  IOSink? out,
+}) async {
+  final String sourceDirPath = command.agentFolder ?? '.';
+  final Directory srcDir = Directory(sourceDirPath);
+  if (!srcDir.existsSync()) {
+    throw ArgumentError.value(
+      sourceDirPath,
+      'agentFolder',
+      'Agent folder does not exist.',
+    );
+  }
+  final String sep = Platform.pathSeparator;
+  final String resolvedAppName = validateAppName(
+    (command.appName != null && command.appName!.trim().isNotEmpty)
+        ? command.appName!.trim()
+        : srcDir.absolute.uri.pathSegments
+              .where((String s) => s.isNotEmpty)
+              .last,
+  );
+  final Directory targetTempDir =
+      (tempFolder != null && tempFolder.isNotEmpty)
+      ? Directory(tempFolder)
+      : Directory.systemTemp.createTempSync('adk_agent_engine_deploy_');
+  targetTempDir.createSync(recursive: true);
+
+  final Directory stagedAgentDir = Directory(
+    '${targetTempDir.path}${sep}agents$sep$resolvedAppName',
+  )..createSync(recursive: true);
+  _copyAgentDirectorySync(srcDir, stagedAgentDir);
+
+  final File requirementsFile = File(
+    '${stagedAgentDir.path}${sep}requirements.txt',
+  );
+  final String effectiveAdkVersion = command.adkVersion ?? adkPackageVersion;
+  if (!requirementsFile.existsSync()) {
+    requirementsFile.writeAsStringSync(
+      'google-cloud-aiplatform[adk,agent_engines]\n'
+      'google-adk[a2a]==$effectiveAdkVersion\n',
+    );
+  } else {
+    final String existing = requirementsFile.readAsStringSync();
+    if (!existing.contains('google-cloud-aiplatform')) {
+      requirementsFile.writeAsStringSync(
+        '${existing.trimRight()}\ngoogle-cloud-aiplatform[adk,agent_engines]\n',
+      );
+    }
+  }
+
+  final File agentEngineAppFile = File(
+    '${targetTempDir.path}${sep}agent_engine_app.py',
+  );
+  agentEngineAppFile.writeAsStringSync(
+    'from vertexai.agent_engines import AdkApp\n'
+    'from agents.$resolvedAppName.agent import root_agent\n\n'
+    'adk_app = AdkApp(\n'
+    '    agent=root_agent,\n'
+    '    enable_tracing=${command.traceToCloud ? 'True' : 'False'},\n'
+    ')\n',
+  );
+
+  if (command.extraPackages.isNotEmpty) {
+    validateExtraPackages(command.extraPackages);
+    stageExtraPackages(
+      targetTempDir: targetTempDir,
+      extraPackages: command.extraPackages,
+    );
+  }
+
+  final String effectiveUri = resourceName != null && resourceName.isNotEmpty
+      ? 'agentengine://$resourceName'
+      : 'memory://';
+  final List<String> cmdArgs = <String>[
+    'adk',
+    'api_server',
+    '--port=8080',
+    '--host=0.0.0.0',
+    '--session_service_uri=${command.sessionServiceUri ?? effectiveUri}',
+    if (command.artifactServiceUri != null)
+      '--artifact_service_uri=${command.artifactServiceUri}',
+    '--memory_service_uri=${command.memoryServiceUri ?? effectiveUri}',
+    if (command.traceToCloud) '--trace_to_cloud',
+    if (command.otelToCloud) '--otel_to_cloud',
+    '--a2a',
+    if (command.triggerSources != null && command.triggerSources!.isNotEmpty)
+      '--trigger_sources=${command.triggerSources}',
+    if (command.triggerOidcAudience != null &&
+        command.triggerOidcAudience!.isNotEmpty)
+      '--trigger_oidc_audience=${command.triggerOidcAudience}',
+    if (command.triggerOidcServiceAccounts != null &&
+        command.triggerOidcServiceAccounts!.isNotEmpty)
+      '--trigger_oidc_service_accounts=${command.triggerOidcServiceAccounts}',
+    '/app/agents',
+  ];
+  final String dockerfileContent = renderDockerfile(
+    appName: resolvedAppName,
+    port: 8080,
+    cmdArgs: cmdArgs,
+    pythonVersion: command.pythonVersion ?? defaultPythonVersion,
+    adkVersion: effectiveAdkVersion,
+    hasRequirementsTxt: true,
+    validateAgentImport: command.validateAgentImport,
+    traceToCloud: command.traceToCloud,
+    otelToCloud: command.otelToCloud,
+  );
+  File('${targetTempDir.path}${sep}Dockerfile').writeAsStringSync(
+    dockerfileContent,
+  );
+  out?.writeln('Staged Agent Engine files in ${targetTempDir.path}');
+  return targetTempDir;
+}
+
+/// Executes the full Cloud Run deployment workflow via [CloudRunDeployer].
+Future<void> executeCloudRunDeploy(
+  DeployCommand command, {
+  DeployProcessRunner? processRunner,
+  IOSink? out,
+  IOSink? err,
+}) async {
+  final CloudRunDeployer deployer = CloudRunDeployer(
+    processRunner: processRunner,
+  );
+  await deployer.deploy(
+    agentFolder: command.agentFolder ?? '.',
+    project: command.project,
+    region: command.region,
+    serviceName: command.service,
+    appName: command.appName,
+    tempFolder: command.tempFolder,
+    port: command.port,
+    traceToCloud: command.traceToCloud,
+    otelToCloud: command.otelToCloud,
+    withUi: command.withUi,
+    adkVersion: command.adkVersion,
+    logLevel: command.logLevel,
+    sessionServiceUri: command.sessionServiceUri,
+    artifactServiceUri: command.artifactServiceUri,
+    memoryServiceUri: command.memoryServiceUri,
+    useLocalStorage: command.useLocalStorage,
+    allowOrigins: command.allowOrigins,
+    a2a: command.a2a,
+    triggerSources: command.triggerSources,
+    triggerOidcAudience: command.triggerOidcAudience,
+    triggerOidcServiceAccounts: command.triggerOidcServiceAccounts,
+    withCloudRunSandbox: command.withCloudRunSandbox,
+    extraGcloudArgs: command.extraArgs,
+    providerArgs: command.providerArgs,
+    envVars: command.envVars,
+    extraPackages: command.extraPackages,
+    pythonVersion: command.pythonVersion ?? defaultPythonVersion,
+    validateAgentImport: command.validateAgentImport,
+  );
+}
+
+/// Executes the full local Docker build and run workflow via [DockerDeployer].
+Future<void> executeDockerDeploy(
+  DeployCommand command, {
+  DeployProcessRunner? processRunner,
+  IOSink? out,
+  IOSink? err,
+}) async {
+  final DockerDeployer deployer = DockerDeployer(
+    processRunner: processRunner,
+  );
+  await deployer.deploy(
+    agentFolder: command.agentFolder ?? '.',
+    project: command.project,
+    region: command.region,
+    serviceName: command.service,
+    appName: command.appName,
+    tempFolder: command.tempFolder,
+    port: command.port,
+    traceToCloud: command.traceToCloud,
+    otelToCloud: command.otelToCloud,
+    withUi: command.withUi,
+    adkVersion: command.adkVersion,
+    logLevel: command.logLevel,
+    sessionServiceUri: command.sessionServiceUri,
+    artifactServiceUri: command.artifactServiceUri,
+    memoryServiceUri: command.memoryServiceUri,
+    useLocalStorage: command.useLocalStorage,
+    allowOrigins: command.allowOrigins,
+    a2a: command.a2a,
+    triggerSources: command.triggerSources,
+    triggerOidcAudience: command.triggerOidcAudience,
+    triggerOidcServiceAccounts: command.triggerOidcServiceAccounts,
+    extraPackages: command.extraPackages,
+    envVars: command.envVars,
+    providerArgs: command.providerArgs,
+    pythonVersion: command.pythonVersion ?? defaultPythonVersion,
+    buildImage: true,
+    validateAgentImport: command.validateAgentImport,
+  );
+}
+
+/// Executes the Agent Engine staging and deployment workflow.
+Future<String?> executeAgentEngineDeploy(
+  DeployCommand command, {
+  AgentEngineRuntimesClient? client,
+  DeployProcessRunner? processRunner,
+  IOSink? out,
+  IOSink? err,
+}) async {
+  final bool createdTemp =
+      command.tempFolder == null || command.tempFolder!.isEmpty;
+  final Directory stagedDir = await stageAgentEngineFiles(
+    command,
+    tempFolder: command.tempFolder,
+    resourceName: command.agentEngineId,
+    out: out,
+  );
+  try {
+    if (client != null) {
+      return await deployToAgentEngine(
+        client: client,
+        agentFolder: command.agentFolder,
+        project: command.project,
+        region: command.region,
+        appName: command.appName,
+        agentEngineId: command.agentEngineId,
+        displayName: command.displayName,
+        description: command.description,
+        agentEngineConfigFile: command.agentEngineConfigFile,
+        updateIfExists: command.updateIfExists,
+        adkVersion: command.adkVersion,
+        pythonVersion: command.pythonVersion,
+        validateAgentImport: command.validateAgentImport,
+        out: out,
+        err: err,
+      );
+    }
+    return null;
+  } finally {
+    if (createdTemp && stagedDir.existsSync()) {
+      try {
+        stagedDir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+}
+
+/// Executes the full multi-step GKE deployment workflow:
+/// stage source -> generate Dockerfile -> `gcloud builds submit` ->
+/// generate `deployment.yaml` -> `gcloud container clusters get-credentials` ->
+/// `kubectl apply -f deployment.yaml`.
+Future<void> executeGkeDeploy(
+  DeployCommand command, {
+  DeployProcessRunner? processRunner,
+  IOSink? out,
+  IOSink? err,
+}) async {
+  final DeployProcessRunner runProcess =
+      processRunner ?? deployProcessRunnerTestingOverride ?? _defaultProcessRunner;
+  final String sep = Platform.pathSeparator;
+  final bool createdTemp =
+      command.tempFolder == null || command.tempFolder!.isEmpty;
+  final Directory targetTempDir = createdTemp
+      ? Directory.systemTemp.createTempSync('adk_gke_deploy_')
+      : Directory(command.tempFolder!);
+  targetTempDir.createSync(recursive: true);
+
+  try {
+    final DockerDeployer stagingDeployer = DockerDeployer(
+      processRunner: runProcess,
+    );
+    await stagingDeployer.deploy(
+      agentFolder: command.agentFolder ?? '.',
+      project: command.project,
+      region: command.region,
+      serviceName: command.service,
+      appName: command.appName,
+      tempFolder: targetTempDir.path,
+      port: command.port,
+      traceToCloud: command.traceToCloud,
+      otelToCloud: command.otelToCloud,
+      withUi: command.withUi,
+      adkVersion: command.adkVersion,
+      logLevel: command.logLevel,
+      sessionServiceUri: command.sessionServiceUri,
+      artifactServiceUri: command.artifactServiceUri,
+      memoryServiceUri: command.memoryServiceUri,
+      useLocalStorage: command.useLocalStorage,
+      allowOrigins: command.allowOrigins,
+      a2a: command.a2a,
+      triggerSources: command.triggerSources,
+      triggerOidcAudience: command.triggerOidcAudience,
+      triggerOidcServiceAccounts: command.triggerOidcServiceAccounts,
+      extraPackages: command.extraPackages,
+      pythonVersion: command.pythonVersion ?? defaultPythonVersion,
+      buildImage: false,
+      validateAgentImport: command.validateAgentImport,
+    );
+
+    final String effectiveAdkVersion = command.adkVersion ?? adkPackageVersion;
+    final String deploymentYaml =
+        '''
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${command.service}
+  labels:
+    app.kubernetes.io/name: adk-agent
+    app.kubernetes.io/version: $effectiveAdkVersion
+    app.kubernetes.io/instance: ${command.service}
+    app.kubernetes.io/managed-by: adk-cli
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ${command.service}
+  template:
+    metadata:
+      labels:
+        app: ${command.service}
+        app.kubernetes.io/name: adk-agent
+        app.kubernetes.io/version: $effectiveAdkVersion
+        app.kubernetes.io/instance: ${command.service}
+        app.kubernetes.io/managed-by: adk-cli
+    spec:
+      containers:
+      - name: ${command.service}
+        image: ${command.image}
+        ports:
+        - containerPort: ${command.port}
+        env:
+        - name: GOOGLE_GENAI_USE_ENTERPRISE
+          value: "1"
+        - name: GOOGLE_CLOUD_PROJECT
+          value: "${command.project}"
+        - name: GOOGLE_CLOUD_LOCATION
+          value: "${command.region}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${command.service}
+spec:
+  type: ${command.serviceType}
+  selector:
+    app: ${command.service}
+  ports:
+  - port: 80
+    targetPort: ${command.port}
+''';
+    final File deploymentYamlFile = File(
+      '${targetTempDir.path}${sep}deployment.yaml',
+    )..writeAsStringSync(deploymentYaml);
+
+    final List<List<String>> plan = toGkePlan(
+      DeployCommand(
+        service: command.service,
+        project: command.project,
+        region: command.region,
+        image: command.image,
+        tempFolder: targetTempDir.path,
+        clusterName: command.clusterName,
+        serviceType: command.serviceType,
+        logLevel: command.logLevel,
+        extraPackages: command.extraPackages,
+        pythonVersion: command.pythonVersion,
+        extraArgs: command.extraArgs,
+      ),
+    );
+    // Ensure kubectl points at the generated manifest path.
+    plan[2] = <String>['kubectl', 'apply', '-f', deploymentYamlFile.path];
+
+    for (final List<String> step in plan) {
+      final ProcessResult res = await runProcess(step.first, step.sublist(1));
+      if (res.exitCode != 0) {
+        throw ProcessException(
+          step.first,
+          step.sublist(1),
+          '${res.stderr}'.trim(),
+          res.exitCode,
+        );
+      }
+    }
+  } finally {
+    if (createdTemp && targetTempDir.existsSync()) {
+      try {
+        targetTempDir.deleteSync(recursive: true);
+      } catch (_) {}
+    }
+  }
+}
+
+void _copyAgentDirectorySync(Directory source, Directory destination) {
+  final String sep = Platform.pathSeparator;
+  for (final FileSystemEntity entity in source.listSync(followLinks: false)) {
+    final String name = entity.uri.pathSegments
+        .where((String s) => s.isNotEmpty)
+        .last;
+    if (entity is Directory) {
+      final Directory nextDir = Directory('${destination.path}$sep$name')
+        ..createSync(recursive: true);
+      _copyAgentDirectorySync(entity, nextDir);
+    } else if (entity is File) {
+      entity.copySync('${destination.path}$sep$name');
+    }
+  }
 }

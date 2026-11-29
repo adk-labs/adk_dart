@@ -233,6 +233,7 @@ model: gemini-2.5-flash
         agentFolder: agentDir.path,
         tempFolder: stagingDir.path,
         extraPackages: <String>[plainPkg.path, installablePkg.path],
+        buildImage: false,
       );
 
       expect(Directory('${stagingDir.path}/plain_utils').existsSync(), isTrue);
@@ -254,7 +255,7 @@ model: gemini-2.5-flash
       expect(
         dockerfile,
         contains(
-          'RUN pip install --no-cache-dir "/tmp/extra_packages/install_pkg"',
+          'RUN ["pip","install","/tmp/extra_packages/install_pkg"]',
         ),
       );
       expect(dockerfile, contains(r'ENV PYTHONPATH="/app:$PYTHONPATH"'));

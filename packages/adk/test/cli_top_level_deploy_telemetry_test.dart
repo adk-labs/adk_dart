@@ -132,7 +132,7 @@ void main() {
       expect(gkeSuccess['status'], 'succeeded');
       expect(
         gkeSuccess['portForwardCommand'],
-        'kubectl port-forward svc/my-gke-svc 8000:8000',
+        'kubectl port-forward svc/my-gke-svc 8080:80',
       );
     });
 
@@ -187,7 +187,7 @@ void main() {
         jsonDecode(await utf8.decoder.bind(getRes).join()) as Map,
       );
       expect(payload['serviceName'], 'sample-app');
-      expect(payload['envFile'], '.env');
+      expect('${payload['envFile']}', endsWith('.env'));
 
       // Forwarded header must be rejected with 403 Forbidden (non-local client).
       final HttpClientRequest forwardedReq = await client.getUrl(

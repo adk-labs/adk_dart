@@ -6,7 +6,7 @@ import 'dart:convert';
 /// Default Python version used in generated ADK container `Dockerfile`s.
 const String defaultPythonVersion = '3.11';
 
-final RegExp _appNamePattern = RegExp(r'^[A-Za-z0-9_-]+$');
+final RegExp _appNamePattern = RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,62}$');
 final RegExp _pythonVersionPattern = RegExp(
   r'^3\.(1[1-9]|[2-9][0-9])(?:\.[0-9]+)?$',
 );
@@ -18,7 +18,7 @@ String validateAppName(String appName) {
     throw ArgumentError.value(
       appName,
       'appName',
-      'Invalid app name. Only alphanumeric characters, hyphens, and underscores are allowed.',
+      'Invalid app name. Must contain only letters, digits, hyphens, underscores, and periods (1-63 characters, starting with a letter, digit, hyphen, or underscore).',
     );
   }
   return appName;
@@ -65,6 +65,17 @@ WORKDIR /app
 # Create a non-root user
 RUN adduser --disabled-password --gecos "" myuser
 
+# Optional Agent Gateway intercept CA (Cloud Build build-arg)
+ARG AGENT_GATEWAY_ROOT_CERTIFICATES
+RUN if [ -n "\$AGENT_GATEWAY_ROOT_CERTIFICATES" ]; then \\
+      mkdir -p /usr/local/share/ca-certificates && \\
+      echo "\$AGENT_GATEWAY_ROOT_CERTIFICATES" > /usr/local/share/ca-certificates/agw-ca.crt && \\
+      update-ca-certificates; \\
+    fi
+ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENV GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/etc/ssl/certs/ca-certificates.crt
+
 # Switch to the non-root user
 USER myuser
 
@@ -74,7 +85,7 @@ ENV PATH="/home/myuser/.local/bin:\$PATH"
 # Set up environment variables - End
 
 # Install ADK - Start
-RUN pip install --no-cache-dir google-adk=={adk_version}
+{install_adk}
 # Install ADK - End
 
 # Copy agent - Start
@@ -171,7 +182,7 @@ String renderInstallAgentDeps(
   if (!hasRequirementsTxt) {
     return '';
   }
-  return 'RUN pip install --no-cache-dir -r "/app/agents/$validatedApp/requirements.txt"';
+  return 'RUN ${toExecForm(<String>['pip', 'install', '-r', '/app/agents/$validatedApp/requirements.txt'])}';
 }
 
 /// Renders a complete `Dockerfile` from the provided configuration parameters.
@@ -186,6 +197,8 @@ String renderDockerfile({
   String extraPackagesSetup = '',
   String reinstallExtraPackages = '',
   bool validateAgentImport = false,
+  bool traceToCloud = false,
+  bool otelToCloud = false,
 }) {
   final String safeAppName = validateAppName(appName);
   final String safePythonVersion = validatePythonVersion(pythonVersion);
@@ -205,11 +218,22 @@ String renderDockerfile({
     cmdArgs,
     validateAgentImport: validateAgentImport,
   );
+  final bool hasTelemetry =
+      traceToCloud ||
+      otelToCloud ||
+      cmdArgs.contains('--trace_to_cloud') ||
+      cmdArgs.contains('--otel_to_cloud');
+  final List<String> extras = <String>[
+    'a2a',
+    if (hasTelemetry) ...<String>['gcp', 'otel-gcp'],
+  ];
+  final String installAdk =
+      'RUN ${toExecForm(<String>['pip', 'install', 'google-adk[${extras.join(',')}]==$safeAdkVersion'])}';
 
   return dockerfileTemplate
       .replaceAll('{python_version}', safePythonVersion)
       .replaceAll('{gcp_env_vars}', gcpEnvVars.trim())
-      .replaceAll('{adk_version}', safeAdkVersion)
+      .replaceAll('{install_adk}', installAdk)
       .replaceAll('{app_name}', safeAppName)
       .replaceAll('{install_agent_deps}', installDeps)
       .replaceAll('{extra_packages_setup}', extraPackagesSetup.trim())

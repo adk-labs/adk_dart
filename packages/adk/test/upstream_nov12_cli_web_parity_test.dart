@@ -623,7 +623,7 @@ void main() {
           agentFolder: agentDir.path,
         ),
       );
-      final int displayIdx1 = gcloudPreserved.indexOf('--display-name');
+      final int displayIdx1 = gcloudPreserved.indexOf('--display_name');
       expect(displayIdx1, greaterThan(-1));
       expect(gcloudPreserved[displayIdx1 + 1], 'Configured Agent Title');
 

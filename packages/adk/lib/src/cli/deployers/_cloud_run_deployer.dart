@@ -21,7 +21,8 @@ const Set<String> disallowedGcloudFlags = <String>{
   '--project',
   '--region',
   '--port',
-  '--set-env-vars',
+  '--verbosity',
+  '--update-env-vars',
 };
 
 /// Deploys an ADK application to Google Cloud Run.
@@ -102,13 +103,17 @@ class CloudRunDeployer extends Deployer {
   }
 
   /// Validates that [extraGcloudArgs] does not contain reserved flags.
-  List<String> validateGcloudExtraArgs(List<String>? extraGcloudArgs) {
+  List<String> validateGcloudExtraArgs(
+    List<String>? extraGcloudArgs, {
+    Set<String>? adkManagedArgs,
+  }) {
     if (extraGcloudArgs == null || extraGcloudArgs.isEmpty) {
       return const <String>[];
     }
+    final Set<String> disallowed = adkManagedArgs ?? disallowedGcloudFlags;
     for (final String arg in extraGcloudArgs) {
       final String flagName = arg.split('=').first.trim();
-      if (disallowedGcloudFlags.contains(flagName)) {
+      if (disallowed.contains(flagName)) {
         throw ArgumentError.value(
           arg,
           'extraGcloudArgs',
@@ -119,7 +124,7 @@ class CloudRunDeployer extends Deployer {
     return List<String>.from(extraGcloudArgs);
   }
 
-  /// Serializes [envVars] into a `gcloud --set-env-vars` compatible string.
+  /// Serializes [envVars] into a `gcloud --update-env-vars` compatible string.
   String buildEnvVarsString(Map<String, String> envVars) {
     if (envVars.isEmpty) {
       return '';
@@ -129,18 +134,34 @@ class CloudRunDeployer extends Deployer {
         .join(',');
   }
 
-  /// Adds `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` to [envVars].
+  /// Combines default Google Cloud environment variables with [envVars],
+  /// with [envVars] taking precedence.
   Map<String, String> addGcpEnvVars(
     Map<String, String> envVars, {
     required String project,
     String? region,
   }) {
-    final Map<String, String> merged = Map<String, String>.from(envVars);
-    merged.putIfAbsent('GOOGLE_CLOUD_PROJECT', () => project);
-    if (region != null && region.isNotEmpty) {
-      merged.putIfAbsent('GOOGLE_CLOUD_LOCATION', () => region);
-    }
+    final Map<String, String> merged = <String, String>{
+      'GOOGLE_GENAI_USE_ENTERPRISE': '1',
+      if (project.isNotEmpty) 'GOOGLE_CLOUD_PROJECT': project,
+      if (region != null && region.isNotEmpty) 'GOOGLE_CLOUD_LOCATION': region,
+      ...envVars,
+    };
     return merged;
+  }
+
+  Map<String, String> _parseCliEnvVars(List<String> envVars) {
+    final Map<String, String> parsed = <String, String>{};
+    for (final String item in envVars) {
+      final String trimmed = item.trim();
+      final int eqIdx = trimmed.indexOf('=');
+      if (eqIdx > 0) {
+        parsed[trimmed.substring(0, eqIdx).trim()] = trimmed
+            .substring(eqIdx + 1)
+            .trim();
+      }
+    }
+    return parsed;
   }
 
   @override
@@ -153,25 +174,76 @@ class CloudRunDeployer extends Deployer {
     String? tempFolder,
     int port = 8000,
     bool traceToCloud = false,
+    bool otelToCloud = false,
     bool withUi = false,
     String? adkVersion,
     String? logLevel,
+    String verbosity = 'info',
     String? sessionServiceUri,
     String? artifactServiceUri,
     String? memoryServiceUri,
     bool useLocalStorage = true,
     String? origins,
     List<String>? allowOrigins,
+    bool a2a = false,
+    String? triggerSources,
+    String? triggerOidcAudience,
+    String? triggerOidcServiceAccounts,
+    bool withCloudRunSandbox = false,
     List<String>? extraGcloudArgs,
+    List<String> providerArgs = const <String>[],
+    List<String> envVars = const <String>[],
     List<String>? extraPackages,
     String pythonVersion = defaultPythonVersion,
     bool validateAgentImport = false,
   }) async {
     final String safePythonVersion = validatePythonVersion(pythonVersion);
-    final String resolvedProject = await resolveProject(project);
-    final List<String> validatedExtraArgs = validateGcloudExtraArgs(
-      extraGcloudArgs,
+
+    // Extract GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION from .env BEFORE
+    // resolveProject, without dumping all .env keys into --update-env-vars.
+    final Map<String, String> envFromFile = loadEnvFile(
+      '$agentFolder${Platform.pathSeparator}.env',
     );
+    String? effectiveProject = (project != null && project.trim().isNotEmpty)
+        ? project.trim()
+        : null;
+    final String? dotEnvProject = envFromFile['GOOGLE_CLOUD_PROJECT'];
+    if (effectiveProject == null &&
+        dotEnvProject != null &&
+        dotEnvProject.trim().isNotEmpty) {
+      effectiveProject = dotEnvProject.trim();
+    }
+
+    String? effectiveRegion = (region != null && region.trim().isNotEmpty)
+        ? region.trim()
+        : null;
+    final String? dotEnvRegion = envFromFile['GOOGLE_CLOUD_LOCATION'];
+    if (effectiveRegion == null &&
+        dotEnvRegion != null &&
+        dotEnvRegion.trim().isNotEmpty) {
+      effectiveRegion = dotEnvRegion.trim();
+    }
+
+    final String resolvedProject = await resolveProject(effectiveProject);
+
+    final Set<String> adkManagedArgs = <String>{
+      '--source',
+      '--project',
+      '--port',
+      '--verbosity',
+      '--update-env-vars',
+      if (effectiveRegion != null) '--region',
+      if (withCloudRunSandbox) '--sandbox-launcher',
+    };
+    final List<String> allExtraArgs = <String>[
+      ...?extraGcloudArgs,
+      ...providerArgs,
+    ];
+    final List<String> validatedExtraArgs = validateGcloudExtraArgs(
+      allExtraArgs,
+      adkManagedArgs: adkManagedArgs,
+    );
+
     final Directory targetTempDir = tempFolder != null && tempFolder.isNotEmpty
         ? Directory(tempFolder)
         : Directory.systemTemp.createTempSync('adk_cloud_run_deploy_');
@@ -184,12 +256,13 @@ class CloudRunDeployer extends Deployer {
       await dockerDeployer.deploy(
         agentFolder: agentFolder,
         project: resolvedProject,
-        region: region,
+        region: effectiveRegion,
         serviceName: serviceName,
         appName: appName,
         tempFolder: targetTempDir.path,
         port: port,
         traceToCloud: traceToCloud,
+        otelToCloud: otelToCloud,
         withUi: withUi,
         adkVersion: adkVersion,
         logLevel: logLevel,
@@ -199,8 +272,13 @@ class CloudRunDeployer extends Deployer {
         useLocalStorage: useLocalStorage,
         origins: origins,
         allowOrigins: allowOrigins,
+        a2a: a2a,
+        triggerSources: triggerSources,
+        triggerOidcAudience: triggerOidcAudience,
+        triggerOidcServiceAccounts: triggerOidcServiceAccounts,
         extraPackages: extraPackages,
         pythonVersion: safePythonVersion,
+        buildImage: false,
         validateAgentImport: validateAgentImport,
       );
 
@@ -211,17 +289,32 @@ class CloudRunDeployer extends Deployer {
           ? appName.trim().toLowerCase().replaceAll('_', '-')
           : _basename(agentFolder).toLowerCase().replaceAll('_', '-');
 
-      final Map<String, String> envFromFile = loadEnvFile(
-        '$agentFolder${Platform.pathSeparator}.env',
-      );
+      final Map<String, String> cliEnvMap = _parseCliEnvVars(envVars);
       final Map<String, String> effectiveEnv = addGcpEnvVars(
-        envFromFile,
+        cliEnvMap,
         project: resolvedProject,
-        region: region,
+        region: effectiveRegion,
       );
       final String envVarsArg = buildEnvVarsString(effectiveEnv);
 
+      final List<String> userLabels = <String>[];
+      final List<String> extraArgsWithoutLabels = <String>[];
+      for (final String arg in validatedExtraArgs) {
+        if (arg.startsWith('--labels=')) {
+          userLabels.add(arg.substring('--labels='.length));
+        } else {
+          extraArgsWithoutLabels.add(arg);
+        }
+      }
+      final String labelsArg = <String>['created-by=adk', ...userLabels].join(',');
+
+      final String resolvedVerbosity =
+          (logLevel != null && logLevel.trim().isNotEmpty)
+          ? logLevel.trim().toLowerCase()
+          : verbosity.trim().toLowerCase();
+
       final List<String> gcloudArgs = <String>[
+        if (withCloudRunSandbox) 'beta',
         'run',
         'deploy',
         resolvedServiceName,
@@ -229,14 +322,16 @@ class CloudRunDeployer extends Deployer {
         targetTempDir.path,
         '--project',
         resolvedProject,
-        if (region != null && region.trim().isNotEmpty) ...<String>[
-          '--region',
-          region.trim(),
-        ],
+        if (effectiveRegion != null) ...<String>['--region', effectiveRegion],
         '--port',
         '$port',
-        if (envVarsArg.isNotEmpty) ...<String>['--set-env-vars', envVarsArg],
-        ...validatedExtraArgs,
+        if (envVarsArg.isNotEmpty) ...<String>['--update-env-vars', envVarsArg],
+        '--verbosity',
+        resolvedVerbosity,
+        if (withCloudRunSandbox) '--sandbox-launcher',
+        '--labels',
+        labelsArg,
+        ...extraArgsWithoutLabels,
       ];
 
       final ProcessResult result = await _processRunner('gcloud', gcloudArgs);

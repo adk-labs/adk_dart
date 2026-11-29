@@ -284,7 +284,7 @@ void main() {
       );
       final List<String> crArgs = toCloudRun(cloudRunCmd);
       expect(crArgs, contains('beta'));
-      expect(crArgs, contains('--execution-environment=gen2'));
+      expect(crArgs, contains('--sandbox-launcher'));
       expect(crArgs, contains('--service-account'));
       expect(crArgs, contains('--cpu=2'));
 
@@ -312,9 +312,9 @@ void main() {
         workerPool: 'projects/p/locations/l/workerPools/wp',
       );
       final List<String> aeArgs = toAgentEngine(agentEngineCmd);
-      expect(aeArgs, contains('alpha'));
-      expect(aeArgs, contains('reasoning-engines'));
-      expect(aeArgs, contains('--worker-pool'));
+      expect(aeArgs, contains('adk'));
+      expect(aeArgs, contains('agent_engine'));
+      expect(aeArgs, contains('--worker_pool'));
 
       final DeployCommand gkeCmd = DeployCommand(
         service: 'gke-service',
@@ -323,10 +323,14 @@ void main() {
         region: 'us-central1',
         image: 'gcr.io/test-project/gke:latest',
       );
+      final List<List<String>> gkePlan = toGkePlan(gkeCmd);
+      expect(gkePlan[0], contains('builds'));
+      expect(gkePlan[1], contains('container'));
+      expect(gkePlan[1], contains('clusters'));
+      expect(gkePlan[1], contains('my-cluster'));
       final List<String> gkeArgs = toGke(gkeCmd);
-      expect(gkeArgs, contains('container'));
-      expect(gkeArgs, contains('clusters'));
-      expect(gkeArgs, contains('my-cluster'));
+      expect(gkeArgs, contains('kubectl'));
+      expect(gkeArgs, contains('apply'));
 
       final DeployCommand gkeCmdFallback = DeployCommand(
         service: 'gke-service',
@@ -334,7 +338,7 @@ void main() {
         region: 'us-central1',
         image: 'gcr.io/test-project/gke:latest',
       );
-      expect(toGke(gkeCmdFallback), contains('gke-service'));
+      expect(toGkePlan(gkeCmdFallback)[1], contains('gke-service'));
     });
 
     test('handles parse errors and flags in parseDeployCliOptions', () {

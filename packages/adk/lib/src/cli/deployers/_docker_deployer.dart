@@ -48,6 +48,7 @@ class DockerDeployer extends Deployer {
   List<String> getCliEnvArgs({
     int port = 8000,
     bool traceToCloud = false,
+    bool otelToCloud = false,
     bool withUi = false,
     String? logLevel,
     String? sessionServiceUri,
@@ -56,6 +57,10 @@ class DockerDeployer extends Deployer {
     bool useLocalStorage = true,
     String? origins,
     List<String>? allowOrigins,
+    bool a2a = false,
+    String? triggerSources,
+    String? triggerOidcAudience,
+    String? triggerOidcServiceAccounts,
   }) {
     final List<String> args = <String>[
       'adk',
@@ -69,6 +74,9 @@ class DockerDeployer extends Deployer {
     if (traceToCloud) {
       args.add('--trace_to_cloud');
     }
+    if (otelToCloud) {
+      args.add('--otel_to_cloud');
+    }
     if (sessionServiceUri != null && sessionServiceUri.isNotEmpty) {
       args.add('--session_service_uri=$sessionServiceUri');
     }
@@ -80,6 +88,19 @@ class DockerDeployer extends Deployer {
     }
     if (!useLocalStorage) {
       args.add('--no-use_local_storage');
+    }
+    if (a2a) {
+      args.add('--a2a');
+    }
+    if (triggerSources != null && triggerSources.isNotEmpty) {
+      args.add('--trigger_sources=$triggerSources');
+    }
+    if (triggerOidcAudience != null && triggerOidcAudience.isNotEmpty) {
+      args.add('--trigger_oidc_audience=$triggerOidcAudience');
+    }
+    if (triggerOidcServiceAccounts != null &&
+        triggerOidcServiceAccounts.isNotEmpty) {
+      args.add('--trigger_oidc_service_accounts=$triggerOidcServiceAccounts');
     }
     final List<String> resolvedOrigins = <String>[
       if (allowOrigins != null)
@@ -94,6 +115,21 @@ class DockerDeployer extends Deployer {
     ];
     for (final String origin in resolvedOrigins) {
       args.add('--allow_origins=$origin');
+    }
+    return args;
+  }
+
+  /// Converts [envVars] (`KEY=VALUE`) into Docker `-e` arguments.
+  List<String> buildDockerEnvArgs(List<String>? envVars) {
+    if (envVars == null || envVars.isEmpty) {
+      return const <String>[];
+    }
+    final List<String> args = <String>[];
+    for (final String item in envVars) {
+      final String trimmed = item.trim();
+      if (trimmed.isNotEmpty) {
+        args.addAll(<String>['-e', trimmed]);
+      }
     }
     return args;
   }
@@ -117,6 +153,7 @@ class DockerDeployer extends Deployer {
     String? tempFolder,
     int port = 8000,
     bool traceToCloud = false,
+    bool otelToCloud = false,
     bool withUi = false,
     String? adkVersion,
     String? logLevel,
@@ -126,10 +163,17 @@ class DockerDeployer extends Deployer {
     bool useLocalStorage = true,
     String? origins,
     List<String>? allowOrigins,
+    bool a2a = false,
+    String? triggerSources,
+    String? triggerOidcAudience,
+    String? triggerOidcServiceAccounts,
     List<String>? extraGcloudArgs,
     List<String>? extraPackages,
+    List<String> envVars = const <String>[],
+    List<String> providerArgs = const <String>[],
     String pythonVersion = defaultPythonVersion,
-    bool buildImage = false,
+    bool buildImage = true,
+    bool? runContainer,
     bool validateAgentImport = false,
   }) async {
     final String safePythonVersion = validatePythonVersion(pythonVersion);
@@ -194,6 +238,7 @@ class DockerDeployer extends Deployer {
       ...getCliEnvArgs(
         port: port,
         traceToCloud: traceToCloud,
+        otelToCloud: otelToCloud,
         withUi: withUi,
         logLevel: logLevel,
         sessionServiceUri: sessionServiceUri,
@@ -202,6 +247,10 @@ class DockerDeployer extends Deployer {
         useLocalStorage: useLocalStorage,
         origins: origins,
         allowOrigins: allowOrigins,
+        a2a: a2a,
+        triggerSources: triggerSources,
+        triggerOidcAudience: triggerOidcAudience,
+        triggerOidcServiceAccounts: triggerOidcServiceAccounts,
       ),
       '/app/agents',
     ];
@@ -224,6 +273,8 @@ class DockerDeployer extends Deployer {
       extraPackagesSetup: extraPackagesSetup,
       reinstallExtraPackages: reinstallExtraPackages,
       validateAgentImport: validateAgentImport,
+      traceToCloud: traceToCloud,
+      otelToCloud: otelToCloud,
     );
 
     File('${targetTempDir.path}${sep}Dockerfile').writeAsStringSync(
@@ -234,19 +285,45 @@ class DockerDeployer extends Deployer {
       final String imageTag = (serviceName != null && serviceName.isNotEmpty)
           ? serviceName
           : effectiveAppName.toLowerCase();
-      final ProcessResult result = await _processRunner('docker', <String>[
+      final List<String> buildArgs = <String>[
         'build',
         '-t',
         imageTag,
         targetTempDir.path,
-      ]);
-      if (result.exitCode != 0) {
+      ];
+      final ProcessResult buildResult = await _processRunner(
+        'docker',
+        buildArgs,
+      );
+      if (buildResult.exitCode != 0) {
         throw ProcessException(
           'docker',
-          <String>['build', '-t', imageTag, targetTempDir.path],
-          '${result.stderr}'.trim(),
-          result.exitCode,
+          buildArgs,
+          '${buildResult.stderr}'.trim(),
+          buildResult.exitCode,
         );
+      }
+
+      if (runContainer ?? true) {
+        final List<String> runArgs = <String>[
+          'run',
+          '-d',
+          '-p',
+          '$port:$port',
+          ...providerArgs,
+          ...getEnvFileArg(agentFolder),
+          ...buildDockerEnvArgs(envVars),
+          imageTag,
+        ];
+        final ProcessResult runResult = await _processRunner('docker', runArgs);
+        if (runResult.exitCode != 0) {
+          throw ProcessException(
+            'docker',
+            runArgs,
+            '${runResult.stderr}'.trim(),
+            runResult.exitCode,
+          );
+        }
       }
     }
   }

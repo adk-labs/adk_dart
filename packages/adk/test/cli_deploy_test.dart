@@ -118,7 +118,7 @@ void main() {
       final String stderrText = await errCapture.closeAndRead();
 
       expect(exitCode, 0);
-      expect(stdoutText, contains('gcloud alpha ai reasoning-engines deploy'));
+      expect(stdoutText, contains('adk deploy agent_engine'));
       expect(stdoutText, contains('--verbosity=debug'));
       expect(stderrText, isEmpty);
     });
@@ -144,7 +144,7 @@ void main() {
       final String stderrText = await errCapture.closeAndRead();
 
       expect(exitCode, 0);
-      expect(stdoutText, contains('gcloud alpha ai reasoning-engines deploy'));
+      expect(stdoutText, contains('adk deploy agent_engine'));
       expect(stdoutText, contains('--verbosity=debug'));
       expect(stderrText, isEmpty);
     });
