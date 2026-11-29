@@ -494,14 +494,13 @@ void main() {
         ),
       );
       final ToolContext toolContext = await _buildToolContext();
-      final Object? result = await tool.run(
-        args: <String, dynamic>{'x': 500, 'y': 500},
-        toolContext: toolContext,
+      await expectLater(
+        () => tool.run(
+          args: <String, dynamic>{'x': 500, 'y': 500},
+          toolContext: toolContext,
+        ),
+        throwsA(isA<StateError>()),
       );
-      expect(result, <String, Object?>{
-        'image': <String, Object?>{'mimetype': 'image/png', 'data': ''},
-        'url': 'https://example.com',
-      });
     });
 
     test('89ae4d353: load_web_page countWords keeps Chinese and Japanese lines without spaces', () {

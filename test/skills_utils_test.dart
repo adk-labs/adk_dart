@@ -133,7 +133,7 @@ Binary instructions
 ''');
         final File binaryAsset = File(_join(skillDir.path, 'assets/file.pdf'));
         binaryAsset.parent.createSync(recursive: true);
-        binaryAsset.writeAsBytesSync(<int>[37, 80, 68, 70]);
+        binaryAsset.writeAsBytesSync(<int>[37, 80, 68, 70, 0xFF, 0xFE]);
 
         final Skill skill = loadSkillFromDir(skillDir.path);
         expect(skill.frontmatter.metadata['adk_additional_tools'], <String>[
@@ -145,6 +145,8 @@ Binary instructions
           80,
           68,
           70,
+          0xFF,
+          0xFE,
         ]);
       },
     );
@@ -186,7 +188,7 @@ Zip instructions
 ''',
           'references/guide.md': 'guide',
           'assets/template.txt': 'template',
-          'assets/file.pdf': <int>[37, 80, 68, 70],
+          'assets/file.pdf': <int>[37, 80, 68, 70, 0xFF, 0xFE],
           'scripts/setup.sh': 'echo setup',
           'scripts/binary.bin': <int>[0, 159, 146, 150],
           'references/__pycache__/skip.md': 'skip',
@@ -202,7 +204,14 @@ Zip instructions
       expect(skill.resources.getReference('guide.md'), 'guide');
       expect(skill.resources.getReference('__pycache__/skip.md'), isNull);
       expect(skill.resources.getAsset('template.txt'), 'template');
-      expect(skill.resources.getAssetBytes('file.pdf'), <int>[37, 80, 68, 70]);
+      expect(skill.resources.getAssetBytes('file.pdf'), <int>[
+        37,
+        80,
+        68,
+        70,
+        0xFF,
+        0xFE,
+      ]);
       expect(skill.resources.getScript('setup.sh')?.src, 'echo setup');
       expect(skill.resources.getScript('binary.bin'), isNull);
     });
@@ -485,7 +494,14 @@ Weather instructions
 '''),
             'skills/weather-skill/references/guide.md': utf8.encode('guide'),
             'skills/weather-skill/assets/template.txt': utf8.encode('template'),
-            'skills/weather-skill/assets/file.pdf': <int>[37, 80, 68, 70],
+            'skills/weather-skill/assets/file.pdf': <int>[
+              37,
+              80,
+              68,
+              70,
+              0xFF,
+              0xFE,
+            ],
             'skills/weather-skill/scripts/setup.sh': utf8.encode('echo setup'),
             'skills/weather-skill/scripts/binary.bin': <int>[0, 159, 146, 150],
           },
@@ -506,7 +522,14 @@ Weather instructions
       ]);
       expect(skill.resources.getReference('guide.md'), 'guide');
       expect(skill.resources.getAsset('template.txt'), 'template');
-      expect(skill.resources.getAssetBytes('file.pdf'), <int>[37, 80, 68, 70]);
+      expect(skill.resources.getAssetBytes('file.pdf'), <int>[
+        37,
+        80,
+        68,
+        70,
+        0xFF,
+        0xFE,
+      ]);
       expect(skill.resources.getScript('setup.sh')?.src, 'echo setup');
       expect(skill.resources.getScript('binary.bin'), isNull);
     });

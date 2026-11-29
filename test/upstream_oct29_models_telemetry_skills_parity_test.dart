@@ -840,7 +840,7 @@ void main() {
       final ToolContext toolContext = Context(_createInvocationContext());
       final Map<String, Object?> contribResult = await analyzeContribution(
         projectId: 'p',
-        inputData: 'SELECT 1',
+        inputData: 'dataset.table',
         contributionMetric: 'SUM(x)',
         dimensionIdCols: <String>['dim1'],
         isTestCol: 'is_test',
@@ -853,7 +853,7 @@ void main() {
 
       final Map<String, Object?> anomalyResult = await detectAnomalies(
         projectId: 'p',
-        historyData: 'SELECT 1',
+        historyData: 'dataset.table',
         timesSeriesTimestampCol: 'ts',
         timesSeriesDataCol: 'val',
         credentials: const <String, Object?>{'accessToken': 'tok'},
@@ -1098,6 +1098,7 @@ void main() {
             'projects/p/locations/us-central1/reasoningEngines/1',
         client: client,
       );
+      await env.initialize();
 
       // 1) Timeout > 570s is capped to 570s
       await env.execute('echo hi', timeout: const Duration(seconds: 900));

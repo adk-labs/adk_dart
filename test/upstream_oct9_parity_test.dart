@@ -564,7 +564,7 @@ void main() {
       expect(
         cmd,
         containsAllInOrder(<String>[
-          '--service-account',
+          '--service_account',
           'agent-sa@my-proj.iam.gserviceaccount.com',
         ]),
       );

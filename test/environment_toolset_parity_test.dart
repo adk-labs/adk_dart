@@ -343,11 +343,11 @@ void main() {
 
       expect(
         (writeResult! as Map<String, Object?>)['error'],
-        contains('outside the working directory'),
+        contains('escapes working directory'),
       );
       expect(
         (readResult! as Map<String, Object?>)['error'],
-        contains('outside the working directory'),
+        contains('escapes working directory'),
       );
       await toolset.close();
     });

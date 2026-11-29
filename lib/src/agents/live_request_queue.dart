@@ -142,6 +142,42 @@ class LiveRequestQueue {
     return waiter.future;
   }
 
+  /// Returns the next queued request, or `null` if [cancelSignal] completes
+  /// before a request is delivered.
+  Future<LiveRequest?> getWithCancel(Future<void> cancelSignal) {
+    if (_queue.isNotEmpty) {
+      return Future<LiveRequest?>.value(_queue.removeFirst());
+    }
+    final Completer<LiveRequest> queueWaiter = Completer<LiveRequest>();
+    final Completer<LiveRequest?> result = Completer<LiveRequest?>();
+    _waiters.addLast(queueWaiter);
+    queueWaiter.future.then((LiveRequest request) {
+      if (!result.isCompleted) {
+        result.complete(request);
+      } else {
+        _requeueFront(request);
+      }
+    });
+    cancelSignal.whenComplete(() {
+      if (!result.isCompleted) {
+        _waiters.remove(queueWaiter);
+        result.complete(null);
+      }
+    });
+    return result.future;
+  }
+
+  void _requeueFront(LiveRequest request) {
+    while (_waiters.isNotEmpty) {
+      final Completer<LiveRequest> waiter = _waiters.removeFirst();
+      if (!waiter.isCompleted) {
+        waiter.complete(request);
+        return;
+      }
+    }
+    _queue.addFirst(request);
+  }
+
   void _enqueue(LiveRequest request) {
     while (_waiters.isNotEmpty) {
       final Completer<LiveRequest> waiter = _waiters.removeFirst();

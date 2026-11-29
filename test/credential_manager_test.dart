@@ -13,9 +13,13 @@ class _NoopModel extends BaseLlm {
   }) async* {}
 }
 
-Context _newContext({Object? credentialService, String? functionCallId}) {
+Context _newContext({
+  Object? credentialService,
+  String? functionCallId,
+  String userId = 'u1',
+}) {
   final Agent agent = Agent(name: 'root_agent', model: _NoopModel());
-  final Session session = Session(id: 's1', appName: 'app', userId: 'u1');
+  final Session session = Session(id: 's1', appName: 'app', userId: userId);
   final InvocationContext invocationContext = InvocationContext(
     sessionService: InMemorySessionService(),
     credentialService: credentialService,
@@ -185,7 +189,7 @@ void main() {
         addTearDown(() {
           clearFeatureOverride(FeatureName.gcpIamConnectorAuth);
         });
-        final Context context = _newContext();
+        final Context context = _newContext(userId: '');
         final CredentialManager manager = CredentialManager(
           authConfig: AuthConfig(
             authScheme: jsonEncode(
@@ -196,13 +200,13 @@ void main() {
           ),
         );
 
-        expect(
+        await expectLater(
           () => manager.getAuthCredential(context),
           throwsA(
-            isA<UnsupportedError>().having(
-              (UnsupportedError error) => error.message,
+            isA<ArgumentError>().having(
+              (ArgumentError error) => error.message,
               'message',
-              contains('not yet implemented'),
+              contains('GcpAuthProvider requires a context with a valid user_id.'),
             ),
           ),
         );

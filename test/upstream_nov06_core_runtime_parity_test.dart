@@ -250,6 +250,7 @@ void main() {
         invocationId: 'inv-1',
         author: 'sub_agent',
         branch: 'root.sub_agent',
+        nodeInfo: NodeInfo(path: 'root@1/sub_agent@1'),
         errorCode: 'ERR',
         errorMessage: 'temporary tool error',
       );
@@ -274,6 +275,7 @@ void main() {
       final Event rootSuccess = Event(
         invocationId: 'inv-1',
         author: 'root',
+        nodeInfo: NodeInfo(path: 'root@1'),
         content: Content.modelText('recovered response'),
       );
       tracker.observe(rootSuccess);

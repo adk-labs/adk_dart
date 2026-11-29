@@ -129,7 +129,7 @@ void main() {
       });
 
       expect(converted.containsKey('type'), isFalse);
-      expect(converted['enum'], <String>['red', '1', 'true']);
+      expect(converted['enum'], <Object?>['red', 1, true]);
     });
 
     test('gemini schema util forwards const-only schema as enum', () {
@@ -139,7 +139,7 @@ void main() {
       final Map<String, dynamic> convertedAgain = toGeminiSchema(input);
 
       expect(converted['type'], 'number');
-      expect(converted['enum'], <String>['42']);
+      expect(converted['enum'], <Object?>[42]);
       expect(converted.containsKey('const'), isFalse);
       expect(convertedAgain, converted);
       expect(input, <String, dynamic>{'const': 42});

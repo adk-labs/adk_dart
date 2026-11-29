@@ -173,10 +173,7 @@ void main() {
         cloned.agentEngineResourceName,
         'projects/my-proj/locations/us-central1/reasoningEngines/42',
       );
-      expect(
-        cloned.sandboxResourceName,
-        'projects/my-proj/locations/us-central1/reasoningEngines/42/sandboxEnvironments/0',
-      );
+      expect(cloned.sandboxResourceName, isNull);
       expect(identical(cloned.agentEngineCreationLock, originalLock), isFalse);
 
       final Map<String, Object?> state = executor.getState();

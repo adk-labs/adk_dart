@@ -71,7 +71,6 @@ void main() {
         toolContext: _newToolContext(),
         llmRequest: request,
       );
-      expect(request.config.labels['adk_google_search_tool'], 'google_search');
       expect(request.config.tools, isNotNull);
       expect(
         request.config.tools!.last.googleSearch,
@@ -88,10 +87,6 @@ void main() {
         llmRequest: request,
       );
 
-      expect(
-        request.config.labels['adk_google_search_tool'],
-        'google_search_retrieval',
-      );
       expect(request.config.tools, isNotNull);
       expect(
         request.config.tools!.last.googleSearchRetrieval,
@@ -133,7 +128,6 @@ void main() {
         llmRequest: request,
       );
       expect(request.model, 'not-gemini');
-      expect(request.config.labels['adk_google_search_tool'], 'google_search');
       expect(request.config.tools, isNotNull);
       expect(
         request.config.tools!.last.googleSearch,

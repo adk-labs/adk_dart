@@ -508,6 +508,9 @@ class ComputerUseToolset extends BaseToolset {
   }) async {
     return _withLock<List<ComputerUseTool>>(() async {
       if (_tools != null) {
+        if (toolFilter == null) {
+          return _tools!;
+        }
         return _tools!
             .where(
               (ComputerUseTool tool) => isToolSelected(tool, readonlyContext),
@@ -811,6 +814,9 @@ class ComputerUseToolset extends BaseToolset {
           )
           .toList(growable: false);
 
+      if (toolFilter == null) {
+        return _tools!;
+      }
       return _tools!
           .where(
             (ComputerUseTool tool) => isToolSelected(tool, readonlyContext),

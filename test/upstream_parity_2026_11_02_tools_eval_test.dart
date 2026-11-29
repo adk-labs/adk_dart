@@ -117,10 +117,13 @@ void main() {
 
       expect(parseSemanticVerdict('true'), isTrue);
       expect(parseSemanticVerdict('false'), isFalse);
-      expect(() => parseSemanticVerdict('no'), throwsFormatException);
+      expect(parseSemanticVerdict('yes'), isTrue);
+      expect(parseSemanticVerdict('no'), isFalse);
+      expect(() => parseSemanticVerdict('maybe'), throwsFormatException);
       expect(parseSemanticScore('0.75', matched: true), 0.75);
+      expect(parseSemanticScore('1.5', matched: true), 1.0);
       expect(
-        () => parseSemanticScore('1.5', matched: true),
+        () => parseSemanticScore('not-a-number', matched: true),
         throwsFormatException,
       );
     });

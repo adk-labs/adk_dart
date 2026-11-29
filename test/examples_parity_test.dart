@@ -50,7 +50,7 @@ void main() {
     });
 
     test(
-      'convertExamplesToText uses non-gemini2 function fences when needed',
+      'convertExamplesToText uses non-gemini function fences when needed',
       () {
         final Example example = Example(
           input: Content(role: 'user', parts: <Part>[Part.text('query')]),
@@ -73,7 +73,7 @@ void main() {
 
         final String text = convertExamplesToText(<Example>[
           example,
-        ], 'gemini-1.5-pro');
+        ], 'llama3_vertex_agent');
 
         expect(text, contains('```tool_code'));
         expect(text, contains('```tool_outputs'));

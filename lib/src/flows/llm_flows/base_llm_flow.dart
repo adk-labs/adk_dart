@@ -167,7 +167,6 @@ abstract class BaseLlmResponseProcessor {
 }
 
 const int _defaultMaxReconnectAttempts = 5;
-const Object _liveSendCanceled = Object();
 
 class _LiveReconnectRequested implements Exception {
   _LiveReconnectRequested([this.reason]);
@@ -963,8 +962,10 @@ class BaseLlmFlow {
     void Function()? onTerminalClose,
     void Function(Event event)? onBlockedEvent,
   }) async {
+    bool canceled = false;
+    cancelSignal.whenComplete(() => canceled = true);
     while (true) {
-      if (context.isAborted) {
+      if (context.isAborted || canceled) {
         return;
       }
       final LiveRequestQueue? liveQueue = context.liveRequestQueue;
@@ -972,14 +973,12 @@ class BaseLlmFlow {
         return;
       }
 
-      final Object next = await Future.any<Object>(<Future<Object>>[
-        liveQueue.get(),
-        cancelSignal.then<Object>((_) => _liveSendCanceled),
-      ]);
-      if (identical(next, _liveSendCanceled)) {
+      final LiveRequest? liveRequest = await liveQueue.getWithCancel(
+        cancelSignal,
+      );
+      if (liveRequest == null || canceled) {
         return;
       }
-      final LiveRequest liveRequest = next as LiveRequest;
       _fanOutLiveRequest(context, liveRequest);
 
       await Future<void>.delayed(Duration.zero);

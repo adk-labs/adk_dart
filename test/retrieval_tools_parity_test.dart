@@ -218,15 +218,24 @@ void main() {
     test(
       'VertexAiRagRetrieval returns fallback message when no handler or empty results',
       () async {
-        final VertexAiRagRetrieval noHandler = VertexAiRagRetrieval(
+        final VertexAiRagRetrieval noProject = VertexAiRagRetrieval(
           name: 'vertex_rag',
           description: 'vertex rag retrieval',
+          environmentProvider: () => const <String, String>{},
         );
-        final Object? noHandlerResult = await noHandler.run(
-          args: <String, dynamic>{'query': 'hello'},
-          toolContext: _newToolContext(),
+        await expectLater(
+          () => noProject.run(
+            args: <String, dynamic>{'query': 'hello'},
+            toolContext: _newToolContext(),
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (StateError error) => error.message,
+              'message',
+              contains('GOOGLE_CLOUD_PROJECT'),
+            ),
+          ),
         );
-        expect('$noHandlerResult', contains('No matching result found'));
 
         final VertexAiRagRetrieval empty = VertexAiRagRetrieval(
           name: 'vertex_rag',

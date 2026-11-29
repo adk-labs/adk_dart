@@ -577,18 +577,27 @@ class FunctionTool extends BaseTool {
   }
 
   bool _isInvocationShapeError(Object error, StackTrace stackTrace) {
-    if (error is NoSuchMethodError) {
-      final String trace = stackTrace.toString();
-      final String firstLine = trace.split('\n').first;
-      return firstLine.contains('Function.apply') ||
-          firstLine.contains('function_patch') ||
-          firstLine.contains('noSuchMethod');
+    if (error is! NoSuchMethodError &&
+        error is! ArgumentError &&
+        error is! TypeError) {
+      return false;
     }
-    if (error is ArgumentError || error is TypeError) {
-      final String trace = stackTrace.toString();
-      final String firstLine = trace.split('\n').first;
-      return firstLine.contains('Function.apply') ||
-          firstLine.contains('function_patch');
+    for (final String rawLine in stackTrace.toString().split('\n')) {
+      final String frame = rawLine.trim();
+      if (frame.isEmpty ||
+          frame.contains('errors_patch.dart') ||
+          frame.contains('_TypeError._throwNew')) {
+        continue;
+      }
+      if (error is NoSuchMethodError) {
+        return frame.contains('Function._apply') ||
+            frame.contains('Function.apply') ||
+            frame.contains('function_patch') ||
+            frame.contains('noSuchMethod');
+      }
+      return frame.contains('Function._apply') ||
+          frame.contains('Function.apply') ||
+          frame.contains('function_patch');
     }
     return false;
   }

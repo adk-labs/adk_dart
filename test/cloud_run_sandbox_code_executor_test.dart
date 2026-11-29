@@ -11,7 +11,7 @@ void main() {
       expect(executor.optimizeDataFile, isFalse);
       expect(executor.sandboxBin, '/usr/local/gcp/bin/sandbox');
       expect(executor.allowEgress, isFalse);
-      expect(executor.timeoutSeconds, isNull);
+      expect(executor.timeoutSeconds, 300);
     });
 
     test('rejects stateful=true', () {

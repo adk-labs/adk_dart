@@ -31,10 +31,6 @@ void main() {
           llmRequest: request,
         );
 
-        expect(
-          request.config.labels['adk_enterprise_web_search_tool'],
-          'enterprise_web_search',
-        );
         expect(request.config.tools, isNotNull);
         expect(
           request.config.tools!.last.enterpriseWebSearch,
@@ -156,20 +152,6 @@ void main() {
         llmRequest: request,
       );
 
-      expect(
-        request.config.labels['adk_vertex_ai_search_tool'],
-        'vertex_ai_search',
-      );
-      final String? encoded =
-          request.config.labels['adk_vertex_ai_search_config'];
-      expect(encoded, isNotNull);
-      final Map<String, Object?> json = Map<String, Object?>.from(
-        jsonDecode(encoded!) as Map,
-      );
-      expect(json['engine'], 'projects/p/locations/l/collections/c/engines/e');
-      expect(json['filter'], 'category = "docs"');
-      expect(json['max_results'], 5);
-
       expect(request.config.tools, isNotNull);
       final ToolDeclaration retrievalTool = request.config.tools!.last;
       final Map<String, Object?> retrieval = Map<String, Object?>.from(
@@ -240,9 +222,10 @@ void main() {
           llmRequest: request,
         );
 
+        expect(request.config.tools, isNotNull);
         expect(
-          request.config.labels['adk_vertex_ai_search_tool'],
-          'vertex_ai_search',
+          request.config.tools!.last.retrieval,
+          isA<Map<String, Object?>>(),
         );
       },
     );

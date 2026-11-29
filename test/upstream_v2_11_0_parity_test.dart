@@ -398,9 +398,12 @@ contradicting_excerpt: null
               'content_b64': base64Encode(utf8.encode('generated report')),
             },
           ]);
+          final String nonce = RegExp(
+            r'__ADK_SKILL_GENERATED_FILES_START_([0-9a-f]+)__',
+          ).firstMatch(input.code)!.group(1)!;
           return CodeExecutionResult(
             stdout:
-                'script output\n__ADK_SKILL_GENERATED_FILES_START__${payload}__ADK_SKILL_GENERATED_FILES_END__',
+                'script output\n__ADK_SKILL_GENERATED_FILES_START_${nonce}__${payload}__ADK_SKILL_GENERATED_FILES_END_${nonce}__',
           );
         },
       );
@@ -440,7 +443,8 @@ contradicting_excerpt: null
               as Map<String, Object?>;
 
       expect(result['stdout'], equals('script output\n'));
-      final List<Object?> artifacts = result['artifacts'] as List<Object?>;
+      final List<Object?> artifacts =
+          result['saved_artifacts'] as List<Object?>;
       expect(artifacts, hasLength(1));
       final Part? savedPart = await artifactService.loadArtifact(
         appName: 'app',

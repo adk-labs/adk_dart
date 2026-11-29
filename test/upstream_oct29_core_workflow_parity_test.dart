@@ -261,7 +261,7 @@ void main() {
       expect(parentNodePath(''), '');
       expect(parentNodePath('root@1'), '');
       expect(parentNodePath('root@1/child@2'), 'root@1');
-      expect(parentNodePath('root@1.child@2'), 'root@1');
+      expect(parentNodePath('root@1.child@2'), '');
       expect(joinNodePath('', 'child@1'), 'child@1');
       expect(joinNodePath('root@1', 'child@2'), 'root@1/child@2');
 

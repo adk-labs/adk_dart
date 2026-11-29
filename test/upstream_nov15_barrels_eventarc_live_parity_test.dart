@@ -715,7 +715,11 @@ void main() {
       await eventsFuture;
 
       expect(llm.sessions, hasLength(2));
-      final List<adk.RealtimeBlob> replayed = llm.sessions[1].sentBlobs;
+      final List<adk.RealtimeBlob> replayed = llm.sessions[1].sentBlobs
+          .where(
+            (adk.RealtimeBlob b) => b.data.isNotEmpty && b.data.first != 0,
+          )
+          .toList();
       expect(replayed, hasLength(2));
       expect(replayed[0].mimeType, 'audio/pcm;rate=24000');
       expect(replayed[0].data.first, 2);
@@ -739,13 +743,14 @@ void main() {
                 );
                 conn.emit(adk.LlmResponse(turnComplete: true));
               } else if (attempt == 0 && blob.data.first == 20) {
-                // Start turn 2 without completing before rotation timer fires
+                // Start turn 2 and trigger goAway so session rotates mid-utterance
                 conn.emit(
                   adk.LlmResponse(
                     content: adk.Content(
                       role: 'model',
                       parts: <adk.Part>[adk.Part.text('second')],
                     ),
+                    goAway: <String, Object?>{'timeLeft': '5s'},
                   ),
                 );
               } else if (attempt == 1 && blob.data.first == 30) {
@@ -766,7 +771,8 @@ void main() {
 
       final live.GeminiSTT stt = live.GeminiSTT(
         model: llm,
-        sessionRotationSeconds: 0.04,
+        sessionRotationSeconds: 1.0,
+        replayTailMs: 0,
       );
 
       final StreamController<adk.InlineData> audio =
@@ -796,6 +802,7 @@ void main() {
 
       // Session 2 must NOT receive finalized chunk [10, 10], MUST receive replayed [20, 20] then [30, 30]
       final List<int> session2FirstBytes = llm.sessions[1].sentBlobs
+          .where((adk.RealtimeBlob b) => b.data.isNotEmpty && b.data.first != 0)
           .map((adk.RealtimeBlob b) => b.data.first)
           .toList();
       expect(session2FirstBytes, isNot(contains(10)));
@@ -821,7 +828,7 @@ void main() {
                 conn.emitError(
                   adk.RecoverableLiveConnectionException('server restart', code: 1012),
                 );
-              } else {
+              } else if (blob.data.isNotEmpty && blob.data.first == 42) {
                 conn.emit(
                   adk.LlmResponse(
                     content: adk.Content(

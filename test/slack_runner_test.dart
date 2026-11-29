@@ -140,7 +140,7 @@ void main() {
       );
 
       expect(runner.lastUserId, 'U12345');
-      expect(runner.lastSessionId, 'C67890-1234567890.123456');
+      expect(runner.lastSessionId, 'C67890-1234567890_123456');
       expect(runner.lastMessage?.parts.single.text, 'Hello bot');
       expect(sayCalls, <Map<String, Object?>>[
         <String, Object?>{

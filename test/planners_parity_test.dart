@@ -83,10 +83,13 @@ void main() {
         expect(processed, isNotNull);
         expect(processed!, hasLength(5));
 
-        expect(processed[0].text, contains(planningTag));
+        expect(processed[0].text, '\n1. Search docs');
+        expect(processed[0].text, isNot(contains(planningTag)));
         expect(processed[0].thought, isTrue);
 
-        expect(processed[1].text, contains(finalAnswerTag));
+        expect(processed[1].text, ' Check evidence ');
+        expect(processed[1].text, isNot(contains(reasoningTag)));
+        expect(processed[1].text, isNot(contains(finalAnswerTag)));
         expect(processed[1].thought, isTrue);
 
         expect(processed[2].text, ' done');

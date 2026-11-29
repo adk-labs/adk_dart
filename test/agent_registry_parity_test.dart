@@ -69,6 +69,12 @@ void main() {
             (Uri uri, {required Map<String, String> headers}) async {
               requestedUris.add(uri);
               expect(headers, containsPair('Authorization', 'Bearer token'));
+              if (uri.path.endsWith('/bindings')) {
+                return AgentRegistryHttpResponse(
+                  statusCode: 200,
+                  body: <String, Object?>{'bindings': <Object?>[]},
+                );
+              }
               if (uri.path.endsWith('/third-party')) {
                 return AgentRegistryHttpResponse(
                   statusCode: 200,
@@ -113,8 +119,12 @@ void main() {
       final List<BaseTool> resolvedTools = await toolset.getTools();
 
       expect(
-        requestedUris.single.toString(),
-        contains('/v1alpha/projects/p/locations/l/mcpServers/test'),
+        requestedUris.first.toString(),
+        contains('/v1/projects/p/locations/l/mcpServers/test'),
+      );
+      expect(
+        requestedUris.last.toString(),
+        contains('/v1/projects/test-project/locations/global/bindings'),
       );
       expect(toolset.toolNamePrefix, 'Test_Prefix');
       expect(params.url, 'https://mcp.googleapis.com/v1');
@@ -272,7 +282,7 @@ void main() {
 
       expect(
         postedUri.toString(),
-        contains('/v1alpha/projects/test-project/locations/global/agents:search'),
+        contains('/v1/projects/test-project/locations/global/agents:search'),
       );
       expect(postedBody, <String, Object?>{
         'searchString': 'weather',
@@ -307,7 +317,7 @@ void main() {
       expect(
         postedUri.toString(),
         contains(
-          '/v1alpha/projects/test-project/locations/global/mcpServers:search',
+          '/v1/projects/test-project/locations/global/mcpServers:search',
         ),
       );
     });

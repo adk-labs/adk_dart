@@ -56,7 +56,10 @@ class GcpAuthProviderScheme extends SecurityScheme {
         ? rawScopes.map((Object? item) => '$item').toList()
         : null;
     return GcpAuthProviderScheme(
-      name: (json['name'] as String?) ?? '',
+      name: (json['name'] as String?) ??
+          (json['connector_name'] as String?) ??
+          (json['connectorName'] as String?) ??
+          '',
       scopes: scopes,
       continueUri:
           (json['continue_uri'] as String?) ?? (json['continueUri'] as String?),
@@ -419,6 +422,11 @@ class AgentIdentityCredentialsProvider extends BaseAuthProvider {
     AuthConfig authConfig,
     Context context,
   ) async {
+    if (context.userId.trim().isEmpty) {
+      throw ArgumentError(
+        'GcpAuthProvider requires a context with a valid user_id.',
+      );
+    }
     final GcpAuthProviderScheme scheme = GcpAuthProviderScheme.parse(
       authConfig.authScheme,
     );
@@ -648,6 +656,11 @@ class IamConnectorCredentialsProvider extends BaseAuthProvider {
     AuthConfig authConfig,
     Context context,
   ) async {
+    if (context.userId.trim().isEmpty) {
+      throw ArgumentError(
+        'GcpAuthProvider requires a context with a valid user_id.',
+      );
+    }
     final GcpAuthProviderScheme scheme = GcpAuthProviderScheme.parse(
       authConfig.authScheme,
     );

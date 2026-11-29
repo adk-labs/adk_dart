@@ -226,13 +226,15 @@ class _FakeBigQueryClient implements BigQueryClient {
   }
 }
 
-Context _newToolContext({Map<String, Object?>? state}) {
+int _sessionCounter = 0;
+
+Context _newToolContext({Map<String, Object?>? state, String? sessionId}) {
   final InvocationContext invocationContext = InvocationContext(
     sessionService: InMemorySessionService(),
     invocationId: 'inv_bigquery',
     agent: LlmAgent(name: 'root', instruction: 'root'),
     session: Session(
-      id: 's_bigquery',
+      id: sessionId ?? 's_bigquery_${_sessionCounter++}',
       appName: 'app',
       userId: 'u1',
       state: state ?? <String, Object?>{},
@@ -748,10 +750,14 @@ void main() {
 
       expect(result['status'], 'ERROR');
       expect('${result['error_details']}', contains('Protected write mode'));
-      expect(toolContext.state[query_tool.bigQuerySessionInfoKey], <String>[
-        'session_1',
-        '_anon',
-      ]);
+      expect(toolContext.state[query_tool.bigQuerySessionInfoKey], isNull);
+      expect(client.queryCalls, hasLength(2));
+      expect(
+        client.queryCalls.last['connection_properties'],
+        <Map<String, String>>[
+          <String, String>{'key': 'session_id', 'value': 'session_1'},
+        ],
+      );
     });
 
     test('compute project guardrail is enforced', () async {

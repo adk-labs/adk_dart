@@ -336,7 +336,10 @@ class _FakeComputer extends BaseComputer {
   @override
   Future<ComputerState> wait(int seconds) async {
     lastWaitSeconds = seconds;
-    return ComputerState();
+    return ComputerState(
+      screenshot: <int>[1, 2, 3],
+      url: 'https://example.com',
+    );
   }
 }
 

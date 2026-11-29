@@ -941,6 +941,9 @@ void main() {
         },
         responseEvent,
         span: toolSpan,
+        environment: const <String, String>{
+          'ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN': '1',
+        },
       );
       localTracer.endSpan(toolSpan);
 
@@ -959,6 +962,9 @@ void main() {
         'ev_cred_1',
         responseEvent,
         span: mergedSpan,
+        environment: const <String, String>{
+          'ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN': '1',
+        },
       );
       localTracer.endSpan(mergedSpan);
       expect(

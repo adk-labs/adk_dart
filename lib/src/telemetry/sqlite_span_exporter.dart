@@ -280,6 +280,8 @@ abstract class SpanExporter {
 
 /// SQLite-backed [SpanExporter] implementation.
 class SqliteSpanExporter implements SpanExporter {
+  static const int _defaultBusyTimeoutMillis = 30000;
+
   /// Creates a SQLite span exporter storing data at [dbPath].
   SqliteSpanExporter({required this.dbPath}) : _storeFile = File(dbPath) {
     _ensureSchema();
@@ -296,85 +298,88 @@ class SqliteSpanExporter implements SpanExporter {
     if (!parent.existsSync()) {
       parent.createSync(recursive: true);
     }
-    _database.execute('''
-      CREATE TABLE IF NOT EXISTS spans (
-        span_id TEXT PRIMARY KEY,
-        trace_id TEXT NOT NULL,
-        parent_span_id TEXT,
-        name TEXT NOT NULL,
-        start_time_unix_nano INTEGER,
-        end_time_unix_nano INTEGER,
-        session_id TEXT,
-        invocation_id TEXT,
-        event_id TEXT,
-        attributes_json TEXT NOT NULL,
-        kind TEXT NOT NULL DEFAULT 'INTERNAL',
-        status_code TEXT NOT NULL DEFAULT 'UNSET',
-        status_description TEXT,
-        events_json TEXT NOT NULL DEFAULT '[]'
-      )
-    ''');
+    _database.execute('PRAGMA busy_timeout = $_defaultBusyTimeoutMillis;');
     final sqlite.ResultSet versionRows = _database.select(
       'PRAGMA user_version;',
     );
     final int userVersion = versionRows.isEmpty
         ? 0
         : (versionRows.first.values.first as int? ?? 0);
-    if (userVersion < 2) {
-      _database.execute('BEGIN IMMEDIATE');
-      try {
-        final sqlite.ResultSet lockedVersionRows = _database.select(
-          'PRAGMA user_version;',
-        );
-        final int lockedVersion = lockedVersionRows.isEmpty
-            ? 0
-            : (lockedVersionRows.first.values.first as int? ?? 0);
-        if (lockedVersion < 2) {
-          final sqlite.ResultSet columns = _database.select(
-            'PRAGMA table_info(spans);',
-          );
-          final Set<String> existingColumns = columns
-              .map((sqlite.Row row) => '${row['name'] ?? ''}')
-              .toSet();
-          if (!existingColumns.contains('kind')) {
-            _database.execute(
-              "ALTER TABLE spans ADD COLUMN kind TEXT NOT NULL DEFAULT 'INTERNAL'",
-            );
-          }
-          if (!existingColumns.contains('status_code')) {
-            _database.execute(
-              "ALTER TABLE spans ADD COLUMN status_code TEXT NOT NULL DEFAULT 'UNSET'",
-            );
-          }
-          if (!existingColumns.contains('status_description')) {
-            _database.execute(
-              'ALTER TABLE spans ADD COLUMN status_description TEXT',
-            );
-          }
-          if (!existingColumns.contains('events_json')) {
-            _database.execute(
-              "ALTER TABLE spans ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
-            );
-          }
-          _database.execute('PRAGMA user_version = 2');
-        }
-        _database.execute('COMMIT');
-      } catch (_) {
-        try {
-          _database.execute('ROLLBACK');
-        } catch (_) {}
-        rethrow;
-      }
+    if (userVersion >= 2) {
+      return;
     }
-    _database.execute(
-      'CREATE INDEX IF NOT EXISTS idx_spans_session_id ON spans(session_id)',
-    );
-    _database.execute(
-      'CREATE INDEX IF NOT EXISTS idx_spans_trace_id ON spans(trace_id)',
-    );
-    _database.execute(
-      'CREATE INDEX IF NOT EXISTS idx_spans_event_id ON spans(event_id)',
-    );
+
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final sqlite.ResultSet lockedVersionRows = _database.select(
+        'PRAGMA user_version;',
+      );
+      final int lockedVersion = lockedVersionRows.isEmpty
+          ? 0
+          : (lockedVersionRows.first.values.first as int? ?? 0);
+      if (lockedVersion < 2) {
+        _database.execute('''
+          CREATE TABLE IF NOT EXISTS spans (
+            span_id TEXT PRIMARY KEY,
+            trace_id TEXT NOT NULL,
+            parent_span_id TEXT,
+            name TEXT NOT NULL,
+            start_time_unix_nano INTEGER,
+            end_time_unix_nano INTEGER,
+            session_id TEXT,
+            invocation_id TEXT,
+            event_id TEXT,
+            attributes_json TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'INTERNAL',
+            status_code TEXT NOT NULL DEFAULT 'UNSET',
+            status_description TEXT,
+            events_json TEXT NOT NULL DEFAULT '[]'
+          )
+        ''');
+        final sqlite.ResultSet columns = _database.select(
+          'PRAGMA table_info(spans);',
+        );
+        final Set<String> existingColumns = columns
+            .map((sqlite.Row row) => '${row['name'] ?? ''}')
+            .toSet();
+        if (!existingColumns.contains('kind')) {
+          _database.execute(
+            "ALTER TABLE spans ADD COLUMN kind TEXT NOT NULL DEFAULT 'INTERNAL'",
+          );
+        }
+        if (!existingColumns.contains('status_code')) {
+          _database.execute(
+            "ALTER TABLE spans ADD COLUMN status_code TEXT NOT NULL DEFAULT 'UNSET'",
+          );
+        }
+        if (!existingColumns.contains('status_description')) {
+          _database.execute(
+            'ALTER TABLE spans ADD COLUMN status_description TEXT',
+          );
+        }
+        if (!existingColumns.contains('events_json')) {
+          _database.execute(
+            "ALTER TABLE spans ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
+          );
+        }
+        _database.execute(
+          'CREATE INDEX IF NOT EXISTS idx_spans_session_id ON spans(session_id)',
+        );
+        _database.execute(
+          'CREATE INDEX IF NOT EXISTS idx_spans_trace_id ON spans(trace_id)',
+        );
+        _database.execute(
+          'CREATE INDEX IF NOT EXISTS idx_spans_event_id ON spans(event_id)',
+        );
+        _database.execute('PRAGMA user_version = 2');
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      try {
+        _database.execute('ROLLBACK');
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   String _serializeAttributes(Map<String, Object?> attributes) {

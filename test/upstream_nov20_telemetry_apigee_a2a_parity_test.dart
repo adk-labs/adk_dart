@@ -188,6 +188,10 @@ void main() {
       child.parentAgent = parent;
       final InvocationContext ctx = _newCtx(child);
 
+      const Map<String, String> v1Env = <String, String>{
+        'ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN': '1',
+      };
+
       // 1) Prefers llmResponse.modelVersion
       final TraceSpanRecord span1 = TraceSpanRecord('call_llm');
       traceCallLlm(
@@ -196,6 +200,7 @@ void main() {
         LlmRequest(model: 'gemini-pro'),
         LlmResponse(modelVersion: 'gemini-2.5-flash-001', finishReason: 'STOP'),
         span: span1,
+        environment: v1Env,
       );
       expect(span1.attributes[genAiResponseModel], 'gemini-2.5-flash-001');
 
@@ -207,6 +212,7 @@ void main() {
         LlmRequest(model: 'gemini-pro'),
         LlmResponse(finishReason: 'STOP'),
         span: span2,
+        environment: v1Env,
       );
       expect(span2.attributes[genAiResponseModel], 'gemini-pro');
 
@@ -218,6 +224,7 @@ void main() {
         LlmRequest(),
         LlmResponse(finishReason: 'STOP'),
         span: span3,
+        environment: v1Env,
       );
       expect(span3.attributes[genAiResponseModel], 'gemini-2.0-flash');
     });
