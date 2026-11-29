@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -25,13 +26,15 @@ import '../flows/llm_flows/persist_barrier.dart';
 import '../models/llm_request.dart';
 import '../sessions/in_memory_session_service.dart';
 import '../sessions/session.dart';
+import '../sessions/state.dart';
 import '../tools/agent_tool.dart';
 import '../tools/base_tool.dart';
 import '../tools/node_tool.dart';
 import '../tools/tool_confirmation.dart';
 import '../types/content.dart';
-import 'workflow_tool.dart';
 import 'edges_builder.dart';
+import 'replay_manager.dart';
+import 'workflow_tool.dart';
 
 
 part 'workflow_models_and_context.dart';
@@ -482,11 +485,10 @@ class Workflow extends BaseAgent {
           in context.nodeStates.entries)
         entry.key: <String, Object?>{
           'status': entry.value.status.name,
-          'interrupts': entry.value.interrupts,
-          'resume_inputs': entry.value.resumeInputs,
+          'interrupts': List<String>.from(entry.value.interrupts),
         },
     };
-    context._checkpointEvents.add(
+    context._emitEvent(
       Event(
         invocationId: ic.invocationId,
         author: name,
@@ -501,7 +503,7 @@ class Workflow extends BaseAgent {
     if (ic == null || !ic.isResumable) {
       return;
     }
-    context._checkpointEvents.add(
+    context._emitEvent(
       Event(
         invocationId: ic.invocationId,
         author: name,
@@ -512,11 +514,41 @@ class Workflow extends BaseAgent {
   }
 
   @override
-  Stream<Event> runAsyncImpl(InvocationContext context) async* {
+  Stream<Event> runAsyncImpl(InvocationContext context) {
+    late final StreamController<Event> controller;
+    WorkflowContext? activeWorkflowContext;
+    controller = StreamController<Event>(
+      onListen: () {
+        unawaited(
+          _runAsyncStream(
+            context: context,
+            controller: controller,
+            onContextCreated: (WorkflowContext wfCtx) {
+              activeWorkflowContext = wfCtx;
+            },
+          ),
+        );
+      },
+      onCancel: () {
+        activeWorkflowContext?._cancel(
+          AdkAbortException('Workflow event stream cancelled.'),
+        );
+      },
+    );
+    return controller.stream;
+  }
+
+  Future<void> _runAsyncStream({
+    required InvocationContext context,
+    required StreamController<Event> controller,
+    required void Function(WorkflowContext wfCtx) onContextCreated,
+  }) async {
     final WorkflowResult? previousResult = _rehydratedResultForContext(
       this,
       context,
     );
+    final String workflowPath = _workflowRootPath(this, context);
+    final ReplayManager replayManager = ReplayManager();
     final WorkflowContext workflowContext = WorkflowContext(
       invocationContext: context,
       input: context.userContent,
@@ -526,106 +558,98 @@ class Workflow extends BaseAgent {
       nodeStates: previousResult == null
           ? null
           : _copyNodeStates(previousResult.nodeStates),
-      workflowRoot: _workflowRootPath(this, context),
+      workflowRoot: workflowPath,
+      onEvent: (Event event) {
+        if (!controller.isClosed) {
+          controller.add(event);
+        }
+      },
+      replayManager: replayManager,
     );
     workflowContext.onNodeStateChange = () {
       workflowContext._checkpointPending = true;
     };
-
-    // Emit initial checkpoint of recovered node states when workflow starts
-    _emitNodeCheckpoint(workflowContext);
+    onContextCreated(workflowContext);
 
     Object? executionError;
     StackTrace? executionStackTrace;
     try {
-      await _execute(workflowContext);
+      // Emit initial checkpoint of recovered node states when workflow starts.
+      _emitNodeCheckpoint(workflowContext);
+
+      await _execute(workflowContext, previousResult: previousResult);
+      _flushNodeCheckpoint(workflowContext);
+
+      final Map<String, BaseNode> byName = <String, BaseNode>{
+        for (final BaseNode node in nodes) node.name: node,
+      };
+      // Flush any deferred delegated dynamic children whose parent did not run
+      // or complete through the normal emission hook.
+      for (final String childKey
+          in workflowContext._deferredChildContexts.keys.toList()) {
+        final WorkflowContext? childCtx =
+            workflowContext._deferredChildContexts.remove(childKey);
+        _emitContextNodeEvent(
+          workflowContext,
+          childKey,
+          nodeContext: childCtx,
+          previousResult: previousResult,
+          workflowPath: workflowPath,
+        );
+      }
+      // Emit waiting-for-predecessor events for nodes that ended waiting.
+      for (final MapEntry<String, NodeState> entry
+          in workflowContext.nodeStates.entries) {
+        final String key = entry.key;
+        if (key == START ||
+            workflowContext._emittedNodeKeys.contains(key) ||
+            workflowContext._liveEmittedNodeKeys.contains(key) ||
+            workflowContext.requestInputNodeKeys.contains(key)) {
+          continue;
+        }
+        if (_isWaitingForPredecessorTrigger(entry.value, byName[key]) &&
+            previousResult?.nodeStates[key]?.status != NodeStatus.waiting) {
+          workflowContext._emittedNodeKeys.add(key);
+          workflowContext._emitEvent(
+            Event(
+              invocationId: context.invocationId,
+              author: key,
+              branch: entry.value.branch ?? context.branch,
+              isolationScope: context.isolationScope,
+              nodeInfo: _nodeInfoForOutput(
+                context,
+                key,
+                outputForKeys: entry.value.outputFor,
+              ),
+            ),
+          );
+        }
+      }
+
+      final bool hasPendingInterrupts = workflowContext.nodeStates.values.any(
+        (NodeState state) => _hasUnresolvedWaitingInterrupts(state),
+      );
+      if (!hasPendingInterrupts && !workflowContext.isCancelled) {
+        _emitEndOfAgent(workflowContext);
+      }
     } catch (error, stackTrace) {
       executionError = error;
       executionStackTrace = stackTrace;
-    }
-    _flushNodeCheckpoint(workflowContext);
-
-    final bool hasPendingInterrupts = workflowContext.nodeStates.values.any(
-      (NodeState state) => _hasUnresolvedWaitingInterrupts(state),
-    );
-    if (executionError == null && !hasPendingInterrupts) {
-      _emitEndOfAgent(workflowContext);
-    }
-
-    for (final Event event in workflowContext._checkpointEvents) {
-      yield event;
-    }
-
-    final Map<String, BaseNode> byName = <String, BaseNode>{
-      for (final BaseNode node in nodes) node.name: node,
-    };
-    final Set<String> outputKeys = <String>{
-      ...workflowContext.outputs.keys,
-      ...workflowContext._nodeEvents.keys,
-      ...workflowContext._nodeOutputEvents.keys,
-      for (final MapEntry<String, NodeState> entry
-          in workflowContext.nodeStates.entries)
-        if (_isWaitingForPredecessorTrigger(entry.value, byName[entry.key]))
-          entry.key,
-    };
-    for (final String key in outputKeys) {
-      if (key == START) {
-        continue;
+      _flushNodeCheckpoint(workflowContext);
+    } finally {
+      if (executionError != null && !controller.isClosed) {
+        controller.addError(executionError, executionStackTrace);
       }
-      final Object? outputValue = workflowContext.outputs[key];
-      final List<Event>? nodeEvents = workflowContext._nodeEvents[key];
-      if (workflowContext.requestInputNodeKeys.contains(key)) {
-        continue;
+      if (!controller.isClosed) {
+        await controller.close();
       }
-      final bool isPrevCompleted = _isPreviouslyCompletedOutput(
-        previousResult,
-        key,
-        historyEvents: context.session.events,
-        workflowPath: _workflowRootPath(this, context),
-      );
-      if (nodeEvents != null) {
-        for (final Event event in nodeEvents) {
-          yield event;
-        }
-        continue;
-      }
-      if (isPrevCompleted) {
-        continue;
-      }
-      final Object? eventOutput =
-          workflowContext._nodeOutputEvents[key] ?? outputValue;
-      final Event? event = _eventFromOutput(
-        context,
-        key,
-        eventOutput,
-        state: workflowContext.nodeStates[key],
-      );
-      if (event != null) {
-        yield event;
-      } else if (_isWaitingForPredecessorTrigger(
-            workflowContext.nodeStates[key],
-            byName[key],
-          ) &&
-          previousResult?.nodeStates[key]?.status != NodeStatus.waiting) {
-        yield Event(
-          invocationId: context.invocationId,
-          author: key,
-          branch: workflowContext.nodeStates[key]?.branch ?? context.branch,
-          isolationScope: context.isolationScope,
-          nodeInfo: _nodeInfoForOutput(
-            context,
-            key,
-            outputForKeys: workflowContext.nodeStates[key]?.outputFor,
-          ),
-        );
-      }
-    }
-    if (executionError != null) {
-      Error.throwWithStackTrace(executionError, executionStackTrace!);
     }
   }
 
-  Future<void> _execute(WorkflowContext context) async {
+  Future<void> _execute(
+    WorkflowContext context, {
+    WorkflowResult? previousResult,
+  }) async {
     final Map<String, BaseNode> byName = <String, BaseNode>{
       for (final BaseNode node in nodes) node.name: node,
     };
@@ -636,8 +660,10 @@ class Workflow extends BaseAgent {
     final Map<String, Set<String>> dependencies = _dependencies(byName);
     final Map<String, Set<String>> edgePredecessors = _edgePredecessors(byName);
     final Map<String, Set<String>> reachableFrom = _reachableFrom(byName);
+    final Set<String> terminalNodeNames = _terminalNodeNames(dependencies);
     final Map<String, Set<String>> joinArrivals = <String, Set<String>>{};
-    final Map<String, List<Object?>> triggerBuffer = <String, List<Object?>>{};
+    final Map<String, List<_QueuedTrigger>> triggerBuffer =
+        <String, List<_QueuedTrigger>>{};
     _seedResumeInputs(context, byName);
     final Set<String> completed = <String>{
       START,
@@ -647,6 +673,32 @@ class Workflow extends BaseAgent {
           entry.key,
     };
     context.outputs[START] = context.input;
+
+    final InvocationContext? ic = context.invocationContext;
+    final String? rootPath = ic != null ? _workflowRootPath(this, ic) : null;
+    Map<String, int> recoveredSequenceIndices = const <String, int>{};
+    if (ic != null &&
+        context._replayManager != null &&
+        rootPath != null) {
+      final List<String> sequence = context._replayManager.scanWorkflowEvents(
+        Context(ic),
+        workflowPath: rootPath,
+      );
+      recoveredSequenceIndices = <String, int>{
+        for (int i = 0; i < sequence.length; i += 1) sequence[i]: i,
+      };
+      for (final String completedName in completed) {
+        if (completedName == START) {
+          continue;
+        }
+        final String runId = context.nodeStates[completedName]?.runId ?? '1';
+        context._replayManager.advanceSequence(
+          rootPath,
+          '$completedName@$runId',
+        );
+      }
+    }
+
     final Set<String> pending = <String>{};
     for (final String name in byName.keys) {
       if (completed.contains(name)) {
@@ -673,13 +725,27 @@ class Workflow extends BaseAgent {
             state.status == NodeStatus.inactive ||
             state.status == NodeStatus.failed;
         if (isInactive && dependencies[name]!.contains(START)) {
-          triggerBuffer.putIfAbsent(name, () => <Object?>[]).add(
-            context.outputs[START],
+          triggerBuffer.putIfAbsent(name, () => <_QueuedTrigger>[]).add(
+            _QueuedTrigger(
+              input: context.outputs[START],
+              branch: context.invocationContext?.branch,
+            ),
           );
           pending.add(name);
         } else if (state?.status == NodeStatus.waiting &&
             (_rerunsWhileWaiting(node) || state!.resumeInputs.isNotEmpty)) {
-          triggerBuffer.putIfAbsent(name, () => <Object?>[]).add(state?.input);
+          triggerBuffer.putIfAbsent(name, () => <_QueuedTrigger>[]).add(
+            _QueuedTrigger(
+              input:
+                  state?.input ??
+                  _nodeInput(
+                    context: context,
+                    dependencies: dependencies[name]!,
+                    node: node,
+                  ),
+              branch: state?.branch ?? context.invocationContext?.branch,
+            ),
+          );
           pending.add(name);
         }
         continue;
@@ -711,205 +777,92 @@ class Workflow extends BaseAgent {
       if (activatedTargets.isEmpty) {
         _markTerminalOutputOwner(context, completedNode);
       }
+      if (context.outputs.containsKey(completedNode) ||
+          context.nodeStates[completedNode]?.route != null) {
+        _emitContextNodeEvent(
+          context,
+          completedNode,
+          previousResult: previousResult,
+          workflowPath: rootPath,
+        );
+      }
     }
 
     final int? concurrencyLimit = maxConcurrency;
-    if (concurrencyLimit != null && concurrencyLimit > 0) {
-      await _executeWithConcurrencyLimit(
-        context: context,
-        byName: byName,
-        dependencies: dependencies,
-        edgePredecessors: edgePredecessors,
-        reachableFrom: reachableFrom,
-        joinArrivals: joinArrivals,
-        triggerBuffer: triggerBuffer,
-        pending: pending,
-        completed: completed,
-        active: active,
-        concurrencyLimit: concurrencyLimit,
-      );
-      await context._awaitDetachedDynamicChildren();
-      _validateSingleTerminalOutput(
-        context,
-        _terminalNodeNames(dependencies),
-        workflowName: name,
-      );
+    final int? effectiveLimit =
+        (concurrencyLimit != null && concurrencyLimit > 0)
+        ? concurrencyLimit
+        : null;
+
+    await _runEventDrivenLoop(
+      context: context,
+      byName: byName,
+      dependencies: dependencies,
+      edgePredecessors: edgePredecessors,
+      reachableFrom: reachableFrom,
+      terminalNodeNames: terminalNodeNames,
+      joinArrivals: joinArrivals,
+      triggerBuffer: triggerBuffer,
+      pending: pending,
+      completed: completed,
+      active: active,
+      concurrencyLimit: effectiveLimit,
+      previousResult: previousResult,
+      rootPath: rootPath,
+      recoveredSequenceIndices: recoveredSequenceIndices,
+    );
+
+    if (context.isCancelled || context.invocationContext?.isAborted == true) {
       return;
     }
 
-    while (pending.any(active.contains)) {
-      // Serialize concurrency: while a task-mode agent node is waiting for
-      // user input, do not schedule further parallel branches. The workflow
-      // pauses until the task node is resumed. Mirrors upstream's
-      // `_has_waiting_task_agent` guard in `_schedule_ready_nodes`.
-      if (_hasWaitingTaskAgent(context)) {
-        break;
-      }
-
-      final List<String> ready =
-          pending
-              .where(
-                (String name) => _isNodeReady(
-                  name: name,
-                  byName: byName,
-                  dependencies: dependencies,
-                  edgePredecessors: edgePredecessors,
-                  reachableFrom: reachableFrom,
-                  joinArrivals: joinArrivals,
-                  triggerBuffer: triggerBuffer,
-                  active: active,
-                  pending: pending,
-                  completed: completed,
-                  running: const <String, Future<_TaskOutcome>>{},
-                ),
-              )
-              .toList()
-            ..sort();
-      if (ready.isEmpty) {
-        if (_allPendingBlockedByWaiting(
-          context: context,
-          pending: pending,
-          active: active,
-          reachableFrom: reachableFrom,
-        )) {
-          break;
-        }
-        throw StateError(
-          'Workflow graph has unresolved or cyclic dependencies.',
-        );
-      }
-      for (final String name in ready) {
-        final Set<String>? arrivals = joinArrivals[name];
-        if (arrivals != null) {
-          final Set<String>? reachable = reachableFrom[name];
-          if (reachable != null && reachable.contains(name)) {
-            arrivals.removeAll(reachable);
-          } else {
-            joinArrivals.remove(name);
-          }
-        }
-      }
-
-      // Schedule all ready tasks, then drain them by completion order. When a
-      // node fails, the workflow is cancelled immediately so still-running
-      // siblings observe the cancellation. Sibling nodes that completed in the
-      // same tick as the failure (i.e. already settled) still have their
-      // outputs recorded before the workflow shuts down.
-      final Map<String, Future<_TaskOutcome>> running =
-          <String, Future<_TaskOutcome>>{
-            for (final String name in ready)
-              name:
-                  _runReadyNode(
-                    context: context,
-                    byName: byName,
-                    dependencies: dependencies,
-                    triggerBuffer: triggerBuffer,
-                    name: name,
-                  ).then(
-                    (_NodeRunResult result) => _TaskOutcome.success(result),
-                    onError: (Object error, StackTrace stackTrace) =>
-                        _TaskOutcome.failure(name, error, stackTrace),
-                  ),
-          };
-      // Coalesce all node starts (and prior-tick completions) into one
-      // checkpoint per scheduler tick.
-      _flushNodeCheckpoint(context);
-
-      _TaskOutcome? firstFailure;
-      while (running.isNotEmpty) {
-        final _TaskOutcome outcome = await Future.any(running.values);
-        running.remove(outcome.name);
-        pending.remove(outcome.name);
-        if (outcome.error != null) {
-          // Cancel immediately on the first failure so still-running siblings
-          // observe the cancellation, but keep draining already-settled
-          // siblings so their outputs are recorded.
-          if (firstFailure == null) {
-            firstFailure = outcome;
-            context._cancel(outcome.error!);
-          }
-          continue;
-        }
-        final _NodeRunResult result = outcome.result!;
-        final bool completedNode = _recordNodeResult(context, result);
-        if (!completedNode) {
-          if (result.interruptIds.isEmpty &&
-              (triggerBuffer[result.name]?.isNotEmpty ?? false)) {
-            pending.add(result.name);
-          }
-          continue;
-        }
-        completed.add(result.name);
-        final Set<String> activatedTargets = _activateDownstream(
-          context: context,
-          fromNode: result.name,
-          route: result.route,
-          active: active,
-          byName: byName,
-          dependencies: dependencies,
-          edgePredecessors: edgePredecessors,
-          reachableFrom: reachableFrom,
-          joinArrivals: joinArrivals,
-          triggerBuffer: triggerBuffer,
-          completed: completed,
-          pending: pending,
-          reactivateCompleted: true,
-        );
-        if (activatedTargets.isEmpty) {
-          _markTerminalOutputOwner(context, result.name);
-        }
-      }
-
-      if (firstFailure != null) {
-        _flushNodeCheckpoint(context);
-        Error.throwWithStackTrace(
-          firstFailure.error!,
-          firstFailure.stackTrace!,
-        );
-      }
-    }
     await context._awaitDetachedDynamicChildren();
     _flushNodeCheckpoint(context);
     _validateSingleTerminalOutput(
       context,
-      _terminalNodeNames(dependencies),
+      terminalNodeNames,
       workflowName: name,
     );
   }
 
-  Future<void> _executeWithConcurrencyLimit({
+  Future<void> _runEventDrivenLoop({
     required WorkflowContext context,
     required Map<String, BaseNode> byName,
     required Map<String, Set<String>> dependencies,
     required Map<String, Set<String>> edgePredecessors,
     required Map<String, Set<String>> reachableFrom,
+    required Set<String> terminalNodeNames,
     required Map<String, Set<String>> joinArrivals,
-    required Map<String, List<Object?>> triggerBuffer,
+    required Map<String, List<_QueuedTrigger>> triggerBuffer,
     required Set<String> pending,
     required Set<String> completed,
     required Set<String> active,
-    required int concurrencyLimit,
+    required int? concurrencyLimit,
+    required WorkflowResult? previousResult,
+    required String? rootPath,
+    required Map<String, int> recoveredSequenceIndices,
   }) async {
-    final Map<String, Future<_TaskOutcome>> running =
-        <String, Future<_TaskOutcome>>{};
+    final Map<String, _InFlightNodeTask> running =
+        <String, _InFlightNodeTask>{};
     final Set<String> replayedInFlight = <String>{};
+
     while (pending.any(active.contains) || running.isNotEmpty) {
+      if (context.invocationContext?.isAborted == true || context.isCancelled) {
+        context._cancel(
+          AdkAbortException(context.invocationContext?.onAbortSignal.reason),
+        );
+        return;
+      }
+
       // Serialize concurrency when a task-mode agent node is waiting: do not
       // schedule further parallel branches. If nothing is in flight, the
-      // workflow pauses until the task node is resumed. Mirrors upstream's
-      // `_has_waiting_task_agent` guard.
-      if (_hasWaitingTaskAgent(context)) {
-        if (running.isEmpty) {
-          break;
-        }
+      // workflow pauses until the task node is resumed.
+      final bool waitingTaskAgent = _hasWaitingTaskAgent(context);
+      if (waitingTaskAgent && running.isEmpty) {
+        break;
       }
-      final int activeLiveCount = running.keys
-          .where((String key) => !replayedInFlight.contains(key))
-          .length;
-      final int availableSlots = _hasWaitingTaskAgent(context)
-          ? 0
-          : concurrencyLimit - activeLiveCount;
-      if (!_hasWaitingTaskAgent(context)) {
+
+      if (!waitingTaskAgent) {
         final List<String> ready =
             pending
                 .where(
@@ -942,18 +895,27 @@ class Workflow extends BaseAgent {
             'Workflow graph has unresolved or cyclic dependencies.',
           );
         }
-        int remainingLiveSlots = availableSlots;
+
+        final int activeLiveCount = running.keys
+            .where((String key) => !replayedInFlight.contains(key))
+            .length;
+        int? remainingLiveSlots = concurrencyLimit == null
+            ? null
+            : concurrencyLimit - activeLiveCount;
+
         for (final String name in ready) {
           final NodeState? nodeState = context.nodeStates[name];
           final bool isReplayed =
               nodeState != null && _isCompletedNodeState(nodeState);
-          if (!isReplayed) {
-            if (remainingLiveSlots <= 0) {
-              continue;
+          if (remainingLiveSlots != null) {
+            if (!isReplayed) {
+              if (remainingLiveSlots <= 0) {
+                continue;
+              }
+              remainingLiveSlots -= 1;
+            } else {
+              replayedInFlight.add(name);
             }
-            remainingLiveSlots -= 1;
-          } else {
-            replayedInFlight.add(name);
           }
           pending.remove(name);
           final Set<String>? arrivals = joinArrivals[name];
@@ -965,76 +927,249 @@ class Workflow extends BaseAgent {
               joinArrivals.remove(name);
             }
           }
-          running[name] =
-              _runReadyNode(
-                context: context,
-                byName: byName,
-                dependencies: dependencies,
-                triggerBuffer: triggerBuffer,
-                name: name,
-              ).then(
-                (_NodeRunResult result) => _TaskOutcome.success(result),
-                onError: (Object error, StackTrace stackTrace) =>
-                    _TaskOutcome.failure(name, error, stackTrace),
-              );
+          if (nodeState?.status == NodeStatus.waiting && rootPath != null) {
+            final String runId = nodeState?.runId ?? '1';
+            await context._replayManager?.releasePendingSequence(
+              rootPath,
+              '$name@$runId',
+            );
+          }
+          running[name] = _InFlightNodeTask(
+            name,
+            _runReadyNode(
+              context: context,
+              byName: byName,
+              dependencies: dependencies,
+              triggerBuffer: triggerBuffer,
+              terminalNodeNames: terminalNodeNames,
+              name: name,
+            ),
+          );
         }
       }
+
+      // Coalesce all node starts (and prior-tick completions) into one
+      // checkpoint per scheduler tick.
       _flushNodeCheckpoint(context);
       if (running.isEmpty) {
         break;
       }
 
-      final _TaskOutcome outcome = await Future.any(running.values);
-      running.remove(outcome.name);
-      replayedInFlight.remove(outcome.name);
-      if (outcome.error != null) {
-        // Drain remaining in-flight tasks so completed siblings still have
-        // their outputs recorded, then propagate the first failure.
-        final _TaskOutcome firstFailure = outcome;
-        while (running.isNotEmpty) {
-          final _TaskOutcome sibling = await Future.any(running.values);
-          running.remove(sibling.name);
-          if (sibling.error != null) {
-            continue;
+      final bool aborted = await _awaitFirstCompletedOrAbort(
+        context: context,
+        running: running,
+      );
+      if (aborted) {
+        return;
+      }
+
+      final List<_InFlightNodeTask> settled = <_InFlightNodeTask>[
+        for (final _InFlightNodeTask task in running.values)
+          if (task.isDone) task,
+      ];
+      if (recoveredSequenceIndices.isNotEmpty && settled.length > 1) {
+        // Stable sort by recovered chronological sequence order; ties/new
+        // nodes keep their schedule insertion order in `running`.
+        final Map<String, int> insertionOrder = <String, int>{
+          for (int i = 0; i < settled.length; i += 1) settled[i].name: i,
+        };
+        settled.sort((_InFlightNodeTask a, _InFlightNodeTask b) {
+          final String aRunId = context.nodeStates[a.name]?.runId ?? '1';
+          final String bRunId = context.nodeStates[b.name]?.runId ?? '1';
+          final int? aIdx = recoveredSequenceIndices['${a.name}@$aRunId'];
+          final int? bIdx = recoveredSequenceIndices['${b.name}@$bRunId'];
+          if (aIdx != null && bIdx != null) {
+            return aIdx.compareTo(bIdx);
           }
-          _recordNodeResult(context, sibling.result!);
+          if (aIdx != null) {
+            return -1;
+          }
+          if (bIdx != null) {
+            return 1;
+          }
+          return insertionOrder[a.name]!.compareTo(insertionOrder[b.name]!);
+        });
+      }
+
+      _TaskOutcome? firstFailure;
+      for (final _InFlightNodeTask task in settled) {
+        running.remove(task.name);
+        replayedInFlight.remove(task.name);
+        final _TaskOutcome outcome = task.outcome!;
+        if (outcome.error != null) {
+          if (firstFailure == null) {
+            firstFailure = outcome;
+            context._cancel(outcome.error!);
+          }
+          continue;
+        }
+
+        final _NodeRunResult result = outcome.result!;
+        final bool completedNode = _recordNodeResult(
+          context,
+          result,
+          nodeContext: result.nodeContext,
+        );
+        if (rootPath != null) {
+          final String runId = context.nodeStates[result.name]?.runId ?? '1';
+          context._replayManager?.advanceSequence(
+            rootPath,
+            '${result.name}@$runId',
+          );
+        }
+
+        if (firstFailure != null) {
+          if (completedNode) {
+            _emitContextNodeEvent(
+              context,
+              result.name,
+              nodeContext: result.nodeContext,
+              previousResult: previousResult,
+              workflowPath: rootPath,
+            );
+            completed.add(result.name);
+          }
+          continue;
+        }
+
+        if (!completedNode) {
+          if (result.interruptIds.isEmpty &&
+              (triggerBuffer[result.name]?.isNotEmpty ?? false)) {
+            pending.add(result.name);
+          }
+          if (result.interruptIds.isNotEmpty ||
+              !byName[result.name]!.waitForOutput) {
+            _emitContextNodeEvent(
+              context,
+              result.name,
+              nodeContext: result.nodeContext,
+              previousResult: previousResult,
+              workflowPath: rootPath,
+            );
+          }
+          continue;
+        }
+
+        final Set<String> activatedTargets = _activateDownstream(
+          context: context,
+          fromNode: result.name,
+          route: result.route,
+          active: active,
+          byName: byName,
+          dependencies: dependencies,
+          edgePredecessors: edgePredecessors,
+          reachableFrom: reachableFrom,
+          joinArrivals: joinArrivals,
+          triggerBuffer: triggerBuffer,
+          completed: completed,
+          pending: pending,
+          reactivateCompleted: true,
+        );
+        if (activatedTargets.isEmpty) {
+          _markTerminalOutputOwner(context, result.name);
+        }
+        _emitContextNodeEvent(
+          context,
+          result.name,
+          nodeContext: result.nodeContext,
+          previousResult: previousResult,
+          workflowPath: rootPath,
+        );
+        if (triggerBuffer[result.name]?.isNotEmpty ?? false) {
+          completed.remove(result.name);
+          pending.add(result.name);
+        } else {
+          completed.add(result.name);
+        }
+      }
+
+      if (firstFailure != null) {
+        while (running.isNotEmpty) {
+          final bool abortedDuringDrain = await _awaitFirstCompletedOrAbort(
+            context: context,
+            running: running,
+          );
+          if (abortedDuringDrain) {
+            break;
+          }
+          final List<_InFlightNodeTask> drained = <_InFlightNodeTask>[
+            for (final _InFlightNodeTask task in running.values)
+              if (task.isDone) task,
+          ];
+          for (final _InFlightNodeTask sibling in drained) {
+            running.remove(sibling.name);
+            replayedInFlight.remove(sibling.name);
+            final _TaskOutcome siblingOutcome = sibling.outcome!;
+            if (siblingOutcome.error != null) {
+              continue;
+            }
+            final _NodeRunResult res = siblingOutcome.result!;
+            final bool siblingCompleted = _recordNodeResult(
+              context,
+              res,
+              nodeContext: res.nodeContext,
+            );
+            if (siblingCompleted) {
+              _emitContextNodeEvent(
+                context,
+                res.name,
+                nodeContext: res.nodeContext,
+                previousResult: previousResult,
+                workflowPath: rootPath,
+              );
+              completed.add(res.name);
+            }
+          }
         }
         _flushNodeCheckpoint(context);
-        context._cancel(firstFailure.error!);
         Error.throwWithStackTrace(
           firstFailure.error!,
           firstFailure.stackTrace!,
         );
       }
-      final _NodeRunResult result = outcome.result!;
-      final bool completedNode = _recordNodeResult(context, result);
-      if (!completedNode) {
-        if (result.interruptIds.isEmpty &&
-            (triggerBuffer[result.name]?.isNotEmpty ?? false)) {
-          pending.add(result.name);
+    }
+  }
+
+  Future<bool> _awaitFirstCompletedOrAbort({
+    required WorkflowContext context,
+    required Map<String, _InFlightNodeTask> running,
+  }) async {
+    final AdkAbortSignal? abortSignal = context.invocationContext?.onAbortSignal;
+    if (abortSignal != null &&
+        (abortSignal.aborted || context.invocationContext?.isAborted == true)) {
+      context._cancel(AdkAbortException(abortSignal.reason));
+      return true;
+    }
+
+    Completer<void>? abortCompleter;
+    void Function(Object?)? abortListener;
+    if (abortSignal != null) {
+      abortCompleter = Completer<void>();
+      abortListener = (Object? _) {
+        if (!abortCompleter!.isCompleted) {
+          abortCompleter.complete();
         }
-        continue;
-      }
-      completed.add(result.name);
-      final Set<String> activatedTargets = _activateDownstream(
-        context: context,
-        fromNode: result.name,
-        route: result.route,
-        active: active,
-        byName: byName,
-        dependencies: dependencies,
-        edgePredecessors: edgePredecessors,
-        reachableFrom: reachableFrom,
-        joinArrivals: joinArrivals,
-        triggerBuffer: triggerBuffer,
-        completed: completed,
-        pending: pending,
-        reactivateCompleted: true,
-      );
-      if (activatedTargets.isEmpty) {
-        _markTerminalOutputOwner(context, result.name);
+      };
+      abortSignal.addListener(abortListener);
+    }
+
+    try {
+      await Future.any<Object?>(<Future<Object?>>[
+        for (final _InFlightNodeTask task in running.values) task.future,
+        if (abortCompleter != null) abortCompleter.future,
+      ]);
+    } finally {
+      if (abortSignal != null && abortListener != null) {
+        abortSignal.removeListener(abortListener);
       }
     }
+
+    if (abortSignal != null &&
+        (abortSignal.aborted || context.invocationContext?.isAborted == true)) {
+      context._cancel(AdkAbortException(abortSignal.reason));
+      return true;
+    }
+    return false;
   }
 
   Map<String, Set<String>> _edgePredecessors(Map<String, BaseNode> byName) {
@@ -1087,11 +1222,11 @@ class Workflow extends BaseAgent {
     required Map<String, Set<String>> edgePredecessors,
     required Map<String, Set<String>> reachableFrom,
     required Map<String, Set<String>> joinArrivals,
-    required Map<String, List<Object?>> triggerBuffer,
+    required Map<String, List<_QueuedTrigger>> triggerBuffer,
     required Set<String> active,
     required Set<String> pending,
     required Set<String> completed,
-    required Map<String, Future<_TaskOutcome>> running,
+    required Map<String, _InFlightNodeTask> running,
   }) {
     if (!active.contains(name)) {
       return false;
@@ -1199,28 +1334,58 @@ class Workflow extends BaseAgent {
     required WorkflowContext context,
     required Map<String, BaseNode> byName,
     required Map<String, Set<String>> dependencies,
-    required Map<String, List<Object?>> triggerBuffer,
+    required Map<String, List<_QueuedTrigger>> triggerBuffer,
+    required Set<String> terminalNodeNames,
     required String name,
   }) async {
     final BaseNode node = byName[name]!;
     if (node is RequestInput) {
       context.requestInputNodeKeys.add(name);
     }
-    final List<Object?>? queuedTriggers = triggerBuffer[name];
-    final Object? nodeInput =
+    final List<_QueuedTrigger>? queuedTriggers = triggerBuffer[name];
+    final _QueuedTrigger? trigger =
         (queuedTriggers != null && queuedTriggers.isNotEmpty)
         ? queuedTriggers.removeAt(0)
+        : null;
+    if (queuedTriggers != null && queuedTriggers.isEmpty) {
+      triggerBuffer.remove(name);
+    }
+    final Object? nodeInput = trigger != null
+        ? trigger.input
         : _nodeInput(
             context: context,
             dependencies: dependencies[name]!,
             node: node,
           );
+    final NodeState? existingState = context.nodeStates[name];
+    if (trigger != null && trigger.branch != null) {
+      (existingState ??
+              context.nodeStates.putIfAbsent(name, NodeState.new))
+          .branch ??= trigger.branch;
+    } else if (node.requiresAllPredecessors && dependencies[name]!.isNotEmpty) {
+      final List<BranchPath> branchPaths = <BranchPath>[
+        for (final String dep in dependencies[name]!)
+          BranchPath.fromString(
+            dep == START
+                ? (context.invocationContext?.branch ?? '')
+                : (context.nodeStates[dep]?.branch ??
+                      context.invocationContext?.branch ??
+                      ''),
+          ),
+      ];
+      final String commonBranch = BranchPath.commonPrefix(branchPaths).toString();
+      if (commonBranch.isNotEmpty) {
+        (existingState ??
+                context.nodeStates.putIfAbsent(name, NodeState.new))
+            .branch ??= commonBranch;
+      }
+    }
     final NodeState? state = context.nodeStates[name];
     final WorkflowContext nodeContext = context._childExecutionContext(
       resumeInputs: state?.resumeInputs.isNotEmpty == true
           ? Map<String, Object?>.from(state!.resumeInputs)
           : const <String, Object?>{},
-    );
+    ).._currentNodeIsTerminal = terminalNodeNames.contains(name);
     try {
       final Object? output = await _runNodeWithRetry(
         context: nodeContext,
@@ -1232,6 +1397,7 @@ class Workflow extends BaseAgent {
       return _NodeRunResult(
         name: name,
         output: null,
+        nodeContext: nodeContext,
         interruptIds: <String>{
           ...nodeContext.interruptIds,
           ...error.interruptIds,
@@ -1340,7 +1506,7 @@ class Workflow extends BaseAgent {
     required Map<String, Set<String>> edgePredecessors,
     required Map<String, Set<String>> reachableFrom,
     required Map<String, Set<String>> joinArrivals,
-    required Map<String, List<Object?>> triggerBuffer,
+    required Map<String, List<_QueuedTrigger>> triggerBuffer,
     required Set<String> completed,
     required Set<String> pending,
     required bool reactivateCompleted,
@@ -1363,8 +1529,13 @@ class Workflow extends BaseAgent {
             targetState.status == NodeStatus.inactive ||
             targetState.status == NodeStatus.failed;
         if (reactivateCompleted || isTargetInactive) {
-          triggerBuffer.putIfAbsent(target, () => <Object?>[]).add(
-            context.outputs[fromNode],
+          triggerBuffer.putIfAbsent(target, () => <_QueuedTrigger>[]).add(
+            _QueuedTrigger(
+              input: context.outputs[fromNode],
+              branch:
+                  context.nodeStates[fromNode]?.branch ??
+                  context.invocationContext?.branch,
+            ),
           );
           completed.remove(target);
           pending.add(target);
@@ -1423,106 +1594,34 @@ class Workflow extends BaseAgent {
         dependency: context.outputs[dependency],
     };
   }
+}
 
-  Event? _eventFromOutput(
-    InvocationContext context,
-    String author,
-    Object? output, {
-    NodeState? state,
-  }) {
-    final NodeInfo nodeInfo = _nodeInfoForOutput(
-      context,
-      author,
-      outputForKeys: state?.outputFor,
-    );
-    final String? publishBranch =
-        (output is Event && output.getFunctionResponses().isNotEmpty)
-        ? (state?.branch ?? context.branch)
-        : (state?.outputBranch ?? state?.branch ?? context.branch);
-    if (output == null) {
-      if (state?.route != null) {
-        return Event(
-          invocationId: context.invocationId,
-          author: author,
-          branch: publishBranch,
-          isolationScope: context.isolationScope,
-          nodeInfo: nodeInfo,
-          actions: EventActions(route: state!.route),
-        );
-      }
-      return null;
-    }
-    if (output is Event) {
-      Event event = output.nodeInfo.isEmpty
-          ? output.copyWith(nodeInfo: nodeInfo)
-          : output;
-      if (event.invocationId.isEmpty) {
-        event = event.copyWith(invocationId: context.invocationId);
-      }
-      if (event.author.isEmpty) {
-        event = event.copyWith(author: author);
-      }
-      if (event.branch == null) {
-        event = event.copyWith(branch: publishBranch);
-      }
-      if (event.isolationScope == null) {
-        event = event.copyWith(isolationScope: context.isolationScope);
-      }
-      if (state?.route != null && event.actions.route == null) {
-        event = event.copyWith(
-          actions: event.actions.copyWith(route: state!.route),
-        );
-      }
-      return event;
-    }
-    if (output is RequestInput) {
-      final Event event = createRequestInputEvent(
-        output,
-        invocationId: context.invocationId,
-        author: author,
-      );
-      return event.copyWith(
-        actions: state?.route == null
-            ? event.actions
-            : event.actions.copyWith(route: state?.route),
-        nodeInfo: nodeInfo,
-        branch: publishBranch,
-        isolationScope: event.isolationScope ?? context.isolationScope,
-      );
-    }
-    if (output is Content) {
-      return Event(
-        invocationId: context.invocationId,
-        author: author,
-        branch: publishBranch,
-        isolationScope: context.isolationScope,
-        nodeInfo: nodeInfo.copyWith(messageAsOutput: true),
-        content: output,
-        actions: state?.route == null ? null : EventActions(route: state!.route),
-      );
-    }
-    if (output is Uint8List) {
-      return Event(
-        invocationId: context.invocationId,
-        author: author,
-        branch: publishBranch,
-        isolationScope: context.isolationScope,
-        nodeInfo: nodeInfo,
-        output: output,
-        actions: state?.route == null ? null : EventActions(route: state!.route),
-      );
-    }
-    final String text = output is String ? output : jsonEncode(output);
-    return Event(
-      invocationId: context.invocationId,
-      author: author,
-      branch: publishBranch,
-      isolationScope: context.isolationScope,
-      nodeInfo: nodeInfo.copyWith(messageAsOutput: true),
-      content: Content.modelText(text),
-      actions: state?.route == null ? null : EventActions(route: state!.route),
+class _QueuedTrigger {
+  _QueuedTrigger({required this.input, this.branch});
+
+  final Object? input;
+  final String? branch;
+}
+
+class _InFlightNodeTask {
+  _InFlightNodeTask(this.name, Future<_NodeRunResult> taskFuture) {
+    future = taskFuture.then(
+      (_NodeRunResult result) {
+        outcome = _TaskOutcome.success(result);
+        return outcome!;
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        outcome = _TaskOutcome.failure(name, error, stackTrace);
+        return outcome!;
+      },
     );
   }
+
+  final String name;
+  _TaskOutcome? outcome;
+  late final Future<_TaskOutcome> future;
+
+  bool get isDone => outcome != null;
 }
 
 WorkflowResult? _rehydratedResultForContext(

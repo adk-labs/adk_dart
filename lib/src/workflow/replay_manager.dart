@@ -3,6 +3,7 @@ import '../agents/context.dart';
 import '../events/event.dart';
 import '../events/interrupts.dart';
 import '../events/node_path_builder.dart';
+import '../events/rewind_events.dart';
 import '../types/content.dart';
 import 'workflow.dart';
 
@@ -11,64 +12,109 @@ class ReplayManager {
   /// Creates a replay manager.
   ReplayManager();
 
+  ReplaySequenceBarrier? _sequenceBarrier;
   final Map<String, ReplaySequenceBarrier> _parentSequenceBarriers =
       <String, ReplaySequenceBarrier>{};
   final Map<String, List<Event>> _eventsByParent = <String, List<Event>>{};
   final Map<String, List<Event>> _transitiveEventsByParent =
       <String, List<Event>>{};
-  int _indexedEventCount = -1;
+  final Map<String, String> _fcToParent = <String, String>{};
+  List<Event> _liveEvents = <Event>[];
+  int _indexedEventCount = 0;
+  Event? _indexedLastEvent;
   String? _indexedInvocationId;
 
-  void _ensureIndex(Context ctx) {
-    final List<Event> events = ctx.invocationContext.session.events;
-    final String invocationId = ctx.invocationContext.invocationId;
-    if (_indexedEventCount != events.length ||
-        _indexedInvocationId != invocationId) {
-      _buildEventIndex(events, invocationId);
-      _indexedEventCount = events.length;
-      _indexedInvocationId = invocationId;
+  /// Sequence barrier for deterministic replay ordering.
+  ReplaySequenceBarrier? get sequenceBarrier => _sequenceBarrier;
+
+  bool _inScope(Event event) {
+    return _indexedInvocationId == null ||
+        _indexedInvocationId!.isEmpty ||
+        event.invocationId == _indexedInvocationId;
+  }
+
+  bool _indexedPrefixIsIntact(List<Event> events) {
+    if (_indexedEventCount > events.length) {
+      return false;
     }
+    if (_indexedEventCount == 0) {
+      return true;
+    }
+    return identical(events[_indexedEventCount - 1], _indexedLastEvent);
+  }
+
+  void _recordIndexedThrough(List<Event> events) {
+    _indexedEventCount = events.length;
+    _indexedLastEvent = events.isEmpty ? null : events.last;
+  }
+
+  List<Event> _ensureIndex(Context ctx) {
+    final List<Event> rawEvents = ctx.invocationContext.session.events;
+    final String invocationId = ctx.invocationContext.invocationId;
+    if (_indexedEventCount > 0 &&
+        _indexedInvocationId == invocationId &&
+        _indexedPrefixIsIntact(rawEvents)) {
+      final List<Event> delta = rawEvents.sublist(_indexedEventCount);
+      final bool hasNewRewind = delta.any(
+        (Event ev) => ev.actions.rewindBeforeInvocationId != null,
+      );
+      if (!hasNewRewind) {
+        if (delta.isNotEmpty) {
+          _liveEvents.addAll(delta.where(_inScope));
+          _indexEvents(delta);
+          _recordIndexedThrough(rawEvents);
+        }
+        return _liveEvents;
+      }
+    }
+
+    _indexedInvocationId = invocationId;
+    _buildEventIndex(applyRewinds(rawEvents));
+    _recordIndexedThrough(rawEvents);
+    return _liveEvents;
   }
 
   /// Returns indexed events for the active invocation, if any.
   List<Event>? indexedInvocationEvents(Context ctx) {
     _ensureIndex(ctx);
-    return _transitiveEventsByParent[''];
+    return List<Event>.unmodifiable(_liveEvents);
   }
 
-  void _buildEventIndex(List<Event> events, String invocationId) {
+  void _buildEventIndex(List<Event> events) {
     _eventsByParent.clear();
     _transitiveEventsByParent.clear();
-    final Map<String, String> fcToParent = <String, String>{};
+    _fcToParent.clear();
+    _liveEvents = events.where(_inScope).toList();
+    _indexEvents(events);
+  }
 
+  void _indexEvents(List<Event> events) {
     for (final Event event in events) {
-      final bool isActiveInvocation =
-          invocationId.isEmpty || event.invocationId == invocationId;
       if (event.author == 'user') {
-        if (isActiveInvocation) {
-          _indexUserEvent(event, fcToParent);
+        if (_inScope(event)) {
+          _indexUserEvent(event, _fcToParent);
         }
         continue;
       }
 
       final String path = event.nodeInfo.path;
       if (path.isEmpty) {
-        if (event.errorCode != null && isActiveInvocation) {
+        if (event.errorCode != null && _inScope(event)) {
           // Routes pathless error seals to the owning interrupt's parent.
-          _indexEventByResponseIds(event, fcToParent);
+          _indexEventByResponseIds(event, _fcToParent);
         }
         continue;
       }
 
       final String parentPath = parentNodePath(path);
 
-      if (isActiveInvocation) {
+      if (_inScope(event)) {
         _addEventToIndex(parentPath, event);
       }
 
       // Track interrupts to route future user responses and error seals.
       for (final String fid in extractEventInterruptIds(event)) {
-        fcToParent[fid] = parentPath;
+        _fcToParent[fid] = parentPath;
       }
     }
   }
@@ -143,31 +189,54 @@ class ReplayManager {
       return <Event>[];
     }
 
-    _ensureIndex(ctx);
+    final List<Event> sessionEvents = _ensureIndex(ctx);
     final String parentPath = parentNodePath(nodePath);
     if (parentPath.isEmpty) {
-      return ctx.invocationContext.session.events;
+      return sessionEvents;
     }
 
     final List<Event> nodeEvents =
         _transitiveEventsByParent[parentPath] ?? <Event>[];
     if (nodeEvents.isEmpty) {
-      return ctx.invocationContext.session.events;
+      return sessionEvents;
     }
 
     // Top-level user text prompts live under root key ("").
     final List<Event> rootEvents = _eventsByParent[''] ?? <Event>[];
+    final Set<Event> nodeEventIds = Set<Event>.identity()..addAll(nodeEvents);
     final List<Event> userPrompts = rootEvents
-        .where((Event e) => e.author == 'user' && !nodeEvents.contains(e))
+        .where((Event e) => e.author == 'user' && !nodeEventIds.contains(e))
         .toList();
 
     if (userPrompts.isEmpty) {
       return nodeEvents;
     }
 
-    final List<Event> sessionEvents = ctx.invocationContext.session.events;
-    final Set<Event> eventSet = <Event>{...nodeEvents, ...userPrompts};
+    final Set<Event> eventSet = Set<Event>.identity()
+      ..addAll(nodeEvents)
+      ..addAll(userPrompts);
     return sessionEvents.where(eventSet.contains).toList();
+  }
+
+  /// Scans session events for direct child workflow nodes and initializes [sequenceBarrier].
+  List<String> scanWorkflowEvents(Context ctx, {String? workflowPath}) {
+    _ensureIndex(ctx);
+    final String basePath =
+        workflowPath ?? ctx.invocationContext.nodePath ?? '';
+    final List<Event> transitiveEvents =
+        _transitiveEventsByParent[basePath] ?? <Event>[];
+    final (List<String> sequence, Set<String> completed) = _scanSequence(
+      transitiveEvents,
+      ctx,
+      basePath,
+      strictDirectChild: false,
+    );
+    _sequenceBarrier = ReplaySequenceBarrier(
+      sequence,
+      pending: sequence.toSet().difference(completed),
+    );
+    _parentSequenceBarriers[basePath] = _sequenceBarrier!;
+    return sequence;
   }
 
   /// Ensure a sequence barrier is set up for dynamic nodes under parentPath.
@@ -285,11 +354,18 @@ class ReplayManager {
       final NodePathBuilder childPath = basePathBuilder.getDirectChild(
         eventPathBuilder,
       );
+      if (strictDirectChild && eventPathBuilder != childPath) {
+        continue;
+      }
+
+      // Only direct child events, events with delegated output for the child,
+      // or descendant interrupt events represent terminal outcomes for the child itself.
       final bool isInterrupt = _isInterruptEvent(event);
-      if (strictDirectChild &&
-          eventPathBuilder != childPath &&
-          !(event.nodeInfo.outputFor?.contains(childPath.toString()) ?? false) &&
-          !isInterrupt) {
+      final bool isChildEvent =
+          eventPathBuilder == childPath ||
+          (event.nodeInfo.outputFor?.contains(childPath.toString()) ?? false) ||
+          isInterrupt;
+      if (!isChildEvent) {
         continue;
       }
 

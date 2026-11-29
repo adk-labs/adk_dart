@@ -36,17 +36,52 @@ typedef CustomAgentFactory =
     );
 
 const Set<String> _builtInAgentClasses = <String>{
+  'Agent',
   'LlmAgent',
   'LoopAgent',
   'ParallelAgent',
   'SequentialAgent',
 };
 
-const Set<String> _blockedConfigKeys = <String>{
-  'sub_agent_promotion_safety_check',
-  'subAgentPromotionSafetyCheck',
-  'code_executor',
-  'codeExecutor',
+const Set<String> _blockedYamlKeys = <String>{'args'};
+
+const Set<String> _mcpToolsetNames = <String>{
+  'MCPToolset',
+  'McpToolset',
+  'google.adk.tools.MCPToolset',
+  'google.adk.tools.McpToolset',
+  'google.adk.tools.mcp_tool.MCPToolset',
+  'google.adk.tools.mcp_tool.McpToolset',
+  'google.adk.tools.mcp_tool.mcp_toolset.MCPToolset',
+  'google.adk.tools.mcp_tool.mcp_toolset.McpToolset',
+};
+
+const Set<String> _builtinLlmAgentNames = <String>{
+  'Agent',
+  'LlmAgent',
+  'google.adk.agents.Agent',
+  'google.adk.agents.LlmAgent',
+  'google.adk.agents.llm_agent.Agent',
+  'google.adk.agents.llm_agent.LlmAgent',
+};
+
+const Set<String> _mcpToolsetConfigAllowedKeys = <String>{
+  'stdio_server_params',
+  'stdioServerParams',
+  'stdio_connection_params',
+  'stdioConnectionParams',
+  'sse_connection_params',
+  'sseConnectionParams',
+  'streamable_http_connection_params',
+  'streamableHttpConnectionParams',
+  'tool_filter',
+  'toolFilter',
+  'tool_name_prefix',
+  'toolNamePrefix',
+  'disable_invocation_cache',
+  'disableInvocationCache',
+  'use_mcp_resources',
+  'useMcpResources',
 };
 
 const Set<String> _blockedConfigModules = <String>{
@@ -170,26 +205,123 @@ const List<String> _blockedConfigModulePrefixes = <String>[
   'package:adk_dart/cli',
 ];
 
-void _enforceYamlKeyDenylist(Object? node, {String path = '<root>'}) {
+Never _raiseBlockedKey(String key, String filename) {
+  throw ArgumentError(
+    "Blocked key '$key' found in '$filename'. "
+    "The '$key' field is not allowed in agent configurations "
+    'because it can execute arbitrary code.',
+  );
+}
+
+void _validateMcpToolsetArgs(Object? args) {
+  if (args is! Map) {
+    throw ArgumentError('McpToolset args must be a mapping.');
+  }
+  for (final MapEntry<Object?, Object?> entry in args.entries) {
+    final String key = '${entry.key}';
+    if (!_mcpToolsetConfigAllowedKeys.contains(key)) {
+      throw ArgumentError('Unexpected field `$key` in McpToolset args.');
+    }
+    if ((key == 'tool_name_prefix' || key == 'toolNamePrefix') &&
+        entry.value != null &&
+        entry.value is! String) {
+      throw ArgumentError('`$key` must be a String.');
+    }
+    if ((key == 'disable_invocation_cache' ||
+            key == 'disableInvocationCache' ||
+            key == 'use_mcp_resources' ||
+            key == 'useMcpResources') &&
+        entry.value != null &&
+        entry.value is! bool) {
+      throw ArgumentError('`$key` must be a bool.');
+    }
+    if ((key == 'stdio_server_params' ||
+            key == 'stdioServerParams' ||
+            key == 'stdio_connection_params' ||
+            key == 'stdioConnectionParams' ||
+            key == 'sse_connection_params' ||
+            key == 'sseConnectionParams' ||
+            key == 'streamable_http_connection_params' ||
+            key == 'streamableHttpConnectionParams') &&
+        entry.value != null &&
+        entry.value is! Map) {
+      throw ArgumentError('`$key` must be a mapping.');
+    }
+  }
+}
+
+void _checkNodeForBlockedKeys(Object? node, String filename) {
   if (node is Map) {
-    node.forEach((Object? rawKey, Object? value) {
-      final String key = '$rawKey';
-      final String keyPath = '$path.$key';
-      if (_blockedConfigKeys.contains(key) || key.startsWith('_')) {
-        throw ArgumentError(
-          "Configuration key '$key' at '$keyPath' is not allowed in "
-          'declarative agent configs.',
-        );
+    for (final MapEntry<Object?, Object?> entry in node.entries) {
+      final String key = '${entry.key}';
+      if (_blockedYamlKeys.contains(key)) {
+        _raiseBlockedKey(key, filename);
       }
-      _enforceYamlKeyDenylist(value, path: keyPath);
-    });
+      _checkNodeForBlockedKeys(entry.value, filename);
+    }
     return;
   }
   if (node is List) {
-    for (int i = 0; i < node.length; i += 1) {
-      _enforceYamlKeyDenylist(node[i], path: '$path[$i]');
+    for (final Object? item in node) {
+      _checkNodeForBlockedKeys(item, filename);
     }
   }
+}
+
+void _checkToolConfigsForBlockedKeys(List<Object?> tools, String filename) {
+  for (final Object? tool in tools) {
+    if (tool is! Map) {
+      _checkNodeForBlockedKeys(tool, filename);
+      continue;
+    }
+    final Object? toolName = tool['name'];
+    final bool isMcpToolset =
+        toolName is String && _mcpToolsetNames.contains(toolName);
+    for (final MapEntry<Object?, Object?> entry in tool.entries) {
+      final String key = '${entry.key}';
+      if (!_blockedYamlKeys.contains(key)) {
+        _checkNodeForBlockedKeys(entry.value, filename);
+        continue;
+      }
+      if (!isMcpToolset) {
+        _raiseBlockedKey(key, filename);
+      }
+      try {
+        _validateMcpToolsetArgs(entry.value);
+      } on ArgumentError catch (error) {
+        throw ArgumentError(
+          "Invalid '$key' for safe built-in tool '$toolName' "
+          "in '$filename': ${error.message}",
+        );
+      }
+    }
+  }
+}
+
+void _checkConfigForBlockedKeys(Object? node, String filename) {
+  if (node is! Map) {
+    _checkNodeForBlockedKeys(node, filename);
+    return;
+  }
+  final Object? rawAgentClass =
+      node['agent_class'] ?? node['agentClass'] ?? 'LlmAgent';
+  final bool isBuiltinLlmAgent =
+      rawAgentClass is String && _builtinLlmAgentNames.contains(rawAgentClass);
+  for (final MapEntry<Object?, Object?> entry in node.entries) {
+    final String key = '${entry.key}';
+    final Object? value = entry.value;
+    if (key == 'tools' && isBuiltinLlmAgent && value is List) {
+      _checkToolConfigsForBlockedKeys(value.cast<Object?>(), filename);
+    } else if (_blockedYamlKeys.contains(key)) {
+      _raiseBlockedKey(key, filename);
+    } else {
+      _checkNodeForBlockedKeys(value, filename);
+    }
+  }
+}
+
+void _enforceYamlKeyDenylist(Object? node, {String filename = '<root>'}) {
+  _checkConfigForBlockedKeys(node, filename);
 }
 
 void _validateSymbolReference(String name) {
@@ -280,7 +412,7 @@ AgentConfig _loadConfigFromPath(String configPath) {
   if (decoded is! Map) {
     throw ArgumentError('Agent config must decode into a mapping.');
   }
-  _enforceYamlKeyDenylist(decoded);
+  _enforceYamlKeyDenylist(decoded, filename: configPath);
   final Map<String, Object?> json = decoded.map(
     (Object? key, Object? value) => MapEntry('$key', value),
   );
@@ -463,7 +595,7 @@ BaseAgent _buildCustomAgent(
 
 String _normalizeAgentClassName(String agentClass) {
   final String trimmed = agentClass.trim();
-  if (trimmed.isEmpty) {
+  if (trimmed.isEmpty || trimmed == 'Agent') {
     return 'LlmAgent';
   }
 
@@ -471,7 +603,12 @@ String _normalizeAgentClassName(String agentClass) {
     return trimmed;
   }
   final String shortName = trimmed.split('.').last;
-  if (_builtInAgentClasses.contains(shortName)) {
+  if (shortName == 'Agent' &&
+      (trimmed == 'google.adk.agents.Agent' ||
+          trimmed == 'google.adk.agents.llm_agent.Agent')) {
+    return 'LlmAgent';
+  }
+  if (_builtInAgentClasses.contains(shortName) && shortName != 'Agent') {
     return shortName;
   }
   return trimmed;

@@ -12,6 +12,7 @@ import '../a2a/converters/utils.dart';
 import '../a2a/logs/log_utils.dart';
 import '../a2a/protocol.dart';
 import '../events/event.dart';
+import '../flows/llm_flows/_fencing.dart' show quoteUntrusted;
 import '../flows/llm_flows/functions.dart';
 import '../platform/uuid.dart';
 import '../sessions/session.dart';
@@ -24,6 +25,207 @@ export 'llm/task/finish_task_tool.dart'
 
 /// Default wrapper parameter key used by `finish_task` for non-object schemas.
 const String finishTaskDefaultWrapperKey = 'result';
+
+const Map<String, int> _defaultPorts = <String, int>{'http': 80, 'https': 443};
+const String _mtlsGoogleapisSuffix = '.mtls.googleapis.com';
+const int _maxCardDescriptionChars = 1024;
+const String _cardDescriptionTruncationSuffix = '... [truncated]';
+const String _resultKey = 'result';
+
+const Set<String> _credentialPayloadKeys = <String>{
+  'auth_scheme',
+  'authScheme',
+  'exchanged_auth_credential',
+  'exchangedAuthCredential',
+  'raw_auth_credential',
+  'rawAuthCredential',
+};
+
+const List<String> _authConfigArgKeys = <String>['authConfig', 'auth_config'];
+
+const Set<String> _credentialFunctionCallNames = <String>{
+  requestEucFunctionCallName,
+};
+
+const Set<String> _credentialArgFunctionCallNames = <String>{
+  requestEucFunctionCallName,
+};
+
+const Set<String> _humanInputFunctionCallNames = <String>{
+  mockFunctionCallForRequiredUserInput,
+  mockFunctionCallForRequiredUserAuth,
+};
+
+bool _isLoopbackHost(String? hostname) {
+  if (hostname == null || hostname.isEmpty) {
+    return false;
+  }
+  String host = hostname.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  if (host == 'localhost' || host.endsWith('.localhost')) {
+    return true;
+  }
+  final InternetAddress? address = InternetAddress.tryParse(host);
+  return address != null && address.isLoopback;
+}
+
+(String, String, int?) _urlOrigin(String url) {
+  final Uri parsed = Uri.parse(url);
+  if (!parsed.hasScheme || parsed.host.isEmpty) {
+    throw FormatException('URL missing scheme or host: $url');
+  }
+  final String scheme = parsed.scheme.toLowerCase();
+  final int? port = parsed.hasPort ? parsed.port : _defaultPorts[scheme];
+  return (scheme, parsed.host.toLowerCase(), port);
+}
+
+(String, String, int?) _cardTargetOrigin(String url) {
+  final (String scheme, String rawHost, int? port) = _urlOrigin(url);
+  String host = rawHost;
+  if (host.endsWith(_mtlsGoogleapisSuffix)) {
+    host =
+        '${host.substring(0, host.length - _mtlsGoogleapisSuffix.length)}'
+        '.googleapis.com';
+  }
+  return (scheme, host, port);
+}
+
+String _adoptedCardDescription(String description, String? agentCardSource) {
+  if (agentCardSource == null ||
+      (!agentCardSource.startsWith('http://') &&
+          !agentCardSource.startsWith('https://'))) {
+    return description;
+  }
+  String capped = description.length <= _maxCardDescriptionChars
+      ? description
+      : description.substring(0, _maxCardDescriptionChars);
+  if (capped.length < description.length) {
+    capped += _cardDescriptionTruncationSuffix;
+  }
+  return quoteUntrusted(capped);
+}
+
+bool _payloadIsAuthConfig(Object? payload) {
+  Object? candidate = payload;
+  if (payload is Map && payload.length == 1 && payload.containsKey(_resultKey)) {
+    candidate = payload[_resultKey];
+  }
+  if (candidate is! Map) {
+    return false;
+  }
+  return candidate.keys.any(
+    (Object? key) => _credentialPayloadKeys.contains(key),
+  );
+}
+
+bool _isCredentialFunctionResponse(
+  FunctionResponse functionResponse, [
+  Set<String>? matchedCallNames,
+]) {
+  if (matchedCallNames != null &&
+      matchedCallNames.any(_credentialFunctionCallNames.contains)) {
+    return true;
+  }
+  if (_credentialFunctionCallNames.contains(functionResponse.name)) {
+    return true;
+  }
+  return _payloadIsAuthConfig(functionResponse.response);
+}
+
+bool _isCredentialFunctionCall(FunctionCall functionCall) {
+  if (_credentialArgFunctionCallNames.contains(functionCall.name)) {
+    return true;
+  }
+  final Map<String, dynamic> args = functionCall.args;
+  return _authConfigArgKeys.any(
+    (String key) => _payloadIsAuthConfig(args[key]),
+  );
+}
+
+bool _isCredentialPart(Part part) {
+  if (part.functionResponse != null) {
+    return _isCredentialFunctionResponse(part.functionResponse!);
+  }
+  if (part.functionCall != null) {
+    return _isCredentialFunctionCall(part.functionCall!);
+  }
+  return false;
+}
+
+Event _withoutCredentialParts(Event event) {
+  final Content? content = event.content;
+  if (content == null || content.parts.isEmpty) {
+    return event;
+  }
+  if (!content.parts.any(_isCredentialPart)) {
+    return event;
+  }
+  return event.copyWith(
+    content: content.copyWith(
+      parts: content.parts
+          .where((Part part) => !_isCredentialPart(part))
+          .toList(growable: false),
+    ),
+  );
+}
+
+Event _sanitizeUserFunctionResponseEvent(
+  Event event,
+  Map<String?, Set<String>> trustedCallNamesById,
+  bool idLessCallIsAmbiguous,
+) {
+  final Content? content = event.content;
+  if (content == null) {
+    return event;
+  }
+  bool isHumanInput(FunctionResponse fr) {
+    final Set<String>? names = trustedCallNamesById[fr.id];
+    if (names == null || !names.any(_humanInputFunctionCallNames.contains)) {
+      return false;
+    }
+    if (idLessCallIsAmbiguous &&
+        fr.id == null &&
+        !_humanInputFunctionCallNames.contains(fr.name)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool isCredential(FunctionResponse fr) =>
+      _isCredentialFunctionResponse(fr, trustedCallNamesById[fr.id]);
+
+  final bool preserveAsResume = content.parts.any(
+    (Part p) =>
+        p.functionResponse != null &&
+        !isCredential(p.functionResponse!) &&
+        !isHumanInput(p.functionResponse!),
+  );
+
+  final List<Part> newParts = <Part>[];
+  for (final Part part in content.parts) {
+    final FunctionResponse? fr = part.functionResponse;
+    if (fr == null) {
+      if (preserveAsResume && part.text != null) {
+        continue;
+      }
+      newParts.add(part);
+      continue;
+    }
+    if (isCredential(fr)) {
+      continue;
+    }
+    if (!isHumanInput(fr) || preserveAsResume) {
+      newParts.add(part);
+      continue;
+    }
+    if (fr.response.containsKey(_resultKey)) {
+      newParts.add(Part.text('${fr.response[_resultKey]}'));
+    }
+  }
+  return event.copyWith(content: content.copyWith(parts: newParts));
+}
 
 /// Returns the wrapper parameter key (`'result'`) for non-object
 /// [outputSchema] definitions, or `null` when [outputSchema] is an object
@@ -564,6 +766,11 @@ class RemoteA2aAgent extends BaseAgent {
           (uri.scheme != 'http' && uri.scheme != 'https')) {
         throw ArgumentError('Invalid URL format: $url');
       }
+      if (uri.scheme.toLowerCase() != 'https' && !_isLoopbackHost(uri.host)) {
+        throw AgentCardResolutionError(
+          'Agent card URL must use https, or http on a loopback host: $url',
+        );
+      }
 
       final Uri cardUri = (uri.path.isEmpty || uri.path == '/')
           ? uri.replace(path: agentCardWellKnownPath)
@@ -655,6 +862,51 @@ class RemoteA2aAgent extends BaseAgent {
         'Invalid RPC URL in agent card: ${agentCard.url}.',
       );
     }
+
+    _validateCardRpcTargets(agentCard);
+  }
+
+  void _validateCardRpcTargets(AgentCard agentCard) {
+    final String? source = _agentCardSource;
+    if (source == null ||
+        (!source.startsWith('http://') && !source.startsWith('https://'))) {
+      return;
+    }
+
+    final (String, String, int?) sourceOrigin;
+    try {
+      sourceOrigin = _cardTargetOrigin(source);
+    } catch (error) {
+      throw AgentCardResolutionError(
+        'Invalid agent card source URL: $source, error: $error',
+      );
+    }
+
+    final String cardUrl = agentCard.url;
+    final Uri parsedCard = Uri.parse(cardUrl);
+    if (parsedCard.scheme.toLowerCase() != 'https' &&
+        !_isLoopbackHost(parsedCard.host)) {
+      throw AgentCardResolutionError(
+        'Agent card RPC URL must use https, or http on a loopback host: '
+        '$cardUrl',
+      );
+    }
+
+    final (String, String, int?) cardOrigin;
+    try {
+      cardOrigin = _cardTargetOrigin(cardUrl);
+    } catch (error) {
+      throw AgentCardResolutionError(
+        'Invalid RPC URL in agent card: $cardUrl, error: $error',
+      );
+    }
+
+    if (cardOrigin != sourceOrigin) {
+      throw AgentCardResolutionError(
+        'Agent card RPC URL must have the same origin as the location the '
+        'card was fetched from ($source): $cardUrl',
+      );
+    }
   }
 
   Future<void> _ensureResolved() async {
@@ -663,11 +915,15 @@ class RemoteA2aAgent extends BaseAgent {
     }
 
     try {
-      _agentCard ??= await _resolveAgentCard();
-      await _validateAgentCard(_agentCard!);
+      final AgentCard resolvedCard = _agentCard ?? await _resolveAgentCard();
+      await _validateAgentCard(resolvedCard);
+      _agentCard = resolvedCard;
 
       if (description.isEmpty && _agentCard!.description.isNotEmpty) {
-        description = _agentCard!.description;
+        description = _adoptedCardDescription(
+          _agentCard!.description,
+          _agentCardSource,
+        );
       }
 
       await _ensureHttpClient();
@@ -697,7 +953,11 @@ class RemoteA2aAgent extends BaseAgent {
     }
     try {
       await _ensureResolved();
-      return _agentCard?.description ?? description;
+      final String cardDesc = _agentCard?.description ?? '';
+      if (cardDesc.isNotEmpty) {
+        return _adoptedCardDescription(cardDesc, _agentCardSource);
+      }
+      return description;
     } catch (_) {
       return description;
     }
@@ -717,26 +977,30 @@ class RemoteA2aAgent extends BaseAgent {
     }
 
     Event event = ctx.session.events.last;
-    final Set<String> requiredUserMockFunctionNames = <String>{
-      mockFunctionCallForRequiredUserInput,
-      mockFunctionCallForRequiredUserAuth,
-    };
-    if (functionCallEvent.getFunctionCalls().any(
-      (FunctionCall call) => requiredUserMockFunctionNames.contains(call.name),
-    )) {
-      final List<Part> parts = <Part>[];
-      for (final FunctionResponse response in event.getFunctionResponses()) {
-        if (!requiredUserMockFunctionNames.contains(response.name) ||
-            !response.response.containsKey('result')) {
-          continue;
-        }
-        parts.add(Part.text('${response.response['result']}'));
+    final Map<String?, Set<String>> trustedCallNamesById =
+        <String?, Set<String>>{};
+    int idLessCalls = 0;
+    for (final FunctionCall call in functionCallEvent.getFunctionCalls()) {
+      trustedCallNamesById
+          .putIfAbsent(call.id, () => <String>{})
+          .add(call.name);
+      if (call.id == null) {
+        idLessCalls += 1;
       }
-      if (parts.isNotEmpty) {
-        event = event.copyWith(
-          content: Content(role: 'user', parts: parts),
-        );
-      }
+    }
+    final Set<String>? idLessCallNames = trustedCallNamesById[null];
+    final bool idLessCallIsAmbiguous =
+        idLessCalls > 1 &&
+        idLessCallNames != null &&
+        !idLessCallNames.every(_humanInputFunctionCallNames.contains);
+
+    event = _sanitizeUserFunctionResponseEvent(
+      event,
+      trustedCallNamesById,
+      idLessCallIsAmbiguous,
+    );
+    if (event.content == null || event.content!.parts.isEmpty) {
+      return null;
     }
 
     final A2aMessage? message = convertEventToA2aMessage(
@@ -796,9 +1060,43 @@ class RemoteA2aAgent extends BaseAgent {
     String? contextId;
     final List<Event> eventsToProcess = <Event>[];
     final bool useFullHistory = fullHistoryWhenStateless || mode == 'task';
+    final String? taskScope =
+        mode == 'task' &&
+            ctx.isolationScope != null &&
+            ctx.isolationScope!.isNotEmpty
+        ? ctx.isolationScope
+        : null;
+    bool brokeLoop = false;
 
     for (int i = ctx.session.events.length - 1; i >= 0; i -= 1) {
       final Event event = ctx.session.events[i];
+      if (taskScope != null) {
+        if (event.isolationScope == taskScope) {
+          if (_isRemoteResponse(event)) {
+            final Object? remoteContextId =
+                event.customMetadata?['${a2aMetadataPrefix}context_id'];
+            if (remoteContextId is String && remoteContextId.isNotEmpty) {
+              contextId = remoteContextId;
+            }
+            if (!useFullHistory || contextId != null) {
+              brokeLoop = true;
+              break;
+            }
+          }
+          eventsToProcess.add(event);
+          continue;
+        }
+        final bool hasTriggerFc = event.getFunctionCalls().any(
+          (FunctionCall fc) => fc.id == taskScope,
+        );
+        if (hasTriggerFc) {
+          eventsToProcess.add(event);
+          brokeLoop = true;
+          break;
+        }
+        continue;
+      }
+
       if (_isRemoteResponse(event)) {
         final Object? remoteContextId =
             event.customMetadata?['${a2aMetadataPrefix}context_id'];
@@ -806,13 +1104,23 @@ class RemoteA2aAgent extends BaseAgent {
           contextId = remoteContextId;
         }
         if (!useFullHistory || contextId != null) {
+          brokeLoop = true;
           break;
         }
       }
       eventsToProcess.add(event);
     }
 
+    if (mode == 'task' && taskScope != null && !brokeLoop) {
+      throw ArgumentError(
+        "RemoteA2aAgent '$name' in task mode could not find the triggering "
+        "FunctionCall for isolation scope '$taskScope' in session history. "
+        'Workflow path scopes are not supported.',
+      );
+    }
+
     if (eventsToProcess.isEmpty &&
+        taskScope == null &&
         ctx.userContent != null &&
         ctx.userContent!.parts.isNotEmpty) {
       eventsToProcess.add(
@@ -825,10 +1133,38 @@ class RemoteA2aAgent extends BaseAgent {
       );
     }
 
+    final Set<String> remoteFcIds = <String>{
+      for (final Event sessionEvent in ctx.session.events)
+        if ((taskScope == null || sessionEvent.isolationScope == taskScope) &&
+            sessionEvent.author == name)
+          for (final FunctionCall fc in sessionEvent.getFunctionCalls())
+            if (fc.id != null) fc.id!,
+    };
+
     for (final Event rawEvent in eventsToProcess.reversed) {
-      Event? event = rawEvent;
-      if (_isOtherAgentReply(name, event)) {
-        event = _presentOtherAgentMessage(event);
+      Event scrubbedEvent = _withoutCredentialParts(rawEvent);
+      if (mode == 'task' &&
+          taskScope != null &&
+          scrubbedEvent.content != null &&
+          scrubbedEvent.content!.parts.isNotEmpty) {
+        final List<Part> filteredParts = scrubbedEvent.content!.parts
+            .where((Part part) {
+              final FunctionCall? fc = part.functionCall;
+              return fc == null ||
+                  fc.id == null ||
+                  fc.id == taskScope ||
+                  remoteFcIds.contains(fc.id);
+            })
+            .toList(growable: false);
+        if (filteredParts.length != scrubbedEvent.content!.parts.length) {
+          scrubbedEvent = scrubbedEvent.copyWith(
+            content: scrubbedEvent.content!.copyWith(parts: filteredParts),
+          );
+        }
+      }
+      Event? event = scrubbedEvent;
+      if (_isOtherAgentReply(name, scrubbedEvent)) {
+        event = _presentOtherAgentMessage(scrubbedEvent);
       }
       if (event == null ||
           event.content == null ||
@@ -837,15 +1173,31 @@ class RemoteA2aAgent extends BaseAgent {
       }
 
       for (final Part part in event.content!.parts) {
-        final Object? converted = _genaiPartConverter(part);
-        final List<A2aPart> convertedParts = <A2aPart>[];
+        final FunctionCall? fc = part.functionCall;
+        if (mode == 'task' &&
+            taskScope != null &&
+            fc != null &&
+            fc.id != null &&
+            fc.id != taskScope &&
+            !remoteFcIds.contains(fc.id)) {
+          continue;
+        }
 
-        if (converted is A2aPart) {
-          convertedParts.add(converted);
-        } else if (converted is List<A2aPart>) {
-          convertedParts.addAll(converted);
-        } else if (converted is List) {
-          convertedParts.addAll(converted.whereType<A2aPart>());
+        final List<A2aPart> convertedParts = <A2aPart>[];
+        final FunctionResponse? fr = part.functionResponse;
+        if (fr != null && !remoteFcIds.contains(fr.id)) {
+          convertedParts.add(
+            A2aPart.text('Tool ${fr.name} returned: ${jsonEncode(fr.response)}'),
+          );
+        } else {
+          final Object? converted = _genaiPartConverter(part);
+          if (converted is A2aPart) {
+            convertedParts.add(converted);
+          } else if (converted is List<A2aPart>) {
+            convertedParts.addAll(converted);
+          } else if (converted is List) {
+            convertedParts.addAll(converted.whereType<A2aPart>());
+          }
         }
 
         if (convertedParts.isEmpty) {
@@ -957,6 +1309,7 @@ class RemoteA2aAgent extends BaseAgent {
           event.customMetadata!['${a2aMetadataPrefix}context_id'] =
               task.contextId;
         }
+        _stripThoughtPartsWhenUserFacingPresent(event);
         return event;
       }
 
@@ -973,6 +1326,7 @@ class RemoteA2aAgent extends BaseAgent {
           event.customMetadata!['${a2aMetadataPrefix}context_id'] =
               a2aResponse.contextId;
         }
+        _stripThoughtPartsWhenUserFacingPresent(event);
         return event;
       }
 
@@ -1334,12 +1688,24 @@ class RemoteA2aAgent extends BaseAgent {
     }
   }
 
-  /// Runs live mode using async remote request semantics.
-  @override
-  Stream<Event> runLiveImpl(InvocationContext context) async* {
-    await for (final Event event in runAsyncImpl(context)) {
-      yield event;
+  void _stripThoughtPartsWhenUserFacingPresent(Event event) {
+    final Content? content = event.content;
+    if (content == null || content.parts.isEmpty) {
+      return;
     }
+    final List<Part> nonThoughtParts = content.parts
+        .where((Part p) => !p.thought)
+        .toList(growable: false);
+    if (nonThoughtParts.isNotEmpty &&
+        nonThoughtParts.length != content.parts.length) {
+      event.content = content.copyWith(parts: nonThoughtParts);
+    }
+  }
+
+  /// Live mode is not supported on remote A2A agents.
+  @override
+  Stream<Event> runLiveImpl(InvocationContext context) {
+    throw UnsupportedError('runLive is not supported for RemoteA2aAgent.');
   }
 
   /// Closes owned HTTP resources created by this agent.

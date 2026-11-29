@@ -10,6 +10,16 @@ String _workflowRootPath(Workflow workflow, [InvocationContext? context]) {
   return '$workflowName@1';
 }
 
+String _workflowRootPathFromInvocationContext(InvocationContext context) {
+  if (context.branch != null && context.branch!.isNotEmpty) {
+    return context.branch!;
+  }
+  final String workflowName = context.agent.name.isEmpty
+      ? 'workflow'
+      : context.agent.name;
+  return '$workflowName@1';
+}
+
 bool _isPreviouslyCompletedOutput(
   WorkflowResult? previousResult,
   String key, {
@@ -200,17 +210,22 @@ class _NodeRunResult {
     required this.output,
     this.route,
     Map<String, Object?>? stateDelta,
+    Map<String, int>? artifactDelta,
     this.eventOutput,
+    this.nodeContext,
     Set<String>? interruptIds,
     this.waiting = false,
   }) : stateDelta = stateDelta ?? <String, Object?>{},
+       artifactDelta = artifactDelta ?? <String, int>{},
        interruptIds = interruptIds ?? <String>{};
 
   final String name;
   final Object? output;
   final Object? route;
   final Map<String, Object?> stateDelta;
+  final Map<String, int> artifactDelta;
   final Event? eventOutput;
+  final WorkflowContext? nodeContext;
   final Set<String> interruptIds;
   final bool waiting;
 }
@@ -389,6 +404,42 @@ void _validateRetryExceptionFilters(RetryConfig? retry) {
   }
 }
 
+final Map<Type, bool Function(Object)> _baseExceptionTypeMatchers =
+    <Type, bool Function(Object)>{
+      Exception: (Object e) => e is Exception,
+      Error: (Object e) => e is Error,
+      ArgumentError: (Object e) => e is ArgumentError,
+      RangeError: (Object e) => e is RangeError,
+      StateError: (Object e) => e is StateError,
+      UnsupportedError: (Object e) => e is UnsupportedError,
+      UnimplementedError: (Object e) => e is UnimplementedError,
+      ConcurrentModificationError: (Object e) =>
+          e is ConcurrentModificationError,
+      TypeError: (Object e) => e is TypeError,
+      FormatException: (Object e) => e is FormatException,
+      TimeoutException: (Object e) => e is TimeoutException,
+      IOException: (Object e) => e is IOException,
+      OSError: (Object e) => e is OSError,
+      FileSystemException: (Object e) => e is FileSystemException,
+      SocketException: (Object e) => e is SocketException,
+      HttpException: (Object e) => e is HttpException,
+      A2aClientError: (Object e) => e is A2aClientError,
+      A2aClientHttpError: (Object e) => e is A2aClientHttpError,
+      AgentCardResolutionError: (Object e) => e is AgentCardResolutionError,
+      WorkflowDataError: (Object e) => e is WorkflowDataError,
+      NodeTimeoutError: (Object e) => e is NodeTimeoutError,
+      NodeInterruptedError: (Object e) => e is NodeInterruptedError,
+      AdkAbortException: (Object e) => e is AdkAbortException,
+      InputValidationError: (Object e) => e is InputValidationError,
+    };
+
+final Map<String, bool Function(Object)> _baseExceptionNameMatchers =
+    <String, bool Function(Object)>{
+      for (final MapEntry<Type, bool Function(Object)> entry
+          in _baseExceptionTypeMatchers.entries)
+        entry.key.toString(): entry.value,
+    };
+
 bool _shouldRetryError(Object error, RetryConfig? retry) {
   if (retry == null ||
       error is WorkflowConfigurationError ||
@@ -405,37 +456,53 @@ bool _shouldRetryError(Object error, RetryConfig? retry) {
 
   final String errorTypeName = error.runtimeType.toString();
   for (final Object filter in filters) {
-    if (filter is String && filter == errorTypeName) {
-      return true;
+    if (filter == Object || filter == 'Object') {
+      continue;
     }
-    if (filter is Type &&
-        (filter == error.runtimeType || filter.toString() == errorTypeName)) {
-      return true;
+    if (filter is String) {
+      if (filter == errorTypeName) {
+        return true;
+      }
+      final bool Function(Object)? matcher = _baseExceptionNameMatchers[filter];
+      if (matcher != null && matcher(error)) {
+        return true;
+      }
+    } else if (filter is Type) {
+      if (filter == error.runtimeType || filter.toString() == errorTypeName) {
+        return true;
+      }
+      final bool Function(Object)? matcher = _baseExceptionTypeMatchers[filter];
+      if (matcher != null && matcher(error)) {
+        return true;
+      }
     }
   }
   return false;
 }
 
 Duration _retryDelay(RetryConfig retry, int attempt) {
-  if (retry.initialDelay == Duration.zero) {
+  if (retry.initialDelay == Duration.zero || retry.maxDelay <= Duration.zero) {
     return Duration.zero;
   }
   final double factor = retry.backoffMultiplier <= 0
       ? 1
       : retry.backoffMultiplier;
-  int delayMs = retry.initialDelay.inMilliseconds;
-  for (int i = 1; i < attempt; i += 1) {
-    delayMs = (delayMs * factor).round();
-  }
-  if (delayMs > retry.maxDelay.inMilliseconds) {
-    delayMs = retry.maxDelay.inMilliseconds;
-  }
-  if (retry.jitter > 0 && delayMs > 0) {
+  final double maxDelayMs = retry.maxDelay.inMilliseconds.toDouble();
+  double delayMs =
+      retry.initialDelay.inMilliseconds *
+      math.pow(factor, math.max(0, attempt - 1)).toDouble();
+  if (retry.jitter > 0) {
+    // Cap before jittering so the widest positive offset lands on maxDelay.
+    delayMs = math.min(delayMs, maxDelayMs / (1.0 + retry.jitter));
     final double spread = delayMs * retry.jitter;
     final double offset = (math.Random().nextDouble() * spread * 2) - spread;
-    delayMs = math.max(0, delayMs + offset).round();
+    delayMs = math.max(0.0, delayMs + offset);
   }
-  return Duration(milliseconds: delayMs);
+  final int clampedMs = math.min(
+    retry.maxDelay.inMilliseconds,
+    math.max(0, delayMs.round()),
+  );
+  return Duration(milliseconds: clampedMs);
 }
 
 _NodeRunResult _resultFromRawNodeOutput(
@@ -444,6 +511,7 @@ _NodeRunResult _resultFromRawNodeOutput(
   WorkflowContext? context,
   String? name,
 }) {
+  context?._recordPendingStateWrites();
   final bool outputDelegated = context?._outputDelegated == true;
   final bool hasErrorOutput =
       rawOutput is Event &&
@@ -462,6 +530,13 @@ _NodeRunResult _resultFromRawNodeOutput(
     ..._stateDeltaFromOutput(rawOutput),
     if (context?._hasDirectOutput == true)
       ..._stateDeltaFromOutput(context!._directOutput),
+    ...?context?._eventActions.stateDelta,
+  };
+  final Map<String, int> artifactDelta = <String, int>{
+    if (rawOutput is Event) ...rawOutput.actions.artifactDelta,
+    if (context?._hasDirectOutput == true && context?._directOutput is Event)
+      ...(context!._directOutput as Event).actions.artifactDelta,
+    ...?context?._eventActions.artifactDelta,
   };
   final Event? eventOutput = _eventOutputFromRaw(rawOutput, context);
   return _NodeRunResult(
@@ -469,7 +544,9 @@ _NodeRunResult _resultFromRawNodeOutput(
     output: workflowOutput,
     route: route,
     stateDelta: stateDelta,
+    artifactDelta: artifactDelta,
     eventOutput: eventOutput,
+    nodeContext: context,
     interruptIds: <String>{
       ..._interruptIdsFromOutput(rawOutput),
       ...?context?.interruptIds,
@@ -484,7 +561,16 @@ _NodeRunResult _resultFromRawNodeOutput(
   );
 }
 
-bool _recordNodeResult(WorkflowContext context, _NodeRunResult result) {
+bool _recordNodeResult(
+  WorkflowContext context,
+  _NodeRunResult result, {
+  WorkflowContext? nodeContext,
+}) {
+  nodeContext?._recordPendingStateWrites();
+  if (nodeContext != null) {
+    nodeContext._eventActions.stateDelta.addAll(result.stateDelta);
+    nodeContext._eventActions.artifactDelta.addAll(result.artifactDelta);
+  }
   final NodeState? state = context.nodeStates[result.name];
   final Session? session = context.invocationContext?.session;
   if (session != null) {
@@ -1428,8 +1514,7 @@ bool _usesTriggerBuffer(
   BaseNode node,
   Map<String, Set<String>> edgePredecessors,
 ) {
-  return node.waitForOutput &&
-      !node.requiresAllPredecessors &&
+  return !node.requiresAllPredecessors &&
       node.dependsOn.isEmpty &&
       (edgePredecessors[node.name]?.isNotEmpty ?? false);
 }
@@ -1840,6 +1925,227 @@ void _updateNodeStatus(
   if (state.status != status) {
     state.status = status;
     context.onNodeStateChange?.call();
+  }
+}
+
+Event? _eventFromWorkflowOutput(
+  InvocationContext context,
+  String author,
+  Object? output, {
+  NodeState? state,
+}) {
+  final NodeInfo nodeInfo = _nodeInfoForOutput(
+    context,
+    author,
+    outputForKeys: state?.outputFor,
+  );
+  final String? publishBranch =
+      (output is Event && output.getFunctionResponses().isNotEmpty)
+      ? (state?.branch ?? context.branch)
+      : (state?.outputBranch ?? state?.branch ?? context.branch);
+  if (output == null) {
+    if (state?.route != null) {
+      return Event(
+        invocationId: context.invocationId,
+        author: author,
+        branch: publishBranch,
+        isolationScope: context.isolationScope,
+        nodeInfo: nodeInfo,
+        actions: EventActions(route: state!.route),
+      );
+    }
+    return null;
+  }
+  if (output is Event) {
+    Event event = output.nodeInfo.isEmpty
+        ? output.copyWith(nodeInfo: nodeInfo)
+        : output;
+    if (event.invocationId.isEmpty) {
+      event = event.copyWith(invocationId: context.invocationId);
+    }
+    if (event.author.isEmpty) {
+      event = event.copyWith(author: author);
+    }
+    if (event.branch == null) {
+      event = event.copyWith(branch: publishBranch);
+    }
+    if (event.isolationScope == null) {
+      event = event.copyWith(isolationScope: context.isolationScope);
+    }
+    if (state?.route != null && event.actions.route == null) {
+      event = event.copyWith(
+        actions: event.actions.copyWith(route: state!.route),
+      );
+    }
+    return event;
+  }
+  if (output is RequestInput) {
+    final Event event = createRequestInputEvent(
+      output,
+      invocationId: context.invocationId,
+      author: author,
+    );
+    return event.copyWith(
+      actions: state?.route == null
+          ? event.actions
+          : event.actions.copyWith(route: state?.route),
+      nodeInfo: nodeInfo,
+      branch: publishBranch,
+      isolationScope: event.isolationScope ?? context.isolationScope,
+    );
+  }
+  if (output is Content) {
+    return Event(
+      invocationId: context.invocationId,
+      author: author,
+      branch: publishBranch,
+      isolationScope: context.isolationScope,
+      nodeInfo: nodeInfo.copyWith(messageAsOutput: true),
+      content: output,
+      actions: state?.route == null ? null : EventActions(route: state!.route),
+    );
+  }
+  if (output is Uint8List) {
+    return Event(
+      invocationId: context.invocationId,
+      author: author,
+      branch: publishBranch,
+      isolationScope: context.isolationScope,
+      nodeInfo: nodeInfo,
+      output: output,
+      actions: state?.route == null ? null : EventActions(route: state!.route),
+    );
+  }
+  final String text = output is String ? output : jsonEncode(output);
+  return Event(
+    invocationId: context.invocationId,
+    author: author,
+    branch: publishBranch,
+    isolationScope: context.isolationScope,
+    nodeInfo: nodeInfo.copyWith(messageAsOutput: true),
+    content: Content.modelText(text),
+    actions: state?.route == null ? null : EventActions(route: state!.route),
+  );
+}
+
+void _emitContextNodeEvent(
+  WorkflowContext context,
+  String key, {
+  WorkflowContext? nodeContext,
+  WorkflowResult? previousResult,
+  String? workflowPath,
+}) {
+  final InvocationContext? ic = context.invocationContext;
+  if (ic == null || context._onEvent == null) {
+    return;
+  }
+
+  // First flush any deferred useAsOutput dynamic children belonging to [key],
+  // since terminal ownership for [key] may just have updated their outputFor.
+  final List<String> deferredKeys = <String>[
+    for (final String childKey in context._deferredChildContexts.keys)
+      if (context.nodeStates[childKey]?.parentKey == key) childKey,
+  ];
+  for (final String childKey in deferredKeys) {
+    final WorkflowContext? childCtx =
+        context._deferredChildContexts.remove(childKey);
+    _emitContextNodeEvent(
+      context,
+      childKey,
+      nodeContext: childCtx,
+      previousResult: previousResult,
+      workflowPath: workflowPath,
+    );
+  }
+
+  if (key == START ||
+      context._emittedNodeKeys.contains(key) ||
+      context._liveEmittedNodeKeys.contains(key) ||
+      context.requestInputNodeKeys.contains(key)) {
+    return;
+  }
+
+  final List<Event>? nodeEvents = context._nodeEvents[key];
+  if (nodeEvents != null) {
+    context._emittedNodeKeys.add(key);
+    for (final Event event in nodeEvents) {
+      context._emitEvent(event);
+    }
+    return;
+  }
+
+  nodeContext?._recordPendingStateWrites();
+  final Map<String, Object?> stateDelta = Map<String, Object?>.from(
+    nodeContext?._eventActions.stateDelta ?? const <String, Object?>{},
+  );
+  final Map<String, int> artifactDelta = Map<String, int>.from(
+    nodeContext?._eventActions.artifactDelta ?? const <String, int>{},
+  );
+  nodeContext?._eventActions.stateDelta.clear();
+  nodeContext?._eventActions.artifactDelta.clear();
+
+  final bool isPrevCompleted =
+      previousResult != null &&
+      workflowPath != null &&
+      _isPreviouslyCompletedOutput(
+        previousResult,
+        key,
+        historyEvents: ic.session.events,
+        workflowPath: workflowPath,
+      );
+  if (isPrevCompleted && stateDelta.isEmpty && artifactDelta.isEmpty) {
+    return;
+  }
+
+  final NodeState? state = context.nodeStates[key];
+  final Object? eventOutput =
+      context._nodeOutputEvents[key] ?? context.outputs[key];
+  Event? event = _eventFromWorkflowOutput(
+    ic,
+    key,
+    eventOutput,
+    state: state,
+  );
+  if (event != null) {
+    if (stateDelta.isNotEmpty || artifactDelta.isNotEmpty) {
+      final Map<String, Object?> mergedState = <String, Object?>{
+        ...stateDelta,
+        ...event.actions.stateDelta,
+      };
+      final Map<String, int> mergedArtifacts = <String, int>{
+        ...artifactDelta,
+        ...event.actions.artifactDelta,
+      };
+      event = event.copyWith(
+        actions: event.actions.copyWith(
+          stateDelta: mergedState,
+          artifactDelta: mergedArtifacts,
+        ),
+      );
+    }
+    context._emittedNodeKeys.add(key);
+    context._emitEvent(event);
+  } else if (stateDelta.isNotEmpty || artifactDelta.isNotEmpty) {
+    final NodeInfo nodeInfo = _nodeInfoForOutput(
+      ic,
+      key,
+      outputForKeys: state?.outputFor,
+    );
+    context._emittedNodeKeys.add(key);
+    context._emitEvent(
+      Event(
+        invocationId: ic.invocationId,
+        author: key,
+        branch: state?.outputBranch ?? state?.branch ?? ic.branch,
+        isolationScope: ic.isolationScope,
+        nodeInfo: nodeInfo,
+        actions: EventActions(
+          stateDelta: stateDelta,
+          artifactDelta: artifactDelta,
+          route: state?.route,
+        ),
+      ),
+    );
   }
 }
 

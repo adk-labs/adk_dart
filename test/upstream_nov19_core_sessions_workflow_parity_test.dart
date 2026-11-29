@@ -903,9 +903,22 @@ void main() {
             .where((Event e) => e.actions.agentState != null)
             .toList();
 
-        // Initial checkpoint + tick 1 (n1,n2,n3 running) + tick 2 (n1,n2,n3 completed & join running) + final (join completed)
-        // Without coalescing this would have been 1 + 3 + 3 + 1 + 1 = 9 checkpoints.
-        expect(checkpoints.length, lessThanOrEqualTo(4));
+        // Initial checkpoint + tick 1 (n1, n2, n3 running coalesced) + up to 3
+        // FIRST_COMPLETED settlement ticks (last one coalesced with join running)
+        // + final (join completed) <= 6 (vs 9 without coalescing).
+        expect(checkpoints.length, lessThanOrEqualTo(6));
+        expect(
+          checkpoints.any((Event e) {
+            final Map<String, Object?> nodesMap = Map<String, Object?>.from(
+              e.actions.agentState!['nodes']! as Map,
+            );
+            return (nodesMap['n1'] as Map?)?['status'] == 'completed' &&
+                (nodesMap['n2'] as Map?)?['status'] == 'completed' &&
+                (nodesMap['n3'] as Map?)?['status'] == 'completed' &&
+                (nodesMap['join'] as Map?)?['status'] == 'running';
+          }),
+          isTrue,
+        );
         // The first running checkpoint should capture all 3 parallel nodes together.
         final Map<String, Object?> tick1Nodes = Map<String, Object?>.from(
           checkpoints[1].actions.agentState!['nodes']! as Map,

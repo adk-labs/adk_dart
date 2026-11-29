@@ -298,6 +298,8 @@ class WorkflowContext {
     Map<String, Object?>? fallbackState,
     String? workflowRoot,
     this.onNodeStateChange,
+    void Function(Event event)? onEvent,
+    ReplayManager? replayManager,
   }) : outputs = outputs ?? <String, Object?>{},
        nodeStates = nodeStates ?? <String, NodeState>{},
        resumeInputs = resumeInputs ?? <String, Object?>{},
@@ -306,6 +308,11 @@ class WorkflowContext {
        requestInputNodeKeys = requestInputNodeKeys ?? <String>{},
        _fallbackState = fallbackState ?? <String, Object?>{},
        _workflowRoot = workflowRoot,
+       _onEvent = onEvent,
+       _replayManager = replayManager,
+       _emittedNodeKeys = <String>{},
+       _liveEmittedNodeKeys = <String>{},
+       _deferredChildContexts = <String, WorkflowContext>{},
        _cancellation = _WorkflowCancelToken() {
     _seedChildRunCounters();
   }
@@ -323,6 +330,11 @@ class WorkflowContext {
     required Map<String, Object?> fallbackState,
     String? workflowRoot,
     this.onNodeStateChange,
+    void Function(Event event)? onEvent,
+    ReplayManager? replayManager,
+    required Set<String> emittedNodeKeys,
+    required Set<String> liveEmittedNodeKeys,
+    required Map<String, WorkflowContext> deferredChildContexts,
   }) : outputs = outputs ?? <String, Object?>{},
        nodeStates = nodeStates ?? <String, NodeState>{},
        resumeInputs = resumeInputs ?? <String, Object?>{},
@@ -331,6 +343,11 @@ class WorkflowContext {
        requestInputNodeKeys = requestInputNodeKeys ?? <String>{},
        _fallbackState = fallbackState,
        _workflowRoot = workflowRoot,
+       _onEvent = onEvent,
+       _replayManager = replayManager,
+       _emittedNodeKeys = emittedNodeKeys,
+       _liveEmittedNodeKeys = liveEmittedNodeKeys,
+       _deferredChildContexts = deferredChildContexts,
        _cancellation = cancellation {
     _seedChildRunCounters();
   }
@@ -341,6 +358,7 @@ class WorkflowContext {
   bool _failedInDynamicChild = false;
   bool _failedInWorkflowChild = false;
   bool _callerFinished = false;
+  bool _currentNodeIsTerminal = false;
   final Map<String, int> _childRunCounters = <String, int>{};
   BaseNode? _currentNode;
   String? _currentNodeKey;
@@ -350,6 +368,13 @@ class WorkflowContext {
   final Map<String, Object?> _fallbackState;
   final String? _workflowRoot;
   final _WorkflowCancelToken _cancellation;
+  final EventActions _eventActions = EventActions();
+  State? _state;
+  final void Function(Event event)? _onEvent;
+  final ReplayManager? _replayManager;
+  final Set<String> _emittedNodeKeys;
+  final Set<String> _liveEmittedNodeKeys;
+  final Map<String, WorkflowContext> _deferredChildContexts;
 
   /// ADK invocation context when running as an agent.
   final InvocationContext? invocationContext;
@@ -362,9 +387,6 @@ class WorkflowContext {
 
   /// Set of request input node keys in this workflow.
   final Set<String> requestInputNodeKeys;
-
-  // Intermediate checkpoint events.
-  final List<Event> _checkpointEvents = <Event>[];
 
   // Whether node statuses changed since the last checkpoint flush.
   bool _checkpointPending = false;
@@ -382,8 +404,18 @@ class WorkflowContext {
   ToolConfirmation? toolConfirmation;
 
   /// Mutable session state map (or a fallback map when running standalone).
-  Map<String, Object?> get state =>
-      invocationContext?.session.state ?? _fallbackState;
+  Map<String, Object?> get state => _state ??= State(
+    value: invocationContext?.session.state ?? _fallbackState,
+    delta: _eventActions.stateDelta,
+  );
+
+  void _recordPendingStateWrites() {
+    _state?.recordNestedWrites();
+  }
+
+  void _emitEvent(Event event) {
+    _onEvent?.call(event);
+  }
 
   /// Currently executing node in this workflow context, if any.
   BaseNode? get node => _currentNode;
@@ -549,6 +581,21 @@ class WorkflowContext {
               parentState?.branch ??
               invocationContext?.branch)
         : null;
+    final InvocationContext? ic = invocationContext;
+    final ReplayManager? replayManager = _replayManager;
+    final String? parentPath =
+        (ic != null && replayManager != null)
+        ? (_currentNodeKey != null
+              ? nodePath
+              : (_workflowRoot ?? _workflowRootPathFromInvocationContext(ic)))
+        : null;
+    if (parentPath != null && parentPath.isNotEmpty) {
+      replayManager!.prepareParentSequenceBarrier(
+        Context(ic!),
+        parentPath,
+      );
+    }
+
     if (state != null) {
       state.parentKey ??= parentKey;
       if (branch != null) {
@@ -558,6 +605,10 @@ class WorkflowContext {
         state.outputBranch = claimerBranch;
       }
       if (_isCompletedNodeState(state) && outputs.containsKey(stateKey)) {
+        if (parentPath != null && parentPath.isNotEmpty) {
+          await replayManager!.waitSequence(parentPath, stateKey);
+          replayManager.advanceSequence(parentPath, stateKey);
+        }
         if (useAsOutput && state.route != null) {
           route ??= state.route;
         }
@@ -577,7 +628,22 @@ class WorkflowContext {
           state,
           rerunOnResume: node.rerunOnResume && hasPendingChildInterrupts,
         )) {
+          if (parentPath != null && parentPath.isNotEmpty) {
+            await replayManager!.waitSequence(parentPath, stateKey);
+            replayManager.advanceSequence(parentPath, stateKey);
+          }
           interruptIds.addAll(state.interrupts);
+          if (_callerFinished) {
+            _cancellation.recordDetachedError(
+              StateError(
+                'A dynamic node started without awaiting ctx.runNode() '
+                'requested human input, but a detached node cannot be '
+                'resumed. Await ctx.runNode() directly.',
+              ),
+              StackTrace.current,
+            );
+            return outputs[stateKey];
+          }
           if (raiseOnWait) {
             throw NodeInterruptedError(interruptIds: state.interrupts);
           }
@@ -586,6 +652,10 @@ class WorkflowContext {
         if (state.status == NodeStatus.waiting &&
             state.resumeInputs.isNotEmpty &&
             !node.rerunOnResume) {
+          if (parentPath != null && parentPath.isNotEmpty) {
+            await replayManager!.releasePendingSequence(parentPath, stateKey);
+            replayManager.advanceSequence(parentPath, stateKey);
+          }
           final Object? output = _outputFromResumeInputs(state.resumeInputs);
           outputs[stateKey] = output;
           state.status = NodeStatus.completed;
@@ -593,6 +663,11 @@ class WorkflowContext {
           state.resumeInputs.clear();
           return output;
         }
+      }
+      if (state.status == NodeStatus.waiting &&
+          parentPath != null &&
+          parentPath.isNotEmpty) {
+        await replayManager!.releasePendingSequence(parentPath, stateKey);
       }
     } else if (branch != null || useAsOutput) {
       nodeStates[stateKey] = NodeState(
@@ -622,6 +697,17 @@ class WorkflowContext {
       _cancellation.pendingDynamicChildren.remove(tracker.future);
       if (!tracker.isCompleted) {
         tracker.complete();
+      }
+      if (_callerFinished) {
+        _cancellation.recordDetachedError(
+          StateError(
+            'A dynamic node started without awaiting ctx.runNode() '
+            'requested human input, but a detached node cannot be '
+            'resumed. Await ctx.runNode() directly.',
+          ),
+          StackTrace.current,
+        );
+        return outputs[stateKey];
       }
       interruptIds
         ..addAll(childContext.interruptIds)
@@ -672,12 +758,31 @@ class WorkflowContext {
           );
       }
     }
-    _recordNodeResult(this, result);
+    _recordNodeResult(this, result, nodeContext: childContext);
+    if (parentPath != null && parentPath.isNotEmpty) {
+      _replayManager!.advanceSequence(parentPath, stateKey);
+    }
     if (useAsOutput && result.route != null) {
       route ??= result.route;
     }
     if (result.interruptIds.isNotEmpty) {
       interruptIds.addAll(result.interruptIds);
+    }
+    if (_callerFinished && result.interruptIds.isNotEmpty) {
+      _cancellation.recordDetachedError(
+        StateError(
+          'A dynamic node started without awaiting ctx.runNode() '
+          'requested human input, but a detached node cannot be '
+          'resumed. Await ctx.runNode() directly.',
+        ),
+        StackTrace.current,
+      );
+      return result.output;
+    }
+    if (!useAsOutput || result.interruptIds.isNotEmpty || result.waiting) {
+      _emitContextNodeEvent(this, stateKey, nodeContext: childContext);
+    } else {
+      _deferredChildContexts[stateKey] = childContext;
     }
     if (raiseOnWait && (result.waiting || result.interruptIds.isNotEmpty)) {
       throw NodeInterruptedError(interruptIds: result.interruptIds);
@@ -765,6 +870,11 @@ class WorkflowContext {
       fallbackState: _fallbackState,
       workflowRoot: _workflowRoot,
       onNodeStateChange: onNodeStateChange,
+      onEvent: _onEvent,
+      replayManager: _replayManager,
+      emittedNodeKeys: _emittedNodeKeys,
+      liveEmittedNodeKeys: _liveEmittedNodeKeys,
+      deferredChildContexts: _deferredChildContexts,
     );
   }
 

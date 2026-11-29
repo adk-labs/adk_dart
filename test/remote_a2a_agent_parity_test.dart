@@ -106,7 +106,7 @@ void main() {
           jsonEncode(<String, Object?>{
             'name': 'remote-url-agent',
             'description': 'Resolved from URL',
-            'url': 'https://remote.example/rpc',
+            'url': 'http://127.0.0.1:${server.port}/rpc',
             'version': '1.0.0',
           }),
         );
@@ -146,7 +146,8 @@ void main() {
 
       expect(factory.createdFor, isNotNull);
       expect(factory.createdFor!.name, 'remote-url-agent');
-      expect(agent.description, 'Resolved from URL');
+      expect(agent.description, contains('Resolved from URL'));
+      expect(agent.description, isNot('Resolved from URL'));
     });
 
     test('applies request interceptors before and after sendMessage', () async {
@@ -768,7 +769,7 @@ void main() {
       );
     });
 
-    test('runLive falls back to async execution path', () async {
+    test('runLive throws UnsupportedError', () async {
       final RemoteA2aAgent agent = RemoteA2aAgent(
         name: 'remote_agent',
         agentCard: AgentCard(
@@ -801,12 +802,10 @@ void main() {
         ],
       );
 
-      final List<Event> events = await agent.runLive(context).toList();
-      expect(events, hasLength(1));
-      expect(events.single.author, 'remote_agent');
-      expect(events.single.content?.parts.single.text, 'ok');
-      expect(events.single.customMetadata?['a2a:request'], isA<Map>());
-      expect(events.single.customMetadata?['a2a:response'], isA<Map>());
+      expect(
+        () => agent.runLive(context).toList(),
+        throwsUnsupportedError,
+      );
     });
   });
 

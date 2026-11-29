@@ -785,7 +785,15 @@ class ToolNode extends BaseNode {
 
     final Object? result = await tool.run(args: args, toolContext: toolContext);
     if (toolContext.actions.stateDelta.isNotEmpty) {
-      invocationContext.session.state.addAll(toolContext.actions.stateDelta);
+      context.state.addAll(toolContext.actions.stateDelta);
+      if (context.invocationContext == null) {
+        invocationContext.session.state.addAll(toolContext.actions.stateDelta);
+      }
+    }
+    if (toolContext.actions.artifactDelta.isNotEmpty) {
+      context._eventActions.artifactDelta.addAll(
+        toolContext.actions.artifactDelta,
+      );
     }
     return result;
   }
@@ -830,19 +838,41 @@ class AgentNode extends BaseNode {
 
   @override
   Future<Object?> run(WorkflowContext context, Object? nodeInput) async {
-    // As a node in a workflow, LlmAgent defaults to single_turn mode and
-    // suppresses prior conversation contents unless the user explicitly
-    // configured includeContents.
+    // As a node in a workflow, LlmAgent defaults to single_turn mode (or chat
+    // when attached as a sub-agent or declaring sub-agents) and suppresses prior
+    // conversation contents unless the user explicitly configured includeContents.
+    // Never mutate the shared agent instance in place.
     // Matches adk-python _llm_agent_wrapper.run_llm_agent_as_node.
+    BaseAgent effectiveAgent = agent;
     if (agent is LlmAgent) {
       final LlmAgent llmAgent = agent as LlmAgent;
-      llmAgent.mode ??= llmAgent.parentAgent != null ? 'chat' : 'single_turn';
-      // Only default includeContents to 'none' when the user has not
-      // explicitly set it (i.e. it is still at the constructor default
-      // value of 'default').
-      if (llmAgent.mode == 'single_turn' &&
-          llmAgent.includeContents == 'default') {
-        llmAgent.includeContents = 'none';
+      final String effectiveMode =
+          llmAgent.mode ??
+          ((llmAgent.parentAgent != null || llmAgent.subAgents.isNotEmpty)
+              ? 'chat'
+              : 'single_turn');
+      if (effectiveMode != 'task' &&
+          effectiveMode != 'single_turn' &&
+          effectiveMode != 'chat') {
+        throw WorkflowConfigurationError(
+          "LlmAgent as node only supports task, single_turn, and chat mode, "
+          "but agent '${llmAgent.name}' has mode='$effectiveMode'.",
+        );
+      }
+      final String effectiveIncludeContents =
+          (effectiveMode == 'single_turn' &&
+              llmAgent.includeContents == 'default')
+          ? 'none'
+          : llmAgent.includeContents;
+      if (llmAgent.mode == null ||
+          effectiveIncludeContents != llmAgent.includeContents) {
+        final BaseAgent? previousParent = llmAgent.parentAgent;
+        effectiveAgent = llmAgent.clone(
+          update: <String, Object?>{
+            'mode': effectiveMode,
+            'includeContents': effectiveIncludeContents,
+          },
+        )..parentAgent = previousParent;
       }
     }
 
@@ -850,9 +880,9 @@ class AgentNode extends BaseNode {
     // wrapping the payload into Content. Matches upstream's strict validation
     // for LlmAgent workflow nodes.
     Object? validatedInput = nodeInput;
-    if (agent is LlmAgent) {
+    if (effectiveAgent is LlmAgent) {
       validatedInput = validateNodeData(
-        (agent as LlmAgent).inputSchema,
+        effectiveAgent.inputSchema,
         nodeInput,
       );
     }
@@ -861,13 +891,13 @@ class AgentNode extends BaseNode {
         context.invocationContext ?? _standaloneInvocationContext(name);
     final bool isResuming = context.resumeInputs.isNotEmpty;
     final Content? userContent;
-    if (agent is LlmAgent) {
-      final LlmAgent llmAgent = agent as LlmAgent;
-      if ((llmAgent.mode == 'task' || llmAgent.mode == 'single_turn') &&
+    if (effectiveAgent is LlmAgent) {
+      if ((effectiveAgent.mode == 'task' ||
+              effectiveAgent.mode == 'single_turn') &&
           validatedInput != null &&
           !isResuming) {
         userContent = _contentFromNodeInput(validatedInput);
-      } else if (llmAgent.mode == 'single_turn' &&
+      } else if (effectiveAgent.mode == 'single_turn' &&
           parentContext.isolationScope != null) {
         userContent = null;
       } else {
@@ -880,7 +910,7 @@ class AgentNode extends BaseNode {
     }
     final String? nodeKey = context._currentNodeKey;
     final bool collectNestedWorkflowEvents =
-        agent is Workflow &&
+        effectiveAgent is Workflow &&
         nodeKey != null &&
         context.invocationContext != null;
     final String? currentNodePath =
@@ -895,9 +925,9 @@ class AgentNode extends BaseNode {
         (nodeKey != null ? context.nodeStates[nodeKey]?.branch : null) ??
         parentContext.branch;
     final bool isSingleTurnLlm =
-        agent is LlmAgent && (agent as LlmAgent).mode == 'single_turn';
+        effectiveAgent is LlmAgent && effectiveAgent.mode == 'single_turn';
     final InvocationContext agentContext = parentContext.copyWith(
-      agent: agent,
+      agent: effectiveAgent,
       userContent: userContent,
       branch: nodeBranch,
       nodePath: currentNodePath ?? parentContext.nodePath,
@@ -935,13 +965,13 @@ class AgentNode extends BaseNode {
     final List<Event> nestedEvents = <Event>[];
     final List<Event> addedIntraNodeEvents = <Event>[];
     final bool isTaskMode =
-        (agent is LlmAgent && (agent as LlmAgent).mode == 'task') ||
-        (agent is RemoteA2aAgent && (agent as RemoteA2aAgent).mode == 'task');
+        (effectiveAgent is LlmAgent && effectiveAgent.mode == 'task') ||
+        (effectiveAgent is RemoteA2aAgent && effectiveAgent.mode == 'task');
     final bool isLive =
         agentContext.liveRequestQueue != null && !isSingleTurnLlm;
     final Set<String> taskSubagentToolNames = <String>{
-      if (agent is LlmAgent && (agent as LlmAgent).mode == 'task')
-        for (final Object tool in (agent as LlmAgent).tools)
+      if (effectiveAgent is LlmAgent && effectiveAgent.mode == 'task')
+        for (final Object tool in effectiveAgent.tools)
           if (tool is TaskAgentTool) tool.name,
     };
     Map<String, dynamic>? pendingFinishArgs;
@@ -955,10 +985,10 @@ class AgentNode extends BaseNode {
     Event? finalEvent;
     try {
       final Stream<Event> eventStream = isLive
-          ? agent.runLive(agentContext)
-          : agent.runAsync(agentContext);
+          ? effectiveAgent.runLive(agentContext)
+          : effectiveAgent.runAsync(agentContext);
       await for (final Event event in eventStream) {
-        if (agent is! Workflow) {
+        if (effectiveAgent is! Workflow) {
           if (currentNodePath != null && event.nodeInfo.isEmpty) {
             event.nodeInfo = NodeInfo(path: currentNodePath);
           }
@@ -970,6 +1000,14 @@ class AgentNode extends BaseNode {
             addedIntraNodeEvents.add(event);
           }
           PersistBarrier.markPersisted(agentContext, event.id);
+          if (event.actions.stateDelta.isNotEmpty) {
+            context._eventActions.stateDelta.addAll(event.actions.stateDelta);
+          }
+          if (event.actions.artifactDelta.isNotEmpty) {
+            context._eventActions.artifactDelta.addAll(
+              event.actions.artifactDelta,
+            );
+          }
         }
         _mergeStateDelta(agentContext.session, event.actions.stateDelta);
         if (isInterruptEvent(event)) {
@@ -1024,20 +1062,20 @@ class AgentNode extends BaseNode {
                 }
                 if (response.response['result'] == finishTaskSuccessResult &&
                     (pendingFinishArgs != null || event.hasOutput)) {
-                  final Object? outputSchema = agent is LlmAgent
-                      ? (agent as LlmAgent).outputSchema
-                      : agent is RemoteA2aAgent
-                      ? (agent as RemoteA2aAgent).outputSchema
+                  final Object? outputSchema = effectiveAgent is LlmAgent
+                      ? effectiveAgent.outputSchema
+                      : effectiveAgent is RemoteA2aAgent
+                      ? effectiveAgent.outputSchema
                       : null;
                   final Object? taskOutput = event.hasOutput
                       ? event.output
                       : _extractTaskOutput(outputSchema, pendingFinishArgs!);
-                  if (agent is LlmAgent) {
-                    final LlmAgent llmAgent = agent as LlmAgent;
-                    if (llmAgent.outputKey != null && taskOutput != null) {
-                      agentContext.session.state[llmAgent.outputKey!] =
-                          taskOutput;
-                    }
+                  if (effectiveAgent is LlmAgent &&
+                      effectiveAgent.outputKey != null &&
+                      taskOutput != null) {
+                    context.state[effectiveAgent.outputKey!] = taskOutput;
+                    agentContext.session.state[effectiveAgent.outputKey!] =
+                        taskOutput;
                   }
                   finishedTaskOutput = taskOutput;
                   hasFinishedTaskOutput = true;
@@ -1065,22 +1103,42 @@ class AgentNode extends BaseNode {
         if (isCandidateFinalEvent &&
             event.actions.endOfAgent == null &&
             event.actions.agentState == null) {
-          if (agent is! Workflow ||
+          if (effectiveAgent is! Workflow ||
               (event.nodeInfo.outputFor?.contains(
-                    _workflowRootPath(agent as Workflow),
+                    _workflowRootPath(effectiveAgent),
                   ) ??
                   false)) {
             finalEvent = event;
           }
         }
         if (collectNestedWorkflowEvents) {
-          nestedEvents.add(
-            _rewriteNestedWorkflowEvent(
-              event,
-              nestedWorkflow: agent as Workflow,
-              ownerPath: ownerPath!,
-            ),
+          Event rewritten = _rewriteNestedWorkflowEvent(
+            event,
+            nestedWorkflow: effectiveAgent,
+            ownerPath: ownerPath!,
           );
+          final String? workflowRoot = context._workflowRoot;
+          if (context._currentNodeIsTerminal &&
+              workflowRoot != null &&
+              workflowRoot.isNotEmpty &&
+              (rewritten.nodeInfo.outputFor?.contains(ownerPath) ?? false) &&
+              !(rewritten.nodeInfo.outputFor?.contains(workflowRoot) ??
+                  false)) {
+            rewritten = rewritten.copyWith(
+              nodeInfo: rewritten.nodeInfo.copyWith(
+                outputFor: <String>[
+                  ...rewritten.nodeInfo.outputFor!,
+                  workflowRoot,
+                ],
+              ),
+            );
+          }
+          if (context._onEvent != null) {
+            context._liveEmittedNodeKeys.add(nodeKey);
+            context._emitEvent(rewritten);
+          } else {
+            nestedEvents.add(rewritten);
+          }
         }
       }
 
@@ -1112,11 +1170,11 @@ class AgentNode extends BaseNode {
         finalEvent.actions.transferToAgent = null;
       }
       final Object? finalOutput = _outputFromAgentEvent(finalEvent);
-      if (agent is LlmAgent) {
-        final LlmAgent llmAgent = agent as LlmAgent;
-        if (llmAgent.outputKey != null && finalOutput != null) {
-          agentContext.session.state[llmAgent.outputKey!] = finalOutput;
-        }
+      if (effectiveAgent is LlmAgent &&
+          effectiveAgent.outputKey != null &&
+          finalOutput != null) {
+        context.state[effectiveAgent.outputKey!] = finalOutput;
+        agentContext.session.state[effectiveAgent.outputKey!] = finalOutput;
       }
       if (finalOutput == null && _isUnpromotedErrorEvent(finalEvent)) {
         agentContext.session.events.removeWhere(
@@ -1129,7 +1187,7 @@ class AgentNode extends BaseNode {
       }
       return finalOutput;
     } catch (_) {
-      if (agent is Workflow) {
+      if (effectiveAgent is Workflow) {
         context._failedInWorkflowChild = true;
       }
       rethrow;
