@@ -95,6 +95,7 @@ class _BargeInLiveModel extends BaseLlm {
     bool stream = false,
   }) async* {}
 
+  @override
   BaseLlmConnection connect(LlmRequest request) => _BargeInLiveConnection();
 }
 

@@ -1,6 +1,7 @@
 /// A model that falls back to backup models when a call fails.
 library;
 
+import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'anthropic_llm.dart';
@@ -9,6 +10,8 @@ import 'base_llm.dart';
 import 'base_llm_connection.dart';
 import 'capabilities.dart';
 import 'gemini_rest_api_client.dart';
+import 'google_llm.dart';
+import 'lite_llm.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
 import 'registry.dart';
@@ -26,6 +29,12 @@ String _modelName(Object entry) {
 
 int? _extractStatusCode(Object error) {
   if (error is GeminiRestApiException) {
+    return error.statusCode;
+  }
+  if (error is ResourceExhaustedModelException) {
+    return error.statusCode;
+  }
+  if (error is LiteLlmException) {
     return error.statusCode;
   }
   if (error is AnthropicApiException) {
@@ -167,6 +176,8 @@ class FallbackModel extends BaseLlm {
   final Set<int> retriableStatusCodes;
 
   final Map<String, BaseLlm> _resolved = <String, BaseLlm>{};
+  List<(WeakReference<LlmRequest>, int)> _liveOwner =
+      <(WeakReference<LlmRequest>, int)>[];
 
   BaseLlm _delegate(Object entry) {
     if (entry is BaseLlm) {
@@ -269,28 +280,108 @@ class FallbackModel extends BaseLlm {
     }
   }
 
-  /// Creates a live connection using the first model that connects successfully.
-  BaseLlmConnection connect(LlmRequest request) {
-    final int lastIndex = models.length - 1;
+  void _rememberLiveOwner(LlmRequest request, int index) {
+    _liveOwner = <(WeakReference<LlmRequest>, int)>[
+      for (final (WeakReference<LlmRequest> ref, int owner) in _liveOwner)
+        if (ref.target != null && !identical(ref.target, request)) (ref, owner),
+    ];
+    _liveOwner.add((WeakReference<LlmRequest>(request), index));
+  }
 
-    for (int index = 0; index < models.length; index++) {
+  int? _recallLiveOwner(LlmRequest request) {
+    for (final (WeakReference<LlmRequest> ref, int owner) in _liveOwner) {
+      if (identical(ref.target, request)) {
+        return owner;
+      }
+    }
+    return null;
+  }
+
+  bool _ownsSession(Object entry, String? modelName) {
+    if (modelName == null) {
+      return false;
+    }
+    if (_modelName(entry) == modelName) {
+      return true;
+    }
+    if (entry is String) {
+      final BaseLlm? built = _resolved[entry];
+      return built != null && built.model == modelName;
+    }
+    return false;
+  }
+
+  static String? _resumptionHandle(LlmRequest request) {
+    final Object? sessionResumption =
+        request.liveConnectConfig.sessionResumption;
+    if (sessionResumption == null) {
+      return null;
+    }
+    if (sessionResumption is Map) {
+      final Object? handle = sessionResumption['handle'];
+      return handle is String && handle.isNotEmpty ? handle : null;
+    }
+    try {
+      final dynamic dyn = sessionResumption;
+      final Object? handle = dyn.handle;
+      return handle is String && handle.isNotEmpty ? handle : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<int> _candidateIndexes(LlmRequest request) {
+    if (_resumptionHandle(request) == null) {
+      return List<int>.generate(models.length, (int i) => i);
+    }
+
+    final int? remembered = _recallLiveOwner(request);
+    if (remembered != null) {
+      return <int>[remembered];
+    }
+
+    final List<int> owner = <int>[
+      for (int i = 0; i < models.length; i += 1)
+        if (_ownsSession(models[i], request.model)) i,
+    ];
+    if (owner.length != 1) {
+      throw StateError(
+        'Cannot resume a live session: the request carries a '
+        'session-resumption handle but names model ${request.model}, '
+        'which matches ${owner.length} of this FallbackModel\'s models. '
+        'Clear the handle to start a fresh session.',
+      );
+    }
+    return owner;
+  }
+
+  /// Creates a live connection using the first model that connects successfully.
+  @override
+  BaseLlmConnection connect(LlmRequest request) {
+    final List<int> candidates = _candidateIndexes(request);
+    final int lastPosition = candidates.length - 1;
+
+    for (int position = 0; position < candidates.length; position++) {
+      final int index = candidates[position];
       final BaseLlm delegate = _delegate(models[index]);
-      final _RequestSnapshot? pristine = index < lastIndex
+      final _RequestSnapshot? pristine = position < lastPosition
           ? _RequestSnapshot.of(request)
           : null;
       request.model = delegate.model;
 
       try {
-        final dynamic dynamicDelegate = delegate;
-        final Object? connection = dynamicDelegate.connect(request);
+        final FutureOr<BaseLlmConnection> connection = delegate.connect(
+          request,
+        );
         if (connection is BaseLlmConnection) {
+          _rememberLiveOwner(request, index);
           return connection;
         }
         throw StateError(
-          'Delegate model `${delegate.model}` did not return a BaseLlmConnection.',
+          'Delegate model `${delegate.model}` returned an async connection.',
         );
       } catch (error) {
-        if (index == lastIndex || !_shouldFallBack(error)) {
+        if (position == lastPosition || !_shouldFallBack(error)) {
           rethrow;
         }
         developer.log(

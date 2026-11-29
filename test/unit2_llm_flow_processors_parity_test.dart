@@ -234,6 +234,7 @@ class _LiveConnectStubLlm extends BaseLlm {
 
   int connectCalls = 0;
 
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     connectCalls += 1;
     return _FakeLiveConnection()..close();

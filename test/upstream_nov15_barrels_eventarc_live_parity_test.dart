@@ -166,6 +166,7 @@ class _ScriptedSttLlm extends adk.BaseLlm {
     bool stream = false,
   }) async* {}
 
+  @override
   Future<adk.BaseLlmConnection> connect(adk.LlmRequest request) async {
     final int attempt = connectAttempts++;
     connectRequests.add(request);

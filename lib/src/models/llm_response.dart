@@ -11,6 +11,8 @@ class LlmResponse {
     this.content,
     this.partial,
     this.turnComplete,
+    this.turnCompleteReason,
+    this.interactionStatus,
     this.finishReason,
     this.errorCode,
     this.errorMessage,
@@ -45,6 +47,13 @@ class LlmResponse {
 
   /// Whether the model turn has completed.
   bool? turnComplete;
+
+  /// The reason why the turn is complete (streaming/live mode).
+  String? turnCompleteReason;
+
+  /// Activity status of the live session, reported with [turnComplete]
+  /// (e.g. `'IN_PROGRESS'` or `'IDLE'`).
+  String? interactionStatus;
 
   /// Backend-specific finish reason string.
   String? finishReason;
@@ -147,6 +156,8 @@ class LlmResponse {
     Object? content = _sentinel,
     Object? partial = _sentinel,
     Object? turnComplete = _sentinel,
+    Object? turnCompleteReason = _sentinel,
+    Object? interactionStatus = _sentinel,
     Object? finishReason = _sentinel,
     Object? errorCode = _sentinel,
     Object? errorMessage = _sentinel,
@@ -179,6 +190,12 @@ class LlmResponse {
       turnComplete: identical(turnComplete, _sentinel)
           ? this.turnComplete
           : turnComplete as bool?,
+      turnCompleteReason: identical(turnCompleteReason, _sentinel)
+          ? this.turnCompleteReason
+          : turnCompleteReason as String?,
+      interactionStatus: identical(interactionStatus, _sentinel)
+          ? this.interactionStatus
+          : interactionStatus as String?,
       finishReason: identical(finishReason, _sentinel)
           ? this.finishReason
           : finishReason as String?,

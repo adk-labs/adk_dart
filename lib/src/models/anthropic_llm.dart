@@ -7,9 +7,11 @@ import 'dart:developer' as developer;
 
 import 'package:http/http.dart' as http;
 
+import '../agents/context_cache_config.dart';
 import '../tools/base_tool.dart';
 import '../types/content.dart';
 import '../utils/schema_utils.dart';
+import '../utils/streaming_utils.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../version.dart';
 import 'base_llm.dart';
@@ -365,11 +367,6 @@ Map<String, Object?> _buildToolChoice(
   final List<String> allowed = functionCallingConfig.allowedFunctionNames;
   switch (mode) {
     case FunctionCallingConfigMode.none:
-      if (allowed.isNotEmpty) {
-        throw ArgumentError(
-          'allowed_function_names cannot be set when function_calling_config.mode is NONE.',
-        );
-      }
       return <String, Object?>{'type': 'none'};
     case FunctionCallingConfigMode.any:
       if (forcedToolUseBlocked) {
@@ -378,11 +375,6 @@ Map<String, Object?> _buildToolChoice(
           name: 'adk_dart.models.anthropic_llm',
         );
         return <String, Object?>{'type': 'auto'};
-      }
-      if (allowed.length > 1) {
-        throw ArgumentError(
-          'Anthropic only supports restricting to a single function in ANY mode, got ${allowed.length} functions.',
-        );
       }
       if (allowed.length == 1) {
         return <String, Object?>{'type': 'tool', 'name': allowed.first};
@@ -897,14 +889,16 @@ class _AnthropicToolUseAccumulator {
   final String id;
   final String name;
   String argsJson = '';
+  JsonPathTracker? tracker;
 }
 
 class _AnthropicThinkingAccumulator {
-  _AnthropicThinkingAccumulator({String? text, this.signature})
-    : text = StringBuffer(text ?? '');
+  _AnthropicThinkingAccumulator({String? text, String? signature})
+    : text = StringBuffer(text ?? ''),
+      signature = StringBuffer(signature ?? '');
 
   final StringBuffer text;
-  String? signature;
+  final StringBuffer signature;
 }
 
 class _AnthropicRedactedThinkingAccumulator {
@@ -915,22 +909,62 @@ class _AnthropicRedactedThinkingAccumulator {
 
 class _ToolUseIdSanitizer {
   final Map<String, String> _mapping = <String, String>{};
+  final Map<String, List<String>> _unpairedCallsByName =
+      <String, List<String>>{};
+  final List<String> _unpairedCallsList = <String>[];
   int _nextFallback = 0;
 
   static final RegExp _validToolUseId = RegExp(r'^[a-zA-Z0-9_-]+$');
 
-  String sanitize(String? toolId) {
+  String sanitize(
+    String? toolId, {
+    String? toolName,
+    bool isCall = false,
+  }) {
     if (toolId != null &&
         toolId.isNotEmpty &&
         _validToolUseId.hasMatch(toolId)) {
       return toolId;
     }
-    final String key = toolId ?? '';
-    return _mapping.putIfAbsent(key, () {
-      final String fallback = 'toolu_fallback_$_nextFallback';
+    if (toolId != null && toolId.isNotEmpty && _mapping.containsKey(toolId)) {
+      return _mapping[toolId]!;
+    }
+
+    if (isCall || (toolId != null && toolId.isNotEmpty)) {
+      final String assignedId = 'toolu_fallback_$_nextFallback';
       _nextFallback += 1;
-      return fallback;
-    });
+      if (toolId != null && toolId.isNotEmpty) {
+        _mapping[toolId] = assignedId;
+      } else {
+        if (toolName != null && toolName.isNotEmpty) {
+          _unpairedCallsByName
+              .putIfAbsent(toolName, () => <String>[])
+              .add(assignedId);
+        }
+        _unpairedCallsList.add(assignedId);
+      }
+      return assignedId;
+    }
+
+    if (toolName != null &&
+        toolName.isNotEmpty &&
+        (_unpairedCallsByName[toolName]?.isNotEmpty ?? false)) {
+      final String assignedId = _unpairedCallsByName[toolName]!.removeAt(0);
+      _unpairedCallsList.remove(assignedId);
+      return assignedId;
+    }
+    if (_unpairedCallsList.isNotEmpty) {
+      final String assignedId = _unpairedCallsList.removeAt(0);
+      for (final List<String> ids in _unpairedCallsByName.values) {
+        if (ids.remove(assignedId)) {
+          break;
+        }
+      }
+      return assignedId;
+    }
+    final String assignedId = 'toolu_fallback_$_nextFallback';
+    _nextFallback += 1;
+    return assignedId;
   }
 }
 
@@ -950,7 +984,7 @@ class _ToolUseIdSanitizer {
 class AnthropicLlm extends BaseLlm {
   /// Creates an Anthropic adapter for [model].
   AnthropicLlm({
-    super.model = 'claude-3-5-sonnet-20241022',
+    super.model = 'claude-sonnet-4-20250514',
     this.maxTokens = 8192,
     this.apiInvoker,
     this.streamInvoker,
@@ -1006,7 +1040,7 @@ class AnthropicLlm extends BaseLlm {
 
   /// Regex patterns supported by this adapter.
   static List<RegExp> supportedModels() {
-    return <RegExp>[RegExp(r'claude-.*'), RegExp(r'anthropic\/.*')];
+    return <RegExp>[RegExp(r'claude-.*')];
   }
 
   /// Maps ADK roles to Anthropic message roles.
@@ -1061,11 +1095,12 @@ class AnthropicLlm extends BaseLlm {
     AnthropicGcsDownloader? gcsDownloader,
   }) {
     return _partToMessageBlock(
-      part,
-      _ToolUseIdSanitizer(),
-      downloads: downloads,
-      gcsDownloader: gcsDownloader,
-    );
+          part,
+          _ToolUseIdSanitizer(),
+          downloads: downloads,
+          gcsDownloader: gcsDownloader,
+        ) ??
+        const <String, Object?>{};
   }
 
   static Object _toolResultContent(
@@ -1095,7 +1130,10 @@ class AnthropicLlm extends BaseLlm {
         response['content'] is String &&
         (response['content'] as String).isNotEmpty) {
       text = response['content'] as String;
-    } else if (response is Map && response['result'] != null) {
+    } else if (response is Map &&
+        response.length == 1 &&
+        response.containsKey('result') &&
+        response['result'] != null) {
       final Object result = response['result'] as Object;
       if (result is Map || result is List) {
         text = jsonEncode(result);
@@ -1172,7 +1210,7 @@ class AnthropicLlm extends BaseLlm {
     return blocks;
   }
 
-  static Map<String, Object?> _partToMessageBlock(
+  static Map<String, Object?>? _partToMessageBlock(
     Part part,
     _ToolUseIdSanitizer sanitizer, {
     Map<String, (String, String)>? downloads,
@@ -1196,14 +1234,22 @@ class AnthropicLlm extends BaseLlm {
           'data': utf8.decode(part.thoughtSignature!, allowMalformed: true),
         };
       }
+      return null;
     }
     if (part.text != null) {
+      if (part.text!.isEmpty) {
+        return null;
+      }
       return <String, Object?>{'type': 'text', 'text': part.text};
     }
     if (part.functionCall != null) {
       return <String, Object?>{
         'type': 'tool_use',
-        'id': sanitizer.sanitize(part.functionCall!.id),
+        'id': sanitizer.sanitize(
+          part.functionCall!.id,
+          toolName: part.functionCall!.name,
+          isCall: true,
+        ),
         'name': part.functionCall!.name,
         'input': Map<String, dynamic>.from(part.functionCall!.args),
       };
@@ -1215,7 +1261,10 @@ class AnthropicLlm extends BaseLlm {
           (_isTruthy(response['isError']) || _isTruthy(response['is_error']));
       return <String, Object?>{
         'type': 'tool_result',
-        'tool_use_id': sanitizer.sanitize(part.functionResponse!.id),
+        'tool_use_id': sanitizer.sanitize(
+          part.functionResponse!.id,
+          toolName: part.functionResponse!.name,
+        ),
         'is_error': isError,
         'content': _toolResultContent(
           part.functionResponse!,
@@ -1264,6 +1313,9 @@ class AnthropicLlm extends BaseLlm {
             'Execution Result:```code_output\n${part.codeExecutionResult}\n```',
       };
     }
+    if (part.thoughtSignature != null) {
+      return null;
+    }
     return <String, Object?>{'type': 'text', 'text': _fallbackPartText(part)};
   }
 
@@ -1301,14 +1353,18 @@ class AnthropicLlm extends BaseLlm {
           continue;
         }
       }
-      blocks.add(
-        _partToMessageBlock(
-          part,
-          sanitizer,
-          downloads: downloads,
-          gcsDownloader: gcsDownloader,
-        ),
+      final Map<String, Object?>? block = _partToMessageBlock(
+        part,
+        sanitizer,
+        downloads: downloads,
+        gcsDownloader: gcsDownloader,
       );
+      if (block != null) {
+        blocks.add(block);
+      }
+    }
+    if (content.role == 'user' && blocks.isEmpty && content.parts.isNotEmpty) {
+      blocks.add(<String, Object?>{'type': 'text', 'text': '.'});
     }
     return <String, Object?>{
       'role': toClaudeRole(content.role),
@@ -1379,14 +1435,21 @@ class AnthropicLlm extends BaseLlm {
     final int? cacheCreationInputTokens = _toInt(
       usage['cache_creation_input_tokens'] ?? usage['cacheCreationInputTokens'],
     );
+    final int? thinkingTokens = _toInt(
+      usage['thinking_tokens'] ?? usage['thinkingTokens'],
+    );
     final int promptTokenCount =
         uncachedInputTokens +
         (cachedInputTokens ?? 0) +
         (cacheCreationInputTokens ?? 0);
+    final int candidatesTokenCount = thinkingTokens != null
+        ? (outputTokens - thinkingTokens).clamp(0, outputTokens)
+        : outputTokens;
     final Map<String, Object?> usageMetadata = <String, Object?>{
       'prompt_token_count': promptTokenCount,
-      'candidates_token_count': outputTokens,
+      'candidates_token_count': candidatesTokenCount,
       'total_token_count': promptTokenCount + outputTokens,
+      'thoughts_token_count': ?thinkingTokens,
       'cached_content_token_count': ?cachedInputTokens,
       'cache_creation_input_tokens': ?cacheCreationInputTokens,
     };
@@ -1560,7 +1623,6 @@ class AnthropicLlm extends BaseLlm {
         messages.add(message);
       }
     }
-    _ensureMessagesEndWithUser(messages, transientIndices: transientIndices);
     List<Map<String, Object?>> tools = <Map<String, Object?>>[];
     final List<ToolDeclaration>? declarations = request.config.tools;
     if (declarations != null) {
@@ -1609,8 +1671,32 @@ class AnthropicLlm extends BaseLlm {
       );
     }
 
+    Object? systemPayload = (request.config.systemInstruction ?? '').isNotEmpty
+        ? request.config.systemInstruction
+        : null;
+    if (request.cacheConfig is ContextCacheConfig) {
+      final ContextCacheConfig cacheConfig =
+          request.cacheConfig as ContextCacheConfig;
+      final Map<String, Object?> cacheControl = _toCacheControl(cacheConfig);
+      if (tools.isNotEmpty) {
+        tools.last['cache_control'] = cacheControl;
+      }
+      _markLastCacheableMessageBlock(messages, cacheControl);
+      if (systemPayload is String && systemPayload.isNotEmpty) {
+        systemPayload = <Map<String, Object?>>[
+          <String, Object?>{
+            'type': 'text',
+            'text': systemPayload,
+            'cache_control': cacheControl,
+          },
+        ];
+      }
+    }
+
+    _ensureMessagesEndWithUser(messages, transientIndices: transientIndices);
+
     return <String, Object?>{
-      'model': request.model,
+      'model': _resolveModelName(request.model),
       'max_tokens': request.config.maxOutputTokens ?? maxTokens,
       'thinking': ?thinking,
       if (effort != null)
@@ -1624,8 +1710,7 @@ class AnthropicLlm extends BaseLlm {
       if (request.config.stopSequences.isNotEmpty)
         'stop_sequences': List<String>.from(request.config.stopSequences),
       if (stream) 'stream': true,
-      if ((request.config.systemInstruction ?? '').isNotEmpty)
-        'system': request.config.systemInstruction,
+      'system': ?systemPayload,
       'messages': messages,
       if (tools.isNotEmpty) 'tools': tools,
       'tool_choice': ?toolChoice,
@@ -1707,8 +1792,9 @@ class AnthropicLlm extends BaseLlm {
     if (budget < 0) {
       return <String, Object?>{
         'type': 'adaptive',
-        if (thinkingConfig is Map && thinkingConfig['display'] != null)
-          'display': thinkingConfig['display'],
+        'display': (thinkingConfig is Map && thinkingConfig['display'] != null)
+            ? thinkingConfig['display']
+            : 'summarized',
       };
     }
     if (budget == 0) {
@@ -1733,6 +1819,7 @@ class AnthropicLlm extends BaseLlm {
     int outputTokens = 0;
     int? cachedInputTokens;
     int? cacheCreationTokens;
+    int? thinkingTokens;
     String? finishReason;
     String? stopReasonRaw;
     String? modelVersion;
@@ -1756,6 +1843,9 @@ class AnthropicLlm extends BaseLlm {
             usage['cache_creation_input_tokens'] ??
                 usage['cacheCreationInputTokens'],
           );
+          thinkingTokens = _toInt(
+            usage['thinking_tokens'] ?? usage['thinkingTokens'],
+          );
           modelVersion = message['model'] as String?;
           break;
         case 'content_block_start':
@@ -1775,9 +1865,31 @@ class AnthropicLlm extends BaseLlm {
                   data: block['data'] as String?,
                 );
           } else if (blockType == 'tool_use') {
+            final String toolId = '${block['id'] ?? ''}';
+            final String toolName = '${block['name'] ?? ''}';
             toolUseBlocks[index] = _AnthropicToolUseAccumulator(
-              id: '${block['id'] ?? ''}',
-              name: '${block['name'] ?? ''}',
+              id: toolId,
+              name: toolName,
+            );
+            if (outputSchemaTool != null && toolName == _outputSchemaToolName) {
+              break;
+            }
+            yield LlmResponse(
+              partial: true,
+              turnComplete: false,
+              content: Content(
+                role: 'model',
+                parts: <Part>[
+                  Part(
+                    functionCall: FunctionCall(
+                      id: toolId,
+                      name: toolName,
+                      willContinue: true,
+                    ),
+                  ),
+                ],
+              ),
+              modelVersion: modelVersion ?? request.model,
             );
           }
           break;
@@ -1821,7 +1933,10 @@ class AnthropicLlm extends BaseLlm {
           } else if (deltaType == 'signature_delta') {
             final _AnthropicThinkingAccumulator accumulator = thinkingBlocks
                 .putIfAbsent(index, _AnthropicThinkingAccumulator.new);
-            accumulator.signature = delta['signature'] as String?;
+            final Object? sigDelta = delta['signature'];
+            if (sigDelta is String && sigDelta.isNotEmpty) {
+              accumulator.signature.write(sigDelta);
+            }
           } else if (deltaType == 'input_json_delta') {
             final _AnthropicToolUseAccumulator? tool = toolUseBlocks[index];
             if (tool == null) {
@@ -1843,6 +1958,34 @@ class AnthropicLlm extends BaseLlm {
                 );
               }
               continue;
+            }
+            if (partialJson.isNotEmpty) {
+              tool.tracker ??= JsonPathTracker();
+              final List<PartialArg> deltas = tool.tracker!.handleChunk(
+                partialJson,
+              );
+              yield LlmResponse(
+                partial: true,
+                turnComplete: false,
+                content: Content(
+                  role: 'model',
+                  parts: <Part>[
+                    Part(
+                      functionCall: FunctionCall(
+                        id: tool.id,
+                        name: tool.name,
+                        partialArgs: deltas.isEmpty
+                            ? null
+                            : deltas
+                                  .map((PartialArg p) => p.toJson())
+                                  .toList(growable: false),
+                        willContinue: true,
+                      ),
+                    ),
+                  ],
+                ),
+                modelVersion: modelVersion ?? request.model,
+              );
             }
           }
           break;
@@ -1881,6 +2024,12 @@ class AnthropicLlm extends BaseLlm {
           if (deltaCacheCreation != null) {
             cacheCreationTokens = deltaCacheCreation;
           }
+          final int? deltaThinking = _toInt(
+            usage['thinking_tokens'] ?? usage['thinkingTokens'],
+          );
+          if (deltaThinking != null) {
+            thinkingTokens = deltaThinking;
+          }
           break;
         case 'message_stop':
           break;
@@ -1893,10 +2042,14 @@ class AnthropicLlm extends BaseLlm {
         uncachedInputTokens +
         (cachedInputTokens ?? 0) +
         (cacheCreationTokens ?? 0);
+    final int candidatesTokens = thinkingTokens != null
+        ? (outputTokens - thinkingTokens).clamp(0, outputTokens)
+        : outputTokens;
     final Map<String, Object?> usageMetadata = <String, Object?>{
       'prompt_token_count': promptTokens,
-      'candidates_token_count': outputTokens,
+      'candidates_token_count': candidatesTokens,
       'total_token_count': promptTokens + outputTokens,
+      'thoughts_token_count': ?thinkingTokens,
       'cached_content_token_count': ?cachedInputTokens,
       'cache_creation_input_tokens': ?cacheCreationTokens,
     };
@@ -1929,14 +2082,14 @@ class AnthropicLlm extends BaseLlm {
     for (final int index in sortedIndices) {
       final _AnthropicThinkingAccumulator? thinking = thinkingBlocks[index];
       if (thinking != null &&
-          (thinking.text.isNotEmpty || thinking.signature != null)) {
+          (thinking.text.isNotEmpty || thinking.signature.isNotEmpty)) {
         parts.add(
           Part.text(
             thinking.text.toString(),
             thought: true,
-            thoughtSignature: thinking.signature == null
+            thoughtSignature: thinking.signature.isEmpty
                 ? null
-                : utf8.encode(thinking.signature!),
+                : utf8.encode(thinking.signature.toString()),
           ),
         );
       }
@@ -2396,6 +2549,59 @@ int? _toInt(Object? value) {
     return int.tryParse(value);
   }
   return null;
+}
+
+final RegExp _vertexAnthropicModelRe = RegExp(
+  r'projects/[^/]+/locations/[^/]+/(?:publishers/anthropic/models|endpoints)/([^/:]+)',
+);
+
+String? _resolveModelName(String? model) {
+  if (model == null || model.isEmpty) {
+    return model;
+  }
+  if (model.startsWith('projects/')) {
+    final RegExpMatch? match = _vertexAnthropicModelRe.firstMatch(model);
+    if (match != null) {
+      return match.group(1);
+    }
+  }
+  return model;
+}
+
+Map<String, Object?> _toCacheControl(ContextCacheConfig cacheConfig) {
+  if (cacheConfig.ttlSeconds >= 3600) {
+    return <String, Object?>{'type': 'ephemeral', 'ttl': '1h'};
+  }
+  return <String, Object?>{'type': 'ephemeral'};
+}
+
+const Set<String> _uncacheableBlockTypes = <String>{
+  'thinking',
+  'redacted_thinking',
+};
+
+void _markLastCacheableMessageBlock(
+  List<Map<String, Object?>> messages,
+  Map<String, Object?> cacheControl,
+) {
+  for (int m = messages.length - 1; m >= 0; m -= 1) {
+    final Object? content = messages[m]['content'];
+    if (content is! List) {
+      continue;
+    }
+    for (int b = content.length - 1; b >= 0; b -= 1) {
+      final Object? block = content[b];
+      if (block is! Map) {
+        continue;
+      }
+      final Object? blockType = block['type'];
+      if (blockType is String && _uncacheableBlockTypes.contains(blockType)) {
+        continue;
+      }
+      block['cache_control'] = cacheControl;
+      return;
+    }
+  }
 }
 
 /// Backward-compatible alias for [AnthropicLlm].

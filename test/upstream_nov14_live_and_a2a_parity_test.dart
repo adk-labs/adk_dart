@@ -122,6 +122,7 @@ class _LiveConnectModel extends BaseLlm {
     yield LlmResponse(content: Content.modelText('unused-sync'));
   }
 
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     connectedRequests.add(request);
     final int index = _connectIndex < _connections.length

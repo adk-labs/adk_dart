@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
@@ -163,10 +164,52 @@ class ChatCompletionsHttpException implements Exception {
 /// Production HTTP client for OpenAI-compatible chat-completions endpoints.
 class ChatCompletionsHttpClient implements ApigeeCompletionsClient {
   /// Creates an HTTP chat-completions client.
-  ChatCompletionsHttpClient({http.Client? httpClient})
-    : _httpClient = httpClient ?? http.Client();
+  ChatCompletionsHttpClient({
+    http.Client? httpClient,
+    this.retryOptions,
+  }) : _httpClient = httpClient ?? http.Client();
 
   final http.Client _httpClient;
+
+  /// Optional HTTP retry configuration.
+  final HttpRetryOptions? retryOptions;
+
+  /// Normalizes [baseUrl] to end with `/chat/completions`.
+  static Uri normalizeCompletionsUri(String baseUrl) {
+    String url = baseUrl.trim();
+    if (!url.endsWith('/chat/completions')) {
+      url = '${url.replaceAll(RegExp(r'/+$'), '')}/chat/completions';
+    }
+    return Uri.parse(url);
+  }
+
+  Future<T> _withRetries<T>(Future<T> Function() fn) async {
+    final int maxAttempts = math.max(1, retryOptions?.attempts ?? 1);
+    final Set<int> retryCodes =
+        retryOptions?.httpStatusCodes.toSet() ??
+        const <int>{408, 429, 500, 502, 503, 504};
+    final double initialDelay = retryOptions?.initialDelay ?? 0.5;
+    final double maxDelay = retryOptions?.maxDelay ?? 10.0;
+    final double expBase = retryOptions?.expBase ?? 2.0;
+
+    for (int attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        return await fn();
+      } on ChatCompletionsHttpException catch (error) {
+        if (attempt >= maxAttempts || !retryCodes.contains(error.statusCode)) {
+          rethrow;
+        }
+        final double delaySeconds = math.min(
+          maxDelay,
+          initialDelay * math.pow(expBase, attempt - 1),
+        );
+        await Future<void>.delayed(
+          Duration(milliseconds: (delaySeconds * 1000).round()),
+        );
+      }
+    }
+    throw StateError('Unreachable retry state');
+  }
 
   @override
   Stream<LlmResponse> generateContent({
@@ -179,9 +222,11 @@ class ChatCompletionsHttpClient implements ApigeeCompletionsClient {
       request,
       stream: stream,
     );
-    final Uri uri = Uri.parse(baseUrl);
+    final Uri uri = normalizeCompletionsUri(baseUrl);
     if (!stream) {
-      yield await _postJson(uri: uri, headers: headers, payload: payload);
+      yield await _withRetries(
+        () => _postJson(uri: uri, headers: headers, payload: payload),
+      );
       return;
     }
     yield* _postSse(uri: uri, headers: headers, payload: payload);
@@ -311,6 +356,8 @@ class _ChatCompletionsChunkCollection {
   String? _model;
   Map<String, Object?>? _usage;
   final Map<String, Object?> _metadata = <String, Object?>{};
+  bool _refusalStarted = false;
+  Map<String, Object?>? _logprobs;
 
   List<LlmResponse> processChunk(Map<String, Object?> chunk) {
     _updateState(chunk);
@@ -324,14 +371,22 @@ class _ChatCompletionsChunkCollection {
     }
 
     final Map<String, Object?> choice = _asMap(choices.first);
+    final Map<String, Object?> choiceLogprobs = _asMap(choice['logprobs']);
+    if (choiceLogprobs.isNotEmpty) {
+      _accumulateLogprobs(choiceLogprobs);
+    }
     final Map<String, Object?> delta = _asMap(choice['delta']);
     final List<Part> chunkParts = _mapDeltaToParts(delta);
-    final List<LlmResponse> responses = <LlmResponse>[
-      _buildPartialResponse(chunkParts),
-    ];
+    final Object? chunkLogprobsResult = _parseLogprobs(choiceLogprobs);
+    final LlmResponse partialResponse = _buildPartialResponse(chunkParts);
+    if (chunkLogprobsResult != null) {
+      partialResponse.logprobsResult = chunkLogprobsResult;
+    }
+    final List<LlmResponse> responses = <LlmResponse>[partialResponse];
 
     final String finishReason = '${choice['finish_reason'] ?? ''}';
     if (finishReason.isNotEmpty && finishReason != 'null') {
+      final Object? finalLogprobsResult = _parseLogprobs(_logprobs);
       if (finishReason == 'length' && _hasIncompleteToolCallArgs()) {
         if (_content.isNotEmpty) {
           responses.add(
@@ -345,6 +400,7 @@ class _ChatCompletionsChunkCollection {
               errorMessage: 'Maximum tokens reached',
               modelVersion: _model,
               usageMetadata: _mapUsage(_usage),
+              logprobsResult: finalLogprobsResult,
               customMetadata: _customMetadata(),
               turnComplete: true,
             ),
@@ -360,6 +416,7 @@ class _ChatCompletionsChunkCollection {
                 'retry.',
             modelVersion: _model,
             usageMetadata: _content.isNotEmpty ? null : _mapUsage(_usage),
+            logprobsResult: finalLogprobsResult,
             customMetadata: _customMetadata(),
             turnComplete: true,
           ),
@@ -371,6 +428,7 @@ class _ChatCompletionsChunkCollection {
           finishReason: ApigeeLlm._mapFinishReason(finishReason),
           modelVersion: _model,
           usageMetadata: _mapUsage(_usage),
+          logprobsResult: finalLogprobsResult,
           customMetadata: _customMetadata(),
           turnComplete: true,
         );
@@ -381,6 +439,21 @@ class _ChatCompletionsChunkCollection {
       _lastToolCallIndex = null;
     }
     return responses;
+  }
+
+  void _accumulateLogprobs(Map<String, Object?> logprobsChunk) {
+    _logprobs ??= <String, Object?>{
+      'content': <Object?>[],
+      'refusal': <Object?>[],
+    };
+    final Object? contentList = logprobsChunk['content'];
+    if (contentList is List && contentList.isNotEmpty) {
+      (_logprobs!['content'] as List<Object?>).addAll(contentList);
+    }
+    final Object? refusalList = logprobsChunk['refusal'];
+    if (refusalList is List && refusalList.isNotEmpty) {
+      (_logprobs!['refusal'] as List<Object?>).addAll(refusalList);
+    }
   }
 
   void _updateState(Map<String, Object?> chunk) {
@@ -415,17 +488,30 @@ class _ChatCompletionsChunkCollection {
     final List<Part> parts = <Part>[];
     final String content = '${delta['content'] ?? ''}';
     if (content.isNotEmpty && content != 'null') {
-      _content.write(content);
-      parts.add(Part.text(content));
+      if (_refusalStarted) {
+        developer.log(
+          'Received content after refusal has started. Dropping content.',
+          name: 'adk_dart.models.apigee_llm',
+        );
+      } else {
+        _content.write(content);
+        parts.add(Part.text(content));
+      }
     }
     final String refusal = '${delta['refusal'] ?? ''}'.trim();
     if (refusal.isNotEmpty && refusal != 'null') {
-      if (_content.isNotEmpty) {
-        _content.write('\n');
+      if (!_refusalStarted) {
+        _refusalStarted = true;
+        final String prefix = _content.isNotEmpty
+            ? '\n$_refusalPrefix'
+            : _refusalPrefix;
+        final String markedRefusal = '$prefix$refusal';
+        _content.write(markedRefusal);
+        parts.add(Part.text(markedRefusal));
+      } else {
+        _content.write(refusal);
+        parts.add(Part.text(refusal));
       }
-      final String markedRefusal = '$_refusalPrefix$refusal';
-      _content.write(markedRefusal);
-      parts.add(Part.text(markedRefusal));
     }
 
     final List<Object?> toolCalls =
@@ -502,12 +588,17 @@ class _ChatCompletionsChunkCollection {
       state.arguments.write(arguments);
       state.argumentDeltas.add(arguments);
     }
+    final List<int>? thoughtSig = _extractExtraThoughtSignature(toolCall);
+    if (thoughtSig != null) {
+      state.thoughtSignature = thoughtSig;
+    }
     if ((state.name ?? '').isEmpty &&
         state.rawName == null &&
-        (state.id ?? '').isEmpty) {
+        (state.id ?? '').isEmpty &&
+        thoughtSig == null) {
       return null;
     }
-    return Part.fromFunctionCall(
+    final Part part = Part.fromFunctionCall(
       name: state.name ?? '',
       id: state.id,
       partialArgs: arguments.isEmpty
@@ -517,6 +608,9 @@ class _ChatCompletionsChunkCollection {
             ],
       willContinue: true,
     );
+    return thoughtSig == null
+        ? part
+        : part.copyWith(thoughtSignature: thoughtSig);
   }
 
   bool _hasIncompleteToolCallArgs() {
@@ -553,14 +647,15 @@ class _ChatCompletionsChunkCollection {
     try {
       return jsonDecode(arguments) is! Map;
     } catch (_) {
-      final (Map<String, dynamic> mergedArgs, _) = _mergeToolCallDeltas(state);
-      return mergedArgs.isEmpty;
+      final (Map<String, dynamic> mergedArgs, bool allValid) =
+          _mergeToolCallDeltas(state);
+      return !allValid || mergedArgs.isEmpty;
     }
   }
 
   (Map<String, dynamic>, bool) _mergeToolCallDeltas(_StreamingToolCall state) {
     final Map<String, dynamic> merged = <String, dynamic>{};
-    bool allValid = true;
+    bool allValid = state.argumentDeltas.isNotEmpty;
     for (final String delta in state.argumentDeltas) {
       try {
         final Object? decoded = jsonDecode(delta);
@@ -598,12 +693,15 @@ class _ChatCompletionsChunkCollection {
           args = _mergeToolCallDeltas(state).$1;
         }
       }
+      final Part part = Part.fromFunctionCall(
+        name: state.name ?? '',
+        id: state.id,
+        args: args,
+      );
       parts.add(
-        Part.fromFunctionCall(
-          name: state.name ?? '',
-          id: state.id,
-          args: args,
-        ),
+        state.thoughtSignature == null
+            ? part
+            : part.copyWith(thoughtSignature: state.thoughtSignature),
       );
     }
     return parts;
@@ -633,6 +731,7 @@ class _StreamingToolCall {
   Object? rawName;
   final StringBuffer arguments = StringBuffer();
   final List<String> argumentDeltas = <String>[];
+  List<int>? thoughtSignature;
 }
 
 /// Apigee model adapter that supports both GenAI and chat-completions flows.
@@ -749,22 +848,37 @@ class ApigeeLlm extends Gemini {
     prepared.model = getModelId(prepared.model ?? model);
 
     if (resolvedApiType == ApiType.chatCompletions) {
+      final List<ToolDeclaration>? tools = prepared.config.tools;
+      if (tools != null &&
+          tools.any((ToolDeclaration tool) => tool.computerUse != null)) {
+        throw ArgumentError(
+          'Computer use tools are not supported with Apigee chatCompletions.',
+        );
+      }
+      maybeAppendUserContent(prepared);
       final String? configuredBaseUrl =
           proxyUrl ?? (environment ?? _safeEnvironment)[_apigeeProxyUrlEnv];
       if (configuredBaseUrl == null || configuredBaseUrl.isEmpty) {
         throw ArgumentError('Apigee proxy URL is not configured.');
       }
 
-      yield* (completionsClient ?? ChatCompletionsHttpClient()).generateContent(
-        request: prepared,
-        stream: stream,
-        baseUrl: configuredBaseUrl,
-        headers: mergeTrackingHeaders(
-          customHeaders,
-          excludeRuntimeTag: excludeRuntimeTag(),
-          environment: environment,
-        ),
-      );
+      final HttpRetryOptions? resolvedRetryOptions =
+          prepared.config.httpOptions?.retryOptions ??
+          (retryOptions is HttpRetryOptions
+              ? retryOptions as HttpRetryOptions
+              : null);
+      yield* (completionsClient ??
+              ChatCompletionsHttpClient(retryOptions: resolvedRetryOptions))
+          .generateContent(
+            request: prepared,
+            stream: stream,
+            baseUrl: configuredBaseUrl,
+            headers: mergeTrackingHeaders(
+              customHeaders,
+              excludeRuntimeTag: excludeRuntimeTag(),
+              environment: environment,
+            ),
+          );
       return;
     }
 
@@ -803,7 +917,8 @@ class ApigeeLlm extends Gemini {
       return false;
     }
     return model.startsWith('apigee/vertex_ai/') ||
-        isEnvEnabled('GOOGLE_GENAI_USE_VERTEXAI', environment: environment);
+        isEnvEnabled('GOOGLE_GENAI_USE_VERTEXAI', environment: environment) ||
+        isEnvEnabled('GOOGLE_GENAI_USE_ENTERPRISE', environment: environment);
   }
 
   /// Extracts API version from [model] when present.
@@ -1036,7 +1151,13 @@ class ApigeeLlm extends Gemini {
       for (final Object? call in effectiveToolCalls) {
         final Map<String, Object?> callMap = _asMap(call);
         final Map<String, Object?> function = _asMap(callMap['function']);
-        parts.add(_parseFunctionCall(function, id: callMap['id']));
+        final List<int>? thoughtSig = _extractExtraThoughtSignature(callMap);
+        final Part parsed = _parseFunctionCall(function, id: callMap['id']);
+        parts.add(
+          thoughtSig == null
+              ? parsed
+              : parsed.copyWith(thoughtSignature: thoughtSig),
+        );
       }
       if (effectiveFunctionCall.isNotEmpty) {
         parts.add(_parseFunctionCall(effectiveFunctionCall));
@@ -1062,6 +1183,7 @@ class ApigeeLlm extends Gemini {
           ? null
           : Content(role: role, parts: parts),
       usageMetadata: usageMetadata,
+      logprobsResult: _parseLogprobs(_asMap(first['logprobs'])),
       finishReason: _mapFinishReason(rawFinishReason),
       errorCode: incompleteToolArgs ? 'MAX_TOKENS' : null,
       errorMessage: incompleteToolArgs
@@ -1089,22 +1211,48 @@ class ApigeeLlm extends Gemini {
 
     for (final Part part in content.parts) {
       if (part.functionResponse != null) {
+        final FunctionResponse fr = part.functionResponse!;
         toolResponses.add(<String, Object?>{
           'role': 'tool',
-          'tool_call_id': part.functionResponse!.id,
-          'content': jsonEncode(part.functionResponse!.response),
+          'tool_call_id': fr.id,
+          'content': jsonEncode(fr.response),
         });
+        for (final Part frPart in fr.parts ?? const <Part>[]) {
+          if (frPart.inlineData != null) {
+            final String encoded = base64Encode(frPart.inlineData!.data);
+            contentParts.add(<String, Object?>{
+              'type': 'image_url',
+              'image_url': <String, Object?>{
+                'url': 'data:${frPart.inlineData!.mimeType};base64,$encoded',
+              },
+            });
+          } else if (frPart.fileData != null &&
+              frPart.fileData!.fileUri.isNotEmpty) {
+            contentParts.add(<String, Object?>{
+              'type': 'image_url',
+              'image_url': <String, Object?>{'url': frPart.fileData!.fileUri},
+            });
+          }
+        }
         continue;
       }
       if (part.functionCall != null) {
-        toolCalls.add(<String, Object?>{
+        final Map<String, Object?> toolCall = <String, Object?>{
           'id': part.functionCall!.id ?? 'call_${part.functionCall!.name}',
           'type': 'function',
           'function': <String, Object?>{
             'name': part.functionCall!.name,
             'arguments': jsonEncode(part.functionCall!.args),
           },
-        });
+        };
+        if (part.thoughtSignature != null) {
+          toolCall['extra_content'] = <String, Object?>{
+            'google': <String, Object?>{
+              'thought_signature': base64Encode(part.thoughtSignature!),
+            },
+          };
+        }
+        toolCalls.add(toolCall);
         continue;
       }
       if (part.text != null && part.text!.isNotEmpty) {
@@ -1120,19 +1268,22 @@ class ApigeeLlm extends Gemini {
         }
         continue;
       }
-      if (part.inlineData != null) {
-        final String encoded = base64Encode(part.inlineData!.data);
-        contentParts.add(<String, Object?>{
-          'type': 'image_url',
-          'image_url': <String, Object?>{
-            'url': 'data:${part.inlineData!.mimeType};base64,$encoded',
-          },
-        });
-      } else if (part.fileData != null && part.fileData!.fileUri.isNotEmpty) {
-        contentParts.add(<String, Object?>{
-          'type': 'image_url',
-          'image_url': <String, Object?>{'url': part.fileData!.fileUri},
-        });
+      if (role != 'assistant') {
+        if (part.inlineData != null) {
+          final String encoded = base64Encode(part.inlineData!.data);
+          contentParts.add(<String, Object?>{
+            'type': 'image_url',
+            'image_url': <String, Object?>{
+              'url': 'data:${part.inlineData!.mimeType};base64,$encoded',
+            },
+          });
+        } else if (part.fileData != null &&
+            part.fileData!.fileUri.isNotEmpty) {
+          contentParts.add(<String, Object?>{
+            'type': 'image_url',
+            'image_url': <String, Object?>{'url': part.fileData!.fileUri},
+          });
+        }
       }
     }
 
@@ -1242,6 +1393,65 @@ class ApigeeLlm extends Gemini {
 
 bool _isKnownProvider(String value) {
   return value == 'vertex_ai' || value == 'gemini' || value == 'openai';
+}
+
+List<int>? _extractExtraThoughtSignature(Map<String, Object?> toolCall) {
+  final Map<String, Object?> extra = _asMap(toolCall['extra_content']);
+  final Map<String, Object?> google = _asMap(extra['google']);
+  final Map<String, Object?> providerFields = _asMap(
+    toolCall['provider_specific_fields'],
+  );
+  final Object? rawSig =
+      google['thought_signature'] ?? providerFields['thought_signature'];
+  if (rawSig is String && rawSig.isNotEmpty) {
+    try {
+      return base64Decode(rawSig);
+    } catch (_) {
+      return utf8.encode(rawSig);
+    }
+  }
+  return null;
+}
+
+Map<String, Object?>? _parseLogprobs(Map<String, Object?>? logprobsData) {
+  if (logprobsData == null || logprobsData.isEmpty) {
+    return null;
+  }
+  final Object? rawContent = logprobsData['content'];
+  if (rawContent is! List || rawContent.isEmpty) {
+    return null;
+  }
+  final List<Map<String, Object?>> chosenCandidates = <Map<String, Object?>>[];
+  final List<Map<String, Object?>> topCandidates = <Map<String, Object?>>[];
+  for (final Object? itemObj in rawContent) {
+    final Map<String, Object?> item = _asMap(itemObj);
+    if (item.isEmpty) {
+      continue;
+    }
+    chosenCandidates.add(<String, Object?>{
+      if (item['token'] != null) 'token': item['token'],
+      if (item['logprob'] != null) 'logProbability': item['logprob'],
+    });
+    final Object? rawTop = item['top_logprobs'];
+    final List<Map<String, Object?>> candidates = <Map<String, Object?>>[];
+    if (rawTop is List) {
+      for (final Object? topObj in rawTop) {
+        final Map<String, Object?> topItem = _asMap(topObj);
+        if (topItem.isEmpty) {
+          continue;
+        }
+        candidates.add(<String, Object?>{
+          if (topItem['token'] != null) 'token': topItem['token'],
+          if (topItem['logprob'] != null) 'logProbability': topItem['logprob'],
+        });
+      }
+    }
+    topCandidates.add(<String, Object?>{'candidates': candidates});
+  }
+  return <String, Object?>{
+    'chosenCandidates': chosenCandidates,
+    'topCandidates': topCandidates,
+  };
 }
 
 Map<String, Object?> _asMap(Object? value) {

@@ -1,7 +1,10 @@
 /// Base model adapter contract for ADK language model integrations.
 library;
 
+import 'dart:async';
+
 import '../types/content.dart';
+import 'base_llm_connection.dart';
 import 'capabilities.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
@@ -28,6 +31,11 @@ abstract class BaseLlm {
     LlmRequest request, {
     bool stream = false,
   });
+
+  /// Creates a live connection to the LLM.
+  FutureOr<BaseLlmConnection> connect(LlmRequest request) {
+    throw UnimplementedError('Live connection is not supported for $model.');
+  }
 
   /// Appends a fallback user turn when [request] has no trailing user content.
   void maybeAppendUserContent(LlmRequest request) {

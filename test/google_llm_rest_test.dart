@@ -249,14 +249,14 @@ void main() {
         expect(transport.streamGenerateContentCallCount, 1);
         expect(responses, hasLength(3));
         expect(responses.first.partial, isTrue);
-        expect(responses.first.turnComplete, isFalse);
+        expect(responses.first.turnComplete, isNull);
         expect(responses.first.content?.parts.single.text, 'Hel');
         expect(responses[1].partial, isTrue);
-        expect(responses[1].turnComplete, isTrue);
+        expect(responses[1].turnComplete, isNull);
         expect(responses[1].content?.parts.single.text, 'lo');
         expect(responses[1].finishReason, 'STOP');
         expect(responses[2].partial, isFalse);
-        expect(responses[2].turnComplete, isTrue);
+        expect(responses[2].turnComplete, isNull);
         expect(responses[2].content?.parts.single.text, 'Hello');
         expect(responses[2].finishReason, 'STOP');
       },
@@ -349,7 +349,7 @@ void main() {
         expect(responses[1].partial, isTrue);
         expect(responses[1].finishReason, 'STOP');
         expect(responses.last.partial, isFalse);
-        expect(responses.last.turnComplete, isTrue);
+        expect(responses.last.turnComplete, isNull);
         expect(responses.last.usageMetadata, <String, Object?>{
           'totalTokenCount': 9,
         });
@@ -825,7 +825,7 @@ void main() {
       },
     );
 
-    test('non-stream malformed function call finish reason throws MalformedFunctionCallException', () async {
+    test('non-stream malformed function call finish reason yields error response', () async {
       final _FakeGeminiRestTransport transport = _FakeGeminiRestTransport(
         nonStreamResponse: <String, Object?>{
           'modelVersion': 'gemini-2.5-flash',
@@ -844,22 +844,22 @@ void main() {
         environment: <String, String>{'GEMINI_API_KEY': 'test-key'},
       );
 
+      final List<LlmResponse> responses = await model.generateContent(
+        LlmRequest(
+          model: 'gemini-2.5-flash',
+          contents: <Content>[Content.userText('hello')],
+        ),
+      ).toList();
+      expect(responses, hasLength(1));
+      expect(responses.single.errorCode, 'MALFORMED_FUNCTION_CALL');
+      expect(responses.single.finishReason, 'MALFORMED_FUNCTION_CALL');
       expect(
-        () => model.generateContent(
-          LlmRequest(
-            model: 'gemini-2.5-flash',
-            contents: <Content>[Content.userText('hello')],
-          ),
-        ).toList(),
-        throwsA(isA<MalformedFunctionCallException>().having(
-          (MalformedFunctionCallException e) => e.message,
-          'message',
-          contains('Malformed function call finish message'),
-        )),
+        responses.single.errorMessage,
+        contains('Malformed function call finish message'),
       );
     });
 
-    test('stream malformed function call finish reason throws MalformedFunctionCallException', () async {
+    test('stream malformed function call finish reason yields error response', () async {
       final _FakeGeminiRestTransport transport = _FakeGeminiRestTransport(
         streamResponses: <Map<String, Object?>>[
           <String, Object?>{
@@ -880,19 +880,19 @@ void main() {
         environment: <String, String>{'GEMINI_API_KEY': 'test-key'},
       );
 
+      final List<LlmResponse> responses = await model.generateContent(
+        LlmRequest(
+          model: 'gemini-2.5-flash',
+          contents: <Content>[Content.userText('hello')],
+        ),
+        stream: true,
+      ).toList();
+      expect(responses, hasLength(2));
+      expect(responses.last.errorCode, 'MALFORMED_FUNCTION_CALL');
+      expect(responses.last.finishReason, 'MALFORMED_FUNCTION_CALL');
       expect(
-        () => model.generateContent(
-          LlmRequest(
-            model: 'gemini-2.5-flash',
-            contents: <Content>[Content.userText('hello')],
-          ),
-          stream: true,
-        ).toList(),
-        throwsA(isA<MalformedFunctionCallException>().having(
-          (MalformedFunctionCallException e) => e.message,
-          'message',
-          contains('Stream malformed function call finish message'),
-        )),
+        responses.last.errorMessage,
+        contains('Stream malformed function call finish message'),
       );
     });
 
@@ -1108,6 +1108,18 @@ class _FakeGeminiRestTransport implements GeminiRestTransport {
     lastHeaders = headers;
     lastRetryOptions = retryOptions;
     return interactionResponse ?? <String, Object?>{};
+  }
+
+  @override
+  Future<Map<String, Object?>> getInteraction({
+    required String apiKey,
+    required String interactionId,
+    String? baseUrl,
+    String apiVersion = 'v1beta',
+    Map<String, String>? headers,
+    HttpRetryOptions? retryOptions,
+  }) async {
+    return <String, Object?>{'id': interactionId, 'status': 'completed'};
   }
 
   @override

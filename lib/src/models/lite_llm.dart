@@ -8,8 +8,10 @@ import '../platform/uuid.dart';
 import '../types/content.dart';
 import '../utils/model_name_utils.dart';
 import '../utils/schema_utils.dart';
+import '../utils/streaming_utils.dart';
 import '../utils/system_environment/system_environment.dart';
 import 'base_llm.dart';
+import 'capabilities.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
 
@@ -19,7 +21,7 @@ part 'lite_llm_tool_call_parser.dart';
 /// Exception thrown when a LiteLLM/Ollama HTTP request fails.
 class LiteLlmException implements Exception {
   /// Creates a [LiteLlmException].
-  const LiteLlmException(this.message, {this.uri});
+  const LiteLlmException(this.message, {this.uri, this.statusCode});
 
   /// Error description.
   final String message;
@@ -27,9 +29,12 @@ class LiteLlmException implements Exception {
   /// Target URI.
   final Uri? uri;
 
+  /// Optional HTTP status code returned by the endpoint.
+  final int? statusCode;
+
   @override
   String toString() =>
-      'LiteLlmException: $message${uri != null ? ' (uri: $uri)' : ''}';
+      'LiteLlmException: $message${uri != null ? ' (uri: $uri)' : ''}${statusCode != null ? ' (statusCode: $statusCode)' : ''}';
 }
 
 /// Hook for overriding LiteLLM generation behavior.
@@ -114,7 +119,24 @@ class LiteLlm extends BaseLlm {
 
   /// Regex patterns supported by this adapter.
   static List<RegExp> supportedModels() {
-    return <RegExp>[RegExp(r'[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+')];
+    return <RegExp>[
+      RegExp(r'openai/.*'),
+      RegExp(r'azure/.*'),
+      RegExp(r'azure_ai/.*'),
+      RegExp(r'groq/.*'),
+      RegExp(r'anthropic/.*'),
+      RegExp(r'bedrock/.*'),
+      RegExp(r'ollama/(?!gemma3).*'),
+      RegExp(r'ollama_chat/.*'),
+      RegExp(r'together_ai/.*'),
+      RegExp(r'vertex_ai/.*'),
+      RegExp(r'mistral/.*'),
+      RegExp(r'deepseek/.*'),
+      RegExp(r'fireworks_ai/.*'),
+      RegExp(r'cohere/.*'),
+      RegExp(r'databricks/.*'),
+      RegExp(r'ai21/.*'),
+    ];
   }
 
   /// Maps provider-specific finish reasons to ADK finish reason values.
@@ -183,6 +205,36 @@ class LiteLlm extends BaseLlm {
   }
 
   @override
+  LlmCapabilities get capabilities {
+    if (model.isEmpty) {
+      return const LlmCapabilities(outputSchemaAndTools: false);
+    }
+    final String custom = customProvider.trim().toLowerCase();
+    final String provider = (custom.isNotEmpty && custom != _proxyProvider)
+        ? custom
+        : getProviderFromModel(model);
+    if (isGeminiModel(model) && provider != 'vertex_ai') {
+      return const LlmCapabilities(outputSchemaAndTools: false);
+    }
+    final bool isNativeProvider = provider == 'openai' || provider == 'azure';
+    if (!isNativeProvider &&
+        (_isAnthropicModel(model) ||
+            _stripProxyPrefix(model).toLowerCase().contains('claude'))) {
+      return const LlmCapabilities(outputSchemaAndTools: false);
+    }
+    if (isNativeProvider ||
+        (provider == 'vertex_ai' && isGeminiModel(model)) ||
+        provider == 'groq' ||
+        provider == 'mistral' ||
+        provider == 'deepseek' ||
+        provider == 'together_ai' ||
+        provider == 'fireworks_ai') {
+      return const LlmCapabilities(outputSchemaAndTools: true);
+    }
+    return const LlmCapabilities(outputSchemaAndTools: false);
+  }
+
+  @override
   bool get supportsDynamicInstructionRouting =>
       supportsDynamicInstructionRoutingForModel(
         model,
@@ -194,7 +246,9 @@ class LiteLlm extends BaseLlm {
     LlmRequest request, {
     required bool stream,
     String? baseUrl,
+    String customProvider = '',
   }) {
+    final String effectiveModel = request.model ?? '';
     final List<Map<String, Object?>> messages = <Map<String, Object?>>[];
     final String? systemInstruction = request.config.systemInstruction;
     if (systemInstruction != null && systemInstruction.isNotEmpty) {
@@ -207,19 +261,25 @@ class LiteLlm extends BaseLlm {
       messages.addAll(
         _contentToMessages(
           content,
-          model: request.model ?? '',
+          model: effectiveModel,
           baseUrl: baseUrl,
         ),
       );
     }
-    final List<Map<String, Object?>> normalizedMessages = _ensureToolResults(
+    final List<Map<String, Object?>> ensuredMessages = _ensureToolResults(
       messages,
-      model: request.model ?? '',
+      model: effectiveModel,
       baseUrl: baseUrl,
+    );
+    final List<Map<String, Object?>> normalizedMessages =
+        _normalizeOllamaChatMessages(
+      ensuredMessages,
+      model: effectiveModel,
+      customProvider: customProvider,
     );
 
     final Map<String, Object?> payload = <String, Object?>{
-      'model': request.model ?? '',
+      'model': effectiveModel,
       'messages': normalizedMessages,
       'stream': stream,
     };
@@ -230,7 +290,16 @@ class LiteLlm extends BaseLlm {
       payload['top_p'] = request.config.topP;
     }
     if (request.config.maxOutputTokens != null) {
-      payload['max_tokens'] = request.config.maxOutputTokens;
+      payload['max_completion_tokens'] = request.config.maxOutputTokens;
+    }
+    if (request.config.seed != null) {
+      payload['seed'] = request.config.seed;
+    }
+    if (request.config.presencePenalty != null) {
+      payload['presence_penalty'] = request.config.presencePenalty;
+    }
+    if (request.config.frequencyPenalty != null) {
+      payload['frequency_penalty'] = request.config.frequencyPenalty;
     }
     if (request.config.stopSequences.isNotEmpty) {
       payload['stop'] = request.config.stopSequences;
@@ -241,15 +310,15 @@ class LiteLlm extends BaseLlm {
     _applyThinkingConfigToPayload(
       payload,
       request.config.thinkingConfig,
-      model: request.model ?? '',
+      model: effectiveModel,
     );
-    final Map<String, Object?>? responseJsonSchema = _asObjectMap(
-      request.config.responseJsonSchema,
+    final Map<String, Object?>? responseSchemaMap = _extractSchemaMap(
+      request.config.responseJsonSchema ?? request.config.responseSchema,
     );
-    if (responseJsonSchema != null) {
+    if (responseSchemaMap != null) {
       payload['response_format'] = _toLiteLlmResponseFormat(
-        _deepCopyJsonMap(responseJsonSchema),
-        request.model ?? '',
+        _deepCopyJsonMap(responseSchemaMap),
+        effectiveModel,
       );
     } else if (request.config.responseMimeType == 'application/json') {
       payload['response_format'] = const <String, Object?>{
@@ -283,6 +352,8 @@ class LiteLlm extends BaseLlm {
               'google_search_retrieval': _deepCopyJsonValue(
                 tool.googleSearchRetrieval,
               ),
+            if (tool.urlContext != null)
+              'url_context': _deepCopyJsonValue(tool.urlContext),
             if (tool.codeExecution != null)
               'code_execution': _deepCopyJsonValue(tool.codeExecution),
             if (tool.googleMaps != null)
@@ -291,24 +362,10 @@ class LiteLlm extends BaseLlm {
               'enterprise_web_search': _deepCopyJsonValue(
                 tool.enterpriseWebSearch,
               ),
+            if (tool.retrieval != null)
+              'retrieval': _deepCopyJsonValue(tool.retrieval),
             if (tool.computerUse != null)
               'computer_use': _deepCopyJsonValue(tool.computerUse),
-            if (tool.googleSearch != null)
-              'googleSearch': _deepCopyJsonValue(tool.googleSearch),
-            if (tool.googleSearchRetrieval != null)
-              'googleSearchRetrieval': _deepCopyJsonValue(
-                tool.googleSearchRetrieval,
-              ),
-            if (tool.codeExecution != null)
-              'codeExecution': _deepCopyJsonValue(tool.codeExecution),
-            if (tool.googleMaps != null)
-              'googleMaps': _deepCopyJsonValue(tool.googleMaps),
-            if (tool.enterpriseWebSearch != null)
-              'enterpriseWebSearch': _deepCopyJsonValue(
-                tool.enterpriseWebSearch,
-              ),
-            if (tool.computerUse != null)
-              'computerUse': _deepCopyJsonValue(tool.computerUse),
           };
           if (nativeDump.isNotEmpty) {
             tools.add(nativeDump);
@@ -320,7 +377,44 @@ class LiteLlm extends BaseLlm {
       }
     }
 
+    final FunctionCallingConfig? fcc =
+        request.config.toolConfig?.functionCallingConfig;
+    if (fcc != null && payload.containsKey('tools')) {
+      switch (fcc.mode) {
+        case FunctionCallingConfigMode.any:
+          payload['tool_choice'] = 'required';
+        case FunctionCallingConfigMode.none:
+          payload['tool_choice'] = 'none';
+        case FunctionCallingConfigMode.auto:
+        case FunctionCallingConfigMode.modeUnspecified:
+          break;
+      }
+    }
+
+    if (request.cacheConfig != null) {
+      payload['cache_config'] =
+          _extractSchemaMap(request.cacheConfig) ??
+          _deepCopyJsonValue(request.cacheConfig);
+    }
+
     return payload;
+  }
+
+  static Map<String, Object?>? _extractSchemaMap(Object? raw) {
+    if (raw == null) {
+      return null;
+    }
+    final Map<String, Object?>? direct = _asObjectMap(raw);
+    if (direct != null) {
+      return direct;
+    }
+    try {
+      final dynamic dyn = raw;
+      final Object? jsonVal = dyn.toJson();
+      return _asObjectMap(jsonVal);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Parses one LiteLLM completion response into [LlmResponse].
@@ -478,165 +572,573 @@ class LiteLlm extends BaseLlm {
       return;
     }
 
-    final LiteLlmCompletionsInvoker invoker =
-        completionsInvoker ?? _defaultHttpCompletionsInvoker;
-
-    final List<Map<String, Object?>> responses = await invoker(
-      payload: buildPayload(prepared, stream: stream, baseUrl: baseUrl),
+    final Map<String, Object?> payload = buildPayload(
+      prepared,
       stream: stream,
+      baseUrl: baseUrl,
+      customProvider: customProvider,
     );
+
+    final Stream<Map<String, Object?>> responseStream =
+        completionsInvoker != null
+        ? _invokeCompletionsList(
+            completionsInvoker!,
+            payload: payload,
+            stream: stream,
+          )
+        : _defaultHttpCompletionsStream(
+            payload: payload,
+            stream: stream,
+            httpOptions: prepared.config.httpOptions,
+          );
+
     final bool filterThoughts = _shouldFilterThoughts(
       prepared.config.thinkingConfig,
     );
-    bool multipleChoicesLogged = false;
-    final Map<int, List<int>> pendingToolSignatures = <int, List<int>>{};
-    final _StreamTextTracker textTracker = _StreamTextTracker();
-    final List<String> rawStreamTexts = <String>[];
-    final List<Part> rawStreamReasoningParts = <Part>[];
-    bool sawStructuredToolCalls = false;
-    bool emittedInlineToolCalls = false;
-    String? lastStreamModel;
-    String? lastStreamFinishReason;
-    for (final Map<String, Object?> response in responses) {
-      if (stream) {
-        if (response['model'] is String) {
-          lastStreamModel = response['model'] as String;
-        }
-        final List<Object?> choices =
-            (response['choices'] as List<Object?>?) ?? <Object?>[];
-        if (!multipleChoicesLogged &&
-            (choices.length > 1 ||
-                choices.any((Object? c) {
-                  final Object? idx = _asMap(c)['index'];
-                  return idx != null && idx != 0;
-                }))) {
-          multipleChoicesLogged = true;
-          developer.log(
-            'Multiple choices found in streaming response but only the first one will be used.',
-            name: 'adk_dart.models.lite_llm',
-            level: 1000,
-          );
-        }
-        final List<Object?> filteredChoices = choices
-            .where((Object? c) {
-              final Object? idx = _asMap(c)['index'];
-              return idx == null || idx == 0;
-            })
-            .toList(growable: false);
-        if (choices.isNotEmpty && filteredChoices.isEmpty) {
-          continue;
-        }
-        final Map<String, Object?> modified = choices.isEmpty
-            ? response
-            : <String, Object?>{...response, 'choices': filteredChoices};
-        final Map<String, Object?> firstChoice = filteredChoices.isNotEmpty
-            ? _asMap(filteredChoices.first)
-            : const <String, Object?>{};
-        if (firstChoice['finish_reason'] != null) {
-          lastStreamFinishReason = '${firstChoice['finish_reason']}';
-        }
-        final Map<String, Object?> msg = _asMap(firstChoice['message']);
-        final Map<String, Object?> dlt = _asMap(firstChoice['delta']);
-        final Map<String, Object?> eff = msg.isNotEmpty ? msg : dlt;
-        final List<Object?> existingCalls =
-            (eff['tool_calls'] as List<Object?>?) ?? const <Object?>[];
-        if (existingCalls.isNotEmpty || eff['function_call'] != null) {
-          sawStructuredToolCalls = true;
-        }
-        final String deltaText = eff['content'] is String
-            ? eff['content'] as String
-            : '';
-        final bool parseInlineToolCalls = !(textTracker.inCode ||
-            textTracker.inThink ||
-            (deltaText.isNotEmpty &&
-                (deltaText.contains('`') ||
-                    deltaText.contains('~') ||
-                    textTracker.inThinkFor(deltaText) ||
-                    textTracker.completesLine(deltaText))));
-        final bool allowBareJson = !textTracker.hasNonWhitespace;
-        if (deltaText.isNotEmpty) {
-          rawStreamTexts.add(deltaText);
-          textTracker.feed(deltaText);
-        }
-        for (final String field in const <String>[
-          'thinking_blocks',
-          'reasoning_content',
-          'reasoning',
-        ]) {
-          rawStreamReasoningParts.addAll(_extractReasoningParts(eff[field]));
-        }
-        final LlmResponse parsed = _parseStreamCompletionChunk(
-          modified,
-          pendingToolSignatures: pendingToolSignatures,
-          parseInlineToolCalls: parseInlineToolCalls,
-          allowBareJson: allowBareJson,
-        );
-        if (!sawStructuredToolCalls &&
-            parsed.content != null &&
-            parsed.content!.parts.any((Part p) => p.functionCall != null)) {
-          emittedInlineToolCalls = true;
-        }
-        if (filterThoughts) {
-          _filterThoughtParts(parsed);
-          if ((parsed.content == null || parsed.content!.parts.isEmpty) &&
-              (parsed.finishReason == null || parsed.finishReason == 'OTHER') &&
-              _asMap(modified['usage']).isEmpty) {
-            continue;
-          }
-        }
-        yield parsed;
-      } else {
+
+    if (!stream) {
+      await for (final Map<String, Object?> response in responseStream) {
         final LlmResponse parsed = parseCompletionResponse(response);
         if (filterThoughts) {
           _filterThoughtParts(parsed);
         }
         yield parsed;
       }
+      return;
     }
-    if (stream &&
-        !sawStructuredToolCalls &&
-        !emittedInlineToolCalls &&
-        (rawStreamTexts.isNotEmpty || rawStreamReasoningParts.isNotEmpty)) {
-      final (List<Map<String, Object?>> heldBackCalls, String? remainder) =
-          rawStreamTexts.isNotEmpty
-          ? parseToolCallsFromText(rawStreamTexts.join())
-          : (const <Map<String, Object?>>[], null);
-      if (heldBackCalls.isNotEmpty) {
-        final List<Part> finalParts = <Part>[
-          if (remainder != null && remainder.isNotEmpty) Part.text(remainder),
-          for (final Map<String, Object?> callMap in heldBackCalls)
-            ?_tryParseFunctionCall(callMap),
-        ];
-        yield LlmResponse(
-          modelVersion: lastStreamModel,
-          content: Content(role: 'model', parts: finalParts),
-          finishReason: mapFinishReason(lastStreamFinishReason ?? 'tool_calls'),
-          partial: false,
-        );
-      } else if (lastStreamFinishReason == null) {
-        final List<Part> finalParts = <Part>[
-          if (!filterThoughts && rawStreamReasoningParts.isNotEmpty)
-            Part.text(
-              _mergeReasoningTexts(rawStreamReasoningParts),
-              thought: true,
-            ),
-          if (rawStreamTexts.isNotEmpty) Part.text(rawStreamTexts.join()),
-        ];
-        final LlmResponse truncated = LlmResponse(
-          modelVersion: lastStreamModel,
-          content: Content(role: 'model', parts: finalParts),
-          partial: false,
-        );
-        _stampFinishReason(truncated, _streamEndedWithoutFinishReason);
-        yield truncated;
+
+    bool multipleChoicesLogged = false;
+    final List<String> textParts = <String>[];
+    final List<String> rawTextParts = <String>[];
+    final List<Part> reasoningParts = <Part>[];
+    final Map<int, _StreamFunctionCallState> functionCalls =
+        <int, _StreamFunctionCallState>{};
+    final Map<int, List<int>> pendingSignatures = <int, List<int>>{};
+    final Map<int, _BraceDepthTracker> toolCallTrackers =
+        <int, _BraceDepthTracker>{};
+    int fallbackIndex = 0;
+    bool sawStructuredToolCalls = false;
+    final _StreamTextTracker textTracker = _StreamTextTracker();
+    String? lastModelVersion;
+    String? lastFinishReason;
+    Map<String, Object?>? usageMetadata;
+    int? cacheCreationTokenCount;
+    Object? groundingMetadata;
+    LlmResponse? aggregatedText;
+    LlmResponse? aggregatedWithToolCall;
+
+    void resetStreamBuffers() {
+      textParts.clear();
+      rawTextParts.clear();
+      textTracker.reset();
+      sawStructuredToolCalls = false;
+      reasoningParts.clear();
+      functionCalls.clear();
+      pendingSignatures.clear();
+      toolCallTrackers.clear();
+      fallbackIndex = 0;
+      lastFinishReason = null;
+    }
+
+    bool hasHeldBackToolCalls() {
+      if (functionCalls.isNotEmpty || sawStructuredToolCalls) {
+        return false;
       }
+      final (List<Map<String, Object?>> held, _) = parseToolCallsFromText(
+        rawTextParts.join(),
+      );
+      return held.isNotEmpty;
+    }
+
+    List<Part> finalizedThoughtParts({required bool hasToolCalls}) {
+      if (filterThoughts || reasoningParts.isEmpty) {
+        return const <Part>[];
+      }
+      if (hasToolCalls) {
+        return _aggregateStreamingThoughtParts(reasoningParts);
+      }
+      final String merged = _mergeReasoningTexts(reasoningParts);
+      if (merged.isEmpty) {
+        return const <Part>[];
+      }
+      return <Part>[Part.text(merged, thought: true)];
+    }
+
+    LlmResponse finalizeTextResponse({
+      required String modelVersion,
+      required String finishReason,
+    }) {
+      final String combinedText = textParts.join();
+      final List<Part> parts = <Part>[
+        ...finalizedThoughtParts(hasToolCalls: false),
+        if (combinedText.isNotEmpty) Part.text(combinedText),
+      ];
+      final LlmResponse response = LlmResponse(
+        modelVersion: modelVersion,
+        content: Content(role: 'model', parts: parts),
+        partial: false,
+      );
+      _stampFinishReason(response, finishReason);
+      return response;
+    }
+
+    LlmResponse finalizeToolCallResponse({
+      required String modelVersion,
+      required String finishReason,
+    }) {
+      final List<Part> callParts = <Part>[];
+      if (!sawStructuredToolCalls && rawTextParts.isNotEmpty) {
+        final (List<Map<String, Object?>> parsedCalls, String? remainder) =
+            parseToolCallsFromText(rawTextParts.join());
+        final List<(String, String, String?)> streamed =
+            <(String, String, String?)>[
+              for (final _StreamFunctionCallState fd in functionCalls.values)
+                (fd.name, fd.argsParts.join(), fd.id),
+            ];
+        final List<Part> thoughtParts = finalizedThoughtParts(
+          hasToolCalls: parsedCalls.isNotEmpty,
+        );
+        callParts.addAll(thoughtParts);
+        if (remainder != null && remainder.isNotEmpty) {
+          callParts.add(Part.text(remainder));
+        }
+        for (final Map<String, Object?> callMap in parsedCalls) {
+          final Part? parsedPart = _tryParseFunctionCall(callMap);
+          if (parsedPart == null) {
+            continue;
+          }
+          final FunctionCall fc = parsedPart.functionCall!;
+          final String encodedArgs = jsonEncode(fc.args);
+          final int matchIndex = streamed.indexWhere(
+            ((String, String, String?) s) =>
+                s.$1 == fc.name && s.$2 == encodedArgs,
+          );
+          if (matchIndex >= 0) {
+            final String? matchedId = streamed.removeAt(matchIndex).$3;
+            callParts.add(
+              parsedPart.copyWith(
+                functionCall: fc.copyWith(id: matchedId ?? fc.id),
+              ),
+            );
+          } else {
+            callParts.add(parsedPart);
+          }
+        }
+        final LlmResponse response = LlmResponse(
+          modelVersion: modelVersion,
+          content: Content(role: 'model', parts: callParts),
+          partial: false,
+        );
+        _stampFinishReason(response, finishReason);
+        return response;
+      }
+
+      bool hasIncompleteArgs = false;
+      final List<int> sortedIndices = functionCalls.keys.toList()..sort();
+      for (final int idx in sortedIndices) {
+        final _StreamFunctionCallState fd = functionCalls[idx]!;
+        final String argsRaw = fd.argsParts.join();
+        final Map<String, dynamic>? parsedArgs = _tryParseToolCallArguments(
+          argsRaw,
+          fd.name,
+        );
+        if (parsedArgs == null || fd.name.isEmpty) {
+          hasIncompleteArgs = true;
+          break;
+        }
+        Part part = Part.fromFunctionCall(
+          name: fd.name,
+          args: parsedArgs,
+          id: fd.id,
+        );
+        if (fd.thoughtSignature != null) {
+          part = part.copyWith(thoughtSignature: fd.thoughtSignature);
+        }
+        callParts.add(part);
+      }
+
+      if (hasIncompleteArgs) {
+        if (finishReason == 'length') {
+          return LlmResponse(
+            errorCode: 'MAX_TOKENS',
+            errorMessage:
+                'Tool call arguments were truncated while streaming and '
+                'could not be parsed as valid JSON. Increase '
+                '`max_output_tokens` and retry.',
+            finishReason: 'MAX_TOKENS',
+            modelVersion: modelVersion,
+            partial: false,
+          );
+        }
+        return LlmResponse(
+          errorCode: 'MALFORMED_FUNCTION_CALL',
+          errorMessage:
+              "A tool call's arguments could not be parsed as valid JSON. "
+              'The stream carrying them most likely ended early.',
+          finishReason: 'MALFORMED_FUNCTION_CALL',
+          modelVersion: modelVersion,
+          partial: false,
+        );
+      }
+
+      final String combinedText = textParts.join();
+      final List<Part> allParts = <Part>[
+        ...finalizedThoughtParts(hasToolCalls: callParts.isNotEmpty),
+        if (combinedText.isNotEmpty) Part.text(combinedText),
+        ...callParts,
+      ];
+      final LlmResponse response = LlmResponse(
+        modelVersion: modelVersion,
+        content: Content(role: 'model', parts: allParts),
+        partial: false,
+      );
+      _stampFinishReason(response, finishReason);
+      return response;
+    }
+
+    await for (final Map<String, Object?> response in responseStream) {
+      final String? chunkModel = response['model'] is String
+          ? response['model'] as String
+          : null;
+      if (chunkModel != null && chunkModel.isNotEmpty) {
+        lastModelVersion = chunkModel;
+      }
+      final String effectiveChunkModel =
+          chunkModel ?? lastModelVersion ?? prepared.model ?? model;
+
+      final Map<String, Object?> usage = _asMap(response['usage']);
+      if (usage.isNotEmpty) {
+        final int? cachedTokenCount = _extractCachedTokens(usage);
+        final int? creationTokens = _extractCacheCreationTokens(usage);
+        usageMetadata = <String, Object?>{
+          'prompt_token_count': usage['prompt_tokens'] ?? 0,
+          'candidates_token_count': usage['completion_tokens'] ?? 0,
+          'total_token_count': usage['total_tokens'] ?? 0,
+          if (_reasoningTokens(usage) != null)
+            'thoughts_token_count': _reasoningTokens(usage),
+          'cached_content_token_count': ?cachedTokenCount,
+          'cache_creation_input_tokens': ?creationTokens,
+        };
+        cacheCreationTokenCount = creationTokens;
+      }
+
+      final Object? partGrounding = response['grounding_metadata'];
+      if (partGrounding != null) {
+        groundingMetadata = partGrounding;
+      }
+
+      final List<Object?> choices =
+          (response['choices'] as List<Object?>?) ?? const <Object?>[];
+      if (!multipleChoicesLogged &&
+          (choices.length > 1 ||
+              choices.any((Object? c) {
+                final Object? idx = _asMap(c)['index'];
+                return idx != null && idx != 0;
+              }))) {
+        multipleChoicesLogged = true;
+        developer.log(
+          'Multiple choices found in streaming response but only the first one will be used.',
+          name: 'adk_dart.models.lite_llm',
+          level: 1000,
+        );
+      }
+
+      final Map<String, Object?> firstChoice = choices
+          .map(_asMap)
+          .firstWhere(
+            (Map<String, Object?> c) => c['index'] == null || c['index'] == 0,
+            orElse: () => const <String, Object?>{},
+          );
+      final String? finishReason = firstChoice['finish_reason'] == null
+          ? null
+          : '${firstChoice['finish_reason']}';
+      if (finishReason != null && finishReason.isNotEmpty) {
+        lastFinishReason = finishReason;
+      }
+
+      final Map<String, Object?> msg = _asMap(firstChoice['message']);
+      final Map<String, Object?> dlt = _asMap(firstChoice['delta']);
+      final Map<String, Object?> eff = msg.isNotEmpty ? msg : dlt;
+
+      final List<Object?> existingCalls =
+          (eff['tool_calls'] as List<Object?>?) ?? const <Object?>[];
+      if (existingCalls.isNotEmpty || eff['function_call'] != null) {
+        sawStructuredToolCalls = true;
+      }
+
+      final String deltaText = eff['content'] is String
+          ? eff['content'] as String
+          : '';
+      final bool parseInlineToolCalls = !(textTracker.inCode ||
+          textTracker.inThink ||
+          (deltaText.isNotEmpty &&
+              (deltaText.contains('`') ||
+                  deltaText.contains('~') ||
+                  textTracker.inThinkFor(deltaText) ||
+                  textTracker.completesLine(deltaText))));
+      final bool allowBareJson = !textTracker.hasNonWhitespace;
+      if (deltaText.isNotEmpty) {
+        rawTextParts.add(deltaText);
+        textTracker.feed(deltaText);
+      }
+
+      final List<Part> chunkReasoning = <Part>[];
+      final Set<String> seenReasoning = <String>{};
+      for (final String field in const <String>[
+        'thinking_blocks',
+        'reasoning_content',
+        'reasoning',
+      ]) {
+        chunkReasoning.addAll(
+          _extractReasoningParts(eff[field], reasoningTexts: seenReasoning),
+        );
+      }
+      if (chunkReasoning.isNotEmpty) {
+        reasoningParts.addAll(chunkReasoning);
+        if (!filterThoughts) {
+          yield LlmResponse(
+            content: Content(role: 'model', parts: chunkReasoning),
+            partial: true,
+            modelVersion: effectiveChunkModel,
+          );
+        }
+      }
+
+      final (Object? contentRaw, List<Object?> toolCalls) =
+          _splitMessageContentAndToolCalls(
+            eff,
+            parseInlineToolCalls: parseInlineToolCalls,
+            allowBareJson: allowBareJson,
+          );
+
+      bool hadChunkDelta = chunkReasoning.isNotEmpty;
+      if (contentRaw is String && contentRaw.isNotEmpty) {
+        hadChunkDelta = true;
+        textParts.add(contentRaw);
+        yield LlmResponse(
+          content: Content(role: 'model', parts: <Part>[Part.text(contentRaw)]),
+          partial: true,
+          modelVersion: effectiveChunkModel,
+        );
+      }
+
+      for (int i = 0; i < toolCalls.length; i += 1) {
+        final Map<String, Object?> callMap = _asMap(toolCalls[i]);
+        final Object? callType = callMap['type'];
+        if (callType != null && callType != '' && callType != 'function') {
+          continue;
+        }
+        hadChunkDelta = true;
+        final Map<String, Object?> fn = _asMap(callMap['function']);
+        final String chunkName = fn['name'] is String
+            ? fn['name'] as String
+            : '';
+        final Object? rawArgsObj = fn['arguments'];
+        final String chunkArgs = rawArgsObj is String
+            ? rawArgsObj
+            : (rawArgsObj == null ? '' : jsonEncode(rawArgsObj));
+        final int? explicitIndex = callMap['index'] is num
+            ? (callMap['index'] as num).toInt()
+            : null;
+        final List<int>? sig = _extractThoughtSignatureFromToolCall(callMap);
+        final String? rawCallId = callMap['id'] == null
+            ? null
+            : '${callMap['id']}';
+        final String? cleanedCallId = _stripVerifiedThoughtSuffix(rawCallId);
+
+        if (chunkName.isEmpty && chunkArgs.isEmpty && sig != null) {
+          final int sigIdx = explicitIndex ?? fallbackIndex;
+          final _StreamFunctionCallState? existing = functionCalls[sigIdx];
+          if (existing != null) {
+            existing.thoughtSignature = sig;
+          } else {
+            pendingSignatures[sigIdx] = sig;
+          }
+          continue;
+        }
+
+        final int idx;
+        if (!sawStructuredToolCalls) {
+          idx = functionCalls.length;
+        } else if (explicitIndex == 0 &&
+            !(functionCalls[0]?.argsComplete ?? false)) {
+          idx = 0;
+        } else {
+          idx = explicitIndex ?? fallbackIndex;
+        }
+
+        final _StreamFunctionCallState state = functionCalls.putIfAbsent(
+          idx,
+          () => _StreamFunctionCallState(
+            thoughtSignature: pendingSignatures.remove(idx),
+          ),
+        );
+        if (chunkName.isNotEmpty) {
+          state.name += chunkName;
+        }
+        if (sig != null) {
+          state.thoughtSignature = sig;
+        }
+        if (chunkArgs.isNotEmpty) {
+          state.argsParts.add(chunkArgs);
+          final _BraceDepthTracker tracker = toolCallTrackers.putIfAbsent(
+            idx,
+            _BraceDepthTracker.new,
+          );
+          if (tracker.feed(chunkArgs)) {
+            try {
+              final Object? decoded = jsonDecode(state.argsParts.join());
+              if (decoded is Map) {
+                state.argsComplete = true;
+                fallbackIndex += 1;
+              }
+            } catch (_) {}
+          }
+        }
+        state.id = cleanedCallId ?? state.id ?? '$idx';
+
+        List<Map<String, Object?>>? partialArgsJson;
+        if (chunkArgs.isNotEmpty) {
+          final List<PartialArg> deltas = state.pathTracker.handleChunk(
+            chunkArgs,
+          );
+          if (deltas.isNotEmpty) {
+            partialArgsJson = deltas
+                .map((PartialArg p) => p.toJson())
+                .toList(growable: false);
+          }
+        }
+
+        yield LlmResponse(
+          partial: true,
+          content: Content(
+            role: 'model',
+            parts: <Part>[
+              Part(
+                functionCall: FunctionCall(
+                  id: state.id,
+                  name: state.name,
+                  partialArgs: partialArgsJson,
+                  willContinue: true,
+                ),
+              ),
+            ],
+          ),
+          modelVersion: effectiveChunkModel,
+        );
+      }
+
+      final bool finalizeToolCalls =
+          (finishReason == 'tool_calls' ||
+              finishReason == 'length' ||
+              (finishReason == 'stop' && !hadChunkDelta)) &&
+          (functionCalls.isNotEmpty || hasHeldBackToolCalls());
+      final bool finalizeText =
+          (textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+          (finishReason == 'length' ||
+              (finishReason == 'stop' &&
+                  !hadChunkDelta &&
+                  functionCalls.isEmpty));
+
+      if (finalizeToolCalls) {
+        aggregatedWithToolCall = finalizeToolCallResponse(
+          modelVersion: effectiveChunkModel,
+          finishReason: finishReason!,
+        );
+        if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+            aggregatedWithToolCall.content == null) {
+          aggregatedText = finalizeTextResponse(
+            modelVersion: effectiveChunkModel,
+            finishReason: finishReason,
+          );
+        }
+        resetStreamBuffers();
+      } else if (finalizeText) {
+        aggregatedText = finalizeTextResponse(
+          modelVersion: effectiveChunkModel,
+          finishReason: finishReason!,
+        );
+        resetStreamBuffers();
+      }
+    }
+
+    final String resolvedModelVersion =
+        lastModelVersion ?? prepared.model ?? model;
+    if ((functionCalls.isNotEmpty || hasHeldBackToolCalls()) &&
+        aggregatedWithToolCall == null) {
+      aggregatedWithToolCall = finalizeToolCallResponse(
+        modelVersion: resolvedModelVersion,
+        finishReason: lastFinishReason ?? 'tool_calls',
+      );
+      if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+          aggregatedText == null &&
+          aggregatedWithToolCall.content == null) {
+        aggregatedText = finalizeTextResponse(
+          modelVersion: resolvedModelVersion,
+          finishReason: lastFinishReason ?? 'stop',
+        );
+      }
+      resetStreamBuffers();
+    }
+
+    if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+        aggregatedText == null) {
+      aggregatedText = finalizeTextResponse(
+        modelVersion: resolvedModelVersion,
+        finishReason: lastFinishReason ?? _streamEndedWithoutFinishReason,
+      );
+      resetStreamBuffers();
+    } else if (aggregatedText == null && aggregatedWithToolCall == null) {
+      aggregatedText = finalizeTextResponse(
+        modelVersion: resolvedModelVersion,
+        finishReason: lastFinishReason ?? 'stop',
+      );
+    }
+
+    if (aggregatedText != null) {
+      if (usageMetadata != null) {
+        aggregatedText.usageMetadata = usageMetadata;
+        aggregatedText.cacheCreationTokenCount = cacheCreationTokenCount;
+        usageMetadata = null;
+      }
+      if (groundingMetadata != null) {
+        aggregatedText.groundingMetadata = groundingMetadata;
+      }
+      yield aggregatedText;
+    }
+
+    if (aggregatedWithToolCall != null) {
+      if (usageMetadata != null) {
+        aggregatedWithToolCall.usageMetadata = usageMetadata;
+        aggregatedWithToolCall.cacheCreationTokenCount =
+            cacheCreationTokenCount;
+      }
+      if (groundingMetadata != null) {
+        aggregatedWithToolCall.groundingMetadata = groundingMetadata;
+      }
+      yield aggregatedWithToolCall;
     }
   }
 
-  Future<List<Map<String, Object?>>> _defaultHttpCompletionsInvoker({
+  Stream<Map<String, Object?>> _invokeCompletionsList(
+    LiteLlmCompletionsInvoker invoker, {
     required Map<String, Object?> payload,
     required bool stream,
-  }) async {
+  }) async* {
+    final List<Map<String, Object?>> responses = await invoker(
+      payload: payload,
+      stream: stream,
+    );
+    for (final Map<String, Object?> response in responses) {
+      yield response;
+    }
+  }
+
+  Stream<Map<String, Object?>> _defaultHttpCompletionsStream({
+    required Map<String, Object?> payload,
+    required bool stream,
+    HttpOptions? httpOptions,
+  }) async* {
     final Map<String, String> env = readSystemEnvironment();
     final String resolvedBaseUrl =
         baseUrl ??
@@ -652,11 +1154,15 @@ class LiteLlm extends BaseLlm {
         env['OPENAI_API_KEY'] ??
         'no-key';
 
-    final Uri uri = Uri.parse('$resolvedBaseUrl/chat/completions');
+    final String normalizedBase = resolvedBaseUrl.endsWith('/')
+        ? resolvedBaseUrl.substring(0, resolvedBaseUrl.length - 1)
+        : resolvedBaseUrl;
+    final Uri uri = Uri.parse('$normalizedBase/chat/completions');
 
     final Map<String, String> headers = <String, String>{
       'Content-Type': 'application/json',
       if (resolvedApiKey != 'no-key') 'Authorization': 'Bearer $resolvedApiKey',
+      if (httpOptions != null) ...httpOptions.headers,
     };
 
     if (stream) {
@@ -665,45 +1171,52 @@ class LiteLlm extends BaseLlm {
         ..body = jsonEncode(payload);
 
       final http.Client client = http.Client();
-      final http.StreamedResponse streamedResponse = await client.send(
-        httpRequest,
-      );
-
-      if (streamedResponse.statusCode != 200) {
-        final String errorBody = await streamedResponse.stream.bytesToString();
-        client.close();
-        throw LiteLlmException(
-          'LiteLlm HTTP error ${streamedResponse.statusCode}: $errorBody',
-          uri: uri,
+      try {
+        final http.StreamedResponse streamedResponse = await client.send(
+          httpRequest,
         );
-      }
 
-      final List<Map<String, Object?>> chunks = <Map<String, Object?>>[];
-      final Stream<String> lineStream = streamedResponse.stream
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-
-      await for (final String line in lineStream) {
-        final String trimmed = line.trim();
-        if (trimmed.isEmpty) {
-          continue;
+        if (streamedResponse.statusCode != 200) {
+          final String errorBody =
+              await streamedResponse.stream.bytesToString();
+          throw LiteLlmException(
+            'LiteLlm HTTP error ${streamedResponse.statusCode}: $errorBody',
+            uri: uri,
+            statusCode: streamedResponse.statusCode,
+          );
         }
-        if (trimmed.startsWith('data: ')) {
-          final String dataContent = trimmed.substring(6).trim();
-          if (dataContent == '[DONE]') {
+
+        final Stream<String> lineStream = streamedResponse.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter());
+
+        await for (final String line in lineStream) {
+          final String trimmed = line.trim();
+          if (trimmed.isEmpty) {
             continue;
           }
-          try {
-            final Map<String, Object?> parsed =
-                jsonDecode(dataContent) as Map<String, Object?>;
-            chunks.add(parsed);
-          } catch (_) {
-            // Ignore malformed chunks
+          if (trimmed.startsWith('data:')) {
+            final String dataContent = trimmed.substring(5).trim();
+            if (dataContent == '[DONE]') {
+              break;
+            }
+            try {
+              final Object? decoded = jsonDecode(dataContent);
+              if (decoded is Map<String, Object?>) {
+                yield decoded;
+              } else if (decoded is Map) {
+                yield decoded.map(
+                  (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+                );
+              }
+            } catch (_) {
+              // Ignore malformed chunks
+            }
           }
         }
+      } finally {
+        client.close();
       }
-      client.close();
-      return chunks;
     } else {
       final http.Response response = await http.post(
         uri,
@@ -715,13 +1228,74 @@ class LiteLlm extends BaseLlm {
         throw LiteLlmException(
           'LiteLlm HTTP error ${response.statusCode}: ${response.body}',
           uri: uri,
+          statusCode: response.statusCode,
         );
       }
 
       final Map<String, Object?> data =
           jsonDecode(response.body) as Map<String, Object?>;
-      return <Map<String, Object?>>[data];
+      yield data;
     }
+  }
+}
+
+String? _stripVerifiedThoughtSuffix(String? callId) {
+  if (callId == null || !callId.contains(_thoughtSignatureSeparator)) {
+    return callId;
+  }
+  final int sepIdx = callId.indexOf(_thoughtSignatureSeparator);
+  final String prefix = callId.substring(0, sepIdx);
+  final String suffix = callId.substring(
+    sepIdx + _thoughtSignatureSeparator.length,
+  );
+  if (_decodeThoughtSignature(suffix) != null) {
+    return prefix;
+  }
+  return callId;
+}
+
+class _StreamFunctionCallState {
+  _StreamFunctionCallState({this.thoughtSignature});
+
+  String? id;
+  String name = '';
+  final List<String> argsParts = <String>[];
+  List<int>? thoughtSignature;
+  bool argsComplete = false;
+  final JsonPathTracker pathTracker = JsonPathTracker();
+}
+
+class _BraceDepthTracker {
+  int _depth = 0;
+  bool _inString = false;
+  bool _escaped = false;
+  bool _seenOpen = false;
+
+  bool feed(String chunk) {
+    for (int i = 0; i < chunk.length; i += 1) {
+      final String ch = chunk[i];
+      if (_inString) {
+        if (_escaped) {
+          _escaped = false;
+        } else if (ch == r'\') {
+          _escaped = true;
+        } else if (ch == '"') {
+          _inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        _inString = true;
+        continue;
+      }
+      if (ch == '{') {
+        _seenOpen = true;
+        _depth += 1;
+      } else if (ch == '}') {
+        _depth -= 1;
+      }
+    }
+    return _seenOpen && _depth == 0;
   }
 }
 

@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:math' as math;
 
 import '../agents/context_cache_config.dart';
 import '../types/content.dart';
@@ -189,9 +190,7 @@ class GeminiContextCacheManager {
             cacheContentsCount: existing.contentsCount,
           );
         }
-        final CacheMetadata reused = existing.copyWith(
-          invocationsUsed: (existing.invocationsUsed ?? 0) + 1,
-        );
+        final CacheMetadata reused = existing.copyWith();
         request.cacheMetadata = reused;
         return reused;
       }
@@ -206,10 +205,14 @@ class GeminiContextCacheManager {
         existing.contentsCount,
       );
       if (currentFingerprint == existing.fingerprint) {
+        final int cacheContentsCount = math.max(
+          existing.contentsCount,
+          _findCountOfContentsToCache(request.contents),
+        );
         final CacheMetadata? recreated = await _createNewCacheWithContents(
           request: request,
           cacheConfig: cacheConfig,
-          cacheContentsCount: existing.contentsCount,
+          cacheContentsCount: cacheContentsCount,
         );
         if (recreated != null && recreated.cacheName != null) {
           _applyCacheToRequest(
@@ -222,18 +225,20 @@ class GeminiContextCacheManager {
         }
         request.config.cachedContent = null;
         final CacheMetadata fingerprintOnly = CacheMetadata(
-          fingerprint: currentFingerprint,
-          contentsCount: existing.contentsCount,
+          fingerprint: _generateCacheFingerprint(request, cacheContentsCount),
+          contentsCount: cacheContentsCount,
         );
         request.cacheMetadata = fingerprintOnly;
         return fingerprintOnly;
       }
 
-      final int totalContentsCount = request.contents.length;
+      final int cacheableContentsCount = _findCountOfContentsToCache(
+        request.contents,
+      );
       request.config.cachedContent = null;
       final CacheMetadata fingerprintOnly = CacheMetadata(
-        fingerprint: _generateCacheFingerprint(request, totalContentsCount),
-        contentsCount: totalContentsCount,
+        fingerprint: _generateCacheFingerprint(request, cacheableContentsCount),
+        contentsCount: cacheableContentsCount,
       );
       request.cacheMetadata = fingerprintOnly;
       return fingerprintOnly;
@@ -263,10 +268,12 @@ class GeminiContextCacheManager {
       return seeded;
     }
 
-    final int totalContentsCount = request.contents.length;
+    final int cacheableContentsCount = _findCountOfContentsToCache(
+      request.contents,
+    );
     final CacheMetadata fingerprintOnly = CacheMetadata(
-      fingerprint: _generateCacheFingerprint(request, totalContentsCount),
-      contentsCount: totalContentsCount,
+      fingerprint: _generateCacheFingerprint(request, cacheableContentsCount),
+      contentsCount: cacheableContentsCount,
     );
     request.cacheMetadata = fingerprintOnly;
     return fingerprintOnly;
@@ -426,6 +433,21 @@ class GeminiContextCacheManager {
     }
   }
 
+  int _findCountOfContentsToCache(List<Content> contents) {
+    if (contents.isEmpty) {
+      return 0;
+    }
+    int lastUserBatchStart = contents.length;
+    for (int i = contents.length - 1; i >= 0; i -= 1) {
+      if (contents[i].role == 'user') {
+        lastUserBatchStart = i;
+      } else {
+        break;
+      }
+    }
+    return lastUserBatchStart;
+  }
+
   void _applyCacheToRequest(
     LlmRequest request, {
     required String cacheName,
@@ -435,7 +457,11 @@ class GeminiContextCacheManager {
     request.config.tools = null;
     request.config.toolConfig = null;
     request.config.cachedContent = cacheName;
-    request.contents = request.contents.skip(cacheContentsCount).toList();
+    final int removableCount = math.min(
+      cacheContentsCount,
+      math.max(request.contents.length - 1, 0),
+    );
+    request.contents = request.contents.skip(removableCount).toList();
   }
 
   String _generateCacheFingerprint(LlmRequest request, int cacheContentsCount) {
@@ -515,21 +541,29 @@ List<Map<String, Object?>> _serializeTools(List<ToolDeclaration>? tools) {
   if (tools == null) {
     return const <Map<String, Object?>>[];
   }
-  return tools
+  final List<Map<String, Object?>> serializedTools = tools
       .map((ToolDeclaration tool) {
-        return <String, Object?>{
-          'functionDeclarations': tool.functionDeclarations
-              .map((FunctionDeclaration declaration) {
-                return <String, Object?>{
-                  'name': declaration.name,
-                  'description': declaration.description,
-                  'parameters': declaration.parameters,
-                };
-              })
-              .toList(growable: false),
-        };
+        final List<Map<String, Object?>> decls = tool.functionDeclarations
+            .map((FunctionDeclaration declaration) {
+              return <String, Object?>{
+                'name': declaration.name,
+                'description': declaration.description,
+                'parameters': declaration.parameters,
+              };
+            })
+            .toList()
+          ..sort(
+            (Map<String, Object?> a, Map<String, Object?> b) =>
+                '${a['name']}'.compareTo('${b['name']}'),
+          );
+        return <String, Object?>{'functionDeclarations': decls};
       })
-      .toList(growable: false);
+      .toList();
+  serializedTools.sort(
+    (Map<String, Object?> a, Map<String, Object?> b) =>
+        jsonEncode(a).compareTo(jsonEncode(b)),
+  );
+  return serializedTools;
 }
 
 Map<String, Object?>? _serializeToolConfig(LlmToolConfig? toolConfig) {
@@ -572,7 +606,9 @@ List<Map<String, Object?>> _serializeContents(List<Content> contents) {
                   if (part.inlineData != null)
                     'inlineData': <String, Object?>{
                       'mimeType': part.inlineData!.mimeType,
-                      'displayName': part.inlineData!.displayName,
+                      'data': base64Encode(part.inlineData!.data),
+                      if (part.inlineData!.displayName != null)
+                        'displayName': part.inlineData!.displayName,
                     },
                   if (part.fileData != null)
                     'fileData': <String, Object?>{

@@ -263,8 +263,10 @@ void main() {
           )
           .toList();
 
-      expect(responses, hasLength(1));
-      final LlmResponse finalResponse = responses.single;
+      expect(responses, hasLength(3));
+      expect(responses[0].partial, isTrue);
+      expect(responses[1].partial, isTrue);
+      final LlmResponse finalResponse = responses.last;
       expect(finalResponse.errorCode, 'MAX_TOKENS');
       expect(finalResponse.finishReason, 'MAX_TOKENS');
       expect(finalResponse.content, isNull);

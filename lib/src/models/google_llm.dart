@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:developer' as developer;
 
+import '../tools/computer_use/computer_use_toolset.dart';
+import '../tools/load_artifacts_tool.dart';
 import '../types/content.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
@@ -17,6 +19,7 @@ import 'cache_metadata.dart';
 import 'gemini_context_cache_manager.dart';
 import 'gemini_llm_connection.dart';
 import 'gemini_rest_api_client.dart';
+import 'generate_content_body.dart';
 import 'interactions_utils.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
@@ -39,11 +42,14 @@ typedef GeminiLiveSessionFactory =
 
 /// Exception thrown when model capacity is exhausted.
 class ResourceExhaustedModelException implements Exception {
-  /// Creates a resource-exhausted exception with [message].
-  ResourceExhaustedModelException(this.message);
+  /// Creates a resource-exhausted exception with [message] and [statusCode].
+  ResourceExhaustedModelException(this.message, {this.statusCode = 429});
 
   /// Error message describing the exhaustion condition.
   final String message;
+
+  /// HTTP status code associated with this error (defaults to 429).
+  final int? statusCode;
 
   @override
   String toString() {
@@ -65,12 +71,11 @@ class MalformedFunctionCallException implements Exception {
   }
 }
 
-void _raiseForMalformedFunctionCall(LlmResponse response) {
+void _normalizeMalformedFunctionCall(LlmResponse response) {
   if (response.finishReason == 'MALFORMED_FUNCTION_CALL' &&
       (response.content == null || response.content!.parts.isEmpty)) {
-    throw MalformedFunctionCallException(
-      response.errorMessage ?? 'Model returned a malformed function call.',
-    );
+    response.errorCode ??= 'MALFORMED_FUNCTION_CALL';
+    response.errorMessage ??= 'Model returned a malformed function call.';
   }
 }
 
@@ -260,6 +265,7 @@ class Gemini extends BaseLlm {
   static List<RegExp> supportedModels() {
     return <RegExp>[
       RegExp(r'gemini-.*'),
+      RegExp(r'gemma-4.*'),
       RegExp(r'model-optimizer-.*'),
       RegExp(r'projects\/.+\/locations\/.+\/endpoints\/.+'),
       RegExp(
@@ -281,7 +287,7 @@ class Gemini extends BaseLlm {
         "serviceTier='deferred' cannot be used with streaming. A deferred request is queued to run on off-peak capacity and returns an interaction id rather than a result stream.",
       );
     }
-    _preprocessRequest(prepared);
+    await _preprocessRequest(prepared);
     maybeAppendUserContent(prepared);
     final HttpOptions resolvedClientOptions = clientHttpOptions;
     prepared.config.httpOptions ??= HttpOptions();
@@ -305,7 +311,7 @@ class Gemini extends BaseLlm {
         if (cacheMetadata != null) {
           cacheManager.populateCacheMetadataInResponse(response, cacheMetadata);
         }
-        _raiseForMalformedFunctionCall(response);
+        _normalizeMalformedFunctionCall(response);
         yield response;
       }
       return;
@@ -350,7 +356,7 @@ class Gemini extends BaseLlm {
           excludeRuntimeTag: excludeRuntimeTag(),
           environment: environment,
         )) {
-          _raiseForMalformedFunctionCall(response);
+          _normalizeMalformedFunctionCall(response);
           yield response;
         }
         return;
@@ -420,14 +426,13 @@ class Gemini extends BaseLlm {
           )) {
             final LlmResponse emitted = aggregated.copyWith();
             emitted.partial ??= true;
-            emitted.turnComplete ??= emitted.finishReason != null;
             if (cacheMetadata != null) {
               cacheManager.populateCacheMetadataInResponse(
                 emitted,
                 cacheMetadata,
               );
             }
-            _raiseForMalformedFunctionCall(emitted);
+            _normalizeMalformedFunctionCall(emitted);
             yield emitted;
           }
         }
@@ -438,14 +443,13 @@ class Gemini extends BaseLlm {
             finalResponse.usageMetadata ??= lastUsageMetadata;
           }
           finalResponse.partial ??= false;
-          finalResponse.turnComplete ??= true;
           if (cacheMetadata != null) {
             cacheManager.populateCacheMetadataInResponse(
               finalResponse,
               cacheMetadata,
             );
           }
-          _raiseForMalformedFunctionCall(finalResponse);
+          _normalizeMalformedFunctionCall(finalResponse);
           yield finalResponse;
         }
       } else {
@@ -472,11 +476,10 @@ class Gemini extends BaseLlm {
           fallbackModelVersion: computedModel,
         );
         response.partial ??= false;
-        response.turnComplete ??= true;
         if (cacheMetadata != null) {
           cacheManager.populateCacheMetadataInResponse(response, cacheMetadata);
         }
-        _raiseForMalformedFunctionCall(response);
+        _normalizeMalformedFunctionCall(response);
         yield response;
       }
     } catch (error) {
@@ -493,6 +496,7 @@ class Gemini extends BaseLlm {
   }
 
   /// Creates a live-capable connection for [request].
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     final LlmRequest prepared = request.sanitizedForModelCall();
     prepared.model = prepared.model ?? model;
@@ -506,9 +510,27 @@ class Gemini extends BaseLlm {
         parts: <Part>[Part.text(prepared.config.systemInstruction!)],
       );
     }
+    if (_isTransparentSessionResumption(
+          prepared.liveConnectConfig.sessionResumption,
+        ) &&
+        apiBackend == GoogleLLMVariant.geminiApi) {
+      throw ArgumentError(
+        'Transparent session resumption is only supported for Vertex AI '
+        'backend. Please use Vertex AI backend.',
+      );
+    }
     prepared.liveConnectConfig.tools = prepared.config.tools
         ?.map((ToolDeclaration tool) => tool.copyWith())
         .toList();
+    if (prepared.config.thinkingConfig != null) {
+      prepared.liveConnectConfig.thinkingConfig =
+          prepared.config.thinkingConfig;
+    }
+    if (prepared.config.safetySettings?.isNotEmpty == true &&
+        prepared.liveConnectConfig.safetySettings == null) {
+      prepared.liveConnectConfig.safetySettings =
+          prepared.config.safetySettings;
+    }
 
     // ADK adds its tracking headers only to clients it builds, so a
     // caller-supplied client lacks them. Caller http_options headers replace
@@ -582,7 +604,29 @@ class Gemini extends BaseLlm {
     return null;
   }
 
-  void _preprocessRequest(LlmRequest request) {
+  Future<void> _adaptComputerUseTool(LlmRequest request) async {
+    Future<Object> Function(Function original) convertWaitToWait5Seconds() {
+      return (Function waitFunc) async {
+        return (dynamic toolContext) async {
+          return await Function.apply(waitFunc, <Object?>[5], <Symbol, Object?>{
+            #toolContext: toolContext,
+          });
+        };
+      };
+    }
+
+    final Object? waitTool = request.toolsDict['wait'];
+    await ComputerUseToolset.adaptComputerUseTool(
+      methodName: 'wait',
+      adapterFunc: convertWaitToWait5Seconds(),
+      llmRequest: request,
+    );
+    if (waitTool != null && request.toolsDict.containsKey('wait_5_seconds')) {
+      request.toolsDict['wait'] = waitTool as dynamic;
+    }
+  }
+
+  Future<void> _preprocessRequest(LlmRequest request) async {
     if (apiBackend == GoogleLLMVariant.geminiApi) {
       request.config.labels = <String, String>{};
       for (final Content content in request.contents) {
@@ -601,6 +645,7 @@ class Gemini extends BaseLlm {
     if (tools != null &&
         tools.any((ToolDeclaration tool) => tool.computerUse != null)) {
       request.config.systemInstruction = null;
+      await _adaptComputerUseTool(request);
     }
     if (tools != null &&
         tools.any(
@@ -613,6 +658,36 @@ class Gemini extends BaseLlm {
         request.config.responseMimeType = null;
       }
     }
+
+    for (final Content content in request.contents) {
+      if (content.parts.isEmpty) {
+        continue;
+      }
+      final List<Part> newParts = <Part>[];
+      for (final Part part in content.parts) {
+        if (part.inlineData != null) {
+          newParts.add(asSafePartForLlm(part, 'file'));
+        } else {
+          newParts.add(part);
+        }
+      }
+      content.parts = newParts;
+    }
+  }
+
+  static bool _isTransparentSessionResumption(Object? sessionResumption) {
+    if (sessionResumption == null) {
+      return false;
+    }
+    if (sessionResumption is Map) {
+      return sessionResumption['transparent'] == true;
+    }
+    try {
+      final dynamic dyn = sessionResumption;
+      return dyn.transparent == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Map<String, String> _mergeTrackingHeaders(Map<String, String>? headers) {
@@ -624,326 +699,7 @@ class Gemini extends BaseLlm {
   }
 
   Map<String, Object?> _buildGenerateContentPayload(LlmRequest request) {
-    final Map<String, Object?> payload = <String, Object?>{};
-
-    final List<Map<String, Object?>> contents = _serializeContents(
-      request.contents,
-    );
-    if (contents.isNotEmpty) {
-      payload['contents'] = contents;
-    }
-
-    final String? systemInstruction = request.config.systemInstruction;
-    if (systemInstruction != null && systemInstruction.isNotEmpty) {
-      payload['systemInstruction'] = <String, Object?>{
-        'parts': <Map<String, Object?>>[
-          <String, Object?>{'text': systemInstruction},
-        ],
-      };
-    }
-
-    final List<Map<String, Object?>> tools = _serializeTools(
-      request.config.tools,
-    );
-    if (tools.isNotEmpty) {
-      payload['tools'] = tools;
-    }
-
-    final Map<String, Object?>? toolConfig = _serializeToolConfig(
-      request.config.toolConfig,
-    );
-    if (toolConfig != null && toolConfig.isNotEmpty) {
-      payload['toolConfig'] = toolConfig;
-    }
-
-    final Map<String, Object?> generationConfig = _serializeGenerationConfig(
-      request.config,
-    );
-    if (generationConfig.isNotEmpty) {
-      payload['generationConfig'] = generationConfig;
-    }
-
-    final String? cachedContent = request.config.cachedContent;
-    if (cachedContent != null && cachedContent.isNotEmpty) {
-      payload['cachedContent'] = cachedContent;
-    }
-
-    if (request.config.labels.isNotEmpty) {
-      payload['labels'] = Map<String, String>.from(request.config.labels);
-    }
-
-    return payload;
-  }
-
-  List<Map<String, Object?>> _serializeContents(List<Content> contents) {
-    final List<Map<String, Object?>> output = <Map<String, Object?>>[];
-    for (final Content content in contents) {
-      final List<Map<String, Object?>> parts = <Map<String, Object?>>[];
-      for (final Part part in content.parts) {
-        final Map<String, Object?>? encoded = _serializePart(part);
-        if (encoded != null) {
-          parts.add(encoded);
-        }
-      }
-      if (parts.isEmpty) {
-        continue;
-      }
-      output.add(<String, Object?>{
-        'role': content.role ?? 'user',
-        'parts': parts,
-      });
-    }
-    return output;
-  }
-
-  Map<String, Object?>? _serializePart(Part part) {
-    final String? text = part.text;
-    if (text != null) {
-      return _withPartMetadata(<String, Object?>{
-        'text': text,
-        if (part.thought) 'thought': true,
-      }, part);
-    }
-
-    final FunctionCall? functionCall = part.functionCall;
-    if (functionCall != null) {
-      return _withPartMetadata(<String, Object?>{
-        'functionCall': <String, Object?>{
-          'name': functionCall.name,
-          'args': Map<String, dynamic>.from(functionCall.args),
-          if (functionCall.id != null && functionCall.id!.isNotEmpty)
-            'id': functionCall.id,
-          if (functionCall.partialArgs != null)
-            'partialArgs': functionCall.partialArgs
-                ?.map(
-                  (Map<String, Object?> value) =>
-                      Map<String, Object?>.from(value),
-                )
-                .toList(growable: false),
-          if (functionCall.willContinue != null)
-            'willContinue': functionCall.willContinue,
-        },
-      }, part);
-    }
-
-    final FunctionResponse? functionResponse = part.functionResponse;
-    if (functionResponse != null) {
-      return _withPartMetadata(<String, Object?>{
-        'functionResponse': <String, Object?>{
-          'name': functionResponse.name,
-          'response': Map<String, dynamic>.from(functionResponse.response),
-          if (functionResponse.id != null && functionResponse.id!.isNotEmpty)
-            'id': functionResponse.id,
-        },
-      }, part);
-    }
-
-    final InlineData? inlineData = part.inlineData;
-    if (inlineData != null) {
-      return _withPartMetadata(<String, Object?>{
-        'inlineData': <String, Object?>{
-          'mimeType': inlineData.mimeType,
-          'data': base64Encode(inlineData.data),
-          if (inlineData.displayName != null &&
-              inlineData.displayName!.isNotEmpty)
-            'displayName': inlineData.displayName,
-        },
-      }, part);
-    }
-
-    final FileData? fileData = part.fileData;
-    if (fileData != null) {
-      return _withPartMetadata(<String, Object?>{
-        'fileData': <String, Object?>{
-          'fileUri': fileData.fileUri,
-          if (fileData.mimeType != null && fileData.mimeType!.isNotEmpty)
-            'mimeType': fileData.mimeType,
-          if (fileData.displayName != null && fileData.displayName!.isNotEmpty)
-            'displayName': fileData.displayName,
-        },
-      }, part);
-    }
-
-    if (part.executableCode != null) {
-      return _withPartMetadata(<String, Object?>{
-        'text': '${part.executableCode}',
-      }, part);
-    }
-    if (part.codeExecutionResult != null) {
-      return _withPartMetadata(<String, Object?>{
-        'text': '${part.codeExecutionResult}',
-      }, part);
-    }
-
-    return null;
-  }
-
-  Map<String, Object?> _withPartMetadata(
-    Map<String, Object?> partMap,
-    Part part,
-  ) {
-    final List<int>? thoughtSignature = part.thoughtSignature;
-    if (thoughtSignature != null && thoughtSignature.isNotEmpty) {
-      partMap['thoughtSignature'] = base64Encode(thoughtSignature);
-    }
-    return partMap;
-  }
-
-  List<Map<String, Object?>> _serializeTools(List<ToolDeclaration>? tools) {
-    if (tools == null || tools.isEmpty) {
-      return const <Map<String, Object?>>[];
-    }
-
-    final List<Map<String, Object?>> output = <Map<String, Object?>>[];
-    for (final ToolDeclaration tool in tools) {
-      final Map<String, Object?> encoded = <String, Object?>{};
-
-      if (tool.functionDeclarations.isNotEmpty) {
-        encoded['functionDeclarations'] = tool.functionDeclarations
-            .map(
-              (FunctionDeclaration declaration) => <String, Object?>{
-                'name': declaration.name,
-                if (declaration.description.isNotEmpty)
-                  'description': declaration.description,
-                if (declaration.parameters.isNotEmpty)
-                  'parameters': _jsonCompatible(declaration.parameters),
-                if (declaration.behavior != null)
-                  'behavior': declaration.behavior!.wireValue,
-              },
-            )
-            .toList(growable: false);
-      }
-
-      if (tool.googleSearch != null) {
-        encoded['googleSearch'] = _jsonCompatible(tool.googleSearch);
-      }
-      if (tool.googleSearchRetrieval != null) {
-        encoded['googleSearchRetrieval'] = _jsonCompatible(
-          tool.googleSearchRetrieval,
-        );
-      }
-      if (tool.urlContext != null) {
-        encoded['urlContext'] = _jsonCompatible(tool.urlContext);
-      }
-      if (tool.codeExecution != null) {
-        encoded['codeExecution'] = _jsonCompatible(tool.codeExecution);
-      }
-      if (tool.googleMaps != null) {
-        encoded['googleMaps'] = _jsonCompatible(tool.googleMaps);
-      }
-      if (tool.enterpriseWebSearch != null) {
-        encoded['enterpriseWebSearch'] = _jsonCompatible(
-          tool.enterpriseWebSearch,
-        );
-      }
-      if (tool.retrieval != null) {
-        encoded['retrieval'] = _jsonCompatible(tool.retrieval);
-      }
-      if (tool.computerUse != null) {
-        encoded['computerUse'] = _jsonCompatible(tool.computerUse);
-      }
-
-      if (encoded.isNotEmpty) {
-        output.add(encoded);
-      }
-    }
-
-    return output;
-  }
-
-  Map<String, Object?>? _serializeToolConfig(LlmToolConfig? toolConfig) {
-    if (toolConfig == null) {
-      return null;
-    }
-
-    final FunctionCallingConfig? functionCallingConfig =
-        toolConfig.functionCallingConfig;
-    if (functionCallingConfig == null) {
-      return null;
-    }
-
-    return <String, Object?>{
-      'functionCallingConfig': <String, Object?>{
-        'mode': _functionCallingModeValue(functionCallingConfig.mode),
-        if (functionCallingConfig.allowedFunctionNames.isNotEmpty)
-          'allowedFunctionNames': List<String>.from(
-            functionCallingConfig.allowedFunctionNames,
-          ),
-      },
-    };
-  }
-
-  String _functionCallingModeValue(FunctionCallingConfigMode mode) {
-    switch (mode) {
-      case FunctionCallingConfigMode.auto:
-        return 'AUTO';
-      case FunctionCallingConfigMode.any:
-        return 'ANY';
-      case FunctionCallingConfigMode.none:
-        return 'NONE';
-      case FunctionCallingConfigMode.modeUnspecified:
-        return 'MODE_UNSPECIFIED';
-    }
-  }
-
-  Map<String, Object?> _serializeGenerationConfig(
-    GenerateContentConfig config,
-  ) {
-    final Map<String, Object?> output = <String, Object?>{};
-    if (config.temperature != null) {
-      output['temperature'] = config.temperature;
-    }
-    if (config.topP != null) {
-      output['topP'] = config.topP;
-    }
-    if (config.topK != null) {
-      output['topK'] = config.topK;
-    }
-    if (config.maxOutputTokens != null) {
-      output['maxOutputTokens'] = config.maxOutputTokens;
-    }
-    if (config.stopSequences.isNotEmpty) {
-      output['stopSequences'] = List<String>.from(config.stopSequences);
-    }
-    if (config.frequencyPenalty != null) {
-      output['frequencyPenalty'] = config.frequencyPenalty;
-    }
-    if (config.presencePenalty != null) {
-      output['presencePenalty'] = config.presencePenalty;
-    }
-    if (config.seed != null) {
-      output['seed'] = config.seed;
-    }
-    if (config.candidateCount != null) {
-      output['candidateCount'] = config.candidateCount;
-    }
-    if (config.responseLogprobs != null) {
-      output['responseLogprobs'] = config.responseLogprobs;
-    }
-    if (config.logprobs != null) {
-      output['logprobs'] = config.logprobs;
-    }
-    if (config.thinkingConfig != null) {
-      output['thinkingConfig'] = _jsonCompatible(config.thinkingConfig);
-    }
-    if (config.responseSchema != null) {
-      output['responseSchema'] = _jsonCompatible(config.responseSchema);
-    }
-    if (config.responseJsonSchema != null) {
-      output['responseJsonSchema'] = _jsonCompatible(config.responseJsonSchema);
-    }
-    if (config.responseMimeType != null &&
-        config.responseMimeType!.isNotEmpty) {
-      output['responseMimeType'] = config.responseMimeType;
-    }
-    if (config.responseModalities != null &&
-        config.responseModalities!.isNotEmpty) {
-      output['responseModalities'] = config.responseModalities;
-    }
-    if (config.speechConfig != null) {
-      output['speechConfig'] = _jsonCompatible(config.speechConfig);
-    }
-    return output;
+    return toGenerateContentBody(request).cast<String, Object?>();
   }
 
   LlmResponse _responseFromGeminiApi(
@@ -988,10 +744,8 @@ class Gemini extends BaseLlm {
 
       return LlmResponse(
         modelVersion: modelVersion,
-        errorCode: finishReason ?? 'UNKNOWN_ERROR',
-        errorMessage:
-            _stringValue(candidate['finishMessage']) ??
-            'Model returned no content.',
+        errorCode: finishReason,
+        errorMessage: _stringValue(candidate['finishMessage']),
         usageMetadata: usageMetadata,
         finishReason: finishReason,
         citationMetadata: _nullableMap(candidate['citationMetadata']),
@@ -1010,11 +764,8 @@ class Gemini extends BaseLlm {
     if (promptFeedback.isNotEmpty) {
       return LlmResponse(
         modelVersion: modelVersion,
-        errorCode:
-            _stringValue(promptFeedback['blockReason']) ?? 'UNKNOWN_ERROR',
-        errorMessage:
-            _stringValue(promptFeedback['blockReasonMessage']) ??
-            'Request blocked.',
+        errorCode: _stringValue(promptFeedback['blockReason']),
+        errorMessage: _stringValue(promptFeedback['blockReasonMessage']),
         usageMetadata: usageMetadata,
         groundingMetadata: responseGroundingMetadata,
         interactionId: interactionId,
@@ -1157,6 +908,24 @@ class Gemini extends BaseLlm {
       }
     }
 
+    final Object? executableCode =
+        partMap['executableCode'] ?? partMap['executable_code'];
+    if (executableCode != null) {
+      return Part(
+        executableCode: executableCode,
+        thoughtSignature: thoughtSignature,
+      );
+    }
+
+    final Object? codeExecutionResult =
+        partMap['codeExecutionResult'] ?? partMap['code_execution_result'];
+    if (codeExecutionResult != null) {
+      return Part(
+        codeExecutionResult: codeExecutionResult,
+        thoughtSignature: thoughtSignature,
+      );
+    }
+
     return null;
   }
 
@@ -1282,21 +1051,6 @@ class Gemini extends BaseLlm {
     } catch (_) {
       return const <int>[];
     }
-  }
-
-  Object? _jsonCompatible(Object? value) {
-    if (value == null || value is String || value is num || value is bool) {
-      return value;
-    }
-    if (value is Map) {
-      return value.map(
-        (Object? key, Object? item) => MapEntry('$key', _jsonCompatible(item)),
-      );
-    }
-    if (value is Iterable) {
-      return value.map(_jsonCompatible).toList(growable: false);
-    }
-    return '$value';
   }
 }
 

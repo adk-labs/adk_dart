@@ -119,6 +119,7 @@ class _LiveConnectModel extends BaseLlm {
   LlmRequest? get connectedRequest =>
       connectedRequests.isEmpty ? null : connectedRequests.last;
 
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     connectedRequests.add(request.sanitizedForModelCall());
     if (_connectIndex >= _connections.length) {

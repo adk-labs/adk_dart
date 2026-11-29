@@ -32,6 +32,7 @@ class _MockSpeechLlm extends BaseLlm {
     );
   }
 
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     if (throwOnConnect) {
       throw StateError('Cannot connect');

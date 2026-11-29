@@ -142,6 +142,18 @@ class _RecordingRestTransport implements GeminiRestTransport {
   }
 
   @override
+  Future<Map<String, Object?>> getInteraction({
+    required String apiKey,
+    required String interactionId,
+    String? baseUrl,
+    String apiVersion = 'v1beta',
+    Map<String, String>? headers,
+    HttpRetryOptions? retryOptions,
+  }) async {
+    return <String, Object?>{'id': interactionId, 'status': 'completed'};
+  }
+
+  @override
   Stream<Map<String, Object?>> streamCreateInteraction({
     required String apiKey,
     required Map<String, Object?> payload,
@@ -735,7 +747,10 @@ void main() {
 
         final LlmRequest turn1 = LlmRequest(
           model: 'gemini-2.5-flash',
-          contents: <Content>[Content.userText('hello')],
+          contents: <Content>[
+            Content.userText('hello'),
+            Content.modelText('hi there, this is a longer response'),
+          ],
           cacheConfig: ContextCacheConfig(minTokens: 10),
         );
         final CacheMetadata? meta1 = await manager.handleContextCaching(turn1);
@@ -744,6 +759,7 @@ void main() {
           model: 'gemini-2.5-flash',
           contents: <Content>[
             Content.userText('hello'),
+            Content.modelText('hi there, this is a longer response'),
             Content.userText('world'),
           ],
           cacheConfig: ContextCacheConfig(minTokens: 10),
@@ -758,6 +774,7 @@ void main() {
           model: 'gemini-2.5-flash',
           contents: <Content>[
             Content.userText('hello'),
+            Content.modelText('hi there, this is a longer response'),
             Content.userText('world'),
             Content.userText('again'),
           ],
@@ -821,7 +838,7 @@ void main() {
         final CacheMetadata? meta2 = await manager.handleContextCaching(turn2);
         expect(meta2, isNotNull);
         expect(meta2!.cacheName, 'caches/pre-created-seed');
-        expect(meta2.invocationsUsed, 2);
+        expect(meta2.invocationsUsed, 1);
         expect(meta2.createdAt, isNull);
         expect(turn2.config.systemInstruction, isNull);
         expect(turn2.contents.length, 2);

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import '../types/content.dart';
 import '../utils/content_utils.dart';
@@ -31,12 +32,23 @@ class GeminiUsageMetadata {
   /// Creates usage metadata.
   GeminiUsageMetadata({
     this.promptTokenCount,
+    this.cachedContentTokenCount,
     this.candidatesTokenCount,
     this.totalTokenCount,
+    this.thoughtsTokenCount,
+    this.toolUsePromptTokenCount,
+    this.promptTokensDetails,
+    this.cacheTokensDetails,
+    this.candidatesTokensDetails,
+    this.toolUsePromptTokensDetails,
+    this.trafficType,
   });
 
   /// Number of input tokens consumed.
   final int? promptTokenCount;
+
+  /// Number of cached input tokens reused.
+  final int? cachedContentTokenCount;
 
   /// Number of output tokens produced.
   final int? candidatesTokenCount;
@@ -44,13 +56,49 @@ class GeminiUsageMetadata {
   /// Total number of tokens consumed.
   final int? totalTokenCount;
 
+  /// Number of thinking/reasoning tokens consumed.
+  final int? thoughtsTokenCount;
+
+  /// Number of tool-use prompt tokens consumed.
+  final int? toolUsePromptTokenCount;
+
+  /// Detailed breakdown of prompt tokens.
+  final Object? promptTokensDetails;
+
+  /// Detailed breakdown of cached tokens.
+  final Object? cacheTokensDetails;
+
+  /// Detailed breakdown of candidate tokens.
+  final Object? candidatesTokensDetails;
+
+  /// Detailed breakdown of tool-use prompt tokens.
+  final Object? toolUsePromptTokensDetails;
+
+  /// Traffic type reported by the backend.
+  final String? trafficType;
+
   /// Converts usage metadata to a JSON-compatible map.
   Map<String, Object?> toJson() {
     return <String, Object?>{
       if (promptTokenCount != null) 'prompt_token_count': promptTokenCount,
+      if (cachedContentTokenCount != null)
+        'cached_content_token_count': cachedContentTokenCount,
       if (candidatesTokenCount != null)
         'candidates_token_count': candidatesTokenCount,
       if (totalTokenCount != null) 'total_token_count': totalTokenCount,
+      if (thoughtsTokenCount != null)
+        'thoughts_token_count': thoughtsTokenCount,
+      if (toolUsePromptTokenCount != null)
+        'tool_use_prompt_token_count': toolUsePromptTokenCount,
+      if (promptTokensDetails != null)
+        'prompt_tokens_details': promptTokensDetails,
+      if (cacheTokensDetails != null)
+        'cache_tokens_details': cacheTokensDetails,
+      if (candidatesTokensDetails != null)
+        'candidates_tokens_details': candidatesTokensDetails,
+      if (toolUsePromptTokensDetails != null)
+        'tool_use_prompt_tokens_details': toolUsePromptTokensDetails,
+      if (trafficType != null) 'traffic_type': trafficType,
     };
   }
 }
@@ -74,6 +122,8 @@ class GeminiServerContentPayload {
     this.interrupted = false,
     this.turnComplete = false,
     this.generationComplete = false,
+    this.turnCompleteReason,
+    this.interactionStatus,
     this.inputTranscription,
     this.outputTranscription,
   });
@@ -92,6 +142,12 @@ class GeminiServerContentPayload {
 
   /// Whether generation has completed at the server level.
   final bool generationComplete;
+
+  /// Reason why the turn completed.
+  final String? turnCompleteReason;
+
+  /// Live session interaction status (`IN_PROGRESS` or `IDLE`).
+  final String? interactionStatus;
 
   /// Input-side transcription event.
   final GeminiTranscriptionEvent? inputTranscription;
@@ -150,6 +206,20 @@ abstract class GeminiLiveSession {
   /// Sends realtime binary input [blob] to the live session.
   Future<void> sendRealtimeInput({required RealtimeBlob blob});
 
+  /// Sends realtime audio [blob] for Gemini 3.x live sessions.
+  Future<void> sendRealtimeAudio({required RealtimeBlob blob}) =>
+      sendRealtimeInput(blob: blob);
+
+  /// Sends realtime video/image [blob] for Gemini 3.x live sessions.
+  Future<void> sendRealtimeVideo({required RealtimeBlob blob}) =>
+      sendRealtimeInput(blob: blob);
+
+  /// Signals the start of user speech activity when manual VAD is enabled.
+  Future<void> sendActivityStart() async {}
+
+  /// Signals the end of user speech activity when manual VAD is enabled.
+  Future<void> sendActivityEnd() async {}
+
   /// Replaces the system instruction or tools on the open live session.
   Future<void> sendContextUpdate({
     Content? systemInstruction,
@@ -192,6 +262,8 @@ class GeminiLlmConnection extends BaseLlmConnection {
   String _inputTranscriptionText = '';
   String _outputTranscriptionText = '';
   String _textBuffer = '';
+  bool _isThoughtBuffer = false;
+  Object? _lastGroundingMetadata;
   Future<void> _lastDispatch = Future<void>.value();
   bool _closed = false;
 
@@ -259,8 +331,22 @@ class GeminiLlmConnection extends BaseLlmConnection {
   }
 
   @override
-  Future<void> sendRealtime(RealtimeBlob blob) {
+  Future<void> sendRealtime(RealtimeBlob blob) async {
     if (_liveSession != null) {
+      if (_isGemini3xLive(_modelVersion) ||
+          _isGemini35LiveTranslate(_modelVersion)) {
+        if (blob.mimeType.startsWith('audio/')) {
+          return _liveSession.sendRealtimeAudio(blob: blob);
+        }
+        if (blob.mimeType.startsWith('image/')) {
+          return _liveSession.sendRealtimeVideo(blob: blob);
+        }
+        developer.log(
+          'Blob not sent. Unknown or empty mime type for sendRealtime: ${blob.mimeType}',
+          name: 'adk_dart.models.gemini_live',
+        );
+        return;
+      }
       return _liveSession.sendRealtimeInput(blob: blob);
     }
 
@@ -271,6 +357,20 @@ class GeminiLlmConnection extends BaseLlmConnection {
       ],
     );
     return sendContent(realtimeContent);
+  }
+
+  @override
+  Future<void> sendActivityStart() async {
+    if (_liveSession != null) {
+      await _liveSession.sendActivityStart();
+    }
+  }
+
+  @override
+  Future<void> sendActivityEnd() async {
+    if (_liveSession != null) {
+      await _liveSession.sendActivityEnd();
+    }
   }
 
   @override
@@ -440,37 +540,77 @@ class GeminiLlmConnection extends BaseLlmConnection {
   }
 
   void _handleServerContent(GeminiServerContentPayload serverContent) {
+    if (serverContent.groundingMetadata != null) {
+      _lastGroundingMetadata = _mergeGroundingMetadata(
+        _lastGroundingMetadata,
+        serverContent.groundingMetadata,
+      );
+    }
+
     final Content? content = serverContent.modelTurn;
     if (content != null && content.parts.isNotEmpty) {
-      final Part firstPart = content.parts.first;
-      if (firstPart.text != null && firstPart.text!.isNotEmpty) {
-        _textBuffer += firstPart.text!;
+      final bool willFlush =
+          serverContent.turnComplete || serverContent.interrupted;
+      final Set<int> flushedIndices = <int>{};
+      final List<int> accumulatedIndices = <int>[];
+      bool hasTextPart = false;
+
+      for (int i = 0; i < content.parts.length; i += 1) {
+        final Part part = content.parts[i];
+        if (part.text != null && part.text!.isNotEmpty) {
+          final bool currentIsThought = part.thought;
+          if (_textBuffer.isNotEmpty && currentIsThought != _isThoughtBuffer) {
+            _flushTextIfPresent(groundingMetadata: _lastGroundingMetadata);
+            _lastGroundingMetadata = null;
+            flushedIndices.addAll(accumulatedIndices);
+            accumulatedIndices.clear();
+          }
+          _textBuffer += part.text!;
+          _isThoughtBuffer = currentIsThought;
+          hasTextPart = true;
+          accumulatedIndices.add(i);
+        } else if (_textBuffer.isNotEmpty && part.inlineData == null) {
+          _flushTextIfPresent(groundingMetadata: _lastGroundingMetadata);
+          _lastGroundingMetadata = null;
+          flushedIndices.addAll(accumulatedIndices);
+          accumulatedIndices.clear();
+        }
+      }
+      if (willFlush) {
+        flushedIndices.addAll(accumulatedIndices);
+        accumulatedIndices.clear();
+      }
+
+      final List<Part> remainingParts = flushedIndices.isEmpty
+          ? content.parts.map((Part p) => p.copyWith()).toList()
+          : <Part>[
+              for (int i = 0; i < content.parts.length; i += 1)
+                if (!flushedIndices.contains(i)) content.parts[i].copyWith(),
+            ];
+      if (remainingParts.isNotEmpty) {
         _responses.add(
           LlmResponse(
-            content: content.copyWith(),
-            groundingMetadata: serverContent.groundingMetadata,
+            content: Content(role: content.role, parts: remainingParts),
+            groundingMetadata: serverContent.turnComplete
+                ? null
+                : serverContent.groundingMetadata,
             interrupted: serverContent.interrupted,
-            partial: true,
+            partial: hasTextPart ? true : null,
+            modelVersion: _modelVersion,
             liveSessionId: _liveSession?.liveSessionId,
-          ),
-        );
-      } else {
-        _flushTextIfPresent();
-        _responses.add(
-          LlmResponse(
-            content: content.copyWith(),
-            groundingMetadata: serverContent.groundingMetadata,
-            interrupted: serverContent.interrupted,
-            liveSessionId: _liveSession?.liveSessionId,
+            turnCompleteReason: serverContent.turnCompleteReason,
           ),
         );
       }
-    } else if (serverContent.groundingMetadata != null) {
+    } else if (serverContent.groundingMetadata != null &&
+        !serverContent.turnComplete) {
       _responses.add(
         LlmResponse(
           groundingMetadata: serverContent.groundingMetadata,
           interrupted: serverContent.interrupted,
+          modelVersion: _modelVersion,
           liveSessionId: _liveSession?.liveSessionId,
+          turnCompleteReason: serverContent.turnCompleteReason,
         ),
       );
     }
@@ -491,11 +631,14 @@ class GeminiLlmConnection extends BaseLlmConnection {
     }
 
     if (serverContent.turnComplete) {
-      _flushTextIfPresent();
+      _flushTextIfPresent(groundingMetadata: _lastGroundingMetadata);
+      _lastGroundingMetadata = null;
       _responses.add(
         LlmResponse(
           turnComplete: true,
           interrupted: serverContent.interrupted,
+          turnCompleteReason: serverContent.turnCompleteReason,
+          interactionStatus: serverContent.interactionStatus,
           liveSessionId: _liveSession?.liveSessionId,
         ),
       );
@@ -503,7 +646,8 @@ class GeminiLlmConnection extends BaseLlmConnection {
     }
 
     if (serverContent.interrupted) {
-      _flushTextIfPresent();
+      _flushTextIfPresent(groundingMetadata: _lastGroundingMetadata);
+      _lastGroundingMetadata = null;
       _responses.add(
         LlmResponse(
           interrupted: true,
@@ -542,7 +686,6 @@ class GeminiLlmConnection extends BaseLlmConnection {
 
     if (event.finished) {
       _flushPendingTranscriptions(force: true, onlyInput: isInput);
-      _flushPendingTranscriptions(force: true, onlyInput: !isInput);
     }
   }
 
@@ -583,17 +726,100 @@ class GeminiLlmConnection extends BaseLlmConnection {
     }
   }
 
-  void _flushTextIfPresent() {
+  void _flushTextIfPresent({Object? groundingMetadata}) {
     if (_textBuffer.isEmpty) {
       return;
     }
     _responses.add(
       LlmResponse(
-        content: Content.modelText(_textBuffer),
+        content: Content(
+          role: 'model',
+          parts: <Part>[Part.text(_textBuffer, thought: _isThoughtBuffer)],
+        ),
+        groundingMetadata: groundingMetadata,
+        modelVersion: _modelVersion,
         liveSessionId: _liveSession?.liveSessionId,
       ),
     );
     _textBuffer = '';
+    _isThoughtBuffer = false;
+  }
+
+  static Object? _mergeGroundingMetadata(Object? existing, Object? incoming) {
+    if (existing == null) {
+      return incoming;
+    }
+    if (incoming == null) {
+      return existing;
+    }
+    if (existing is! Map || incoming is! Map) {
+      return incoming;
+    }
+    final Map<String, Object?> merged = existing.map(
+      (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+    );
+    final Map<String, Object?> next = incoming.map(
+      (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+    );
+
+    final String chunksKey = merged.containsKey('grounding_chunks') ||
+            next.containsKey('grounding_chunks')
+        ? 'grounding_chunks'
+        : 'groundingChunks';
+    final String supportsKey = merged.containsKey('grounding_supports') ||
+            next.containsKey('grounding_supports')
+        ? 'grounding_supports'
+        : 'groundingSupports';
+    final int chunkOffset = (merged[chunksKey] as List<Object?>?)?.length ?? 0;
+
+    for (final MapEntry<String, Object?> entry in next.entries) {
+      final String key = entry.key;
+      final Object? val = entry.value;
+      if (val is List && val.every((Object? x) => x is String)) {
+        final List<Object?> existingList = List<Object?>.from(
+          (merged[key] as List<Object?>?) ?? const <Object?>[],
+        );
+        for (final Object? item in val) {
+          if (!existingList.contains(item)) {
+            existingList.add(item);
+          }
+        }
+        merged[key] = existingList;
+      } else if (key == chunksKey && val is List) {
+        final List<Object?> existingChunks = List<Object?>.from(
+          (merged[chunksKey] as List<Object?>?) ?? const <Object?>[],
+        )..addAll(val);
+        merged[chunksKey] = existingChunks;
+      } else if (key == supportsKey && val is List) {
+        final List<Object?> existingSupports = List<Object?>.from(
+          (merged[supportsKey] as List<Object?>?) ?? const <Object?>[],
+        );
+        for (final Object? supportObj in val) {
+          if (supportObj is Map) {
+            final Map<String, Object?> support = supportObj.map(
+              (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+            );
+            final String idxKey = support.containsKey('grounding_chunk_indices')
+                ? 'grounding_chunk_indices'
+                : 'groundingChunkIndices';
+            final Object? rawIndices = support[idxKey];
+            if (rawIndices is List && rawIndices.isNotEmpty) {
+              support[idxKey] = <int>[
+                for (final Object? idx in rawIndices)
+                  if (idx is int) idx + chunkOffset,
+              ];
+            }
+            existingSupports.add(support);
+          } else {
+            existingSupports.add(supportObj);
+          }
+        }
+        merged[supportsKey] = existingSupports;
+      } else {
+        merged[key] = val;
+      }
+    }
+    return merged;
   }
 }
 

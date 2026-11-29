@@ -108,6 +108,7 @@ class CascadeLive extends BaseLlm {
   }
 
   /// Opens a [CascadeLiveConnection] for [request].
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     final BaseLlm llm = _resolveLlm();
     return CascadeLiveConnection(request, llm, stt, tts);

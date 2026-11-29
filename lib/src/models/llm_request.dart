@@ -639,6 +639,8 @@ class LiveConnectConfig {
     this.historyConfig,
     this.contextWindowCompression,
     this.explicitVadSignal,
+    this.thinkingConfig,
+    this.safetySettings,
   });
 
   /// Requested response modalities, such as text or audio.
@@ -683,6 +685,12 @@ class LiveConnectConfig {
   /// Whether explicit Voice Activity Detection (VAD) signals should be returned.
   bool? explicitVadSignal;
 
+  /// Provider thinking configuration for the live session.
+  Object? thinkingConfig;
+
+  /// Provider safety settings for the live session.
+  Object? safetySettings;
+
   /// Returns a copy of this live configuration.
   LiveConnectConfig copyWith({
     List<String>? responseModalities,
@@ -699,6 +707,8 @@ class LiveConnectConfig {
     Object? historyConfig = _sentinel,
     Object? contextWindowCompression = _sentinel,
     Object? explicitVadSignal = _sentinel,
+    Object? thinkingConfig = _sentinel,
+    Object? safetySettings = _sentinel,
   }) {
     return LiveConnectConfig(
       responseModalities:
@@ -745,6 +755,12 @@ class LiveConnectConfig {
       explicitVadSignal: identical(explicitVadSignal, _sentinel)
           ? this.explicitVadSignal
           : explicitVadSignal as bool?,
+      thinkingConfig: identical(thinkingConfig, _sentinel)
+          ? this.thinkingConfig
+          : thinkingConfig,
+      safetySettings: identical(safetySettings, _sentinel)
+          ? this.safetySettings
+          : safetySettings,
     );
   }
 }

@@ -58,6 +58,7 @@ class _TestModel extends BaseLlm {
     }
   }
 
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     callCount++;
     if (connectError != null) {

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 /// JSON-compatible map type used across model and tool payloads.
 typedef JsonMap = Map<String, dynamic>;
 
@@ -499,6 +501,9 @@ Object? _deepCopyValue(Object? value) {
       for (final MapEntry<Object?, Object?> entry in value.entries)
         entry.key: _deepCopyValue(entry.value),
     };
+  }
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
   }
   if (value is List<int>) {
     return List<int>.from(value);

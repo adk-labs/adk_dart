@@ -383,22 +383,105 @@ List<Map<String, Object?>> _ensureToolResults(
       j += 1;
     }
 
-    if (j < messages.length || answeredIds.isNotEmpty) {
-      for (final Object? tc in rawToolCalls) {
-        final Map<String, Object?> tcMap = _asMap(tc);
-        final String? tcId = tcMap['id'] == null ? null : '${tcMap['id']}';
-        if (tcId != null && tcId.isNotEmpty && !answeredIds.contains(tcId)) {
-          repaired.add(<String, Object?>{
-            'role': toolRole,
-            'tool_call_id': tcId,
-            'content': _missingToolResultContent,
-          });
-        }
+    for (final Object? tc in rawToolCalls) {
+      final Map<String, Object?> tcMap = _asMap(tc);
+      final String? tcId = tcMap['id'] == null ? null : '${tcMap['id']}';
+      if (tcId != null && tcId.isNotEmpty && !answeredIds.contains(tcId)) {
+        repaired.add(<String, Object?>{
+          'role': toolRole,
+          'tool_call_id': tcId,
+          'content': _missingToolResultContent,
+        });
       }
     }
     i = j;
   }
   return repaired;
+}
+
+List<Part> _functionResponseMediaParts(FunctionResponse functionResponse) {
+  final List<Part> mediaParts = <Part>[];
+  final List<Part>? frParts = functionResponse.parts;
+  if (frParts == null || frParts.isEmpty) {
+    return mediaParts;
+  }
+  for (final Part frPart in frParts) {
+    if (frPart.inlineData != null || frPart.fileData != null) {
+      mediaParts.add(frPart.copyWith());
+    }
+  }
+  return mediaParts;
+}
+
+bool _isOllamaChatProvider(String model, String? customProvider) {
+  if (customProvider != null &&
+      customProvider.trim().toLowerCase() == 'ollama_chat') {
+    return true;
+  }
+  return model.trim().toLowerCase().startsWith('ollama_chat');
+}
+
+const Set<String> _ollamaMediaBlockTypes = <String>{
+  'image_url',
+  'video_url',
+  'audio_url',
+};
+
+Object? _flattenOllamaContent(Object? content) {
+  if (content == null || content is String) {
+    return content;
+  }
+  if (content is Map) {
+    return jsonEncode(content);
+  }
+  if (content is! List) {
+    return '$content';
+  }
+  for (final Object? block in content) {
+    if (block is Map && _ollamaMediaBlockTypes.contains(block['type'])) {
+      return content;
+    }
+  }
+  final List<String> textParts = <String>[];
+  for (final Object? block in content) {
+    if (block is Map &&
+        block['type'] == 'text' &&
+        block['text'] is String &&
+        (block['text'] as String).isNotEmpty) {
+      textParts.add(block['text'] as String);
+    }
+  }
+  if (textParts.isNotEmpty) {
+    return textParts.join('\n');
+  }
+  return jsonEncode(content);
+}
+
+List<Map<String, Object?>> _normalizeOllamaChatMessages(
+  List<Map<String, Object?>> messages, {
+  String model = '',
+  String? customProvider,
+}) {
+  if (!_isOllamaChatProvider(model, customProvider)) {
+    return messages;
+  }
+  return <Map<String, Object?>>[
+    for (final Map<String, Object?> msg in messages)
+      <String, Object?>{
+        ...msg,
+        if (msg.containsKey('content'))
+          'content': _flattenOllamaContent(msg['content']),
+      },
+  ];
+}
+
+bool _isHttpUrl(String uri) {
+  final String lower = uri.trim().toLowerCase();
+  return lower.startsWith('http://') || lower.startsWith('https://');
+}
+
+bool _looksLikeOpenAiFileId(String uri) {
+  return uri.startsWith('file-');
 }
 
 List<Map<String, Object?>> _contentToMessages(
@@ -410,19 +493,38 @@ List<Map<String, Object?>> _contentToMessages(
   final String toolRole = _toolResponseRoleForModel(model, baseUrl: baseUrl);
   final List<Map<String, Object?>> output = <Map<String, Object?>>[];
   final List<Map<String, Object?>> toolResponses = <Map<String, Object?>>[];
+  final List<Part> nonToolParts = <Part>[];
   final List<Map<String, Object?>> toolCalls = <Map<String, Object?>>[];
   final List<Map<String, Object?>> parts = <Map<String, Object?>>[];
   final List<Part> reasoningParts = <Part>[];
 
   for (final Part part in content.parts) {
     if (part.functionResponse != null) {
+      final FunctionResponse functionResponse = part.functionResponse!;
       toolResponses.add(<String, Object?>{
         'role': toolRole,
-        'tool_call_id': part.functionResponse!.id,
-        'content': jsonEncode(part.functionResponse!.response),
+        'tool_call_id': functionResponse.id,
+        'content': jsonEncode(functionResponse.response),
       });
+      nonToolParts.addAll(_functionResponseMediaParts(functionResponse));
       continue;
     }
+    nonToolParts.add(part);
+  }
+
+  if (toolResponses.isNotEmpty && nonToolParts.isEmpty) {
+    return toolResponses;
+  }
+  if (toolResponses.isNotEmpty && nonToolParts.isNotEmpty) {
+    final List<Map<String, Object?>> followUp = _contentToMessages(
+      Content(role: content.role, parts: nonToolParts),
+      model: model,
+      baseUrl: baseUrl,
+    );
+    return <Map<String, Object?>>[...toolResponses, ...followUp];
+  }
+
+  for (final Part part in content.parts) {
     if (part.functionCall != null) {
       final Map<String, Object?> toolCall = <String, Object?>{
         'id': part.functionCall!.id ?? 'call_${part.functionCall!.name}',
@@ -460,7 +562,15 @@ List<Map<String, Object?>> _contentToMessages(
       continue;
     }
     if (part.inlineData != null) {
-      final String mimeType = part.inlineData!.mimeType;
+      final String mimeType =
+          part.inlineData!.mimeType.split(';').first.trim().toLowerCase();
+      if (mimeType.startsWith('text/')) {
+        parts.add(<String, Object?>{
+          'type': 'text',
+          'text': utf8.decode(part.inlineData!.data, allowMalformed: true),
+        });
+        continue;
+      }
       final String encodedData = base64Encode(part.inlineData!.data);
       if (_isAudioMimeType(mimeType)) {
         parts.add(<String, Object?>{
@@ -470,20 +580,63 @@ List<Map<String, Object?>> _contentToMessages(
             'format': _audioFormatFromMimeType(mimeType),
           },
         });
-      } else {
+      } else if (mimeType.startsWith('video/')) {
+        parts.add(<String, Object?>{
+          'type': 'video_url',
+          'video_url': <String, Object?>{
+            'url': 'data:$mimeType;base64,$encodedData',
+          },
+        });
+      } else if (mimeType.startsWith('image/')) {
         parts.add(<String, Object?>{
           'type': 'image_url',
           'image_url': <String, Object?>{
             'url': 'data:$mimeType;base64,$encodedData',
           },
         });
+      } else {
+        parts.add(<String, Object?>{
+          'type': 'file',
+          'file': <String, Object?>{
+            'file_data': 'data:$mimeType;base64,$encodedData',
+          },
+        });
       }
     } else if (part.fileData != null && part.fileData!.fileUri.isNotEmpty) {
-      final String mimeType = part.fileData!.mimeType ?? '';
+      final String fileUri = part.fileData!.fileUri;
+      final String provider = LiteLlm.getProviderFromModel(model);
+      if ((provider == 'openai' || provider == 'azure') &&
+          _looksLikeOpenAiFileId(fileUri)) {
+        parts.add(<String, Object?>{
+          'type': 'file',
+          'file': <String, Object?>{'file_id': fileUri},
+        });
+        continue;
+      }
+      final String mimeType =
+          (part.fileData!.mimeType ?? '').split(';').first.trim().toLowerCase();
+      if ((provider == 'openai' || provider == 'azure') &&
+          _isHttpUrl(fileUri) &&
+          mimeType.isNotEmpty) {
+        if (mimeType.startsWith('image/')) {
+          parts.add(<String, Object?>{
+            'type': 'image_url',
+            'image_url': <String, Object?>{'url': fileUri},
+          });
+          continue;
+        }
+        if (mimeType.startsWith('video/')) {
+          parts.add(<String, Object?>{
+            'type': 'video_url',
+            'video_url': <String, Object?>{'url': fileUri},
+          });
+          continue;
+        }
+      }
       if (mimeType.isEmpty || mimeType == 'application/octet-stream') {
         final String typeLabel = mimeType.isEmpty ? '(unknown)' : mimeType;
         final String redactedFileUri = redactFileUriForLog(
-          part.fileData!.fileUri,
+          fileUri,
           displayName: part.fileData!.displayName,
         );
         throw ArgumentError(
@@ -492,24 +645,22 @@ List<Map<String, Object?>> _contentToMessages(
           "type on `file_data.mime_type`.",
         );
       }
-      final String provider = LiteLlm.getProviderFromModel(model);
       if (_isAudioMimeType(mimeType) &&
           (provider == 'openai' || provider == 'azure')) {
         parts.add(<String, Object?>{
           'type': 'text',
-          'text': '[File reference: "${part.fileData!.fileUri}"]',
+          'text': '[File reference: "$fileUri"]',
         });
       } else {
         parts.add(<String, Object?>{
-          'type': 'file_url',
-          'file_url': <String, Object?>{'url': part.fileData!.fileUri},
+          'type': 'file',
+          'file': <String, Object?>{
+            'file_id': fileUri,
+            'format': mimeType,
+          },
         });
       }
     }
-  }
-
-  if (toolResponses.isNotEmpty) {
-    return toolResponses;
   }
 
   final Map<String, Object?> message = <String, Object?>{'role': role};
@@ -916,7 +1067,18 @@ Part? _tryParseFunctionCall(
   if (parsedArgs == null) {
     return null;
   }
-  final String? callId = callMap['id'] == null ? null : '${callMap['id']}';
+  final String? rawCallId = callMap['id'] == null ? null : '${callMap['id']}';
+  String? callId = rawCallId;
+  if (rawCallId != null && rawCallId.contains(_thoughtSignatureSeparator)) {
+    final int sepIdx = rawCallId.indexOf(_thoughtSignatureSeparator);
+    final String prefix = rawCallId.substring(0, sepIdx);
+    final String suffix = rawCallId.substring(
+      sepIdx + _thoughtSignatureSeparator.length,
+    );
+    if (_decodeThoughtSignature(suffix) != null) {
+      callId = prefix;
+    }
+  }
   final int callIndex = callMap['index'] is num
       ? (callMap['index'] as num).toInt()
       : fallbackIndex;
@@ -940,86 +1102,6 @@ Part? _tryParseFunctionCall(
     return part;
   }
   return part.copyWith(thoughtSignature: thoughtSignature);
-}
-
-LlmResponse _parseStreamCompletionChunk(
-  Map<String, Object?> response, {
-  required Map<int, List<int>> pendingToolSignatures,
-  bool parseInlineToolCalls = true,
-  bool allowBareJson = true,
-}) {
-  final List<Object?> choices =
-      (response['choices'] as List<Object?>?) ?? <Object?>[];
-  if (choices.isEmpty) {
-    return LiteLlm.parseCompletionResponse(
-      response,
-      parseInlineToolCalls: parseInlineToolCalls,
-      allowBareJson: allowBareJson,
-    );
-  }
-  final Map<String, Object?> first = _asMap(choices.first);
-  final Map<String, Object?> message = _asMap(first['message']);
-  final Map<String, Object?> delta = _asMap(first['delta']);
-  final Map<String, Object?> effectiveMessage = message.isNotEmpty
-      ? message
-      : delta;
-  final List<Object?> toolCalls =
-      (effectiveMessage['tool_calls'] as List<Object?>?) ?? <Object?>[];
-  if (toolCalls.isEmpty) {
-    return LiteLlm.parseCompletionResponse(
-      response,
-      parseInlineToolCalls: parseInlineToolCalls,
-      allowBareJson: allowBareJson,
-    );
-  }
-  final List<Object?> filteredToolCalls = <Object?>[];
-  for (int i = 0; i < toolCalls.length; i += 1) {
-    final Map<String, Object?> callMap = _asMap(toolCalls[i]);
-    final Map<String, Object?> fn = _asMap(callMap['function']);
-    final String name = '${fn['name'] ?? ''}';
-    final String args = '${fn['arguments'] ?? ''}';
-    final int idx = callMap['index'] is num
-        ? (callMap['index'] as num).toInt()
-        : i;
-    final List<int>? sig = _extractThoughtSignatureFromToolCall(callMap);
-    if (name.isEmpty && args.isEmpty) {
-      if (sig != null) {
-        pendingToolSignatures[idx] = sig;
-      }
-      continue;
-    }
-    if (sig == null && pendingToolSignatures.containsKey(idx)) {
-      final String encoded = base64Encode(pendingToolSignatures.remove(idx)!);
-      filteredToolCalls.add(<String, Object?>{
-        ...callMap,
-        'provider_specific_fields': <String, Object?>{
-          ..._asMap(callMap['provider_specific_fields']),
-          'thought_signature': encoded,
-        },
-      });
-    } else {
-      if (sig != null) {
-        pendingToolSignatures.remove(idx);
-      }
-      filteredToolCalls.add(callMap);
-    }
-  }
-  final Map<String, Object?> patchedMessage = <String, Object?>{
-    ...effectiveMessage,
-    'tool_calls': filteredToolCalls,
-  };
-  final Map<String, Object?> patchedFirst = <String, Object?>{
-    ...first,
-    if (message.isNotEmpty) 'message': patchedMessage else 'delta': patchedMessage,
-  };
-  return LiteLlm.parseCompletionResponse(
-    <String, Object?>{
-      ...response,
-      'choices': <Object?>[patchedFirst],
-    },
-    parseInlineToolCalls: false,
-    allowBareJson: false,
-  );
 }
 
 const int _anthropicMinThinkingBudgetTokens = 1024;

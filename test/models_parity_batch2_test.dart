@@ -62,6 +62,22 @@ class _FakeLiveSession implements GeminiLiveSession {
   }
 
   @override
+  Future<void> sendRealtimeAudio({required RealtimeBlob blob}) async {
+    lastRealtimeBlob = blob;
+  }
+
+  @override
+  Future<void> sendRealtimeVideo({required RealtimeBlob blob}) async {
+    lastRealtimeBlob = blob;
+  }
+
+  @override
+  Future<void> sendActivityStart() async {}
+
+  @override
+  Future<void> sendActivityEnd() async {}
+
+  @override
   Future<void> sendContextUpdate({
     Content? systemInstruction,
     List<ToolDeclaration>? tools,
@@ -173,7 +189,7 @@ void main() {
 
       expect(metadata, isNotNull);
       expect(metadata!.cacheName, isNull);
-      expect(metadata.contentsCount, 1);
+      expect(metadata.contentsCount, 0);
       expect(request.cacheMetadata, isA<CacheMetadata>());
     });
 
@@ -230,10 +246,10 @@ void main() {
 
         expect(metadata, isNotNull);
         expect(metadata!.cacheName, 'caches/existing');
-        expect(metadata.invocationsUsed, 1);
+        expect(metadata.invocationsUsed, 0);
         expect(request.config.cachedContent, 'caches/existing');
         expect(request.config.systemInstruction, isNull);
-        expect(request.contents, isEmpty);
+        expect(request.contents, hasLength(1));
       },
     );
 
@@ -1703,8 +1719,10 @@ void main() {
         stream: false,
       );
 
+      final List<Object?> messages = payload['messages'] as List<Object?>;
+      expect(messages, hasLength(2));
       final Map<String, Object?> message =
-          (payload['messages'] as List<Object?>).single as Map<String, Object?>;
+          messages.first as Map<String, Object?>;
       final Map<String, Object?> toolCall =
           (message['tool_calls'] as List<Object?>).single
               as Map<String, Object?>;
@@ -1790,7 +1808,7 @@ void main() {
 
       final Map<String, Object?> nativeTool = tools[0] as Map<String, Object?>;
       expect(nativeTool['google_search'], <String, Object?>{'custom': 'param'});
-      expect(nativeTool['googleSearch'], <String, Object?>{'custom': 'param'});
+      expect(nativeTool.containsKey('googleSearch'), isFalse);
 
       final Map<String, Object?> funcTool = tools[1] as Map<String, Object?>;
       expect(funcTool['type'], 'function');
@@ -1883,9 +1901,13 @@ void main() {
         stream: true,
       ).toList();
 
-      expect(responses.length, 2);
+      expect(responses.length, 3);
+      expect(responses[0].partial, isTrue);
       expect(responses[0].content?.parts.single.text, 'Hello');
+      expect(responses[1].partial, isTrue);
       expect(responses[1].content?.parts.single.text, ' world');
+      expect(responses[2].partial, isFalse);
+      expect(responses[2].content?.parts.single.text, 'Hello world');
     });
   });
 }

@@ -50,6 +50,18 @@ class MockGeminiRestTransport implements GeminiRestTransport {
   }
 
   @override
+  Future<Map<String, Object?>> getInteraction({
+    required String apiKey,
+    required String interactionId,
+    String? baseUrl,
+    String apiVersion = 'v1beta',
+    Map<String, String>? headers,
+    HttpRetryOptions? retryOptions,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
   Stream<Map<String, Object?>> streamCreateInteraction({
     required String apiKey,
     required Map<String, Object?> payload,

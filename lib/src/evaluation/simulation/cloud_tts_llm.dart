@@ -264,6 +264,7 @@ class CloudTtsLlm extends BaseLlm {
   }
 
   /// Opens a live [BaseLlmConnection] backed by this TTS adapter.
+  @override
   BaseLlmConnection connect(LlmRequest request) {
     return CloudTtsLlmConnection(llm: this, initialRequest: request);
   }

@@ -197,6 +197,7 @@ class RoutedLlm extends BaseLlm {
   }
 
   /// Creates a live connection by delegating to the model selected by [router].
+  @override
   Future<BaseLlmConnection> connect(LlmRequest request) async {
     final Stream<BaseLlmConnection> stream =
         runWithRouting<BaseLlm, LlmRequest, BaseLlmConnection>(

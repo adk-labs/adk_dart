@@ -45,6 +45,8 @@ class Event extends LlmResponse {
     super.content,
     super.partial,
     super.turnComplete,
+    super.turnCompleteReason,
+    super.interactionStatus,
     super.finishReason,
     super.errorCode,
     super.errorMessage,
@@ -314,6 +316,8 @@ class Event extends LlmResponse {
     Object? content = _sentinel,
     Object? partial = _sentinel,
     Object? turnComplete = _sentinel,
+    Object? turnCompleteReason = _sentinel,
+    Object? interactionStatus = _sentinel,
     Object? finishReason = _sentinel,
     Object? errorCode = _sentinel,
     Object? errorMessage = _sentinel,
@@ -371,6 +375,12 @@ class Event extends LlmResponse {
       turnComplete: identical(turnComplete, _sentinel)
           ? this.turnComplete
           : turnComplete as bool?,
+      turnCompleteReason: identical(turnCompleteReason, _sentinel)
+          ? this.turnCompleteReason
+          : turnCompleteReason as String?,
+      interactionStatus: identical(interactionStatus, _sentinel)
+          ? this.interactionStatus
+          : interactionStatus as String?,
       finishReason: identical(finishReason, _sentinel)
           ? this.finishReason
           : finishReason as String?,

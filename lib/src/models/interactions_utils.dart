@@ -128,12 +128,13 @@ Map<String, Object?>? convertPartToInteractionContent(Part part) {
   }
   if (part.executableCode != null) {
     final Map<String, Object?> codeMap = _asMap(part.executableCode);
+    final String rawLang = _stringValue(codeMap['language']) ?? 'python';
     return <String, Object?>{
       'type': 'code_execution_call',
       'id': '',
       'arguments': <String, Object?>{
         'code': _stringValue(codeMap['code']) ?? '${part.executableCode}',
-        'language': _stringValue(codeMap['language']) ?? 'PYTHON',
+        'language': rawLang.toLowerCase(),
       },
     };
   }
@@ -430,16 +431,16 @@ List<Content> getLatestUserContents(List<Content> contents) {
   }
 
   final Content preceding = contents[userStartIndex - 1];
-  if (preceding.role != 'model') {
+  final List<Part> signatureParts = preceding.parts
+      .where((Part part) => part.thoughtSignature != null)
+      .toList(growable: false);
+  if (signatureParts.isEmpty) {
     return latestUserContents;
   }
-  final bool hasFunctionCall = preceding.parts.any(
-    (Part part) => part.functionCall != null,
-  );
-  if (!hasFunctionCall) {
-    return latestUserContents;
-  }
-  return <Content>[preceding, ...latestUserContents];
+  return <Content>[
+    Content(role: 'model', parts: signatureParts),
+    ...latestUserContents,
+  ];
 }
 
 Map<String, Object?>? _buildUsageMetadata(Map<String, Object?>? usage) {
@@ -968,6 +969,36 @@ LlmResponse? convertInteractionEventToLlmResponse(
       }
       return null;
     }
+    if (deltaType == 'image' ||
+        deltaType == 'audio' ||
+        deltaType == 'video' ||
+        deltaType == 'document') {
+      final Part? part = convertInteractionOutputToPart(delta);
+      if (part == null) {
+        return null;
+      }
+      targetParts.add(part.copyWith());
+      return LlmResponse(
+        modelVersion: fallbackModelVersion,
+        content: Content(role: 'model', parts: <Part>[part]),
+        partial: false,
+        turnComplete: false,
+        interactionId: interactionId,
+      );
+    }
+    if (deltaType == 'code_execution_call' ||
+        deltaType == 'code_execution_result' ||
+        deltaType == 'google_search_call' ||
+        deltaType == 'google_search_result' ||
+        deltaType == 'url_context_call' ||
+        deltaType == 'url_context_result' ||
+        deltaType == 'function_result') {
+      final Part? part = convertInteractionOutputToPart(delta);
+      if (part != null) {
+        targetParts.add(part.copyWith());
+      }
+      return null;
+    }
     return null;
   }
 
@@ -1116,12 +1147,37 @@ LlmResponse? convertInteractionEventToLlmResponse(
     final Map<String, Object?> targetInteraction = interaction.isNotEmpty
         ? interaction
         : event;
+    final String? envId =
+        _stringValue(targetInteraction['environment_id']) ??
+        _stringValue(targetInteraction['environmentId']);
+    if (targetParts.isNotEmpty) {
+      return LlmResponse(
+        modelVersion:
+            _stringValue(targetInteraction['model']) ?? fallbackModelVersion,
+        content: Content(
+          role: 'model',
+          parts: targetParts
+              .map((Part part) => part.copyWith())
+              .toList(growable: false),
+        ),
+        usageMetadata:
+            _buildUsageMetadata(_asMap(targetInteraction['usage'])) ??
+            _buildUsageMetadata(streamState?.totalUsage),
+        partial: false,
+        turnComplete: true,
+        finishReason: 'STOP',
+        interactionId:
+            _stringValue(targetInteraction['id']) ?? interactionId,
+        environmentId: envId,
+      );
+    }
     final LlmResponse response = convertInteractionToLlmResponse(
       targetInteraction,
       fallbackModelVersion: fallbackModelVersion,
     );
     response.usageMetadata ??= _buildUsageMetadata(streamState?.totalUsage);
     response.interactionId ??= interactionId;
+    response.environmentId ??= envId;
     return response;
   }
 
@@ -1160,10 +1216,17 @@ LlmResponse? convertInteractionEventToLlmResponse(
   }
 
   if (eventType == 'error') {
+    final Map<String, Object?> errorMap = _asMap(event['error']);
     return LlmResponse(
       modelVersion: fallbackModelVersion,
-      errorCode: _stringValue(event['code']) ?? 'UNKNOWN_ERROR',
-      errorMessage: _stringValue(event['message']) ?? 'Unknown error.',
+      errorCode:
+          _stringValue(errorMap['code']) ??
+          _stringValue(event['code']) ??
+          'UNKNOWN_ERROR',
+      errorMessage:
+          _stringValue(errorMap['message']) ??
+          _stringValue(event['message']) ??
+          'Unknown error.',
       turnComplete: true,
       interactionId: interactionId,
     );
@@ -1226,6 +1289,7 @@ Stream<LlmResponse> generateContentViaInteractions({
     llmRequest.config,
   );
 
+  final String? serviceTier = llmRequest.serviceTier;
   final Map<String, Object?> payload = <String, Object?>{
     'model': model,
     'input': inputTurns,
@@ -1235,6 +1299,10 @@ Stream<LlmResponse> generateContentViaInteractions({
     if (generationConfig.isNotEmpty) 'generation_config': generationConfig,
     if (previousInteractionId case final String id when id.isNotEmpty)
       'previous_interaction_id': id,
+    if (serviceTier != null && serviceTier.isNotEmpty) ...<String, Object?>{
+      'service_tier': serviceTier,
+      if (serviceTier == 'deferred') 'background': true,
+    },
   };
 
   final Map<String, String> effectiveHeaders = mergeTrackingHeaders(
@@ -1248,6 +1316,7 @@ Stream<LlmResponse> generateContentViaInteractions({
     final List<Part> aggregatedParts = streamState.parts;
     final Map<int, Part> fcPartsByIndex = streamState.fcPartsByIndex;
     String? currentInteractionId;
+    String? currentEnvironmentId;
     bool emittedTerminal = false;
     await for (final Map<String, Object?> event
         in restTransport.streamCreateInteraction(
@@ -1263,6 +1332,11 @@ Stream<LlmResponse> generateContentViaInteractions({
           _stringValue(event['interaction_id']) ??
           _stringValue(event['interactionId']) ??
           _stringValue(_asMap(event['interaction'])['id']);
+      currentEnvironmentId ??=
+          _stringValue(event['environment_id']) ??
+          _stringValue(event['environmentId']) ??
+          _stringValue(_asMap(event['interaction'])['environment_id']) ??
+          _stringValue(_asMap(event['interaction'])['environmentId']);
 
       final LlmResponse? response = convertInteractionEventToLlmResponse(
         event,
@@ -1276,6 +1350,7 @@ Stream<LlmResponse> generateContentViaInteractions({
         continue;
       }
       response.interactionId ??= currentInteractionId;
+      response.environmentId ??= currentEnvironmentId;
       currentInteractionId ??= response.interactionId;
       emittedTerminal = emittedTerminal || response.turnComplete == true;
       yield response;
@@ -1300,19 +1375,42 @@ Stream<LlmResponse> generateContentViaInteractions({
     return;
   }
 
-  final Map<String, Object?> interaction = await restTransport
-      .createInteraction(
-        apiKey: apiKey,
-        payload: payload,
-        baseUrl: baseUrl,
-        apiVersion: apiVersion,
-        headers: effectiveHeaders,
-        retryOptions: retryOptions,
-      );
-  yield convertInteractionToLlmResponse(
+  Map<String, Object?> interaction = await restTransport.createInteraction(
+    apiKey: apiKey,
+    payload: payload,
+    baseUrl: baseUrl,
+    apiVersion: apiVersion,
+    headers: effectiveHeaders,
+    retryOptions: retryOptions,
+  );
+  const Set<String> pendingStatuses = <String>{'in_progress', 'queued'};
+  String status = _stringValue(interaction['status']) ?? '';
+  final String? interactionId =
+      _stringValue(interaction['id']) ??
+      _stringValue(interaction['interaction_id']) ??
+      _stringValue(interaction['interactionId']);
+  while (pendingStatuses.contains(status) &&
+      interactionId != null &&
+      interactionId.isNotEmpty) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+    interaction = await restTransport.getInteraction(
+      apiKey: apiKey,
+      interactionId: interactionId,
+      baseUrl: baseUrl,
+      apiVersion: apiVersion,
+      headers: effectiveHeaders,
+      retryOptions: retryOptions,
+    );
+    status = _stringValue(interaction['status']) ?? '';
+  }
+  final LlmResponse response = convertInteractionToLlmResponse(
     interaction,
     fallbackModelVersion: model,
   );
+  response.environmentId ??=
+      _stringValue(interaction['environment_id']) ??
+      _stringValue(interaction['environmentId']);
+  yield response;
 }
 
 String _contentTypeFromMimeType(String? mimeType) {

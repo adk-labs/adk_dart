@@ -447,7 +447,12 @@ Map<String, dynamic> _serializePart(Part part) {
     result['functionCall'] = <String, dynamic>{
       'name': part.functionCall!.name,
       'args': _serializeDynamic(part.functionCall!.args),
-      if (part.functionCall!.id != null) 'id': part.functionCall!.id,
+      if (part.functionCall!.id != null && part.functionCall!.id!.isNotEmpty)
+        'id': part.functionCall!.id,
+      if (part.functionCall!.partialArgs != null)
+        'partialArgs': _serializeDynamic(part.functionCall!.partialArgs),
+      if (part.functionCall!.willContinue != null)
+        'willContinue': part.functionCall!.willContinue,
     };
   }
   if (part.functionResponse != null) {
@@ -534,9 +539,6 @@ Object? _serializeDynamic(Object? value) {
     return value;
   }
   if (value is Uint8List) {
-    return base64Encode(value);
-  }
-  if (value is List<int>) {
     return base64Encode(value);
   }
   if (value is List) {

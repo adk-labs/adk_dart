@@ -6,10 +6,12 @@ import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'base_llm.dart';
+import 'google_llm.dart';
+import 'lite_llm.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
-import 'google_llm.dart';
 import '../types/content.dart';
+import '../utils/variant_utils.dart';
 
 /// Gemma model adapter implemented on top of Gemini transport behavior.
 ///
@@ -24,7 +26,11 @@ import '../types/content.dart';
 class GemmaLlm extends BaseLlm {
   /// Creates a Gemma adapter for [model].
   GemmaLlm({super.model = 'gemma-3-27b-it', GeminiGenerateHook? generateHook})
-    : _delegate = Gemini(model: model, generateHook: generateHook);
+    : _delegate = Gemini(
+        model: model,
+        apiBackendOverride: GoogleLLMVariant.geminiApi,
+        generateHook: generateHook,
+      );
 
   final Gemini _delegate;
 
@@ -63,6 +69,45 @@ class GemmaLlm extends BaseLlm {
       if (!isGemma4) {
         _extractFunctionCallsFromResponse(response);
       }
+      yield response;
+    }
+  }
+}
+
+/// Integration for Gemma 3 models running locally via Ollama.
+///
+/// This class is for Gemma 3 only. For Gemma 4 and later on Ollama, use
+/// [LiteLlm] directly (e.g., `LiteLlm(model: 'ollama_chat/gemma4:<size>')`).
+class Gemma3Ollama extends LiteLlm {
+  /// Creates a Gemma 3 Ollama adapter for [model].
+  Gemma3Ollama({
+    super.model = 'ollama/gemma3:12b',
+    super.customProvider = '',
+    super.completionsInvoker,
+    super.generateHook,
+    super.apiKey,
+    super.baseUrl,
+  });
+
+  /// Regex patterns supported by this adapter.
+  static List<RegExp> supportedModels() {
+    return <RegExp>[RegExp(r'ollama/gemma3.*')];
+  }
+
+  /// Sends a request to Gemma via Ollama/LiteLLM.
+  @override
+  Stream<LlmResponse> generateContent(
+    LlmRequest request, {
+    bool stream = false,
+  }) async* {
+    final LlmRequest prepared = request.sanitizedForModelCall();
+    _moveFunctionCallsIntoSystemInstruction(prepared);
+
+    await for (final LlmResponse response in super.generateContent(
+      prepared,
+      stream: stream,
+    )) {
+      _extractFunctionCallsFromResponse(response);
       yield response;
     }
   }
@@ -225,9 +270,6 @@ Object? _toJsonEncodable(Object? value, {bool excludeNullFields = false}) {
   if (value is Uint8List) {
     return base64Encode(value);
   }
-  if (value is List<int>) {
-    return base64Encode(value);
-  }
   if (value is Map) {
     final Map<String, Object?> out = <String, Object?>{};
     for (final MapEntry<Object?, Object?> entry in value.entries) {
@@ -321,7 +363,7 @@ String _buildGemmaFunctionSystemInstruction(
 }
 
 void _extractFunctionCallsFromResponse(LlmResponse llmResponse) {
-  if (llmResponse.partial == true) {
+  if (llmResponse.partial == true || llmResponse.turnComplete == true) {
     return;
   }
 

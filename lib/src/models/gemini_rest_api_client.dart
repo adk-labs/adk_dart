@@ -67,6 +67,20 @@ abstract class GeminiRestTransport {
     );
   }
 
+  /// Polls an existing interaction by [interactionId].
+  Future<Map<String, Object?>> getInteraction({
+    required String apiKey,
+    required String interactionId,
+    String? baseUrl,
+    String apiVersion = 'v1beta',
+    Map<String, String>? headers,
+    HttpRetryOptions? retryOptions,
+  }) {
+    throw UnsupportedError(
+      'Interactions API is not supported by this transport.',
+    );
+  }
+
   /// Calls the streaming interactions endpoint.
   Stream<Map<String, Object?>> streamCreateInteraction({
     required String apiKey,
@@ -167,6 +181,56 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
       headers: headers,
       retryOptions: retryOptions,
     );
+  }
+
+  @override
+  Future<Map<String, Object?>> getInteraction({
+    required String apiKey,
+    required String interactionId,
+    String? baseUrl,
+    String apiVersion = 'v1beta',
+    Map<String, String>? headers,
+    HttpRetryOptions? retryOptions,
+  }) async {
+    final String normalizedBase = _normalizeBaseUrl(baseUrl ?? defaultBaseUrl);
+    final Uri base = Uri.parse(normalizedBase);
+    final Uri uri = base.resolve('$apiVersion/interactions/$interactionId');
+    final _ResolvedRetryConfig resolved = _resolveRetryConfig(retryOptions);
+    for (int attempt = 1; attempt <= resolved.attempts; attempt += 1) {
+      try {
+        final http.Response response = await _httpClient.get(
+          uri,
+          headers: _buildHeaders(apiKey: apiKey, headers: headers),
+        );
+        if (response.statusCode >= 400) {
+          final GeminiRestApiException exception = GeminiRestApiException(
+            response.statusCode,
+            _extractErrorMessage(response.body),
+            responseBody: response.body,
+          );
+          if (attempt < resolved.attempts &&
+              resolved.retryStatusCodes.contains(response.statusCode)) {
+            await Future<void>.delayed(
+              _retryDelay(resolved: resolved, attempt: attempt),
+            );
+            continue;
+          }
+          throw exception;
+        }
+        return _decodeJsonObject(response.body);
+      } on GeminiRestApiException {
+        rethrow;
+      } on Exception catch (error) {
+        if (attempt < resolved.attempts && _isRetriableException(error)) {
+          await Future<void>.delayed(
+            _retryDelay(resolved: resolved, attempt: attempt),
+          );
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw StateError('Unreachable retry state');
   }
 
   /// Sends a streaming interactions request.

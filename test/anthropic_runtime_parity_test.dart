@@ -258,9 +258,13 @@ void main() {
             )
             .toList();
 
-        expect(responses, hasLength(2));
+        expect(responses, hasLength(4));
         expect(responses.first.partial, isTrue);
         expect(responses.first.content?.parts.single.text, 'Checking.');
+        expect(responses[1].partial, isTrue);
+        expect(responses[1].content?.parts.single.functionCall?.name, 'get_weather');
+        expect(responses[2].partial, isTrue);
+        expect(responses[2].content?.parts.single.functionCall?.partialArgs, isNotEmpty);
         expect(responses.last.partial, isFalse);
         expect(responses.last.content?.parts, hasLength(2));
         expect(responses.last.content?.parts[0].text, 'Checking.');
