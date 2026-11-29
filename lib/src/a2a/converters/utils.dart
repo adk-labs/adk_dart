@@ -47,9 +47,9 @@ String toA2aContextId(String appName, String userId, String sessionId) {
   }
   return <String>[
     adkContextIdPrefix,
-    appName,
-    userId,
-    sessionId,
+    Uri.encodeComponent(appName),
+    Uri.encodeComponent(userId),
+    Uri.encodeComponent(sessionId),
   ].join(adkContextIdSeparator);
 }
 
@@ -67,14 +67,25 @@ String toA2aContextId(String appName, String userId, String sessionId) {
   }
 
   final String prefix = parts[0];
-  final String appName = parts[1];
-  final String userId = parts[2];
-  final String sessionId = parts[3];
-
   if (prefix != adkContextIdPrefix ||
-      appName.isEmpty ||
-      userId.isEmpty ||
-      sessionId.isEmpty) {
+      parts[1].isEmpty ||
+      parts[2].isEmpty ||
+      parts[3].isEmpty) {
+    return (null, null, null);
+  }
+
+  final String appName;
+  final String userId;
+  final String sessionId;
+  try {
+    appName = Uri.decodeComponent(parts[1]);
+    userId = Uri.decodeComponent(parts[2]);
+    sessionId = Uri.decodeComponent(parts[3]);
+  } on ArgumentError {
+    return (null, null, null);
+  }
+
+  if (appName.isEmpty || userId.isEmpty || sessionId.isEmpty) {
     return (null, null, null);
   }
 

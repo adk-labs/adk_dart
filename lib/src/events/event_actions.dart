@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../auth/auth_tool.dart';
+import '../tools/tool_confirmation.dart';
 import '../types/content.dart';
 import 'ui_widget.dart';
 
@@ -176,11 +178,11 @@ Map<String, Object?> eventActionsToJson(EventActions actions) {
       'transferReason': actions.transferReason,
     if (actions.escalate != null) 'escalate': actions.escalate,
     if (actions.requestedAuthConfigs.isNotEmpty)
-      'requestedAuthConfigs': Map<String, Object>.from(
+      'requestedAuthConfigs': _coerceBytesObjectMap(
         actions.requestedAuthConfigs,
       ),
     if (actions.requestedToolConfirmations.isNotEmpty)
-      'requestedToolConfirmations': Map<String, Object>.from(
+      'requestedToolConfirmations': _coerceBytesObjectMap(
         actions.requestedToolConfirmations,
       ),
     if (actions.renderUiWidgets.isNotEmpty)
@@ -206,6 +208,13 @@ Map<String, Object?> eventActionsToJson(EventActions actions) {
   };
 }
 
+Map<String, Object> _coerceBytesObjectMap(Map<String, Object> source) {
+  return <String, Object>{
+    for (final MapEntry<String, Object> entry in source.entries)
+      entry.key: _coerceBytesInValue(entry.value) ?? entry.value,
+  };
+}
+
 Map<String, Object?> _coerceBytesMap(Map<String, Object?> source) {
   return <String, Object?>{
     for (final MapEntry<String, Object?> entry in source.entries)
@@ -214,12 +223,21 @@ Map<String, Object?> _coerceBytesMap(Map<String, Object?> source) {
 }
 
 Object? _coerceBytesInValue(Object? value) {
+  if (value == null || value is bool || value is num || value is String) {
+    return value;
+  }
   if (value is Uint8List) {
     try {
       return utf8.decode(value);
     } on FormatException {
       return base64.encode(value);
     }
+  }
+  if (value is AuthConfig) {
+    return _coerceBytesInValue(value.toJson());
+  }
+  if (value is ToolConfirmation) {
+    return _coerceBytesInValue(value.toJson());
   }
   if (value is Map) {
     return <String, Object?>{
@@ -230,7 +248,12 @@ Object? _coerceBytesInValue(Object? value) {
   if (value is List) {
     return value.map(_coerceBytesInValue).toList(growable: false);
   }
-  return value;
+  try {
+    jsonEncode(value);
+    return value;
+  } catch (_) {
+    return '$value';
+  }
 }
 
 /// Deserializes [json] into [EventActions].
@@ -239,37 +262,52 @@ EventActions eventActionsFromJson(Map<String, Object?> json) {
   final Map<String, Object?>? compactionMap = _castMap(json['compaction']);
   if (compactionMap != null) {
     final Map<String, Object?>? compactedContentMap = _castMap(
-      compactionMap['compactedContent'],
+      compactionMap['compactedContent'] ?? compactionMap['compacted_content'],
     );
     if (compactedContentMap != null) {
       compaction = EventCompaction(
-        startTimestamp: _asDouble(compactionMap['startTimestamp']),
-        endTimestamp: _asDouble(compactionMap['endTimestamp']),
+        startTimestamp: _asDouble(
+          compactionMap['startTimestamp'] ?? compactionMap['start_timestamp'],
+        ),
+        endTimestamp: _asDouble(
+          compactionMap['endTimestamp'] ?? compactionMap['end_timestamp'],
+        ),
         compactedContent: _contentFromJson(compactedContentMap),
       );
     }
   }
 
   return EventActions(
-    skipSummarization: json['skipSummarization'] as bool?,
-    stateDelta: _castMap(json['stateDelta']) ?? <String, Object?>{},
-    artifactDelta: _castIntMap(json['artifactDelta']),
+    skipSummarization:
+        (json['skipSummarization'] ?? json['skip_summarization']) as bool?,
+    stateDelta:
+        _castMap(json['stateDelta'] ?? json['state_delta']) ??
+        <String, Object?>{},
+    artifactDelta: _castIntMap(
+      json['artifactDelta'] ?? json['artifact_delta'],
+    ),
     transferToAgent:
         (json['transferToAgent'] ?? json['transfer_to_agent']) as String?,
     transferReason:
         (json['transferReason'] ?? json['transfer_reason']) as String?,
     escalate: json['escalate'] as bool?,
-    requestedAuthConfigs: _castObjectMap(json['requestedAuthConfigs']),
+    requestedAuthConfigs: _castObjectMap(
+      json['requestedAuthConfigs'] ?? json['requested_auth_configs'],
+    ),
     requestedToolConfirmations: _castObjectMap(
-      json['requestedToolConfirmations'],
+      json['requestedToolConfirmations'] ??
+          json['requested_tool_confirmations'],
     ),
     renderUiWidgets: _castObjectList(
-      json['renderUiWidgets'],
-    ).map(_uiWidgetFromJson).toList(growable: false),
+      json['renderUiWidgets'] ?? json['render_ui_widgets'],
+    ).map(_uiWidgetFromJson).toList(),
     compaction: compaction,
-    endOfAgent: json['endOfAgent'] as bool?,
-    agentState: _castMap(json['agentState']),
-    rewindBeforeInvocationId: json['rewindBeforeInvocationId'] as String?,
+    endOfAgent: (json['endOfAgent'] ?? json['end_of_agent']) as bool?,
+    agentState: _castMap(json['agentState'] ?? json['agent_state']),
+    rewindBeforeInvocationId:
+        (json['rewindBeforeInvocationId'] ??
+                json['rewind_before_invocation_id'])
+            as String?,
     route: json['route'],
     setModelResponse: json['setModelResponse'] ?? json['set_model_response'],
   );
@@ -494,6 +532,13 @@ List<Map<String, Object?>>? _castMapList(Object? value) {
 List<int> _castIntList(Object? value) {
   if (value is List<int>) {
     return List<int>.from(value);
+  }
+  if (value is String) {
+    try {
+      return base64.decode(value);
+    } on FormatException {
+      return utf8.encode(value);
+    }
   }
   if (value is! List) {
     return const <int>[];

@@ -8,6 +8,8 @@ import '../features/_feature_registry.dart';
 import '../models/llm_response.dart';
 import '../types/content.dart';
 
+const int _maxArrayIndex = 10000;
+
 /// Aggregates streamed [LlmResponse] chunks into coherent final responses.
 class StreamingResponseAggregator {
   String _text = '';
@@ -24,7 +26,7 @@ class StreamingResponseAggregator {
   String? _modelVersion;
   LlmResponse? _response;
 
-  final List<Part> _partsSequence = <Part>[];
+  final List<Part?> _partsSequence = <Part?>[];
   String _currentTextBuffer = '';
   bool? _currentTextIsThought;
   List<int>? _currentTextThoughtSignature;
@@ -35,6 +37,7 @@ class StreamingResponseAggregator {
   Map<String, Object?> _currentFcArgs = <String, Object?>{};
   String? _currentFcId;
   List<int>? _currentFcThoughtSignature;
+  int? _currentFcSequenceIndex;
   bool _sawFunctionCall = false;
 
   void _flushTextBufferToSequence() {
@@ -85,62 +88,126 @@ class StreamingResponseAggregator {
   }
 
   Object? _getValueByJsonPath(String jsonPath) {
-    final List<String> pathParts = _jsonPathParts(jsonPath);
+    final List<Object> pathParts = _jsonPathParts(jsonPath);
     if (pathParts.isEmpty) {
       return null;
     }
 
     Object? current = _currentFcArgs;
-    for (final String part in pathParts) {
-      if (current is! Map<String, Object?> || !current.containsKey(part)) {
+    for (final Object part in pathParts) {
+      if (part is String) {
+        if (current is! Map<String, Object?> || !current.containsKey(part)) {
+          return null;
+        }
+        current = current[part];
+      } else if (part is int) {
+        if (current is! List || part < 0 || part >= current.length) {
+          return null;
+        }
+        current = current[part];
+      } else {
         return null;
       }
-      current = current[part];
     }
     return current;
   }
 
   void _setValueByJsonPath(String jsonPath, Object? value) {
-    final List<String> pathParts = _jsonPathParts(jsonPath);
+    final List<Object> pathParts = _jsonPathParts(jsonPath);
     if (pathParts.isEmpty) {
       return;
     }
 
-    Map<String, Object?> current = _currentFcArgs;
-    for (final String part in pathParts.take(pathParts.length - 1)) {
-      final Object? next = current[part];
-      if (next is Map<String, Object?>) {
-        current = next;
-        continue;
+    Object current = _currentFcArgs;
+    for (int i = 0; i < pathParts.length - 1; i += 1) {
+      final Object part = pathParts[i];
+      final Object nextPart = pathParts[i + 1];
+      if (part is String) {
+        if (current is! Map<String, Object?>) {
+          return;
+        }
+        if (!current.containsKey(part) ||
+            (nextPart is int && current[part] is! List) ||
+            (nextPart is String && current[part] is! Map<String, Object?>)) {
+          current[part] = nextPart is int
+              ? <Object?>[]
+              : <String, Object?>{};
+        }
+        current = current[part]!;
+      } else if (part is int) {
+        if (current is! List<Object?> || part < 0 || part > _maxArrayIndex) {
+          return;
+        }
+        while (current.length <= part) {
+          current.add(null);
+        }
+        if (current[part] == null ||
+            (nextPart is int && current[part] is! List) ||
+            (nextPart is String && current[part] is! Map<String, Object?>)) {
+          current[part] = nextPart is int
+              ? <Object?>[]
+              : <String, Object?>{};
+        }
+        current = current[part]!;
       }
-      final Map<String, Object?> nested = <String, Object?>{};
-      current[part] = nested;
-      current = nested;
     }
-    current[pathParts.last] = value;
+
+    final Object lastPart = pathParts.last;
+    if (lastPart is String) {
+      if (current is! Map<String, Object?>) {
+        return;
+      }
+      current[lastPart] = value;
+    } else if (lastPart is int) {
+      if (current is! List<Object?> ||
+          lastPart < 0 ||
+          lastPart > _maxArrayIndex) {
+        return;
+      }
+      while (current.length <= lastPart) {
+        current.add(null);
+      }
+      current[lastPart] = value;
+    }
   }
 
   void _flushFunctionCallToSequence() {
     final String? name = _currentFcName;
     if (name == null || name.isEmpty) {
+      _currentFcSequenceIndex = null;
       return;
     }
 
-    _partsSequence.add(
-      Part.fromFunctionCall(
-        name: name,
-        args: Map<String, dynamic>.from(_currentFcArgs),
-        id: _currentFcId,
-        thoughtSignature: _currentFcThoughtSignature,
-      ),
+    final Part fcPart = Part.fromFunctionCall(
+      name: name,
+      args: Map<String, dynamic>.from(_currentFcArgs),
+      id: _currentFcId,
+      thoughtSignature: _currentFcThoughtSignature,
     );
+    final int? seqIdx = _currentFcSequenceIndex;
+    if (seqIdx != null &&
+        seqIdx >= 0 &&
+        seqIdx < _partsSequence.length &&
+        _partsSequence[seqIdx] == null) {
+      _partsSequence[seqIdx] = fcPart;
+    } else {
+      _partsSequence.add(fcPart);
+    }
     _currentFcName = null;
     _currentFcArgs = <String, Object?>{};
     _currentFcId = null;
     _currentFcThoughtSignature = null;
+    _currentFcSequenceIndex = null;
   }
 
   void _processStreamingFunctionCall(FunctionCall functionCall, Part part) {
+    if (functionCall.name.isNotEmpty &&
+        _currentFcName != null &&
+        _currentFcName!.isNotEmpty) {
+      _flushTextBufferToSequence();
+      _flushFunctionCallToSequence();
+    }
+
     if ((functionCall.id ?? '').isEmpty && (_currentFcId ?? '').isEmpty) {
       final String generatedId = flow_functions.generateClientFunctionCallId();
       functionCall.id = generatedId;
@@ -148,6 +215,11 @@ class StreamingResponseAggregator {
     }
     if (functionCall.name.isNotEmpty) {
       _currentFcName = functionCall.name;
+      if (_currentFcSequenceIndex == null) {
+        _flushTextBufferToSequence();
+        _currentFcSequenceIndex = _partsSequence.length;
+        _partsSequence.add(null);
+      }
     }
     if (functionCall.id != null && functionCall.id!.isNotEmpty) {
       _currentFcId = functionCall.id;
@@ -200,6 +272,11 @@ class StreamingResponseAggregator {
         _currentThoughtSignature = null;
       }
       return;
+    }
+
+    if (_currentFcName != null && _currentFcName!.isNotEmpty) {
+      _flushTextBufferToSequence();
+      _flushFunctionCallToSequence();
     }
 
     if (functionCall.name.isEmpty) {
@@ -292,7 +369,7 @@ class StreamingResponseAggregator {
     final bool success = finishReason == null || finishReason == 'STOP';
     final LlmResponse merged = LlmResponse(
       modelVersion: response.modelVersion ?? _modelVersion,
-      content: Content(parts: mergedParts),
+      content: Content(role: 'model', parts: mergedParts),
       usageMetadata: response.usageMetadata,
       citationMetadata: response.citationMetadata,
       groundingMetadata: response.groundingMetadata,
@@ -335,7 +412,9 @@ class StreamingResponseAggregator {
   /// Processes one streamed [response] and yields incremental outputs.
   Stream<LlmResponse> processResponse(LlmResponse response) async* {
     _response = response;
-    _usageMetadata = response.usageMetadata;
+    if (response.usageMetadata != null) {
+      _usageMetadata = response.usageMetadata;
+    }
     _modelVersion = response.modelVersion ?? _modelVersion;
     if (response.citationMetadata != null) {
       _citationMetadata = response.citationMetadata;
@@ -458,6 +537,25 @@ class StreamingResponseAggregator {
     yield response;
   }
 
+  List<Part> _deduplicateFunctionCalls(List<Part> parts) {
+    final Set<String> seenFcIds = <String>{};
+    final List<Part> dedupedParts = <Part>[];
+    for (final Part part in parts) {
+      final FunctionCall? fc = part.functionCall;
+      if (fc != null &&
+          fc.id != null &&
+          fc.id!.isNotEmpty &&
+          !fc.id!.startsWith('adk-')) {
+        if (seenFcIds.contains(fc.id)) {
+          continue;
+        }
+        seenFcIds.add(fc.id!);
+      }
+      dedupedParts.add(part);
+    }
+    return dedupedParts;
+  }
+
   /// Finalizes aggregation and returns the terminal merged response.
   LlmResponse? close() {
     final LlmResponse? response = _response;
@@ -468,15 +566,16 @@ class StreamingResponseAggregator {
     if (isFeatureEnabled(FeatureName.progressiveSseStreaming)) {
       _flushTextBufferToSequence();
       _flushFunctionCallToSequence();
+      final List<Part> validParts = _partsSequence
+          .whereType<Part>()
+          .map((Part part) => part.copyWith())
+          .toList(growable: false);
+      final List<Part> dedupedParts = _deduplicateFunctionCalls(validParts);
       return _terminalResponse(
         response,
-        content: _partsSequence.isEmpty
+        content: dedupedParts.isEmpty
             ? null
-            : Content(
-                parts: _partsSequence
-                    .map((Part part) => part.copyWith())
-                    .toList(growable: false),
-              ),
+            : Content(role: 'model', parts: dedupedParts),
       );
     }
 
@@ -485,6 +584,7 @@ class StreamingResponseAggregator {
       response,
       content: hasBufferedText
           ? Content(
+              role: 'model',
               parts: <Part>[
                 if (_thoughtText.isNotEmpty)
                   Part.text(
@@ -521,7 +621,7 @@ class StreamingResponseAggregator {
   }
 }
 
-List<String> _jsonPathParts(String jsonPath) {
+List<Object> _jsonPathParts(String jsonPath) {
   String path = jsonPath.trim();
   if (path.startsWith(r'$')) {
     path = path.substring(1);
@@ -530,10 +630,10 @@ List<String> _jsonPathParts(String jsonPath) {
     path = path.substring(1);
   }
   if (path.isEmpty) {
-    return const <String>[];
+    return const <Object>[];
   }
 
-  final List<String> parts = <String>[];
+  final List<Object> parts = <Object>[];
   final StringBuffer current = StringBuffer();
   int index = 0;
   while (index < path.length) {
@@ -553,36 +653,47 @@ List<String> _jsonPathParts(String jsonPath) {
       }
       final int start = index + 1;
       if (start >= path.length) {
-        return const <String>[];
+        return const <Object>[];
       }
-      final String quote = path[start];
-      if (quote != '\'' && quote != '"') {
-        return const <String>[];
-      }
-      final StringBuffer quoted = StringBuffer();
-      index = start + 1;
-      bool closed = false;
-      while (index < path.length) {
-        final String quotedChar = path[index];
-        if (quotedChar == r'\' && index + 1 < path.length) {
-          quoted.write(path[index + 1]);
-          index += 2;
-          continue;
+      final String firstChar = path[start];
+      if (firstChar == '\'' || firstChar == '"') {
+        final StringBuffer quoted = StringBuffer();
+        index = start + 1;
+        bool closed = false;
+        while (index < path.length) {
+          final String quotedChar = path[index];
+          if (quotedChar == r'\' && index + 1 < path.length) {
+            quoted.write(path[index + 1]);
+            index += 2;
+            continue;
+          }
+          if (quotedChar == firstChar &&
+              index + 1 < path.length &&
+              path[index + 1] == ']') {
+            closed = true;
+            index += 2;
+            break;
+          }
+          quoted.write(quotedChar);
+          index += 1;
         }
-        if (quotedChar == quote &&
-            index + 1 < path.length &&
-            path[index + 1] == ']') {
-          closed = true;
-          index += 2;
-          break;
+        if (!closed || quoted.isEmpty) {
+          return const <Object>[];
         }
-        quoted.write(quotedChar);
-        index += 1;
+        parts.add(quoted.toString());
+        continue;
       }
-      if (!closed || quoted.isEmpty) {
-        return const <String>[];
+      final int closeIdx = path.indexOf(']', start);
+      if (closeIdx == -1) {
+        return const <Object>[];
       }
-      parts.add(quoted.toString());
+      final String rawIndex = path.substring(start, closeIdx).trim();
+      final int? arrayIndex = int.tryParse(rawIndex);
+      if (arrayIndex == null) {
+        return const <Object>[];
+      }
+      parts.add(arrayIndex);
+      index = closeIdx + 1;
       continue;
     }
     current.write(char);
@@ -1026,19 +1137,7 @@ String _appendJsonPathKey(String basePath, String key) {
 }
 
 List<Object> _parseTrackerJsonPath(String jsonPath) {
-  final List<String> rawParts = _jsonPathParts(jsonPath);
-  final List<Object> parsed = <Object>[];
-  final RegExp arrayIndexRe = RegExp(r'^([^\[\]]+)\[(\d+)\]$');
-  for (final String part in rawParts) {
-    final Match? match = arrayIndexRe.firstMatch(part);
-    if (match != null) {
-      parsed.add(match.group(1)!);
-      parsed.add(int.parse(match.group(2)!));
-    } else {
-      parsed.add(part);
-    }
-  }
-  return parsed;
+  return _jsonPathParts(jsonPath);
 }
 
 (Object?, bool) _getValueByJsonPath(

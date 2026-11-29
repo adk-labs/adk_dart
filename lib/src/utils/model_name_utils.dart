@@ -35,6 +35,17 @@ String extractModelName(String modelString) {
     return modelString.substring('models/'.length);
   }
 
+  if (modelString.startsWith('projects/')) {
+    return modelString;
+  }
+
+  if (modelString.contains('/')) {
+    final String modelName = modelString.split('/').last;
+    if (modelName.startsWith('gemini-')) {
+      return modelName;
+    }
+  }
+
   return modelString;
 }
 
@@ -75,6 +86,25 @@ int? geminiMajorVersion(String? modelString) {
 bool isGemini3OrNewer(String? modelString) {
   final int? major = geminiMajorVersion(modelString);
   return major != null && major >= 3;
+}
+
+/// Whether [modelString] is a Gemini 3.5 Live Translate model.
+bool isGemini35LiveTranslate(String? modelString) {
+  if (modelString == null || modelString.isEmpty) {
+    return false;
+  }
+  return extractModelName(modelString).startsWith('gemini-3.5-live-translate');
+}
+
+/// Whether [modelString] is a Gemini 3.x Live model (excluding 3.5 Live Translate).
+bool isGemini3XLive(String? modelString) {
+  if (modelString == null || modelString.isEmpty) {
+    return false;
+  }
+  final String modelName = extractModelName(modelString);
+  return modelName.startsWith('gemini-3.') &&
+      modelName.contains('-live') &&
+      !isGemini35LiveTranslate(modelString);
 }
 
 /// Replaces the default thinking budget with [thinkingLevel] on Gemini 4+.

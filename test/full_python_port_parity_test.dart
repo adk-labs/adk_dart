@@ -673,7 +673,7 @@ void main() {
         sessionService: InMemorySessionService(),
         artifactService: artifactService,
       );
-      final Object execResult =
+      final Object? execResult =
           await includeArtifactsInA2aEventInterceptor.afterEvent!(
             ExecutorContext(
               appName: 'app',

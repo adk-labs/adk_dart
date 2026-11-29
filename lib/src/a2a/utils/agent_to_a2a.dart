@@ -54,27 +54,47 @@ Future<A2aApplication> toA2a(
   String host = 'localhost',
   int port = 8000,
   String protocol = 'http',
+  String rpcPath = '',
   Object? agentCard,
   Runner? runner,
+  Map<String, A2aTask>? taskStore,
+  Object Function(Runner runner)? agentExecutorFactory,
+  Map<String, A2aSecurityScheme>? securitySchemes,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
   A2aApplicationLifespan? lifespan,
 }) async {
   final Runner resolvedRunner =
       runner ?? InMemoryRunner(agent: agent, appName: agent.name);
 
-  final AgentCardBuilder cardBuilder = AgentCardBuilder(
-    agent: agent,
-    rpcUrl: '$protocol://$host:$port/',
-  );
+  final String normalizedPath = rpcPath
+      .replaceFirst(RegExp(r'^/+'), '')
+      .replaceFirst(RegExp(r'/+$'), '');
+  final String prefix = normalizedPath.isEmpty ? '' : '/$normalizedPath';
+  final String rpcUrl = '$protocol://$host:$port$prefix/';
 
   final AgentCard? provided = await _loadAgentCard(agentCard);
+  final Map<String, A2aSecurityScheme>? resolvedSecuritySchemes =
+      provided != null ? null : securitySchemes;
+  final List<Map<String, List<String>>>? resolvedDefaultSkillSecurity =
+      provided != null ? null : defaultSkillSecurity;
+
+  final AgentCardBuilder cardBuilder = AgentCardBuilder(
+    agent: agent,
+    rpcUrl: rpcUrl,
+    securitySchemes: resolvedSecuritySchemes,
+    defaultSkillSecurity: resolvedDefaultSkillSecurity,
+  );
+
   final AgentCard finalCard = provided ?? await cardBuilder.build();
 
-  final A2aAgentExecutor executor = A2aAgentExecutor(runner: resolvedRunner);
+  final Object executor = agentExecutorFactory != null
+      ? agentExecutorFactory(resolvedRunner)
+      : A2aAgentExecutor(runner: resolvedRunner);
 
   return A2aApplication(
     agentCard: finalCard,
     executor: executor,
-    taskStore: <String, A2aTask>{},
+    taskStore: taskStore ?? <String, A2aTask>{},
     lifespan: lifespan,
   );
 }

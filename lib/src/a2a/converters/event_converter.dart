@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -9,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import '../../agents/invocation_context.dart';
 import '../../events/event.dart';
 import '../../events/event_actions.dart';
+import '../../events/internal_metadata.dart';
 import '../../flows/llm_flows/functions.dart';
 import '../../platform/uuid.dart';
 import '../../types/content.dart';
@@ -61,6 +63,30 @@ Object? _parseAdkMetadataValue(Object? value) {
   }
 }
 
+const Set<String> _peerSettableActionFields = <String>{
+  'escalate',
+  'skip_summarization',
+  'skipSummarization',
+};
+
+const Set<String> _stateDeltaActionFields = <String>{
+  'state_delta',
+  'stateDelta',
+};
+
+bool _hasNonEmptyPeerStateDelta(Map<String, Object?> parsedActions) {
+  for (final String key in _stateDeltaActionFields) {
+    final Object? value = parsedActions[key];
+    if (value is Map && value.isNotEmpty) {
+      return true;
+    }
+    if (value != null && value is! Map && value != false) {
+      return true;
+    }
+  }
+  return false;
+}
+
 EventActions _extractEventActions(Map<String, Object?>? metadata) {
   if (metadata == null || metadata.isEmpty) {
     return EventActions();
@@ -78,7 +104,19 @@ EventActions _extractEventActions(Map<String, Object?>? metadata) {
   if (actionMap == null) {
     return EventActions();
   }
-  return eventActionsFromJson(actionMap);
+  if (_hasNonEmptyPeerStateDelta(actionMap)) {
+    developer.log(
+      'Ignoring a session state delta from a remote A2A peer. Session state '
+      'is local to each agent; return values needed by the caller as event '
+      'content or task output instead.',
+      name: 'adk_dart.a2a_event_converter',
+    );
+  }
+  final Map<String, Object?> peerActions = <String, Object?>{
+    for (final MapEntry<String, Object?> entry in actionMap.entries)
+      if (_peerSettableActionFields.contains(entry.key)) entry.key: entry.value,
+  };
+  return eventActionsFromJson(peerActions);
 }
 
 Map<String, Object?> _mergeTopLevelMaps(
@@ -111,8 +149,41 @@ EventActions _mergeEventActions(EventActions base, EventActions update) {
   );
 }
 
-/// Replaces the last text part with a synthetic long-running function call
-/// when a non-ADK A2A peer reports input/auth required without an ADK tool id.
+Object? _extractUserInputPrompt(Part part) {
+  if (part.text != null && part.text!.isNotEmpty) {
+    return part.text!;
+  }
+  final InlineData? blob = part.inlineData;
+  if (blob == null || blob.mimeType != a2aDataPartTextMimeType) {
+    return null;
+  }
+  final String decodedText = utf8.decode(blob.data, allowMalformed: true);
+  const String startTag = '<a2a_datapart_json>';
+  const String endTag = '</a2a_datapart_json>';
+  if (!decodedText.startsWith(startTag) || !decodedText.endsWith(endTag)) {
+    return null;
+  }
+  final String rawJson = decodedText.substring(
+    startTag.length,
+    decodedText.length - endTag.length,
+  );
+  try {
+    final Object? dataPart = jsonDecode(rawJson);
+    if (dataPart is Map) {
+      return dataPart['data'];
+    }
+  } on FormatException catch (e) {
+    developer.log(
+      'Failed to parse A2A data part JSON for HITL prompt: $e',
+      name: 'adk_dart.a2a_event_converter',
+    );
+  }
+  return null;
+}
+
+/// Replaces the last text or `<a2a_datapart_json>` part with a synthetic
+/// long-running function call when a non-ADK A2A peer reports input/auth
+/// required without an ADK tool id.
 (List<Part>, Set<String>) createMockFunctionCallForRequiredUserInput(
   A2aTaskState state,
   List<Part> outputParts,
@@ -135,8 +206,8 @@ EventActions _mergeEventActions(EventActions base, EventActions update) {
   }
 
   for (int i = outputParts.length - 1; i >= 0; i -= 1) {
-    final String? text = outputParts[i].text;
-    if (text == null || text.isEmpty) {
+    final Object? prompt = _extractUserInputPrompt(outputParts[i]);
+    if (prompt == null || (prompt is String && prompt.isEmpty)) {
       continue;
     }
     final String id = newUuid();
@@ -144,11 +215,60 @@ EventActions _mergeEventActions(EventActions base, EventActions update) {
     updatedParts[i] = Part.fromFunctionCall(
       name: functionName,
       id: id,
-      args: <String, dynamic>{argsKey: text},
+      args: <String, dynamic>{argsKey: prompt},
     );
     return (updatedParts, <String>{id});
   }
   return (outputParts, longRunningFunctionIds);
+}
+
+({
+  Object? groundingMetadata,
+  Object? usageMetadata,
+  Object? citationMetadata,
+  Map<String, dynamic>? customMetadata,
+  String? errorCode,
+})
+_extractAllMetadataFields(Map<String, Object?>? metadata) {
+  if (metadata == null || metadata.isEmpty) {
+    return (
+      groundingMetadata: null,
+      usageMetadata: null,
+      citationMetadata: null,
+      customMetadata: null,
+      errorCode: null,
+    );
+  }
+  final Object? rawCustom = _parseAdkMetadataValue(
+    metadata[getAdkMetadataKey('custom_metadata')],
+  );
+  Map<String, dynamic>? cleanCustom;
+  if (rawCustom is Map) {
+    final Map<String, Object?>? sanitized = withoutInternalMetadata(
+      rawCustom.map(
+        (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+      ),
+    );
+    cleanCustom = sanitized == null
+        ? null
+        : Map<String, dynamic>.from(sanitized);
+  }
+  final Object? rawErrorCode = _parseAdkMetadataValue(
+    metadata[getAdkMetadataKey('error_code')],
+  );
+  return (
+    groundingMetadata: _parseAdkMetadataValue(
+      metadata[getAdkMetadataKey('grounding_metadata')],
+    ),
+    usageMetadata: _parseAdkMetadataValue(
+      metadata[getAdkMetadataKey('usage_metadata')],
+    ),
+    citationMetadata: _parseAdkMetadataValue(
+      metadata[getAdkMetadataKey('citation_metadata')],
+    ),
+    customMetadata: cleanCustom,
+    errorCode: rawErrorCode is String ? rawErrorCode : null,
+  );
 }
 
 Map<String, Object?> _actionsToA2aMetadata(EventActions actions) {
@@ -174,7 +294,7 @@ Map<String, Object?> _getContextMetadata(
 
   final Map<String, Object?> optional = <String, Object?>{
     'branch': event.branch,
-    'custom_metadata': event.customMetadata,
+    'custom_metadata': publicMetadata(event.customMetadata),
     'usage_metadata': event.usageMetadata,
     'citation_metadata': event.citationMetadata,
     'grounding_metadata': event.groundingMetadata,
@@ -277,16 +397,23 @@ Event convertA2aTaskToEvent(
     outputParts.addAll(converted.content?.parts ?? const <Part>[]);
     longRunningToolIds.addAll(converted.longRunningToolIds ?? const <String>{});
     actions = _mergeEventActions(actions, converted.actions);
-  } else if (outputParts.isEmpty && a2aTask.history.isNotEmpty) {
-    final Event converted = convertA2aMessageToEvent(
-      a2aTask.history.last,
-      author: author,
-      invocationContext: invocationContext,
-      partConverter: partConverter,
+  } else if (outputParts.isEmpty) {
+    final Iterable<A2aMessage> agentHistory = a2aTask.history.where(
+      (A2aMessage m) => m.role == A2aRole.agent,
     );
-    outputParts.addAll(converted.content?.parts ?? const <Part>[]);
-    longRunningToolIds.addAll(converted.longRunningToolIds ?? const <String>{});
-    actions = _mergeEventActions(actions, converted.actions);
+    if (agentHistory.isNotEmpty) {
+      final Event converted = convertA2aMessageToEvent(
+        agentHistory.last,
+        author: author,
+        invocationContext: invocationContext,
+        partConverter: partConverter,
+      );
+      outputParts.addAll(converted.content?.parts ?? const <Part>[]);
+      longRunningToolIds.addAll(
+        converted.longRunningToolIds ?? const <String>{},
+      );
+      actions = _mergeEventActions(actions, converted.actions);
+    }
   }
 
   final (
@@ -305,6 +432,10 @@ Event convertA2aTaskToEvent(
     actions.skipSummarization = true;
   }
 
+  final extractedMeta = _extractAllMetadataFields(a2aTask.metadata);
+  final String contentRole =
+      a2aTask.status.message?.role == A2aRole.user ? 'user' : 'model';
+
   final Event event = Event(
     invocationId: invocationId,
     author: author ?? 'a2a_agent',
@@ -315,7 +446,12 @@ Event convertA2aTaskToEvent(
         : processedLongRunningIds,
     content: processedParts.isEmpty
         ? null
-        : Content(role: 'model', parts: processedParts),
+        : Content(role: contentRole, parts: processedParts),
+    groundingMetadata: extractedMeta.groundingMetadata,
+    usageMetadata: extractedMeta.usageMetadata,
+    citationMetadata: extractedMeta.citationMetadata,
+    customMetadata: extractedMeta.customMetadata,
+    errorCode: extractedMeta.errorCode,
   );
   if (isFailedStatus(a2aTask.status)) {
     return markA2aTaskFailedEvent(event);
@@ -359,6 +495,9 @@ Event convertA2aMessageToEvent(
   final String invocationId =
       invocationContext?.invocationId ?? 'a2a_invocation_${newUuid()}';
   final EventActions actions = _extractEventActions(a2aMessage.metadata);
+  final extractedMeta = _extractAllMetadataFields(a2aMessage.metadata);
+  final String contentRole =
+      a2aMessage.role == A2aRole.user ? 'user' : 'model';
 
   if (a2aMessage.parts.isEmpty) {
     return Event(
@@ -366,7 +505,12 @@ Event convertA2aMessageToEvent(
       author: author ?? 'a2a_agent',
       branch: invocationContext?.branch,
       actions: actions,
-      content: Content(role: 'model', parts: <Part>[]),
+      content: Content(role: contentRole, parts: <Part>[]),
+      groundingMetadata: extractedMeta.groundingMetadata,
+      usageMetadata: extractedMeta.usageMetadata,
+      citationMetadata: extractedMeta.citationMetadata,
+      customMetadata: extractedMeta.customMetadata,
+      errorCode: extractedMeta.errorCode,
     );
   }
 
@@ -401,7 +545,12 @@ Event convertA2aMessageToEvent(
     branch: invocationContext?.branch,
     actions: actions,
     longRunningToolIds: longRunningToolIds.isEmpty ? null : longRunningToolIds,
-    content: Content(role: 'model', parts: outputParts),
+    content: Content(role: contentRole, parts: outputParts),
+    groundingMetadata: extractedMeta.groundingMetadata,
+    usageMetadata: extractedMeta.usageMetadata,
+    citationMetadata: extractedMeta.citationMetadata,
+    customMetadata: extractedMeta.customMetadata,
+    errorCode: extractedMeta.errorCode,
   );
 }
 
@@ -438,6 +587,8 @@ Event convertA2aStatusUpdateToEvent(
     parts: processedParts,
   );
 
+  final extractedMeta = _extractAllMetadataFields(a2aStatusUpdate.metadata);
+
   final Event updated = converted.copyWith(
     actions: _mergeEventActions(
       _extractEventActions(a2aStatusUpdate.metadata),
@@ -447,6 +598,13 @@ Event convertA2aStatusUpdateToEvent(
         ? null
         : processedLongRunningIds,
     content: processedContent,
+    groundingMetadata:
+        extractedMeta.groundingMetadata ?? converted.groundingMetadata,
+    usageMetadata: extractedMeta.usageMetadata ?? converted.usageMetadata,
+    citationMetadata:
+        extractedMeta.citationMetadata ?? converted.citationMetadata,
+    customMetadata: extractedMeta.customMetadata ?? converted.customMetadata,
+    errorCode: extractedMeta.errorCode ?? converted.errorCode,
   );
   if (isFailedStatus(a2aStatusUpdate.status)) {
     return markA2aTaskFailedEvent(updated);
@@ -460,7 +618,7 @@ String? artifactEventId(
   String artifactId,
   InvocationContext? invocationContext,
 ) {
-  if (artifactId.isEmpty) {
+  if (artifactId.isEmpty || invocationContext == null) {
     return null;
   }
   // Standard RFC 4122 URL namespace UUID: 6ba7b811-9dad-11d1-80b4-00c04fd430c8
@@ -482,7 +640,7 @@ String? artifactEventId(
     0x30,
     0xc8,
   ];
-  final String invocationId = invocationContext?.invocationId ?? '';
+  final String invocationId = invocationContext.invocationId;
   final String key = '$invocationId:$artifactId';
   final List<int> input = <int>[...urlNamespaceBytes, ...utf8.encode(key)];
   final Uint8List digest = Uint8List.fromList(sha1.convert(input).bytes);
@@ -529,13 +687,16 @@ Event convertA2aArtifactUpdateToEvent(
 A2aMessage? convertEventToA2aMessage(
   Event event, {
   InvocationContext? invocationContext,
-  A2aRole role = A2aRole.agent,
+  A2aRole? role,
   GenAIPartToA2APartConverter partConverter = convertGenaiPartToA2aPart,
 }) {
   final Content? content = event.content;
   if (content == null || content.parts.isEmpty) {
     return null;
   }
+
+  final A2aRole resolvedRole =
+      role ?? (content.role == 'user' ? A2aRole.user : A2aRole.agent);
 
   final List<A2aPart> outputParts = <A2aPart>[];
   for (final Part part in content.parts) {
@@ -560,7 +721,7 @@ A2aMessage? convertEventToA2aMessage(
 
   return A2aMessage(
     messageId: 'a2a_msg_${newUuid()}',
-    role: role,
+    role: resolvedRole,
     parts: outputParts,
     metadata: _actionsToA2aMetadata(event.actions),
   );

@@ -71,7 +71,7 @@ class Event extends LlmResponse {
        nodeInfo = nodeInfo ?? NodeInfo(),
        _output = identical(output, _sentinel) ? null : output,
        hasOutput = !identical(output, _sentinel),
-       id = id ?? Event.newId(),
+       id = (id == null || id.isEmpty) ? Event.newId() : id,
        timestamp = timestamp ?? getTime() {
     final Set<String> subclassInputKeys = modelFields == null
         ? const <String>{}
@@ -82,8 +82,9 @@ class Event extends LlmResponse {
           "'message' and 'content' are mutually exclusive. Use one or the other.",
         );
       }
-      if (message is Content) {
-        content = message;
+      final Content? coerced = _coerceConvenienceMessage(message);
+      if (coerced != null) {
+        content = coerced;
       }
     }
     if (state != null && !subclassInputKeys.contains('state')) {
@@ -127,6 +128,25 @@ class Event extends LlmResponse {
   /// Subclass custom fields resolved via `modelFields` and validation aliases.
   final Map<String, Object?> customFields = <String, Object?>{};
 
+  static Content? _coerceConvenienceMessage(Object? message) {
+    if (message is Content) {
+      return message;
+    }
+    if (message is String) {
+      return Content(parts: <Part>[Part.text(message)]);
+    }
+    if (message is Part) {
+      return Content(parts: <Part>[message]);
+    }
+    if (message is List<Part>) {
+      return Content(parts: message);
+    }
+    if (message is List && message.every((Object? item) => item is Part)) {
+      return Content(parts: message.cast<Part>());
+    }
+    return null;
+  }
+
   /// Pre-processes convenience kwargs (`message`, `state`, `route`, `node_path`)
   /// while honoring any top-level keys claimed by subclass [modelFields].
   static Map<String, Object?> acceptConvenienceKwargs(
@@ -144,40 +164,67 @@ class Event extends LlmResponse {
           "'message' and 'content' are mutually exclusive. Use one or the other.",
         );
       }
-      result['content'] = result.remove('message');
+      final Object? rawMessage = result.remove('message');
+      result['content'] = _coerceConvenienceMessage(rawMessage) ?? rawMessage;
     }
     final bool hasCustomState = subclassInputKeys.contains('state');
     final bool hasCustomRoute = subclassInputKeys.contains('route');
     if ((!hasCustomState && result.containsKey('state')) ||
         (!hasCustomRoute && result.containsKey('route'))) {
       final Object? rawActions = result['actions'];
-      final EventActions actions = rawActions is EventActions
-          ? rawActions.copyWith()
-          : EventActions();
-      if (!hasCustomState && result.containsKey('state')) {
-        final Object? rawState = result.remove('state');
-        if (rawState is Map) {
-          actions.stateDelta = rawState.map<String, Object?>(
-            (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
-          );
+      if (rawActions is Map) {
+        final Map<String, Object?> actionsMap = rawActions
+            .map<String, Object?>((Object? k, Object? v) => MapEntry('$k', v));
+        if (!hasCustomState && result.containsKey('state')) {
+          final Object? rawState = result.remove('state');
+          if (rawState is Map) {
+            actionsMap['stateDelta'] = rawState.map<String, Object?>(
+              (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+            );
+          }
         }
+        if (!hasCustomRoute && result.containsKey('route')) {
+          actionsMap['route'] = result.remove('route');
+        }
+        result['actions'] = actionsMap;
+      } else {
+        final EventActions actions = rawActions is EventActions
+            ? rawActions.copyWith()
+            : EventActions();
+        if (!hasCustomState && result.containsKey('state')) {
+          final Object? rawState = result.remove('state');
+          if (rawState is Map) {
+            actions.stateDelta = rawState.map<String, Object?>(
+              (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+            );
+          }
+        }
+        if (!hasCustomRoute && result.containsKey('route')) {
+          actions.route = result.remove('route');
+        }
+        result['actions'] = actions;
       }
-      if (!hasCustomRoute && result.containsKey('route')) {
-        actions.route = result.remove('route');
-      }
-      result['actions'] = actions;
     }
     if (result.containsKey('node_path') &&
         !subclassInputKeys.contains('node_path')) {
       final Object? nodePath = result.remove('node_path');
       final Object? rawNodeInfo = result['node_info'] ?? result['nodeInfo'];
-      final NodeInfo nodeInfo = rawNodeInfo is NodeInfo
-          ? rawNodeInfo.copyWith()
-          : NodeInfo();
-      if (nodePath is String) {
-        nodeInfo.path = nodePath;
+      if (rawNodeInfo is Map) {
+        final Map<String, Object?> nodeInfoMap = rawNodeInfo
+            .map<String, Object?>((Object? k, Object? v) => MapEntry('$k', v));
+        if (nodePath is String) {
+          nodeInfoMap['path'] = nodePath;
+        }
+        result['node_info'] = nodeInfoMap;
+      } else {
+        final NodeInfo nodeInfo = rawNodeInfo is NodeInfo
+            ? rawNodeInfo.copyWith()
+            : NodeInfo();
+        if (nodePath is String) {
+          nodeInfo.path = nodePath;
+        }
+        result['node_info'] = nodeInfo;
       }
-      result['node_info'] = nodeInfo;
     }
     return result;
   }

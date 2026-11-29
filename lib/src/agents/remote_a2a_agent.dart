@@ -9,8 +9,10 @@ import 'dart:io';
 import '../a2a/converters/event_converter.dart';
 import '../a2a/converters/part_converter.dart';
 import '../a2a/converters/utils.dart';
+import '../a2a/interceptors.dart' show A2aClientCallContext;
 import '../a2a/logs/log_utils.dart';
 import '../a2a/protocol.dart';
+export '../a2a/interceptors.dart' show A2aClientCallContext;
 import '../events/event.dart';
 import '../flows/llm_flows/_fencing.dart' show quoteUntrusted;
 import '../flows/llm_flows/functions.dart';
@@ -324,16 +326,6 @@ typedef A2aRequestMetaProvider =
       InvocationContext context,
       A2aMessage request,
     );
-
-/// Mutable per-call context passed to client transports.
-class A2aClientCallContext {
-  /// Creates a call context with optional initial [state].
-  A2aClientCallContext({Map<String, Object?>? state})
-    : state = state ?? <String, Object?>{};
-
-  /// Transport-scoped mutable state.
-  Map<String, Object?> state;
-}
 
 /// Additional request parameters for A2A transport calls.
 class A2aRequestParametersConfig {

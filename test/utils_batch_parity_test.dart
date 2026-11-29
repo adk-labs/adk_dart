@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:adk_dart/adk_dart.dart';
+import 'package:adk_dart/adk_dart.dart'
+    hide workingInProgress, experimental;
+import 'package:adk_dart/src/utils/feature_decorator.dart';
 import 'package:test/test.dart';
 
 void main() {

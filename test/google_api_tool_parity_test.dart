@@ -1,4 +1,6 @@
 import 'package:adk_dart/adk_dart.dart';
+import 'package:adk_dart/src/tools/google_api_tool/google_api_toolsets.dart'
+    as google_api_toolsets;
 import 'package:test/test.dart';
 
 Context _newToolContext() {
@@ -313,8 +315,8 @@ void main() {
     test(
       'prebuilt google api toolset classes set expected api names/versions',
       () {
-        expect(BigQueryToolset().apiName, 'bigquery');
-        expect(BigQueryToolset().apiVersion, 'v2');
+        expect(google_api_toolsets.BigQueryToolset().apiName, 'bigquery');
+        expect(google_api_toolsets.BigQueryToolset().apiVersion, 'v2');
         expect(CalendarToolset().apiName, 'calendar');
         expect(GmailToolset().apiVersion, 'v1');
         expect(SheetsToolset().apiVersion, 'v4');

@@ -466,17 +466,18 @@ void main() {
 
       final Event roundtrip = convertA2aMessageToEvent(message);
       expect(roundtrip.actions.skipSummarization, isTrue);
-      expect(roundtrip.actions.transferToAgent, 'planner');
-      expect(roundtrip.actions.stateDelta['city'], 'seoul');
+      expect(roundtrip.actions.transferToAgent, isNull);
+      expect(roundtrip.actions.stateDelta, isEmpty);
     });
 
     test(
-      'status update conversion merges actions from event and message metadata',
+      'status update conversion merges peer-settable actions and drops unsafe fields',
       () {
         final A2aTaskStatusUpdateEvent update = A2aTaskStatusUpdateEvent(
           taskId: 'task_1',
           metadata: <String, Object?>{
             getAdkMetadataKey('actions'): <String, Object?>{
+              'escalate': true,
               'requestedToolConfirmations': <String, Object?>{
                 'tool': <String, Object?>{'required': true},
               },
@@ -489,6 +490,7 @@ void main() {
               role: A2aRole.agent,
               metadata: <String, Object?>{
                 getAdkMetadataKey('actions'): <String, Object?>{
+                  'skip_summarization': true,
                   'transferToAgent': 'planner',
                   'stateDelta': <String, Object?>{'city': 'seoul'},
                 },
@@ -499,12 +501,11 @@ void main() {
         );
 
         final Event event = convertA2aStatusUpdateToEvent(update);
-        expect(event.actions.transferToAgent, 'planner');
-        expect(event.actions.stateDelta['city'], 'seoul');
-        expect(
-          event.actions.requestedToolConfirmations['tool'],
-          isA<Map<String, Object?>>(),
-        );
+        expect(event.actions.escalate, isTrue);
+        expect(event.actions.skipSummarization, isTrue);
+        expect(event.actions.transferToAgent, isNull);
+        expect(event.actions.stateDelta, isEmpty);
+        expect(event.actions.requestedToolConfirmations, isEmpty);
       },
     );
 
@@ -572,6 +573,7 @@ void main() {
             artifactId: 'artifact_1',
             metadata: <String, Object?>{
               getAdkMetadataKey('actions'): <String, Object?>{
+                'skipSummarization': true,
                 'endOfAgent': true,
               },
             },
@@ -581,7 +583,8 @@ void main() {
 
         final Event event = convertA2aArtifactUpdateToEvent(update);
         expect(event.partial, isTrue);
-        expect(event.actions.endOfAgent, isTrue);
+        expect(event.actions.skipSummarization, isTrue);
+        expect(event.actions.endOfAgent, isNull);
         expect(event.content?.parts.single.text, 'artifact text');
       },
     );

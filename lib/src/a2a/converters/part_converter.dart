@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import '../../types/content.dart';
+import '../../utils/variant_utils.dart';
 import '../protocol.dart';
 import 'utils.dart';
 
@@ -72,9 +73,10 @@ Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
 
   if (root is A2aFilePart) {
     final A2aFile file = root.file;
-    final String? displayName = _parseDisplayName(
-      root.metadata[getAdkMetadataKey('display_name')],
-    );
+    final String? displayName =
+        (file.name != null && file.name!.isNotEmpty)
+            ? file.name
+            : _parseDisplayName(root.metadata[getAdkMetadataKey('display_name')]);
     if (file is A2aFileWithUri) {
       return Part.fromFileData(
         fileUri: file.uri,
@@ -230,6 +232,7 @@ Object? convertGenaiPartToA2aPart(Part part) {
     return A2aPart.fileUri(
       file.fileUri,
       mimeType: file.mimeType,
+      name: displayName,
       metadata: _mergePartMetadata(metadata, part.partMetadata),
     );
   }
@@ -256,6 +259,7 @@ Object? convertGenaiPartToA2aPart(Part part) {
     return A2aPart.fileBytes(
       base64Encode(data),
       mimeType: blob.mimeType,
+      name: blob.displayName,
       metadata: _mergePartMetadata(<String, Object?>{
         if (blob.displayName != null)
           getAdkMetadataKey('display_name'): blob.displayName,
@@ -360,6 +364,9 @@ Object? convertGenaiPartToA2aPart(Part part) {
 }
 
 Map<String, Object?>? _metadataOrNull(Map<String, Object?> metadata) {
+  if (getGoogleLlmVariant() == GoogleLLMVariant.vertexAi) {
+    return null;
+  }
   if (metadata.isEmpty) {
     return null;
   }

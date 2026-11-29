@@ -86,6 +86,9 @@ class ReplaySequenceBarrier {
 typedef WorkflowFunction =
     FutureOr<Object?> Function(WorkflowContext context, Object? nodeInput);
 
+/// Retry configuration alias disambiguated for top-level barrel exports.
+typedef WorkflowRetryConfig = RetryConfig;
+
 /// Retry configuration for workflow node execution.
 class RetryConfig {
   /// Creates retry configuration.

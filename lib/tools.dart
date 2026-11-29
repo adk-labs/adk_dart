@@ -62,13 +62,7 @@ export 'src/tools/base_tool.dart';
 export 'src/tools/base_toolset.dart';
 export 'src/tools/bash_tool.dart';
 export 'src/tools/bigquery/bigquery.dart'
-    hide
-        executeSql,
-        getExecuteSql,
-        getTableInfo,
-        BigQueryToolset,
-        ExecuteSqlTool,
-        bigQuerySessionInfoKey;
+    hide executeSql, getExecuteSql, getTableInfo, bigQuerySessionInfoKey;
 export 'src/tools/bigtable/bigtable_credentials.dart';
 export 'src/tools/bigtable/bigtable_toolset.dart';
 export 'src/tools/bigtable/client.dart';
@@ -106,7 +100,8 @@ export 'src/tools/function_tool.dart';
 export 'src/tools/get_user_choice_tool.dart';
 export 'src/tools/google_api_tool/google_api_tool.dart';
 export 'src/tools/google_api_tool/google_api_toolset.dart';
-export 'src/tools/google_api_tool/google_api_toolsets.dart';
+export 'src/tools/google_api_tool/google_api_toolsets.dart'
+    hide BigQueryToolset;
 export 'src/tools/google_api_tool/googleapi_to_openapi_converter.dart';
 export 'src/tools/google_maps_grounding_tool.dart';
 export 'src/tools/google_search_agent_tool.dart';
@@ -154,7 +149,7 @@ export 'src/tools/spanner/admin_tool.dart' hide listInstances;
 export 'src/tools/spanner/admin_toolset.dart';
 export 'src/tools/spanner/client.dart';
 export 'src/tools/spanner/metadata_tool.dart';
-export 'src/tools/spanner/query_tool.dart';
+export 'src/tools/spanner/query_tool.dart' hide ExecuteSqlTool;
 export 'src/tools/spanner/search_tool.dart';
 export 'src/tools/spanner/settings.dart';
 export 'src/tools/spanner/spanner_credentials.dart';

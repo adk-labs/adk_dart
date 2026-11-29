@@ -142,21 +142,25 @@ class ExecuteInterceptor {
   });
 
   /// Optional callback invoked before agent execution starts.
-  final FutureOr<void> Function(ExecutorContext context)? beforeAgent;
+  final FutureOr<A2aRequestContext> Function(A2aRequestContext context)?
+  beforeAgent;
 
   /// Optional callback invoked after each ADK event is converted to an A2A event.
   ///
-  /// May return a single A2A event (`A2aTaskStatusUpdateEvent` or
-  /// `A2aTaskArtifactUpdateEvent`) or a `List<Object>` of A2A events.
-  final FutureOr<Object> Function(
+  /// May return `null`, a single [A2aEvent], or a `List<A2aEvent>` / `List<Object>`.
+  final FutureOr<Object?> Function(
     ExecutorContext context,
-    Object a2aEvent,
+    A2aEvent a2aEvent,
     Event adkEvent,
   )?
   afterEvent;
 
-  /// Optional callback invoked after agent execution finishes.
-  final FutureOr<void> Function(ExecutorContext context)? afterAgent;
+  /// Optional callback invoked before emitting the final status update event.
+  final FutureOr<A2aTaskStatusUpdateEvent> Function(
+    ExecutorContext context,
+    A2aTaskStatusUpdateEvent finalEvent,
+  )?
+  afterAgent;
 }
 
 Future<(Object, ParametersConfig)> _injectIntegrationExtensionBeforeRequest(
@@ -196,7 +200,7 @@ const RequestInterceptor newIntegrationExtensionInterceptor =
 
 Future<Object> _includeArtifactsAfterEvent(
   ExecutorContext ctx,
-  Object a2aEvent,
+  A2aEvent a2aEvent,
   Event adkEvent,
 ) async {
   String? taskId;
@@ -259,7 +263,7 @@ Future<Object> _includeArtifactsAfterEvent(
 
   adkEvent.actions.artifactDelta.clear();
   if (newEvents.isNotEmpty) {
-    return <Object>[a2aEvent, ...newEvents];
+    return <A2aEvent>[a2aEvent, ...newEvents.cast<A2aEvent>()];
   }
   return a2aEvent;
 }

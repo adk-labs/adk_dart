@@ -1,6 +1,8 @@
 /// Converters from A2A request envelopes to runner request payloads.
 library;
 
+import 'dart:developer' as developer;
+
 import '../../agents/run_config.dart';
 import '../../types/content.dart';
 import '../protocol.dart';
@@ -44,10 +46,29 @@ typedef A2ARequestToAgentRunRequestConverter =
       A2APartToGenAIPartConverter partConverter,
     );
 
+bool _warnedUnauthenticatedUserName = false;
+
+void _warnUnauthenticatedUserNameOnce() {
+  if (_warnedUnauthenticatedUserName) {
+    return;
+  }
+  _warnedUnauthenticatedUserName = true;
+  developer.log(
+    'Ignoring the user name of an unauthenticated A2A caller. Requests '
+    'without an authenticated user run as A2A_USER_<context_id>, so '
+    'sessions, state, artifacts and memory stored under an unverified name '
+    'are no longer used.',
+    name: 'adk_dart.a2a_request_converter',
+  );
+}
+
 String _getUserId(A2aRequestContext request) {
-  final String? userName = request.callContext?.user?.userName;
-  if (userName != null && userName.trim().isNotEmpty) {
-    return userName;
+  final A2aUser? user = request.callContext?.user;
+  if (user != null && user.userName.trim().isNotEmpty) {
+    if (user.isAuthenticated) {
+      return user.userName;
+    }
+    _warnUnauthenticatedUserNameOnce();
   }
   return 'A2A_USER_${request.contextId}';
 }

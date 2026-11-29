@@ -12,6 +12,7 @@ import '../../examples/example.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/example_tool.dart';
 import '../../types/content.dart';
+import '../../workflow/workflow.dart';
 import '../protocol.dart';
 
 /// Builds protocol-level [AgentCard] objects from runtime agents.
@@ -24,12 +25,14 @@ class AgentCardBuilder {
     this.docUrl,
     this.provider,
     String? agentVersion,
-    Map<String, SecurityScheme>? securitySchemes,
+    Map<String, A2aSecurityScheme>? securitySchemes,
+    List<Map<String, List<String>>>? defaultSkillSecurity,
   }) : _agent = agent,
        _rpcUrl = rpcUrl ?? 'http://localhost:80/a2a',
        _capabilities = capabilities ?? AgentCapabilities(streaming: true),
        _agentVersion = agentVersion ?? '0.0.1',
-       _securitySchemes = securitySchemes ?? <String, SecurityScheme>{};
+       _securitySchemes = securitySchemes ?? <String, A2aSecurityScheme>{},
+       _defaultSkillSecurity = defaultSkillSecurity;
 
   final BaseAgent _agent;
   final String _rpcUrl;
@@ -41,12 +44,19 @@ class AgentCardBuilder {
   /// Optional provider metadata included in the generated card.
   final AgentProvider? provider;
   final String _agentVersion;
-  final Map<String, SecurityScheme> _securitySchemes;
+  final Map<String, A2aSecurityScheme> _securitySchemes;
+  final List<Map<String, List<String>>>? _defaultSkillSecurity;
 
   /// Builds the final [AgentCard] for the configured agent.
   Future<AgentCard> build() async {
-    final List<AgentSkill> primarySkills = await _buildPrimarySkills(_agent);
-    final List<AgentSkill> subAgentSkills = await _buildSubAgentSkills(_agent);
+    final List<AgentSkill> primarySkills = await _buildPrimarySkills(
+      _agent,
+      _defaultSkillSecurity,
+    );
+    final List<AgentSkill> subAgentSkills = await _buildSubAgentSkills(
+      _agent,
+      _defaultSkillSecurity,
+    );
 
     return AgentCard(
       name: _agent.name,
@@ -67,19 +77,30 @@ class AgentCardBuilder {
   }
 }
 
-Future<List<AgentSkill>> _buildPrimarySkills(BaseAgent agent) async {
-  if (agent is LlmAgent) {
-    return _buildLlmAgentSkills(agent);
+List<Object> _iterChildNodes(BaseAgent agent) {
+  if (agent is Workflow) {
+    return agent.nodes;
   }
-  return _buildNonLlmAgentSkills(agent);
+  return agent.subAgents;
 }
 
-Future<List<AgentSkill>> _buildLlmAgentSkills(LlmAgent agent) async {
+Future<List<AgentSkill>> _buildPrimarySkills(
+  BaseAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) async {
+  if (agent is LlmAgent) {
+    return _buildLlmAgentSkills(agent, defaultSkillSecurity);
+  }
+  return _buildNonLlmAgentSkills(agent, defaultSkillSecurity);
+}
+
+Future<List<AgentSkill>> _buildLlmAgentSkills(
+  LlmAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) async {
   final List<AgentSkill> skills = <AgentSkill>[];
 
-  final String agentDescription = _buildLlmAgentDescriptionWithInstructions(
-    agent,
-  );
+  final String agentDescription = _buildAgentDescription(agent);
   final List<Map<String, Object?>> examples = await _extractExamplesFromAgent(
     agent,
   );
@@ -93,36 +114,61 @@ Future<List<AgentSkill>> _buildLlmAgentSkills(LlmAgent agent) async {
       inputModes: _getInputModes(agent),
       outputModes: _getOutputModes(agent),
       tags: <String>['llm'],
+      security: defaultSkillSecurity,
     ),
   );
 
-  final List<AgentSkill> toolSkills = await _buildToolSkills(agent);
+  final List<AgentSkill> toolSkills = await _buildToolSkills(
+    agent,
+    defaultSkillSecurity,
+  );
   skills.addAll(toolSkills);
 
   if (agent.planner != null) {
-    skills.add(_buildPlannerSkill(agent));
+    skills.add(_buildPlannerSkill(agent, defaultSkillSecurity));
   }
   if (agent.codeExecutor != null) {
-    skills.add(_buildCodeExecutorSkill(agent));
+    skills.add(_buildCodeExecutorSkill(agent, defaultSkillSecurity));
   }
 
   return skills;
 }
 
-Future<List<AgentSkill>> _buildSubAgentSkills(BaseAgent agent) async {
+Future<List<AgentSkill>> _buildSubAgentSkills(
+  BaseAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) async {
   final List<AgentSkill> subAgentSkills = <AgentSkill>[];
-  for (final BaseAgent subAgent in agent.subAgents) {
-    final List<AgentSkill> subSkills = await _buildPrimarySkills(subAgent);
-    for (final AgentSkill skill in subSkills) {
+  for (final Object child in _iterChildNodes(agent)) {
+    if (child is BaseAgent) {
+      final List<AgentSkill> subSkills = await _buildPrimarySkills(
+        child,
+        defaultSkillSecurity,
+      );
+      for (final AgentSkill skill in subSkills) {
+        subAgentSkills.add(
+          AgentSkill(
+            id: '${child.name}_${skill.id}',
+            name: '${child.name}: ${skill.name}',
+            description: skill.description,
+            examples: skill.examples,
+            inputModes: skill.inputModes,
+            outputModes: skill.outputModes,
+            tags: <String>['sub_agent:${child.name}', ...skill.tags],
+            security: skill.security ?? defaultSkillSecurity,
+          ),
+        );
+      }
+    } else if (child is BaseNode) {
       subAgentSkills.add(
         AgentSkill(
-          id: '${subAgent.name}_${skill.id}',
-          name: '${subAgent.name}: ${skill.name}',
-          description: skill.description,
-          examples: skill.examples,
-          inputModes: skill.inputModes,
-          outputModes: skill.outputModes,
-          tags: <String>['sub_agent:${subAgent.name}', ...skill.tags],
+          id: child.name,
+          name: child.name,
+          description: child.description.isNotEmpty
+              ? child.description
+              : 'Node: ${child.name}',
+          tags: <String>['sub_agent:${child.name}', 'workflow'],
+          security: defaultSkillSecurity,
         ),
       );
     }
@@ -131,7 +177,10 @@ Future<List<AgentSkill>> _buildSubAgentSkills(BaseAgent agent) async {
   return subAgentSkills;
 }
 
-Future<List<AgentSkill>> _buildToolSkills(LlmAgent agent) async {
+Future<List<AgentSkill>> _buildToolSkills(
+  LlmAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) async {
   final List<AgentSkill> toolSkills = <AgentSkill>[];
   final List<BaseTool> tools = await agent.canonicalTools();
 
@@ -153,6 +202,7 @@ Future<List<AgentSkill>> _buildToolSkills(LlmAgent agent) async {
         name: toolName,
         description: description,
         tags: <String>['llm', 'tools'],
+        security: defaultSkillSecurity,
       ),
     );
   }
@@ -160,25 +210,36 @@ Future<List<AgentSkill>> _buildToolSkills(LlmAgent agent) async {
   return toolSkills;
 }
 
-AgentSkill _buildPlannerSkill(LlmAgent agent) {
+AgentSkill _buildPlannerSkill(
+  LlmAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) {
   return AgentSkill(
     id: '${agent.name}-planner',
     name: 'planning',
     description: 'Can think about the tasks to do and make plans',
     tags: <String>['llm', 'planning'],
+    security: defaultSkillSecurity,
   );
 }
 
-AgentSkill _buildCodeExecutorSkill(LlmAgent agent) {
+AgentSkill _buildCodeExecutorSkill(
+  LlmAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) {
   return AgentSkill(
     id: '${agent.name}-code-executor',
     name: 'code-execution',
     description: 'Can execute code',
     tags: <String>['llm', 'code_execution'],
+    security: defaultSkillSecurity,
   );
 }
 
-Future<List<AgentSkill>> _buildNonLlmAgentSkills(BaseAgent agent) async {
+Future<List<AgentSkill>> _buildNonLlmAgentSkills(
+  BaseAgent agent,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) async {
   final String agentDescription = _buildAgentDescription(agent);
   final List<Map<String, Object?>> examples = await _extractExamplesFromAgent(
     agent,
@@ -196,13 +257,16 @@ Future<List<AgentSkill>> _buildNonLlmAgentSkills(BaseAgent agent) async {
       inputModes: _getInputModes(agent),
       outputModes: _getOutputModes(agent),
       tags: <String>[agentType],
+      security: defaultSkillSecurity,
     ),
   ];
 
-  if (agent.subAgents.isNotEmpty) {
+  final List<Object> children = _iterChildNodes(agent);
+  if (children.isNotEmpty) {
     final AgentSkill? orchestrationSkill = _buildOrchestrationSkill(
       agent,
       agentType,
+      defaultSkillSecurity,
     );
     if (orchestrationSkill != null) {
       skills.add(orchestrationSkill);
@@ -212,23 +276,31 @@ Future<List<AgentSkill>> _buildNonLlmAgentSkills(BaseAgent agent) async {
   return skills;
 }
 
-AgentSkill? _buildOrchestrationSkill(BaseAgent agent, String agentType) {
-  if (agent.subAgents.isEmpty) {
+AgentSkill? _buildOrchestrationSkill(
+  BaseAgent agent,
+  String agentType,
+  List<Map<String, List<String>>>? defaultSkillSecurity,
+) {
+  final List<Object> children = _iterChildNodes(agent);
+  if (children.isEmpty) {
     return null;
   }
 
-  final List<String> descriptions = agent.subAgents
-      .map(
-        (BaseAgent subAgent) =>
-            '${subAgent.name}: ${subAgent.description.isNotEmpty ? subAgent.description : 'No description'}',
-      )
-      .toList();
+  final List<String> descriptions = children.map((Object child) {
+    final (String name, String description) = switch (child) {
+      BaseAgent a => (a.name, a.description),
+      BaseNode n => (n.name, n.description),
+      _ => ('$child', ''),
+    };
+    return '$name: ${description.isNotEmpty ? description : 'No description'}';
+  }).toList();
 
   return AgentSkill(
     id: '${agent.name}-sub-agents',
     name: 'sub-agents',
     description: 'Orchestrates: ${descriptions.join('; ')}',
     tags: <String>[agentType, 'orchestration'],
+    security: defaultSkillSecurity,
   );
 }
 
@@ -245,6 +317,9 @@ String _getAgentType(BaseAgent agent) {
   if (agent is LoopAgent) {
     return 'loop_workflow';
   }
+  if (agent is Workflow) {
+    return 'graph_workflow';
+  }
   return 'custom_agent';
 }
 
@@ -254,7 +329,8 @@ String _getAgentSkillName(BaseAgent agent) {
   }
   if (agent is SequentialAgent ||
       agent is ParallelAgent ||
-      agent is LoopAgent) {
+      agent is LoopAgent ||
+      agent is Workflow) {
     return 'workflow';
   }
   return 'custom';
@@ -279,52 +355,8 @@ String _buildAgentDescription(BaseAgent agent) {
   return parts.join(' ');
 }
 
-String _buildLlmAgentDescriptionWithInstructions(LlmAgent agent) {
-  final List<String> parts = <String>[];
-
-  if (agent.description.isNotEmpty) {
-    parts.add(agent.description);
-  }
-  if (agent.instruction is String && (agent.instruction as String).isNotEmpty) {
-    parts.add(_replacePronouns(agent.instruction as String));
-  }
-  if (agent.globalInstruction is String &&
-      (agent.globalInstruction as String).isNotEmpty) {
-    parts.add(_replacePronouns(agent.globalInstruction as String));
-  }
-
-  if (parts.isEmpty) {
-    return _getDefaultDescription(agent);
-  }
-  return parts.join(' ');
-}
-
-String _replacePronouns(String text) {
-  final Map<String, String> pronounMap = <String, String>{
-    'you are': 'I am',
-    'you were': 'I was',
-    'you\'re': 'I am',
-    'you\'ve': 'I have',
-    'yours': 'mine',
-    'your': 'my',
-    'you': 'I',
-  };
-
-  final List<String> keys = pronounMap.keys.toList()
-    ..sort((String a, String b) => b.length.compareTo(a.length));
-
-  String result = text;
-  for (final String key in keys) {
-    result = result.replaceAllMapped(
-      RegExp('\\b${RegExp.escape(key)}\\b', caseSensitive: false),
-      (_) => pronounMap[key]!,
-    );
-  }
-  return result;
-}
-
 String? _getWorkflowDescription(BaseAgent agent) {
-  if (agent.subAgents.isEmpty) {
+  if (_iterChildNodes(agent).isEmpty) {
     return null;
   }
   if (agent is SequentialAgent) {
@@ -336,7 +368,25 @@ String? _getWorkflowDescription(BaseAgent agent) {
   if (agent is LoopAgent) {
     return _buildLoopDescription(agent);
   }
+  if (agent is Workflow) {
+    return _buildGraphWorkflowDescription(agent);
+  }
   return null;
+}
+
+String _buildGraphWorkflowDescription(Workflow workflow) {
+  final List<String> descriptions = <String>[];
+  for (final Object node in _iterChildNodes(workflow)) {
+    if (node is! BaseNode) {
+      continue;
+    }
+    final String nodeDescription = node.description.isNotEmpty
+        ? node.description.replaceFirst(RegExp(r'\.+$'), '')
+        : 'execute the ${node.name} node';
+    descriptions.add('${node.name}: $nodeDescription');
+  }
+  return 'This workflow orchestrates the following nodes: '
+      '${descriptions.join('; ')}.';
 }
 
 String _buildSequentialDescription(SequentialAgent agent) {
@@ -411,6 +461,9 @@ String _getDefaultDescription(BaseAgent agent) {
   if (agent is LoopAgent) {
     return 'A loop workflow agent';
   }
+  if (agent is Workflow) {
+    return 'A graph-based workflow agent';
+  }
   return 'A custom agent';
 }
 
@@ -462,11 +515,7 @@ Future<List<Map<String, Object?>>> _extractExamplesFromAgent(
       }
     }
   } catch (_) {
-    // Continue to instruction parsing fallback.
-  }
-
-  if (agent.instruction is String && (agent.instruction as String).isNotEmpty) {
-    return _extractExamplesFromInstruction(agent.instruction as String);
+    // Examples come only from a declared ExampleTool.
   }
 
   return <Map<String, Object?>>[];
@@ -535,41 +584,6 @@ Map<String, Object?> _contentToSimpleMap(Content content) {
   };
 }
 
-List<Map<String, Object?>> _extractExamplesFromInstruction(String instruction) {
-  final List<Map<String, Object?>> examples = <Map<String, Object?>>[];
-
-  final List<RegExp> patterns = <RegExp>[
-    RegExp('Example Query:\\s*["\\\']([^"\\\']+)["\\\']', caseSensitive: false),
-    RegExp(
-      'Example Response:\\s*["\\\']([^"\\\']+)["\\\']',
-      caseSensitive: false,
-    ),
-    RegExp('Example:\\s*["\\\']([^"\\\']+)["\\\']', caseSensitive: false),
-  ];
-
-  final List<String> matches = <String>[];
-  for (final RegExp pattern in patterns) {
-    final Iterable<RegExpMatch> found = pattern.allMatches(instruction);
-    for (final RegExpMatch match in found) {
-      final String? value = match.group(1);
-      if (value != null && value.isNotEmpty) {
-        matches.add(value);
-      }
-    }
-  }
-
-  for (int i = 0; i + 1 < matches.length; i += 2) {
-    examples.add(<String, Object?>{
-      'input': <String, Object?>{'text': matches[i]},
-      'output': <Map<String, Object?>>[
-        <String, Object?>{'text': matches[i + 1]},
-      ],
-    });
-  }
-
-  return examples;
-}
-
 List<String>? _getInputModes(BaseAgent agent) {
   if (agent is! LlmAgent) {
     return null;
@@ -581,5 +595,10 @@ List<String>? _getOutputModes(BaseAgent agent) {
   if (agent is! LlmAgent) {
     return null;
   }
-  return null;
+  final List<String>? modalities =
+      agent.generateContentConfig?.responseModalities;
+  if (modalities == null || modalities.isEmpty) {
+    return null;
+  }
+  return List<String>.from(modalities);
 }

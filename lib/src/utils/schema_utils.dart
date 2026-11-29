@@ -6,25 +6,78 @@ import 'dart:convert';
 import '../errors/input_validation_error.dart';
 
 /// Recursively lowercases `type` values in a JSON schema [value].
+///
+/// Nested subschemas are reached through JSON Schema subschema keywords only,
+/// so a `type` key inside a `default` or `example` value is left untouched.
 void lowercaseSchemaTypes(Object? value) {
-  if (value is Map) {
-    final Object? schemaType = value['type'];
-    if (schemaType is String) {
-      value['type'] = schemaType.toLowerCase();
-    } else if (schemaType is List) {
-      for (int i = 0; i < schemaType.length; i++) {
-        final Object? item = schemaType[i];
-        if (item is String) {
-          schemaType[i] = item.toLowerCase();
-        }
-      }
-    }
-    for (final Object? child in value.values) {
-      lowercaseSchemaTypes(child);
-    }
-  } else if (value is List) {
+  if (value is List) {
     for (final Object? item in value) {
       lowercaseSchemaTypes(item);
+    }
+    return;
+  }
+  if (value is! Map) {
+    return;
+  }
+
+  final Object? schemaType = value['type'];
+  if (schemaType is String) {
+    value['type'] = schemaType.toLowerCase();
+  } else if (schemaType is List) {
+    value['type'] = <Object?>[
+      for (final Object? item in schemaType)
+        item is String ? item.toLowerCase() : item,
+    ];
+  }
+
+  for (final String dictKey in const <String>[
+    r'$defs',
+    'definitions',
+    'defs',
+    'dependentSchemas',
+    'patternProperties',
+    'properties',
+  ]) {
+    final Object? childDict = value[dictKey];
+    if (childDict is Map) {
+      for (final Object? childValue in childDict.values) {
+        lowercaseSchemaTypes(childValue);
+      }
+    }
+  }
+
+  for (final String singleKey in const <String>[
+    'additionalItems',
+    'additionalProperties',
+    'additional_properties',
+    'contains',
+    'else',
+    'if',
+    'items',
+    'not',
+    'propertyNames',
+    'then',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+  ]) {
+    final Object? childValue = value[singleKey];
+    if (childValue is Map || childValue is List) {
+      lowercaseSchemaTypes(childValue);
+    }
+  }
+
+  for (final String listKey in const <String>[
+    'allOf',
+    'all_of',
+    'anyOf',
+    'any_of',
+    'oneOf',
+    'one_of',
+    'prefixItems',
+  ]) {
+    final Object? childList = value[listKey];
+    if (childList is List) {
+      lowercaseSchemaTypes(childList);
     }
   }
 }
@@ -398,7 +451,13 @@ List<String> validateJsonValueAgainstSchema(Object? value, Object schema) {
     return const <String>[];
   }
   final List<String> errors = <String>[];
-  _validateSchemaValue(value, normalizedSchema, path: r'$', errors: errors);
+  _validateSchemaValue(
+    value,
+    normalizedSchema,
+    rootSchema: normalizedSchema,
+    path: r'$',
+    errors: errors,
+  );
   return errors;
 }
 
@@ -472,21 +531,82 @@ bool _schemaAllowsNullValue(Map<String, Object?> schema) {
 void _validateSchemaValue(
   Object? value,
   Map<String, Object?> schema, {
+  required Map<String, Object?> rootSchema,
   required String path,
   required List<String> errors,
+  Set<String>? seenRefs,
 }) {
   if (value == null && _schemaAllowsNullValue(schema)) {
     return;
   }
 
+  final Object? ref = schema[r'$ref'];
+  if (ref is String && ref.startsWith(r'#/$defs/')) {
+    final String defName = ref.substring(r'#/$defs/'.length);
+    final Object? defs = rootSchema[r'$defs'];
+    if (defs is Map && defs[defName] is Map) {
+      final Set<String> nextSeen = <String>{...?seenRefs};
+      if (nextSeen.add(ref)) {
+        final Map<String, Object?> targetSchema = (defs[defName] as Map).map(
+          (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+        );
+        _validateSchemaValue(
+          value,
+          targetSchema,
+          rootSchema: rootSchema,
+          path: path,
+          errors: errors,
+          seenRefs: nextSeen,
+        );
+        return;
+      }
+    }
+  }
+
+  final Object? allOf = schema['allOf'];
+  if (allOf is List && allOf.isNotEmpty) {
+    for (final Object? subschema in allOf) {
+      if (subschema is! Map) {
+        continue;
+      }
+      _validateSchemaValue(
+        value,
+        subschema.map(
+          (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+        ),
+        rootSchema: rootSchema,
+        path: path,
+        errors: errors,
+        seenRefs: seenRefs,
+      );
+    }
+    return;
+  }
+
   final Object? anyOf = schema['anyOf'];
   if (anyOf is List && anyOf.isNotEmpty) {
-    _validateSchemaAlternatives(value, anyOf, path: path, errors: errors);
+    _validateSchemaAlternatives(
+      value,
+      anyOf,
+      rootSchema: rootSchema,
+      path: path,
+      errors: errors,
+      exactOne: false,
+      seenRefs: seenRefs,
+    );
     return;
   }
   final Object? oneOf = schema['oneOf'];
   if (oneOf is List && oneOf.isNotEmpty) {
-    _validateSchemaAlternatives(value, oneOf, path: path, errors: errors);
+    _validateSchemaAlternatives(
+      value,
+      oneOf,
+      rootSchema: rootSchema,
+      path: path,
+      errors: errors,
+      exactOne: true,
+      seenRefs: seenRefs,
+    );
     return;
   }
 
@@ -499,7 +619,14 @@ void _validateSchemaValue(
   final String? type = _schemaTypeName(schema);
   switch (type) {
     case 'object':
-      _validateSchemaObject(value, schema, path: path, errors: errors);
+      _validateSchemaObject(
+        value,
+        schema,
+        rootSchema: rootSchema,
+        path: path,
+        errors: errors,
+        seenRefs: seenRefs,
+      );
       return;
     case 'string':
       if (value is! String) {
@@ -522,7 +649,14 @@ void _validateSchemaValue(
       }
       return;
     case 'array':
-      _validateSchemaArray(value, schema, path: path, errors: errors);
+      _validateSchemaArray(
+        value,
+        schema,
+        rootSchema: rootSchema,
+        path: path,
+        errors: errors,
+        seenRefs: seenRefs,
+      );
       return;
     case 'null':
       if (value != null) {
@@ -535,9 +669,13 @@ void _validateSchemaValue(
 void _validateSchemaAlternatives(
   Object? value,
   List<Object?> alternatives, {
+  required Map<String, Object?> rootSchema,
   required String path,
   required List<String> errors,
+  required bool exactOne,
+  Set<String>? seenRefs,
 }) {
+  int matches = 0;
   for (final Object? alternative in alternatives) {
     if (alternative is! Map) {
       continue;
@@ -548,12 +686,25 @@ void _validateSchemaAlternatives(
       alternative.map(
         (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
       ),
+      rootSchema: rootSchema,
       path: path,
       errors: nestedErrors,
+      seenRefs: seenRefs,
     );
     if (nestedErrors.isEmpty) {
-      return;
+      matches += 1;
+      if (!exactOne) {
+        return;
+      }
     }
+  }
+  if (exactOne) {
+    if (matches != 1) {
+      errors.add(
+        '$path: value must match exactly one schema in oneOf (matched $matches)',
+      );
+    }
+    return;
   }
   errors.add('$path: value did not match any allowed schema');
 }
@@ -561,8 +712,10 @@ void _validateSchemaAlternatives(
 void _validateSchemaObject(
   Object? value,
   Map<String, Object?> schema, {
+  required Map<String, Object?> rootSchema,
   required String path,
   required List<String> errors,
+  Set<String>? seenRefs,
 }) {
   if (value is! Map) {
     errors.add('$path: expected object');
@@ -598,8 +751,10 @@ void _validateSchemaObject(
       (entry.value as Map).map(
         (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
       ),
+      rootSchema: rootSchema,
       path: '$path.${entry.key}',
       errors: errors,
+      seenRefs: seenRefs,
     );
   }
 
@@ -621,8 +776,10 @@ void _validateSchemaObject(
       _validateSchemaValue(
         entry.value,
         additionalSchema,
+        rootSchema: rootSchema,
         path: '$path.${entry.key}',
         errors: errors,
+        seenRefs: seenRefs,
       );
     }
   }
@@ -631,8 +788,10 @@ void _validateSchemaObject(
 void _validateSchemaArray(
   Object? value,
   Map<String, Object?> schema, {
+  required Map<String, Object?> rootSchema,
   required String path,
   required List<String> errors,
+  Set<String>? seenRefs,
 }) {
   if (value is! List) {
     errors.add('$path: expected array');
@@ -649,8 +808,10 @@ void _validateSchemaArray(
     _validateSchemaValue(
       value[i],
       itemSchema,
+      rootSchema: rootSchema,
       path: '$path[$i]',
       errors: errors,
+      seenRefs: seenRefs,
     );
   }
 }

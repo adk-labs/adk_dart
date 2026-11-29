@@ -55,19 +55,23 @@ export 'src/artifacts/in_memory_artifact_service.dart';
 
 export 'src/errors/already_exists_error.dart';
 export 'src/errors/input_validation_error.dart';
+export 'src/errors/invocation_not_found_error.dart';
 export 'src/errors/not_found_error.dart';
 export 'src/errors/session_not_found_error.dart';
 export 'src/errors/session_persistence_error.dart';
 export 'src/errors/stale_session_error.dart';
 export 'src/errors/tool_execution_error.dart';
 
+export 'src/events/abort_events.dart';
 export 'src/events/event.dart';
 export 'src/events/event_actions.dart';
+export 'src/events/internal_metadata.dart';
 export 'src/events/rewind_events.dart';
 export 'src/events/node_path_builder.dart';
 export 'src/events/request_input.dart';
 export 'src/events/structured_events.dart';
 export 'src/events/interrupts.dart';
+export 'src/events/ui_widget.dart';
 
 export 'src/memory/base_memory_service.dart';
 export 'src/memory/in_memory_memory_service.dart';
@@ -114,6 +118,7 @@ export 'src/telemetry/base_telemetry_service.dart';
 export 'src/telemetry/in_memory_telemetry_service.dart';
 export 'src/telemetry/metrics.dart';
 
+export 'src/platform/random.dart';
 export 'src/platform/time.dart';
 export 'src/platform/uuid.dart';
 

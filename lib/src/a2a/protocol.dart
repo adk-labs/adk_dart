@@ -162,10 +162,13 @@ enum A2aTaskState {
 /// End-user identity attached to a call context.
 class A2aUser {
   /// Creates an A2A user identity.
-  A2aUser({required this.userName});
+  A2aUser({required this.userName, this.isAuthenticated = false});
 
   /// User name identifier.
   String userName;
+
+  /// Whether [userName] was verified by server authentication.
+  bool isAuthenticated;
 }
 
 /// Call context metadata sent with A2A requests.
@@ -199,16 +202,19 @@ class A2aTextPart extends A2aPartRoot {
 /// Base interface for file payload variants.
 abstract class A2aFile {
   /// Creates a file payload descriptor.
-  A2aFile({this.mimeType});
+  A2aFile({this.mimeType, this.name});
 
   /// Optional MIME type.
   String? mimeType;
+
+  /// Optional file name.
+  String? name;
 }
 
 /// File payload referencing a URI.
 class A2aFileWithUri extends A2aFile {
   /// Creates a file payload from [uri].
-  A2aFileWithUri({required this.uri, super.mimeType});
+  A2aFileWithUri({required this.uri, super.mimeType, super.name});
 
   /// File URI.
   String uri;
@@ -217,7 +223,7 @@ class A2aFileWithUri extends A2aFile {
 /// File payload embedding bytes (typically base64-encoded).
 class A2aFileWithBytes extends A2aFile {
   /// Creates a file payload from [bytes].
-  A2aFileWithBytes({required this.bytes, super.mimeType});
+  A2aFileWithBytes({required this.bytes, super.mimeType, super.name});
 
   /// File bytes payload.
   String bytes;
@@ -258,11 +264,12 @@ class A2aPart {
   factory A2aPart.fileUri(
     String uri, {
     String? mimeType,
+    String? name,
     Map<String, Object?>? metadata,
   }) {
     return A2aPart(
       root: A2aFilePart(
-        file: A2aFileWithUri(uri: uri, mimeType: mimeType),
+        file: A2aFileWithUri(uri: uri, mimeType: mimeType, name: name),
         metadata: metadata,
       ),
     );
@@ -272,11 +279,12 @@ class A2aPart {
   factory A2aPart.fileBytes(
     String bytes, {
     String? mimeType,
+    String? name,
     Map<String, Object?>? metadata,
   }) {
     return A2aPart(
       root: A2aFilePart(
-        file: A2aFileWithBytes(bytes: bytes, mimeType: mimeType),
+        file: A2aFileWithBytes(bytes: bytes, mimeType: mimeType, name: name),
         metadata: metadata,
       ),
     );
@@ -342,6 +350,7 @@ class A2aArtifact {
   /// Creates an artifact envelope.
   A2aArtifact({
     required this.artifactId,
+    this.name,
     List<A2aPart>? parts,
     Map<String, Object?>? metadata,
   }) : parts = parts ?? <A2aPart>[],
@@ -349,6 +358,9 @@ class A2aArtifact {
 
   /// Artifact identifier.
   String artifactId;
+
+  /// Optional artifact name.
+  String? name;
 
   /// Artifact part payloads.
   List<A2aPart> parts;
@@ -445,7 +457,8 @@ class A2aTaskArtifactUpdateEvent extends A2aEvent {
     this.contextId,
     this.lastChunk = true,
     this.append = false,
-  });
+    Map<String, Object?>? metadata,
+  }) : metadata = metadata ?? <String, Object?>{};
 
   /// Task identifier.
   String? taskId;
@@ -461,6 +474,9 @@ class A2aTaskArtifactUpdateEvent extends A2aEvent {
 
   /// Artifact payload.
   A2aArtifact artifact;
+
+  /// Optional event metadata.
+  Map<String, Object?> metadata;
 }
 
 /// Incoming request context supplied to A2A executors.
@@ -569,9 +585,9 @@ class AgentProvider {
 }
 
 /// Security scheme descriptor for authenticated agent cards.
-class SecurityScheme {
+class A2aSecurityScheme {
   /// Creates a security scheme descriptor.
-  SecurityScheme({required this.type, this.description});
+  A2aSecurityScheme({required this.type, this.description});
 
   /// Security scheme type (for example `oauth2`).
   String type;
@@ -586,8 +602,8 @@ class SecurityScheme {
   };
 
   /// Creates a security scheme from JSON.
-  factory SecurityScheme.fromJson(Map<String, Object?> json) {
-    return SecurityScheme(
+  factory A2aSecurityScheme.fromJson(Map<String, Object?> json) {
+    return A2aSecurityScheme(
       type: '${json['type'] ?? ''}',
       description: json['description'] as String?,
     );
@@ -605,6 +621,7 @@ class AgentSkill {
     this.inputModes,
     this.outputModes,
     List<String>? tags,
+    this.security,
   }) : examples = examples ?? <String>[],
        tags = tags ?? <String>[];
 
@@ -629,31 +646,50 @@ class AgentSkill {
   /// Skill tags.
   List<String> tags;
 
-  /// Serializes this skill to JSON.
+  /// Optional skill-level security requirements.
+  List<Map<String, List<String>>>? security;
+
+  /// Serializes this skill to JSON using A2A camelCase wire keys.
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'name': name,
     'description': description,
     'examples': examples,
-    'input_modes': inputModes,
-    'output_modes': outputModes,
+    'inputModes': inputModes,
+    'outputModes': outputModes,
     'tags': tags,
+    if (security != null) 'security': security,
   };
 
-  /// Creates a skill descriptor from JSON.
+  /// Creates a skill descriptor from JSON (accepting camelCase and snake_case).
   factory AgentSkill.fromJson(Map<String, Object?> json) {
+    final Object? rawInputModes = json['inputModes'] ?? json['input_modes'];
+    final Object? rawOutputModes = json['outputModes'] ?? json['output_modes'];
+    final Object? rawSecurity = json['security'];
+    List<Map<String, List<String>>>? parsedSecurity;
+    if (rawSecurity is List) {
+      parsedSecurity = <Map<String, List<String>>>[];
+      for (final Object? item in rawSecurity) {
+        if (item is Map) {
+          final Map<String, List<String>> req = <String, List<String>>{};
+          item.forEach((Object? k, Object? v) {
+            if (k is String && v is List) {
+              req[k] = v.map((Object? e) => '$e').toList();
+            }
+          });
+          parsedSecurity.add(req);
+        }
+      }
+    }
     return AgentSkill(
       id: '${json['id'] ?? ''}',
       name: '${json['name'] ?? ''}',
       description: '${json['description'] ?? ''}',
       examples: (json['examples'] as List?)?.map((Object? e) => '$e').toList(),
-      inputModes: (json['input_modes'] as List?)
-          ?.map((Object? e) => '$e')
-          .toList(),
-      outputModes: (json['output_modes'] as List?)
-          ?.map((Object? e) => '$e')
-          .toList(),
+      inputModes: (rawInputModes as List?)?.map((Object? e) => '$e').toList(),
+      outputModes: (rawOutputModes as List?)?.map((Object? e) => '$e').toList(),
       tags: (json['tags'] as List?)?.map((Object? e) => '$e').toList(),
+      security: parsedSecurity,
     );
   }
 }
@@ -673,12 +709,12 @@ class AgentCard {
     this.supportsAuthenticatedExtendedCard = false,
     this.docUrl,
     this.provider,
-    Map<String, SecurityScheme>? securitySchemes,
+    Map<String, A2aSecurityScheme>? securitySchemes,
   }) : capabilities = capabilities ?? AgentCapabilities(),
        skills = skills ?? <AgentSkill>[],
        defaultInputModes = defaultInputModes ?? <String>['text/plain'],
        defaultOutputModes = defaultOutputModes ?? <String>['text/plain'],
-       securitySchemes = securitySchemes ?? <String, SecurityScheme>{};
+       securitySchemes = securitySchemes ?? <String, A2aSecurityScheme>{};
 
   /// Agent display name.
   String name;
@@ -714,9 +750,9 @@ class AgentCard {
   AgentProvider? provider;
 
   /// Optional security-scheme map.
-  Map<String, SecurityScheme> securitySchemes;
+  Map<String, A2aSecurityScheme> securitySchemes;
 
-  /// Serializes this card to JSON.
+  /// Serializes this card to JSON using A2A camelCase wire keys.
   Map<String, Object?> toJson() {
     return <String, Object?>{
       'name': name,
@@ -725,29 +761,31 @@ class AgentCard {
       'version': version,
       'capabilities': capabilities.values,
       'skills': skills.map((AgentSkill s) => s.toJson()).toList(),
-      'default_input_modes': defaultInputModes,
-      'default_output_modes': defaultOutputModes,
-      'supports_authenticated_extended_card': supportsAuthenticatedExtendedCard,
-      if (docUrl != null) 'doc_url': docUrl,
+      'defaultInputModes': defaultInputModes,
+      'defaultOutputModes': defaultOutputModes,
+      'supportsAuthenticatedExtendedCard': supportsAuthenticatedExtendedCard,
+      if (docUrl != null) 'documentationUrl': docUrl,
       if (provider != null) 'provider': provider!.toJson(),
       if (securitySchemes.isNotEmpty)
-        'security_schemes': securitySchemes.map(
-          (String k, SecurityScheme v) =>
+        'securitySchemes': securitySchemes.map(
+          (String k, A2aSecurityScheme v) =>
               MapEntry<String, Object?>(k, v.toJson()),
         ),
     };
   }
 
-  /// Creates an agent card from JSON.
+  /// Creates an agent card from JSON (accepting camelCase and snake_case).
   factory AgentCard.fromJson(Map<String, Object?> json) {
-    final Map<String, SecurityScheme> schemes = <String, SecurityScheme>{};
-    final Object? rawSchemes = json['security_schemes'];
+    final Map<String, A2aSecurityScheme> schemes =
+        <String, A2aSecurityScheme>{};
+    final Object? rawSchemes =
+        json['securitySchemes'] ?? json['security_schemes'];
     if (rawSchemes is Map) {
       rawSchemes.forEach((Object? key, Object? value) {
         if (key is String && value is Map<String, Object?>) {
-          schemes[key] = SecurityScheme.fromJson(value);
+          schemes[key] = A2aSecurityScheme.fromJson(value);
         } else if (key is String && value is Map) {
-          schemes[key] = SecurityScheme.fromJson(
+          schemes[key] = A2aSecurityScheme.fromJson(
             value.map(
               (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
             ),
@@ -755,6 +793,16 @@ class AgentCard {
         }
       });
     }
+
+    final Object? rawDefaultInputModes =
+        json['defaultInputModes'] ?? json['default_input_modes'];
+    final Object? rawDefaultOutputModes =
+        json['defaultOutputModes'] ?? json['default_output_modes'];
+    final Object? rawExtended =
+        json['supportsAuthenticatedExtendedCard'] ??
+        json['supports_authenticated_extended_card'];
+    final Object? rawDocUrl =
+        json['documentationUrl'] ?? json['docUrl'] ?? json['doc_url'];
 
     return AgentCard(
       name: '${json['name'] ?? ''}',
@@ -776,15 +824,14 @@ class AgentCard {
             ),
           )
           .toList(),
-      defaultInputModes: (json['default_input_modes'] as List?)
+      defaultInputModes: (rawDefaultInputModes as List?)
           ?.map((Object? e) => '$e')
           .toList(),
-      defaultOutputModes: (json['default_output_modes'] as List?)
+      defaultOutputModes: (rawDefaultOutputModes as List?)
           ?.map((Object? e) => '$e')
           .toList(),
-      supportsAuthenticatedExtendedCard:
-          json['supports_authenticated_extended_card'] == true,
-      docUrl: json['doc_url'] as String?,
+      supportsAuthenticatedExtendedCard: rawExtended == true,
+      docUrl: rawDocUrl as String?,
       provider: json['provider'] is Map
           ? AgentProvider.fromJson(
               (json['provider'] as Map).map(

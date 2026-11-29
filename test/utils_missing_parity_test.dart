@@ -863,10 +863,13 @@ void main() {
         final LlmResponse? merged = aggregator.close();
         expect(merged, isNotNull);
         expect(merged!.groundingMetadata, isA<Map<String, Object?>>());
-        expect(merged.content?.parts.first.text, 'Hello');
-        expect(merged.content?.parts.first.thoughtSignature, <int>[1, 2, 3]);
+        expect(merged.content?.parts, hasLength(3));
+        expect(merged.content?.parts[0].text, 'Hel');
+        expect(merged.content?.parts[0].thoughtSignature, <int>[1, 2, 3]);
         expect(merged.content?.parts[1].functionCall?.args['city'], 'Seul');
         expect(merged.content?.parts[1].thoughtSignature, <int>[8, 8]);
+        expect(merged.content?.parts[2].text, 'lo');
+        expect(merged.content?.parts[2].thoughtSignature, <int>[1, 2, 3]);
         expect(merged.interactionId, 'ix-agg');
         expect(merged.avgLogprobs, closeTo(-0.25, 0.0001));
         expect(merged.logprobsResult, isA<Map<String, Object?>>());

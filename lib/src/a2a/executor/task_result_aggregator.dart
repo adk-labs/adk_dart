@@ -56,6 +56,7 @@ class TaskResultAggregator {
     }
 
     event.status.state = A2aTaskState.working;
+    event.finalEvent = false;
   }
 
   /// Retains only unresolved failure [messages] after error-recovery tracking.

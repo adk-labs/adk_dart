@@ -6,11 +6,7 @@ library;
 /// Returns `''` for a top-level or empty path.
 String parentNodePath(String path) {
   final int slash = path.lastIndexOf('/');
-  if (slash != -1) {
-    return path.substring(0, slash);
-  }
-  final int dot = path.lastIndexOf('.');
-  return dot == -1 ? '' : path.substring(0, dot);
+  return slash == -1 ? '' : path.substring(0, slash);
 }
 
 /// Appends a child segment to a node path, as [NodePathBuilder] does.
@@ -197,7 +193,7 @@ class BranchPath {
   List<String> get orderedRunIds {
     final List<String> runIds = <String>[];
     for (final String segment in _segments) {
-      final int marker = segment.indexOf('@');
+      final int marker = segment.lastIndexOf('@');
       if (marker >= 0 && marker < segment.length - 1) {
         runIds.add(segment.substring(marker + 1));
       }
@@ -207,6 +203,14 @@ class BranchPath {
 
   /// Extracts all run IDs from all segments in this path.
   Set<String> get runIds => Set<String>.from(orderedRunIds);
+
+  /// Parent branch path, or `null` for root/empty branch paths.
+  BranchPath? get parent {
+    if (_segments.length <= 1) {
+      return null;
+    }
+    return BranchPath(_segments.take(_segments.length - 1));
+  }
 
   /// Whether this path is a strict descendant of [ancestor].
   bool isDescendantOf(BranchPath ancestor) {

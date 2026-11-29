@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../../a2a/protocol.dart' hide SecurityScheme;
+import '../../a2a/protocol.dart';
 import '../../agents/readonly_context.dart';
 import '../../agents/remote_a2a_agent.dart';
 import '../../auth/auth_credential.dart';

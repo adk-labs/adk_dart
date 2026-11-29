@@ -20,6 +20,7 @@ import '../converters/long_running_functions.dart';
 import '../converters/part_converter.dart';
 import '../converters/request_converter.dart';
 import '../converters/utils.dart';
+import '../interceptors.dart';
 import '../protocol.dart';
 import 'task_result_aggregator.dart';
 
@@ -29,9 +30,6 @@ bool _isErrorEvent(Event event) {
 }
 
 bool _isRootAgentEvent(Event event) {
-  if (event.branch != null && event.branch!.isNotEmpty) {
-    return false;
-  }
   final String path = event.nodeInfo.path;
   if (path.isEmpty) {
     return true;
@@ -150,8 +148,8 @@ typedef A2aExecutorBeforeAgentInterceptor =
 
 /// Hook executed after each ADK event is converted to an A2A event.
 typedef A2aExecutorAfterEventInterceptor =
-    FutureOr<A2aEvent?> Function(
-      A2aExecutorContext executorContext,
+    FutureOr<Object?> Function(
+      ExecutorContext executorContext,
       A2aEvent a2aEvent,
       Event adkEvent,
     );
@@ -159,47 +157,15 @@ typedef A2aExecutorAfterEventInterceptor =
 /// Hook executed before emitting the final status update event.
 typedef A2aExecutorAfterAgentInterceptor =
     FutureOr<A2aTaskStatusUpdateEvent> Function(
-      A2aExecutorContext executorContext,
+      ExecutorContext executorContext,
       A2aTaskStatusUpdateEvent finalEvent,
     );
 
-/// Interceptor bundle used around executor lifecycle stages.
-class A2aExecuteInterceptor {
-  /// Creates an executor interceptor bundle.
-  A2aExecuteInterceptor({this.beforeAgent, this.afterEvent, this.afterAgent});
+/// Alias for [ExecuteInterceptor] used by [A2aAgentExecutorConfig].
+typedef A2aExecuteInterceptor = ExecuteInterceptor;
 
-  /// Pre-run request interceptor.
-  final A2aExecutorBeforeAgentInterceptor? beforeAgent;
-
-  /// Per-event post-conversion interceptor.
-  final A2aExecutorAfterEventInterceptor? afterEvent;
-
-  /// Final-event interceptor.
-  final A2aExecutorAfterAgentInterceptor? afterAgent;
-}
-
-/// Immutable context passed to post-execution interceptors.
-class A2aExecutorContext {
-  /// Creates an executor context.
-  A2aExecutorContext({
-    required this.appName,
-    required this.userId,
-    required this.sessionId,
-    required this.runner,
-  });
-
-  /// Application name.
-  final String appName;
-
-  /// User identifier.
-  final String userId;
-
-  /// Session identifier.
-  final String sessionId;
-
-  /// Runner used for execution.
-  final Runner runner;
-}
+/// Alias for [ExecutorContext] used by [A2aAgentExecutorConfig].
+typedef A2aExecutorContext = ExecutorContext;
 
 /// Runtime configuration for [A2aAgentExecutor].
 class A2aAgentExecutorConfig {
@@ -551,6 +517,7 @@ class A2aAgentExecutor {
         : null;
 
     bool aborted = activeRun.abortSignal.aborted;
+    Event? lastAdkEvent;
     final Stream<Event> eventStream = runner.runAsync(
       userId: runRequest.userId!,
       sessionId: runRequest.sessionId!,
@@ -568,6 +535,7 @@ class A2aAgentExecutor {
         activeRun.propagateAbort = true;
       },
       onEvent: (Event adkEvent) async {
+        lastAdkEvent = adkEvent;
         if (isAbortEvent(adkEvent) || activeRun.abortSignal.aborted) {
           aborted = true;
         }
@@ -585,24 +553,23 @@ class A2aAgentExecutor {
         );
 
         for (final A2aEvent a2aEvent in a2aEvents) {
-          final A2aEvent? interceptedEvent =
+          final List<A2aEvent> interceptedEvents =
               await _executeAfterEventInterceptors(
                 a2aEvent: a2aEvent,
                 executorContext: executorContext,
                 adkEvent: processedEvent,
               );
-          if (interceptedEvent == null) {
-            continue;
+          for (final A2aEvent interceptedEvent in interceptedEvents) {
+            if (interceptedEvent is A2aTaskStatusUpdateEvent &&
+                interceptedEvent.status.state == A2aTaskState.failed) {
+              failures.add((
+                isErrorEvent ? adkEvent : null,
+                interceptedEvent.status.message,
+              ));
+            }
+            taskResultAggregator.processEvent(interceptedEvent);
+            await eventQueue.enqueueEvent(interceptedEvent);
           }
-          if (interceptedEvent is A2aTaskStatusUpdateEvent &&
-              interceptedEvent.status.state == A2aTaskState.failed) {
-            failures.add((
-              isErrorEvent ? adkEvent : null,
-              interceptedEvent.status.message,
-            ));
-          }
-          taskResultAggregator.processEvent(interceptedEvent);
-          await eventQueue.enqueueEvent(interceptedEvent);
         }
       },
     );
@@ -668,18 +635,25 @@ class A2aAgentExecutor {
         status: A2aTaskStatus(state: A2aTaskState.completed),
       );
     } else {
+      final A2aTaskState terminalState =
+          taskResultAggregator.taskState == A2aTaskState.working
+          ? A2aTaskState.completed
+          : taskResultAggregator.taskState;
       finalEvent = A2aTaskStatusUpdateEvent(
         taskId: context.taskId,
         contextId: context.contextId,
         finalEvent: true,
         status: A2aTaskStatus(
-          state: taskResultAggregator.taskState,
+          state: terminalState,
           message: taskResultAggregator.taskStatusMessage,
         ),
       );
     }
 
-    finalEvent.metadata = _getInvocationMetadata(executorContext);
+    finalEvent.metadata = _getInvocationMetadata(
+      executorContext,
+      lastAdkEvent: lastAdkEvent,
+    );
 
     finalEvent = await _executeAfterAgentInterceptors(
       executorContext,
@@ -786,10 +760,10 @@ class A2aAgentExecutor {
     AgentRunRequest runRequest,
     Runner runner,
   ) async {
-    final String userId =
-        runRequest.userId ??
-        context.callContext?.user?.userName ??
-        'A2A_USER_${context.contextId}';
+    final String? userId = runRequest.userId;
+    if (userId == null) {
+      throw ArgumentError.notNull('runRequest.userId');
+    }
     final String sessionId = runRequest.sessionId ?? context.contextId;
 
     Session? session = await runner.sessionService.getSession(
@@ -830,7 +804,7 @@ class A2aAgentExecutor {
     return current;
   }
 
-  Future<A2aEvent?> _executeAfterEventInterceptors({
+  Future<List<A2aEvent>> _executeAfterEventInterceptors({
     required A2aEvent a2aEvent,
     required A2aExecutorContext executorContext,
     required Event adkEvent,
@@ -838,22 +812,38 @@ class A2aAgentExecutor {
     final List<A2aExecuteInterceptor>? interceptors =
         _config.executeInterceptors;
     if (interceptors == null || interceptors.isEmpty) {
-      return a2aEvent;
+      return <A2aEvent>[a2aEvent];
     }
-    A2aEvent? current = a2aEvent;
+    List<A2aEvent> currentEvents = <A2aEvent>[a2aEvent];
     for (final A2aExecuteInterceptor interceptor in interceptors) {
       final A2aExecutorAfterEventInterceptor? handler = interceptor.afterEvent;
-      if (handler == null || current == null) {
+      if (handler == null) {
         continue;
       }
-      current = await Future<A2aEvent?>.value(
-        handler(executorContext, current, adkEvent),
-      );
-      if (current == null) {
-        return null;
+      final List<A2aEvent> nextEvents = <A2aEvent>[];
+      for (final A2aEvent event in currentEvents) {
+        final Object? result = await Future<Object?>.value(
+          handler(executorContext, event, adkEvent),
+        );
+        if (result == null) {
+          continue;
+        }
+        if (result is A2aEvent) {
+          nextEvents.add(result);
+        } else if (result is Iterable) {
+          for (final Object? item in result) {
+            if (item is A2aEvent) {
+              nextEvents.add(item);
+            }
+          }
+        }
+      }
+      currentEvents = nextEvents;
+      if (currentEvents.isEmpty) {
+        return const <A2aEvent>[];
       }
     }
-    return current;
+    return currentEvents;
   }
 
   Future<A2aTaskStatusUpdateEvent> _executeAfterAgentInterceptors(
@@ -879,14 +869,21 @@ class A2aAgentExecutor {
   }
 
   Map<String, Object?> _getInvocationMetadata(
-    A2aExecutorContext executorContext,
-  ) {
-    return <String, Object?>{
+    A2aExecutorContext executorContext, {
+    Event? lastAdkEvent,
+  }) {
+    final Map<String, Object?> metadata = <String, Object?>{
       getAdkMetadataKey('app_name'): executorContext.appName,
       getAdkMetadataKey('user_id'): executorContext.userId,
       getAdkMetadataKey('session_id'): executorContext.sessionId,
       getAdkMetadataKey('agent_executor_v2'): true,
     };
+    if (lastAdkEvent != null) {
+      metadata[getAdkMetadataKey('invocation_id')] = lastAdkEvent.invocationId;
+      metadata[getAdkMetadataKey('author')] = lastAdkEvent.author;
+      metadata[getAdkMetadataKey('event_id')] = lastAdkEvent.id;
+    }
+    return metadata;
   }
 
   A2aTaskStatusUpdateEvent? _handleUserInput(

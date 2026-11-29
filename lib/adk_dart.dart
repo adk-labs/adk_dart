@@ -65,9 +65,10 @@ export 'src/agents/transcription_entry.dart';
 export 'src/a2a/a2a_message.dart';
 export 'src/a2a/experimental.dart';
 export 'src/a2a/in_memory_a2a_router.dart';
-export 'src/a2a/interceptors.dart' hide A2aClientCallContext;
-export 'src/a2a/protocol.dart' hide SecurityScheme;
+export 'src/a2a/interceptors.dart';
+export 'src/a2a/protocol.dart';
 export 'src/a2a/converters/event_converter.dart';
+export 'src/a2a/converters/long_running_functions.dart';
 export 'src/a2a/converters/part_converter.dart';
 export 'src/a2a/converters/request_converter.dart';
 export 'src/a2a/converters/utils.dart';
@@ -266,7 +267,8 @@ export 'src/code_executors/cloud_run_sandbox_code_executor.dart';
 export 'src/dependencies/dependency_container.dart';
 export 'src/dependencies/rouge_scorer.dart';
 export 'src/dependencies/vertexai.dart';
-export 'src/features/_feature_decorator.dart' show FeatureDecorator;
+export 'src/features/_feature_decorator.dart'
+    show FeatureDecorator, experimental, stable, workingInProgress;
 export 'src/features/_feature_registry.dart';
 export 'src/features/feature_flags.dart';
 
@@ -333,6 +335,7 @@ export 'src/plugins/reflect_retry_tool_plugin.dart';
 export 'src/plugins/reflect_retry_model_plugin.dart';
 export 'src/plugins/save_files_as_artifacts_plugin.dart';
 export 'src/plugins/tool_call_integrity_plugin.dart';
+export 'src/platform/random.dart';
 export 'src/platform/runtime_environment.dart';
 export 'src/platform/thread.dart';
 export 'src/platform/time.dart';
@@ -424,13 +427,7 @@ export 'src/tools/api_registry.dart';
 export 'src/tools/apihub_tool/apihub_tool.dart';
 export 'src/tools/application_integration_tool/application_integration_tool.dart';
 export 'src/tools/bigquery/bigquery.dart'
-    hide
-        executeSql,
-        getExecuteSql,
-        getTableInfo,
-        BigQueryToolset,
-        ExecuteSqlTool,
-        bigQuerySessionInfoKey;
+    hide executeSql, getExecuteSql, getTableInfo, bigQuerySessionInfoKey;
 export 'src/tools/bigtable/client.dart';
 export 'src/tools/bigtable/bigtable_credentials.dart';
 export 'src/tools/bigtable/bigtable_toolset.dart';
@@ -458,7 +455,8 @@ export 'src/tools/google_search_agent_tool.dart';
 export 'src/tools/google_search_tool.dart';
 export 'src/tools/google_api_tool/google_api_tool.dart';
 export 'src/tools/google_api_tool/google_api_toolset.dart';
-export 'src/tools/google_api_tool/google_api_toolsets.dart';
+export 'src/tools/google_api_tool/google_api_toolsets.dart'
+    hide BigQueryToolset;
 export 'src/tools/google_api_tool/googleapi_to_openapi_converter.dart';
 export 'src/tools/openapi_tool/openapi_tool.dart'
     hide OAuth2CredentialExchanger, ServiceAccountCredentialExchanger;
@@ -504,7 +502,7 @@ export 'src/tools/spanner/admin_tool.dart' hide listInstances;
 export 'src/tools/spanner/admin_toolset.dart';
 export 'src/tools/spanner/client.dart';
 export 'src/tools/spanner/metadata_tool.dart';
-export 'src/tools/spanner/query_tool.dart';
+export 'src/tools/spanner/query_tool.dart' hide ExecuteSqlTool;
 export 'src/tools/spanner/search_tool.dart';
 export 'src/tools/spanner/settings.dart';
 export 'src/tools/spanner/spanner_credentials.dart';
@@ -541,7 +539,8 @@ export 'src/utils/credential_names.dart';
 export 'src/utils/debug_output.dart';
 export 'src/utils/env_utils.dart';
 export 'src/utils/error_reporting.dart';
-export 'src/utils/feature_decorator.dart' hide FeatureDecorator;
+export 'src/utils/feature_decorator.dart'
+    hide FeatureDecorator, experimental, workingInProgress;
 export 'src/utils/google_client_headers.dart';
 export 'src/utils/instructions_utils.dart';
 export 'src/utils/model_name_utils.dart';

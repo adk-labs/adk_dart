@@ -1,12 +1,14 @@
 /// Platform helpers for abstracting unique ID generation.
 library;
 
+import 'dart:async';
 import 'dart:math';
 
 /// Signature for functions that generate a unique identifier string.
 typedef IdProvider = String Function();
 
-final Random _random = Random();
+final Random _random = Random.secure();
+final Object _idProviderZoneKey = Object();
 
 String _defaultIdProvider() {
   final List<int> bytes = List<int>.generate(
@@ -40,5 +42,19 @@ void resetIdProvider() {
   _idProvider = _defaultIdProvider;
 }
 
+/// Runs [body] in a [Zone] where [newUuid] uses [provider].
+R runWithIdProvider<R>(IdProvider provider, R Function() body) {
+  return runZoned(
+    body,
+    zoneValues: <Object?, Object?>{_idProviderZoneKey: provider},
+  );
+}
+
 /// Returns a new unique identifier string.
-String newUuid() => _idProvider();
+String newUuid() {
+  final Object? scoped = Zone.current[_idProviderZoneKey];
+  if (scoped is IdProvider) {
+    return scoped();
+  }
+  return _idProvider();
+}

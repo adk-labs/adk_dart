@@ -132,3 +132,44 @@ class LongRunningFunctions {
     _taskState = A2aTaskState.inputRequired;
   }
 }
+
+/// Processes user input events, validating function responses when the task is
+/// awaiting input or authentication.
+A2aTaskStatusUpdateEvent? handleUserInput(A2aRequestContext context) {
+  final A2aTask? currentTask = context.currentTask;
+  final A2aTaskState? state = currentTask?.status.state;
+  if (state != A2aTaskState.inputRequired &&
+      state != A2aTaskState.authRequired) {
+    return null;
+  }
+
+  final A2aMessage? message = context.message;
+  if (message != null) {
+    for (final A2aPart a2aPart in message.parts) {
+      final A2aDataPart? dataPart = a2aPart.dataPart;
+      if (dataPart != null &&
+          dataPart.metadata[getAdkMetadataKey(a2aDataPartMetadataTypeKey)] ==
+              a2aDataPartMetadataTypeFunctionResponse) {
+        return null;
+      }
+    }
+  }
+
+  return A2aTaskStatusUpdateEvent(
+    taskId: context.taskId,
+    contextId: context.contextId,
+    finalEvent: true,
+    status: A2aTaskStatus(
+      state: state!,
+      message: A2aMessage(
+        messageId: newUuid(),
+        role: A2aRole.agent,
+        parts: <A2aPart>[
+          A2aPart.text(
+            'It was not provided a function response for the function call.',
+          ),
+        ],
+      ),
+    ),
+  );
+}
