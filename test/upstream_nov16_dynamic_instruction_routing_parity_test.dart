@@ -390,7 +390,10 @@ void main() {
           emptyReq.contents[0].parts.first.text,
           'Referenced file data: file_data_0',
         );
-        expect(emptyReq.contents[1].parts.single.text, 'Agent dynamic instruction');
+        expect(
+          _fencedBody(emptyReq.contents[1].parts.single.text!).trim(),
+          'Agent dynamic instruction',
+        );
         expect(
           _fencedBody(emptyReq.contents[2].parts.single.text!).trim(),
           'Tool dynamic rule',
@@ -444,7 +447,10 @@ void main() {
           histReq.contents[0].parts.first.text,
           'Referenced file data: file_data_0',
         );
-        expect(histReq.contents[1].parts.single.text, 'Agent dynamic instruction');
+        expect(
+          _fencedBody(histReq.contents[1].parts.single.text!).trim(),
+          'Agent dynamic instruction',
+        );
         expect(histReq.contents[2].parts.single.text, 'First message');
         expect(histReq.contents[3].parts.single.text, 'First response');
         expect(

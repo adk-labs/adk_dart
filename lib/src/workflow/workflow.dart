@@ -1050,6 +1050,7 @@ class Workflow extends BaseAgent {
           continue;
         }
 
+        completed.add(result.name);
         final Set<String> activatedTargets = _activateDownstream(
           context: context,
           fromNode: result.name,
@@ -1078,8 +1079,6 @@ class Workflow extends BaseAgent {
         if (triggerBuffer[result.name]?.isNotEmpty ?? false) {
           completed.remove(result.name);
           pending.add(result.name);
-        } else {
-          completed.add(result.name);
         }
       }
 

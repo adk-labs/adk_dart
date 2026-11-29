@@ -94,6 +94,33 @@ class VertexAiRetrievedMemory {
   final Map<String, Object?> customMetadata;
 }
 
+/// Structured user profile returned by Vertex AI Memory Bank.
+class VertexAiMemoryProfile {
+  /// Creates a retrieved memory profile entry.
+  VertexAiMemoryProfile({
+    this.schemaId,
+    Map<String, Object?>? profile,
+  }) : profile = profile == null
+           ? null
+           : Map<String, Object?>.unmodifiable(profile);
+
+  /// Schema identifier associated with this profile, if provided.
+  final String? schemaId;
+
+  /// Structured profile payload for the schema.
+  final Map<String, Object?>? profile;
+}
+
+/// Optional contract for Memory Bank API clients that retrieve profiles.
+abstract class VertexAiMemoryBankProfileApiClient {
+  /// Retrieves structured user profiles for [appName] and [userId].
+  Future<List<VertexAiMemoryProfile>> retrieveProfiles({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+  });
+}
+
 /// Contract for Memory Bank API client implementations.
 abstract class VertexAiMemoryBankApiClient {
   /// Generates memories from structured event payloads.
@@ -178,7 +205,10 @@ typedef VertexAiMemoryBankUriBuilder =
     });
 
 /// HTTP implementation of [VertexAiMemoryBankApiClient].
-class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
+class VertexAiMemoryBankHttpApiClient
+    implements
+        VertexAiMemoryBankApiClient,
+        VertexAiMemoryBankProfileApiClient {
   /// Creates an HTTP Memory Bank API client.
   VertexAiMemoryBankHttpApiClient({
     this.project,
@@ -329,6 +359,53 @@ class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
     }
   }
 
+  @override
+  Future<List<VertexAiMemoryProfile>> retrieveProfiles({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+  }) async {
+    final Map<String, Object?> json = await _postJson(
+      operation: 'retrieveProfiles',
+      agentEngineId: agentEngineId,
+      payload: <String, Object?>{
+        'scope': <String, Object?>{'app_name': appName, 'user_id': userId},
+      },
+    );
+    final Map<String, Object?> profilesMap = _asStringMap(json['profiles']);
+    if (profilesMap.isEmpty) {
+      return const <VertexAiMemoryProfile>[];
+    }
+    final List<VertexAiMemoryProfile> profiles = <VertexAiMemoryProfile>[];
+    profilesMap.forEach((String key, Object? rawEntry) {
+      final Map<String, Object?> entry = _asStringMap(rawEntry);
+      if (entry.containsKey('profile') ||
+          entry.containsKey('schema_id') ||
+          entry.containsKey('schemaId')) {
+        final String schemaId =
+            _readStringByKeys(entry, const <String>['schema_id', 'schemaId']) ??
+            key;
+        final Map<String, Object?> profilePayload = _asStringMap(
+          entry['profile'],
+        );
+        profiles.add(
+          VertexAiMemoryProfile(
+            schemaId: schemaId,
+            profile: entry['profile'] is Map ? profilePayload : null,
+          ),
+        );
+      } else {
+        profiles.add(
+          VertexAiMemoryProfile(
+            schemaId: key,
+            profile: rawEntry is Map ? entry : null,
+          ),
+        );
+      }
+    });
+    return profiles;
+  }
+
   Future<Map<String, Object?>> _postJson({
     required String operation,
     required String agentEngineId,
@@ -429,6 +506,9 @@ Uri _defaultVertexAiMemoryUriBuilder({
     case 'retrieve':
       operationPath = '$apiVersion/$engineResource:retrieveMemories';
       break;
+    case 'retrieveProfiles':
+      operationPath = '$apiVersion/$engineResource:retrieveProfiles';
+      break;
     default:
       throw ArgumentError.value(
         operation,
@@ -525,9 +605,28 @@ DateTime? _readDateTimeByKeys(Map<String, Object?> json, List<String> keys) {
 
 /// In-memory Memory Bank API client used for tests.
 class InMemoryVertexAiMemoryBankApiClient
-    implements VertexAiMemoryBankApiClient {
+    implements
+        VertexAiMemoryBankApiClient,
+        VertexAiMemoryBankProfileApiClient {
   static final Map<String, List<_StoredMemory>> _storeByScope =
       <String, List<_StoredMemory>>{};
+  static final Map<String, List<VertexAiMemoryProfile>> _profilesByScope =
+      <String, List<VertexAiMemoryProfile>>{};
+
+  /// Replaces stored structured profiles for an engine, app, and user scope.
+  void setProfiles({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+    required List<VertexAiMemoryProfile> profiles,
+  }) {
+    final String key = _scopeKey(
+      agentEngineId: agentEngineId,
+      appName: appName,
+      userId: userId,
+    );
+    _profilesByScope[key] = List<VertexAiMemoryProfile>.from(profiles);
+  }
 
   static String _scopeKey({
     required String agentEngineId,
@@ -656,6 +755,22 @@ class InMemoryVertexAiMemoryBankApiClient
         customMetadata: _fromVertexMetadata(stored.metadata['metadata']),
       );
     }
+  }
+
+  @override
+  Future<List<VertexAiMemoryProfile>> retrieveProfiles({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+  }) async {
+    final String key = _scopeKey(
+      agentEngineId: agentEngineId,
+      appName: appName,
+      userId: userId,
+    );
+    return List<VertexAiMemoryProfile>.unmodifiable(
+      _profilesByScope[key] ?? const <VertexAiMemoryProfile>[],
+    );
   }
 }
 
@@ -947,6 +1062,31 @@ class VertexAiMemoryBankService extends BaseMemoryService {
     }
 
     return SearchMemoryResponse(memories: memoryEvents);
+  }
+
+  /// Retrieves structured user profiles for [appName] and [userId].
+  Future<List<VertexAiMemoryProfile>> retrieveProfiles({
+    required String appName,
+    required String userId,
+  }) async {
+    final VertexAiMemoryBankApiClient apiClient = _getApiClient();
+    if (apiClient is! VertexAiMemoryBankProfileApiClient) {
+      return const <VertexAiMemoryProfile>[];
+    }
+    final List<VertexAiMemoryProfile> profiles =
+        await (apiClient as VertexAiMemoryBankProfileApiClient)
+            .retrieveProfiles(
+              agentEngineId: _agentEngineId,
+              appName: appName,
+              userId: userId,
+            );
+    developer.log(
+      profiles.isNotEmpty
+          ? 'Retrieved ${profiles.length} memory profiles.'
+          : 'Retrieved no memory profiles.',
+      name: 'adk_dart.memory.vertex_ai_memory_bank_service',
+    );
+    return profiles;
   }
 }
 

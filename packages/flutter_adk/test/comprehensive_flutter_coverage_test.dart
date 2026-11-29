@@ -50,6 +50,7 @@ class _MockRunner extends adk.Runner {
     String? invocationId,
     Map<String, Object?>? stateDelta,
     adk.RunConfig? runConfig,
+    bool yieldUserMessage = false,
     adk.AdkAbortSignal? abortSignal,
   }) {
     if (onRun != null) {
@@ -62,6 +63,7 @@ class _MockRunner extends adk.Runner {
       invocationId: invocationId,
       stateDelta: stateDelta,
       runConfig: runConfig,
+      yieldUserMessage: yieldUserMessage,
       abortSignal: abortSignal,
     );
   }

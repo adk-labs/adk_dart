@@ -22,6 +22,7 @@ class _MockRunner extends adk.Runner {
     adk.Content? newMessage,
     Map<String, Object?>? stateDelta,
     adk.RunConfig? runConfig,
+    bool yieldUserMessage = false,
     adk.AdkAbortSignal? abortSignal,
   }) {
     if (mockStream != null) {

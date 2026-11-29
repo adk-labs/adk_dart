@@ -933,13 +933,15 @@ class _AdkDevWebContext {
     }
 
     if (loaded is App) {
+      if (extraPlugins.isNotEmpty) {
+        loaded.plugins = <BasePlugin>[...loaded.plugins, ...extraPlugins];
+      }
       return Runner(
         app: loaded,
         appName: appName,
         sessionService: sessionService,
         artifactService: artifactService,
         memoryService: memoryService,
-        plugins: extraPlugins,
         autoCreateSession: autoCreateSession,
       );
     }

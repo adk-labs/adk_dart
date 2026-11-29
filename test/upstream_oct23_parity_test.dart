@@ -613,6 +613,23 @@ void main() {
         appName: 'app',
         userId: 'u1',
       );
+      await sessionService.appendEvent(
+        session: session,
+        event: Event(
+          invocationId: 'inv_task',
+          author: parent.name,
+          content: Content(
+            role: 'model',
+            parts: <Part>[
+              Part.fromFunctionCall(
+                name: remoteTaskAgent.name,
+                id: 'call_remote_1',
+                args: <String, dynamic>{'request': 'do work'},
+              ),
+            ],
+          ),
+        ),
+      );
       final InvocationContext inv = InvocationContext(
         invocationId: 'inv_task',
         agent: parent,

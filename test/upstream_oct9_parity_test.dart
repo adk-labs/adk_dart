@@ -363,7 +363,7 @@ void main() {
 
   group('InMemorySessionService & Compaction parity', () {
     test(
-      'appendEvent updates existing event in-place when event id matches',
+      'appendEvent deduplicates identical re-deliveries and preserves distinct events sharing an id',
       () async {
         final InMemorySessionService service = InMemorySessionService();
         final Session session = await service.createSession(
@@ -381,6 +381,11 @@ void main() {
         await service.appendEvent(session: session, event: initial);
         expect(session.events, hasLength(1));
 
+        // Re-delivering an identical event is a no-op (Python e == event check).
+        await service.appendEvent(session: session, event: initial);
+        expect(session.events, hasLength(1));
+
+        // Appending a distinct event with the same id preserves both events.
         final Event finalized = Event(
           id: 'evt-1',
           invocationId: 'inv-1',
@@ -390,9 +395,9 @@ void main() {
           actions: EventActions(stateDelta: <String, Object?>{'k': 'v'}),
         );
         await service.appendEvent(session: session, event: finalized);
-        expect(session.events, hasLength(1));
-        expect(session.events.single.partial, isFalse);
-        expect(session.events.single.content!.parts.single.text, 'hello world');
+        expect(session.events, hasLength(2));
+        expect(session.events.last.partial, isFalse);
+        expect(session.events.last.content!.parts.single.text, 'hello world');
         expect(session.state['k'], 'v');
       },
     );

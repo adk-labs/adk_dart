@@ -85,7 +85,10 @@ class AdkWorkflowController extends ChangeNotifier {
     try {
       final adk.Runner runner = runnerFactory != null
           ? runnerFactory!(workflowAgent)
-          : adk.InMemoryRunner(agent: workflowAgent);
+          : adk.InMemoryRunner(
+              agent: workflowAgent,
+              autoCreateSession: true,
+            );
       final String prompt = inputPrompt ?? 'Start workflow execution';
 
       final Stream<adk.Event> eventStream = runner.runAsync(
