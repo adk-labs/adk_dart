@@ -98,6 +98,7 @@ class _StubRunner extends InMemoryRunner {
     Content? newMessage,
     Map<String, Object?>? stateDelta,
     RunConfig? runConfig,
+    bool yieldUserMessage = false,
     AdkAbortSignal? abortSignal,
   }) {
     return _eventFactory(abortSignal: abortSignal);

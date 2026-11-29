@@ -212,11 +212,12 @@ void main() {
       expect(events.first.content?.parts.first.text, 'hello from model');
     });
 
-    test('closes configured toolsets after runAsync completes', () async {
+    test('closes configured toolsets on runner.close() rather than after each runAsync', () async {
       final _CloseCountingToolset toolset = _CloseCountingToolset();
       final MockModel model = MockModel(
         responses: <LlmResponse>[
           LlmResponse(content: Content.modelText('done')),
+          LlmResponse(content: Content.modelText('turn 2')),
         ],
       );
       final Agent agent = Agent(
@@ -238,11 +239,22 @@ void main() {
           newMessage: Content.userText('hi'),
         ),
       );
+      expect(toolset.closeCalls, 0);
 
+      await _collect(
+        runner.runAsync(
+          userId: 'user_1',
+          sessionId: session.id,
+          newMessage: Content.userText('hi again'),
+        ),
+      );
+      expect(toolset.closeCalls, 0);
+
+      await runner.close();
       expect(toolset.closeCalls, 1);
     });
 
-    test('onUserMessage callback sees runAsync stateDelta', () async {
+    test('onUserMessage callback runs before runAsync stateDelta is committed to session', () async {
       final _UserMessageStateSnapshotPlugin plugin =
           _UserMessageStateSnapshotPlugin();
       final MockModel model = MockModel(
@@ -274,11 +286,7 @@ void main() {
       );
 
       expect(plugin.stateInCallback, isNotNull);
-      expect(
-        plugin.stateInCallback,
-        containsPair('callback_key', 'callback_value'),
-      );
-      expect(plugin.stateInCallback, containsPair('number', 123));
+      expect(plugin.stateInCallback, isEmpty);
 
       final Session? loaded = await runner.sessionService.getSession(
         appName: runner.appName,
@@ -438,7 +446,7 @@ void main() {
 
         expect(events, hasLength(1));
         expect(events.first.content?.parts.first.text, 'fresh turn');
-        expect(events.first.invocationId, isNot('previous_invocation'));
+        expect(events.first.invocationId, 'previous_invocation');
       },
     );
 
@@ -788,7 +796,8 @@ void main() {
         ),
       );
 
-      expect(events, isEmpty);
+      expect(events, hasLength(1));
+      expect(events.single.errorCode, 'INVOCATION_ABORTED');
       expect(model.requests, isEmpty);
       final Session? reloaded = await runner.sessionService.getSession(
         appName: runner.appName,
@@ -796,7 +805,9 @@ void main() {
         sessionId: session.id,
       );
       expect(reloaded, isNotNull);
-      expect(reloaded!.events, isEmpty);
+      expect(reloaded!.events, hasLength(2));
+      expect(reloaded.events.first.author, 'user');
+      expect(reloaded.events.last.errorCode, 'INVOCATION_ABORTED');
     });
 
     test('runAsync stops after user-message plugin aborts', () async {
@@ -826,7 +837,8 @@ void main() {
         ),
       );
 
-      expect(events, isEmpty);
+      expect(events, hasLength(1));
+      expect(events.single.errorCode, 'INVOCATION_ABORTED');
       expect(model.requests, isEmpty);
       final Session? reloaded = await runner.sessionService.getSession(
         appName: runner.appName,
@@ -834,7 +846,9 @@ void main() {
         sessionId: session.id,
       );
       expect(reloaded, isNotNull);
-      expect(reloaded!.events, isEmpty);
+      expect(reloaded!.events, hasLength(2));
+      expect(reloaded.events.first.author, 'user');
+      expect(reloaded.events.last.errorCode, 'INVOCATION_ABORTED');
     });
 
     test(

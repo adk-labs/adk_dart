@@ -112,6 +112,7 @@ class RunConfig {
     int? maxLlmCalls,
     this.speechConfig,
     this.saveLiveBlob = false,
+    this.saveInputBlobsAsArtifacts = false,
     this.toolThreadPoolConfig,
     this.responseModalities,
     this.outputAudioTranscription,
@@ -148,6 +149,9 @@ class RunConfig {
 
   /// Whether live blobs are persisted.
   bool saveLiveBlob;
+
+  /// Deprecated: whether input inline blobs are saved as artifacts by the runner.
+  bool saveInputBlobsAsArtifacts;
 
   /// Optional tool thread-pool configuration.
   ToolThreadPoolConfig? toolThreadPoolConfig;
@@ -241,6 +245,7 @@ class RunConfig {
     int? maxLlmCalls,
     Object? speechConfig = _sentinel,
     bool? saveLiveBlob,
+    bool? saveInputBlobsAsArtifacts,
     Object? toolThreadPoolConfig = _sentinel,
     List<String>? responseModalities,
     Object? outputAudioTranscription = _sentinel,
@@ -267,6 +272,8 @@ class RunConfig {
           ? this.speechConfig
           : speechConfig,
       saveLiveBlob: saveLiveBlob ?? this.saveLiveBlob,
+      saveInputBlobsAsArtifacts:
+          saveInputBlobsAsArtifacts ?? this.saveInputBlobsAsArtifacts,
       toolThreadPoolConfig: identical(toolThreadPoolConfig, _sentinel)
           ? this.toolThreadPoolConfig == null
                 ? null

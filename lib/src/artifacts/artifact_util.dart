@@ -89,6 +89,20 @@ bool isArtifactRef(Part artifact) {
   return fileData != null && fileData.fileUri.startsWith('artifact://');
 }
 
+/// Whether [artifact] is the tombstone part saved by session rewind.
+bool isRewindTombstone(Part artifact) {
+  final InlineData? inlineData = artifact.inlineData;
+  return inlineData != null &&
+      inlineData.mimeType == 'application/octet-stream' &&
+      inlineData.data.isEmpty &&
+      artifact.text == null &&
+      artifact.functionCall == null &&
+      artifact.functionResponse == null &&
+      artifact.fileData == null &&
+      artifact.executableCode == null &&
+      artifact.codeExecutionResult == null;
+}
+
 /// Ensures artifact references cannot escape the caller's scope.
 ///
 /// Throws [InputValidationError] when [parsedUri] points at a different app or

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'dart:math' as math;
 
 import '../agents/abort_signal.dart';
 import '../agents/base_agent.dart';
@@ -30,7 +31,9 @@ void _ensureCompactionSummarizer({
   if (config.summarizer != null) {
     return;
   }
-  if (agent != null && agent is! LlmAgent && agentName == null) {
+  if (agent != null &&
+      agent is! LlmAgent &&
+      (agentName == null || agentName.isEmpty)) {
     throw ArgumentError(
       'No BaseEventsSummarizer provided and root agent is not an LlmAgent.',
     );
@@ -241,7 +244,11 @@ Future<bool> runCompactionForTokenThresholdConfig({
   if (!hasTokenThresholdConfig(config) || config == null) {
     return false;
   }
-  final String resolvedAgentName = agentName ?? agent?.name ?? 'agent';
+  final String resolvedAgentName =
+      (agentName != null && agentName.isNotEmpty)
+      ? agentName
+      : (agent?.name ?? 'agent');
+  final String lookupAgentName = agentName ?? '';
 
   final List<Event> rewoundEvents = applyRewinds(session.events);
   final List<Event> events = rewoundEvents
@@ -250,7 +257,7 @@ Future<bool> runCompactionForTokenThresholdConfig({
   final int? promptTokenCount = latestPromptTokenCount(
     events: rewoundEvents,
     currentBranch: currentBranch,
-    agentName: resolvedAgentName,
+    agentName: lookupAgentName,
     isolationScope: isolationScope,
   );
   if (promptTokenCount == null || promptTokenCount < config.tokenThreshold!) {
@@ -378,7 +385,10 @@ Stream<Event> streamCompactionForSlidingWindowConfig({
   if (config == null || abortSignal?.aborted == true) {
     return;
   }
-  final String resolvedAgentName = agentName ?? agent?.name ?? 'agent';
+  final String resolvedAgentName =
+      (agentName != null && agentName.isNotEmpty)
+      ? agentName
+      : (agent?.name ?? 'agent');
 
   if (!skipTokenCompaction) {
     final bool tokenCompacted = await runCompactionForTokenThresholdConfig(
@@ -427,7 +437,10 @@ Future<bool> runCompactionForSlidingWindowConfig({
   if (config == null || abortSignal?.aborted == true) {
     return false;
   }
-  final String resolvedAgentName = agentName ?? agent?.name ?? 'agent';
+  final String resolvedAgentName =
+      (agentName != null && agentName.isNotEmpty)
+      ? agentName
+      : (agent?.name ?? 'agent');
 
   if (!skipTokenCompaction) {
     final bool tokenCompacted = await runCompactionForTokenThresholdConfig(
@@ -489,50 +502,63 @@ Future<Event?> _buildSlidingWindowCompactionEvent({
     return null;
   }
   final double lastCompactedEnd = latestCompactionEndTimestamp(events);
-  final List<Event> candidates = events
+  final Map<String, double> invocationLatestTimestamps = <String, double>{};
+  for (final Event event in events) {
+    if (event.invocationId.isNotEmpty && event.actions.compaction == null) {
+      final double prev = invocationLatestTimestamps[event.invocationId] ?? 0.0;
+      invocationLatestTimestamps[event.invocationId] = math.max(
+        prev,
+        event.timestamp,
+      );
+    }
+  }
+
+  final List<String> uniqueInvocationIds = invocationLatestTimestamps.keys
+      .toList(growable: false);
+  final List<String> newInvocationIds = uniqueInvocationIds
       .where(
-        (Event event) =>
-            event.actions.compaction == null &&
-            event.timestamp > lastCompactedEnd,
+        (String invId) => invocationLatestTimestamps[invId]! > lastCompactedEnd,
       )
       .toList(growable: false);
-  if (candidates.isEmpty) {
+
+  if (newInvocationIds.length < config.compactionInterval) {
     return null;
   }
 
-  final List<String> userInvocations = <String>[];
-  for (final Event event in candidates) {
-    if (event.author != 'user') {
-      continue;
+  final String endInvId = newInvocationIds.last;
+  final String firstNewInvId = newInvocationIds.first;
+  final int firstNewInvIdx = uniqueInvocationIds.indexOf(firstNewInvId);
+  final int startIdx = math.max(0, firstNewInvIdx - config.overlapSize);
+  final String startInvId = uniqueInvocationIds[startIdx];
+
+  int lastEventIdx = -1;
+  for (int i = events.length - 1; i >= 0; i -= 1) {
+    if (events[i].invocationId == endInvId) {
+      lastEventIdx = i;
+      break;
     }
-    if (userInvocations.contains(event.invocationId)) {
-      continue;
+  }
+
+  List<Event> eventsToCompact = <Event>[];
+  if (lastEventIdx != -1) {
+    int firstEventStartInvIdx = -1;
+    for (int i = 0; i < events.length; i += 1) {
+      if (events[i].invocationId == startInvId) {
+        firstEventStartInvIdx = i;
+        break;
+      }
     }
-    userInvocations.add(event.invocationId);
+    if (firstEventStartInvIdx != -1 && firstEventStartInvIdx <= lastEventIdx) {
+      eventsToCompact = events
+          .sublist(firstEventStartInvIdx, lastEventIdx + 1)
+          .where((Event e) => e.actions.compaction == null)
+          .toList(growable: false);
+      eventsToCompact = _longestSelfContainedPrefix(
+        eventsToCompact,
+        allEvents: events,
+      );
+    }
   }
-
-  if (userInvocations.length < config.compactionInterval) {
-    return null;
-  }
-
-  final int keep = config.overlapSize.clamp(0, userInvocations.length);
-  final int compactCount = userInvocations.length - keep;
-  if (compactCount <= 0) {
-    return null;
-  }
-
-  final Set<String> invocationIdsToCompact = userInvocations
-      .take(compactCount)
-      .toSet();
-  List<Event> eventsToCompact = candidates
-      .where(
-        (Event event) => invocationIdsToCompact.contains(event.invocationId),
-      )
-      .toList(growable: false);
-  eventsToCompact = _longestSelfContainedPrefix(
-    eventsToCompact,
-    allEvents: events,
-  );
 
   if (eventsToCompact.isEmpty ||
       !_isRangeWorthCompacting(

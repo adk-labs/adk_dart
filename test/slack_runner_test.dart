@@ -39,6 +39,7 @@ class _StubRunner extends Runner {
     Content? newMessage,
     Map<String, Object?>? stateDelta,
     RunConfig? runConfig,
+    bool yieldUserMessage = false,
     AdkAbortSignal? abortSignal,
   }) {
     lastUserId = userId;

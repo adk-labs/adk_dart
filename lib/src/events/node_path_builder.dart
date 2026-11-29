@@ -55,6 +55,13 @@ class NodePathBuilder {
     return _segments.last.splitRunId().name;
   }
 
+  /// Path with run IDs stripped from every segment (`wf@1/node@2` -> `wf/node`).
+  String get staticPath {
+    return _segments
+        .map((String segment) => segment.splitRunId().name)
+        .join('/');
+  }
+
   /// Full leaf segment.
   String get leafSegment {
     if (_segments.isEmpty) {
@@ -196,6 +203,68 @@ class BranchPath {
       }
     }
     return List<String>.unmodifiable(runIds);
+  }
+
+  /// Extracts all run IDs from all segments in this path.
+  Set<String> get runIds => Set<String>.from(orderedRunIds);
+
+  /// Whether this path is a strict descendant of [ancestor].
+  bool isDescendantOf(BranchPath ancestor) {
+    if (_segments.length <= ancestor._segments.length) {
+      return false;
+    }
+    for (int i = 0; i < ancestor._segments.length; i += 1) {
+      if (_segments[i] != ancestor._segments[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Finds the common prefix of [paths].
+  static BranchPath commonPrefix(List<BranchPath> paths) {
+    if (paths.isEmpty) {
+      return BranchPath(const <String>[]);
+    }
+    int minLen = paths.first._segments.length;
+    for (final BranchPath p in paths) {
+      if (p._segments.length < minLen) {
+        minLen = p._segments.length;
+      }
+    }
+    final List<String> common = <String>[];
+    for (int i = 0; i < minLen; i += 1) {
+      final String seg = paths.first._segments[i];
+      if (paths.every((BranchPath p) => p._segments[i] == seg)) {
+        common.add(seg);
+      } else {
+        break;
+      }
+    }
+    return BranchPath(common);
+  }
+
+  /// Whether [branch] is the sub-branch a tool message is published on.
+  static bool isToolBranch(
+    String branch,
+    String nodeName,
+    Set<String> toolCallIds,
+  ) {
+    final List<String> segments = BranchPath.fromString(branch).segments;
+    if (segments.isEmpty) {
+      return false;
+    }
+    final String last = segments.last;
+    final int at = last.lastIndexOf('@');
+    if (at == -1) {
+      return false;
+    }
+    final String leafName = last.substring(0, at);
+    final String trailingId = last.substring(at + 1);
+    if (!toolCallIds.contains(trailingId)) {
+      return false;
+    }
+    return leafName != nodeName;
   }
 
   /// Returns a new [BranchPath] with a single [segment] appended.

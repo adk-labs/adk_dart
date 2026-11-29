@@ -606,7 +606,7 @@ contradicting_excerpt: null
       expect(compactedEvents, hasLength(1));
       expect(
         compactedEvents.first.actions.compaction?.endTimestamp,
-        equals(2.0),
+        equals(4.0),
       );
     });
 

@@ -184,7 +184,7 @@ class InMemoryArtifactService extends BaseArtifactService {
       );
     }
 
-    if (_isEmptyPart(value)) {
+    if (_isEmptyPart(value) || isRewindTombstone(value)) {
       return null;
     }
 

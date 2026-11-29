@@ -102,7 +102,7 @@ void main() {
   });
 
   test(
-    'runLive applies default audio modality and transcription placeholders',
+    'runLive defaults audio modality on copied RunConfig without mutating caller config',
     () async {
       final _LiveEchoAgent subAgent = _LiveEchoAgent(name: 'sub_agent');
       final _LiveEchoAgent root = _LiveEchoAgent(
@@ -128,9 +128,10 @@ void main() {
 
       expect(events, hasLength(1));
       expect(events.first.content?.parts.first.text, 'live ok');
-      expect(config.responseModalities, <String>['AUDIO']);
-      expect(config.outputAudioTranscription, isNotNull);
-      expect(config.inputAudioTranscription, isNotNull);
+      expect(config.responseModalities, isNull);
+      expect(root.seenRunConfig?.responseModalities, <String>['AUDIO']);
+      expect(config.outputAudioTranscription, isNull);
+      expect(config.inputAudioTranscription, isNull);
     },
   );
 

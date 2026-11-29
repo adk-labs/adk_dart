@@ -30,6 +30,8 @@ import '../events/rewind_events.dart';
 import '../flows/llm_flows/agent_transfer.dart';
 import '../flows/llm_flows/persist_barrier.dart';
 import '../flows/llm_flows/functions.dart' as flow_functions;
+import '../flows/llm_flows/resume.dart';
+import '../memory/in_memory_memory_service.dart';
 import '../plugins/base_plugin.dart';
 import '../plugins/plugin_manager.dart';
 import '../sessions/base_session_service.dart';
@@ -38,6 +40,7 @@ import '../sessions/session.dart';
 import '../tools/base_toolset.dart';
 import '../tools/node_tool.dart';
 import '../types/content.dart';
+import '../utils/debug_output.dart';
 import '../utils/function_call_names.dart';
 import '../workflow/workflow.dart';
 
@@ -216,6 +219,8 @@ bool _isEmptyEventActions(EventActions actions) {
       actions.stateDelta.isEmpty &&
       actions.artifactDelta.isEmpty &&
       actions.transferToAgent == null &&
+      actions.transferReason == null &&
+      actions.route == null &&
       actions.escalate == null &&
       actions.requestedAuthConfigs.isEmpty &&
       actions.requestedToolConfirmations.isEmpty &&
@@ -326,6 +331,13 @@ class Runner {
     BaseAgent? agent,
     List<BasePlugin>? plugins,
   ) {
+    if (plugins != null && app != null) {
+      throw ArgumentError(
+        'When app is provided, plugins should not be provided and should '
+        'be provided in the app instead.',
+      );
+    }
+
     if (app != null) {
       if (agent != null) {
         throw ArgumentError(
@@ -392,6 +404,7 @@ class Runner {
     required String userId,
     required String sessionId,
     required Content newMessage,
+    Map<String, Object?>? stateDelta,
     RunConfig? runConfig,
     AdkAbortSignal? abortSignal,
   }) {
@@ -399,6 +412,7 @@ class Runner {
       userId: userId,
       sessionId: sessionId,
       newMessage: newMessage,
+      stateDelta: stateDelta,
       runConfig: runConfig,
       abortSignal: abortSignal,
     );
@@ -412,12 +426,10 @@ class Runner {
     Content? newMessage,
     Map<String, Object?>? stateDelta,
     RunConfig? runConfig,
+    bool yieldUserMessage = false,
     AdkAbortSignal? abortSignal,
   }) async* {
     final RunConfig config = runConfig ?? RunConfig();
-    if (abortSignal?.aborted ?? false) {
-      return;
-    }
 
     if (newMessage != null && newMessage.role != 'user') {
       newMessage = newMessage.copyWith(role: 'user');
@@ -428,9 +440,6 @@ class Runner {
       sessionId: sessionId,
       getSessionConfig: config.getSessionConfig,
     );
-    if (abortSignal?.aborted ?? false) {
-      return;
-    }
 
     if (invocationId == null && newMessage == null) {
       throw ArgumentError(
@@ -453,10 +462,11 @@ class Runner {
             newMessage: newMessage!,
             strict: false,
           );
+      final String? effectiveInvocationId = resolvedInvocationId ?? invocationId;
       context = await _setupContextForNewInvocation(
         session: session,
         newMessage: newMessage,
-        invocationId: resolvedInvocationId,
+        invocationId: effectiveInvocationId,
         stateDelta: stateDelta,
         runConfig: config,
         abortSignal: abortSignal,
@@ -490,45 +500,53 @@ class Runner {
       }
     }
 
-    if (context.isAborted) {
-      return;
+    if (yieldUserMessage) {
+      final Object? appended =
+          context.privateMetadata.remove('_adk_appended_user_event');
+      if (appended is Event) {
+        yield appended;
+      }
+    } else {
+      context.privateMetadata.remove('_adk_appended_user_event');
     }
 
-    final Set<BaseToolset> toolsets = _collectToolsets(agent);
-    try {
-      bool execSucceeded = false;
-      yield* _execWithPlugin(
-        invocationContext: context,
-        session: session,
-        execute: (InvocationContext ctx) => ctx.agent.runAsync(ctx),
-        isLiveCall: false,
-        onNormalCompletion: () {
-          execSucceeded = true;
-        },
-      );
+    bool execSucceeded = false;
+    yield* _execWithPlugin(
+      invocationContext: context,
+      session: session,
+      execute: (InvocationContext ctx) => ctx.agent.runAsync(ctx),
+      isLiveCall: false,
+      onNormalCompletion: () {
+        execSucceeded = true;
+      },
+    );
 
-      if (execSucceeded &&
-          !skipPostInvocationCompaction &&
-          !context.isAborted &&
-          context.eventsCompactionConfig != null) {
-        // Compaction runs on the success path. A failure here is an unhandled
-        // runner error, so notify on_run_error_callback once and re-raise.
-        try {
-          await app_compaction.runCompactionForSlidingWindowConfig(
-            config: context.eventsCompactionConfig,
-            session: context.session,
-            sessionService: sessionService,
-            agent: agent,
-            skipTokenCompaction: context.tokenCompactionChecked,
-            abortSignal: context.onAbortSignal,
-          );
-        } catch (error) {
-          await _notifyRunError(context.pluginManager, context, error);
-          rethrow;
-        }
+    if (execSucceeded &&
+        !skipPostInvocationCompaction &&
+        !context.isAborted &&
+        context.eventsCompactionConfig != null) {
+      // Compaction runs on the success path.
+      try {
+        await app_compaction.runCompactionForSlidingWindowConfig(
+          config: context.eventsCompactionConfig,
+          session: context.session,
+          sessionService: sessionService,
+          agent: agent,
+          agentName: '',
+          skipTokenCompaction: false,
+          abortSignal: context.onAbortSignal,
+        );
+      } on StaleSessionError {
+        developer.log(
+          'Discarding stale post-invocation compaction for session '
+          '${context.session.id}; a newer turn updated the session while '
+          'summarization was running.',
+          name: 'adk_dart.runner',
+        );
+      } catch (error) {
+        await _notifyRunError(context.pluginManager, context, error);
+        rethrow;
       }
-    } finally {
-      await _cleanupToolsets(toolsets, ignoreErrors: true);
     }
   }
 
@@ -669,11 +687,12 @@ class Runner {
         continue;
       }
 
-      rewindArtifactDelta[filename] = vn + 1;
-
       Part artifact;
       if (vt == null) {
-        artifact = Part();
+        artifact = Part.fromInlineData(
+          mimeType: 'application/octet-stream',
+          data: <int>[],
+        );
       } else {
         artifact =
             await service.loadArtifact(
@@ -683,16 +702,20 @@ class Runner {
               filename: filename,
               version: vt,
             ) ??
-            Part();
+            Part.fromInlineData(
+              mimeType: 'application/octet-stream',
+              data: <int>[],
+            );
       }
 
-      await service.saveArtifact(
+      final int savedVersion = await service.saveArtifact(
         appName: appName,
         userId: session.userId,
         sessionId: session.id,
         filename: filename,
         artifact: artifact,
       );
+      rewindArtifactDelta[filename] = savedVersion;
     }
 
     return rewindArtifactDelta;
@@ -707,17 +730,19 @@ class Runner {
     RunConfig? runConfig,
     AdkAbortSignal? abortSignal,
   }) async* {
-    final RunConfig config = runConfig ?? RunConfig();
-    if (abortSignal?.aborted ?? false) {
-      return;
-    }
+    final RunConfig config = (runConfig ?? RunConfig()).copyWith();
     config.responseModalities ??= <String>['AUDIO'];
     if (agent.subAgents.isNotEmpty) {
-      if (config.responseModalities!.contains('AUDIO') &&
-          config.outputAudioTranscription == null) {
-        config.outputAudioTranscription = <String, Object?>{};
+      final bool hasAudio =
+          config.responseModalities == null ||
+          config.responseModalities!.contains('AUDIO');
+      if (hasAudio && config.outputAudioTranscription == null) {
+        developer.log(
+          'Audio transcription is not configured for a multi-agent runLive '
+          'session.',
+          name: 'adk_dart.runner',
+        );
       }
-      config.inputAudioTranscription ??= <String, Object?>{};
     }
 
     if (session == null) {
@@ -731,9 +756,6 @@ class Runner {
         sessionId: sessionId,
         getSessionConfig: config.getSessionConfig,
       );
-      if (abortSignal?.aborted ?? false) {
-        return;
-      }
     }
 
     final InvocationContext context = _newInvocationContext(
@@ -744,21 +766,16 @@ class Runner {
     );
 
     context.agent = _findAgentToRun(context.session, agent);
-    if (context.isAborted) {
-      return;
+    if (!identical(context.agent, agent)) {
+      _restoreBranchFromHistory(context, context.agent, root: agent);
     }
 
-    final Set<BaseToolset> toolsets = _collectToolsets(agent);
-    try {
-      yield* _execWithPlugin(
-        invocationContext: context,
-        session: session,
-        execute: (InvocationContext ctx) => ctx.agent.runLive(ctx),
-        isLiveCall: true,
-      );
-    } finally {
-      await _cleanupToolsets(toolsets, ignoreErrors: true);
-    }
+    yield* _execWithPlugin(
+      invocationContext: context,
+      session: session,
+      execute: (InvocationContext ctx) => ctx.agent.runLive(ctx),
+      isLiveCall: true,
+    );
   }
 
   /// Runs one or more debug user messages and returns collected events.
@@ -768,6 +785,7 @@ class Runner {
     String sessionId = 'debug_session_id',
     RunConfig? runConfig,
     bool quiet = false,
+    bool verbose = false,
   }) async {
     final RunConfig config = runConfig ?? RunConfig();
     Session? session = await sessionService.getSession(
@@ -809,6 +827,9 @@ class Runner {
         newMessage: Content.userText(message),
         runConfig: config,
       )) {
+        if (!quiet) {
+          printEvent(event, verbose: verbose);
+        }
         events.add(event);
       }
     }
@@ -824,9 +845,19 @@ class Runner {
     Map<String, Object?>? stateDelta,
     AdkAbortSignal? abortSignal,
   }) async {
+    bool continuesPausedTask = false;
+    String? effectiveInvocationId = invocationId;
+    if (effectiveInvocationId == null) {
+      final (String, String)? activeScope = _findActiveTaskScope(session);
+      if (activeScope != null) {
+        effectiveInvocationId = activeScope.$2;
+        continuesPausedTask = true;
+      }
+    }
+
     final InvocationContext context = _newInvocationContext(
       session,
-      invocationId: invocationId,
+      invocationId: effectiveInvocationId,
       newMessage: newMessage,
       runConfig: runConfig,
       abortSignal: abortSignal,
@@ -838,12 +869,26 @@ class Runner {
       context: context,
       runConfig: runConfig,
       stateDelta: stateDelta,
+      continuesPausedTask: continuesPausedTask,
     );
     if (context.isAborted) {
       return context;
     }
 
     context.agent = _findAgentToRun(context.session, agent);
+    if (!identical(context.agent, agent)) {
+      final String? frInvocationId = _resolveInvocationIdFromFunctionResponses(
+        session: context.session,
+        newMessage: context.userContent ?? newMessage,
+        strict: false,
+      );
+      _restoreBranchFromHistory(
+        context,
+        context.agent,
+        root: agent,
+        invocationId: frInvocationId,
+      );
+    }
     return context;
   }
 
@@ -899,12 +944,21 @@ class Runner {
         return context;
       }
     } else if (stateDelta != null && stateDelta.isNotEmpty) {
-      await _appendStateDeltaEvent(context, stateDelta);
+      final Event deltaEvent = await _appendStateDeltaEvent(context, stateDelta);
+      context.privateMetadata['_adk_appended_user_event'] = deltaEvent;
     }
 
     context.populateInvocationAgentStates();
     if (!context.endOfAgents.containsKey(agent.name)) {
       context.agent = _findAgentToRun(context.session, agent);
+      if (!identical(context.agent, agent)) {
+        _restoreBranchFromHistory(
+          context,
+          context.agent,
+          root: agent,
+          invocationId: context.invocationId,
+        );
+      }
     }
 
     return context;
@@ -923,12 +977,23 @@ class Runner {
     if (newMessage == null) {
       return invocationId;
     }
-    return _resolveInvocationIdFromFunctionResponses(
-          session: session,
-          newMessage: newMessage,
-          strict: true,
-        ) ??
-        invocationId;
+    final List<FunctionResponse> functionResponses =
+        _functionResponsesFromContent(newMessage);
+    if (functionResponses.isEmpty) {
+      return invocationId;
+    }
+    if (functionResponses.first.id == null ||
+        functionResponses.first.id!.isEmpty) {
+      throw ArgumentError(
+        'Function response id is required to resume an invocation.',
+      );
+    }
+    final String? resolved = _resolveInvocationIdFromFunctionResponses(
+      session: session,
+      newMessage: newMessage,
+      strict: true,
+    );
+    return resolved ?? invocationId;
   }
 
   String? _resolveInvocationIdFromFunctionResponses({
@@ -945,10 +1010,11 @@ class Runner {
       return null;
     }
 
+    final List<Event> activeEvents = applyRewinds(session.events);
     final Set<String> remainingIds = frIds.toSet();
     final Set<String> invocationIds = <String>{};
-    for (int i = session.events.length - 1; i >= 0; i -= 1) {
-      final Event event = session.events[i];
+    for (int i = activeEvents.length - 1; i >= 0; i -= 1) {
+      final Event event = activeEvents[i];
       for (final FunctionCall call in event.getFunctionCalls()) {
         final String? callId = call.id;
         if (callId != null && remainingIds.remove(callId)) {
@@ -1001,12 +1067,12 @@ class Runner {
     List<Event> events,
     String invocationId,
   ) {
-    for (final Event event in events) {
+    for (final Event event in applyRewinds(events)) {
       if (event.invocationId == invocationId &&
           event.author == 'user' &&
           event.content != null &&
           event.content!.parts.isNotEmpty &&
-          event.content!.parts.first.text != null) {
+          !event.content!.parts.any((Part p) => p.functionResponse != null)) {
         return event.content!.copyWith();
       }
     }
@@ -1047,15 +1113,18 @@ class Runner {
     required InvocationContext context,
     required RunConfig runConfig,
     Map<String, Object?>? stateDelta,
+    bool continuesPausedTask = false,
   }) async {
-    if (context.isAborted) {
+    final bool isFunctionResponse = newMessage.parts.any(
+      (Part p) => p.functionResponse != null,
+    );
+    if (!isFunctionResponse &&
+        !continuesPausedTask &&
+        _findUserMessageForInvocation(session.events, context.invocationId) !=
+            null) {
       return;
     }
-    if (stateDelta != null && stateDelta.isNotEmpty) {
-      stateDelta.forEach((String key, Object? value) {
-        session.state[key] = value;
-      });
-    }
+
     // Failures in these setup hooks (on_user_message_callback and the
     // user-event session append) are part of runner execution even though they
     // run before the main event loop, so notify on_run_error_callback.
@@ -1066,34 +1135,33 @@ class Runner {
             userMessage: newMessage,
             invocationContext: context,
           );
-      if (context.isAborted) {
-        return;
-      }
 
       final Content finalMessage = modifiedMessage ?? newMessage;
       context.userContent = finalMessage;
 
-      await _appendNewMessageToSession(
+      final Event? appended = await _appendNewMessageToSession(
         session: session,
         newMessage: finalMessage,
         context: context,
+        saveInputBlobsAsArtifacts: runConfig.saveInputBlobsAsArtifacts,
         stateDelta: stateDelta,
       );
+      if (appended != null) {
+        context.privateMetadata['_adk_appended_user_event'] = appended;
+      }
     } catch (error) {
       await _notifyRunError(context.pluginManager, context, error);
       rethrow;
     }
   }
 
-  Future<void> _appendNewMessageToSession({
+  Future<Event?> _appendNewMessageToSession({
     required Session session,
     required Content newMessage,
     required InvocationContext context,
+    bool saveInputBlobsAsArtifacts = false,
     Map<String, Object?>? stateDelta,
   }) async {
-    if (context.isAborted) {
-      return;
-    }
     if (newMessage.parts.isEmpty) {
       throw ArgumentError('No parts in the newMessage.');
     }
@@ -1101,6 +1169,26 @@ class Runner {
     // directly execute arbitrary registered tools.
     if (newMessage.parts.any((Part part) => part.functionCall != null)) {
       throw ArgumentError('User message cannot contain function calls.');
+    }
+
+    if (saveInputBlobsAsArtifacts && artifactService != null) {
+      for (int i = 0; i < newMessage.parts.length; i += 1) {
+        final Part part = newMessage.parts[i];
+        if (part.inlineData == null) {
+          continue;
+        }
+        final String fileName = 'artifact_${context.invocationId}_$i';
+        await artifactService!.saveArtifact(
+          appName: appName,
+          userId: session.userId,
+          sessionId: session.id,
+          filename: fileName,
+          artifact: part,
+        );
+        newMessage.parts[i] = Part.text(
+          'Uploaded file: $fileName. It is saved into artifacts',
+        );
+      }
     }
 
     final Event event = Event(
@@ -1123,7 +1211,12 @@ class Runner {
 
     context.stampEventBranchContext(event);
 
-    await _appendEventWithPersistBarrier(context, event);
+    await _appendEventWithPersistBarrier(
+      context,
+      event,
+      allowWhenAborted: true,
+    );
+    return event;
   }
 
   Future<Event> _appendStateDeltaEvent(
@@ -1149,11 +1242,11 @@ class Runner {
 
     context.stampEventBranchContext(event);
 
-    stateDelta.forEach((String key, Object? value) {
-      context.session.state[key] = value;
-    });
-
-    await _appendEventWithPersistBarrier(context, event);
+    await _appendEventWithPersistBarrier(
+      context,
+      event,
+      allowWhenAborted: true,
+    );
     return event;
   }
 
@@ -1209,10 +1302,6 @@ class Runner {
     required bool isLiveCall,
     void Function()? onNormalCompletion,
   }) async* {
-    if (invocationContext.isAborted) {
-      return;
-    }
-
     // Buffer produced events so the error handler wraps only production (the
     // before_run callback, early-exit, and the main execution loop), not the
     // consumer-side yield. Failures here notify on_run_error_callback once and
@@ -1248,76 +1337,123 @@ class Runner {
       try {
         final Content? earlyExit = await invocationContext.pluginManager
             .runBeforeRunCallback(invocationContext: invocationContext);
-        if (invocationContext.isAborted) {
-          return;
-        }
 
         if (earlyExit != null) {
-          final Event event = Event(
+          final Event rawEarlyExit = Event(
             invocationId: invocationContext.invocationId,
             author: 'model',
             branch: invocationContext.branch,
             isolationScope: invocationContext.isolationScope,
             content: earlyExit,
           );
-          _applyRunConfigCustomMetadata(event, invocationContext.runConfig);
-          if (invocationContext.isAborted) {
-            return;
+          _applyRunConfigCustomMetadata(
+            rawEarlyExit,
+            invocationContext.runConfig,
+          );
+          final Event? modified = await invocationContext.pluginManager
+              .runOnEventCallback(
+                invocationContext: invocationContext,
+                event: rawEarlyExit,
+              );
+          final Event outputEvent = _buildOutputEvent(
+            originalEvent: rawEarlyExit,
+            modifiedEvent: modified,
+            runConfig: invocationContext.runConfig,
+          );
+          if (outputEvent.partial != true &&
+              _shouldAppendEvent(outputEvent, isLiveCall)) {
+            await _appendEventWithPersistBarrier(
+              invocationContext,
+              outputEvent,
+              allowWhenAborted: true,
+            );
           }
-          if (_shouldAppendEvent(event, isLiveCall)) {
-            await _appendEventWithPersistBarrier(invocationContext, event);
-          }
-          if (invocationContext.isAborted) {
-            return;
-          }
-          output.add(event);
+          output.add(outputEvent);
         } else {
           PersistBarrier.enable(invocationContext);
           final List<({Event event, String? barrierEventId})> bufferedEvents =
               <({Event event, String? barrierEventId})>[];
           bool isTranscribing = false;
 
-          await for (final Event event in execute(invocationContext)) {
-            if (invocationContext.isAborted) {
-              break;
-            }
-            event.isolationScope ??= invocationContext.isolationScope;
-            _applyRunConfigCustomMetadata(event, invocationContext.runConfig);
-            final Event? modified = await invocationContext.pluginManager
-                .runOnEventCallback(
-                  invocationContext: invocationContext,
-                  event: event,
-                );
-            if (invocationContext.isAborted) {
-              break;
-            }
-            final Event outputEvent = _buildOutputEvent(
-              originalEvent: event,
-              modifiedEvent: modified,
-              runConfig: invocationContext.runConfig,
-            );
-
-            if (isLiveCall) {
-              if (event.partial == true && _isTranscription(event)) {
-                isTranscribing = true;
+          if (!invocationContext.isAborted) {
+            await for (final Event event in execute(invocationContext)) {
+              if (invocationContext.isAborted) {
+                break;
               }
-
-              if (isTranscribing && _isToolCallOrResponse(event)) {
-                bufferedEvents.add((
-                  event: outputEvent,
-                  barrierEventId: event.id,
-                ));
-                continue;
+              event.isolationScope ??= invocationContext.isolationScope;
+              _applyRunConfigCustomMetadata(event, invocationContext.runConfig);
+              final Event? modified = await invocationContext.pluginManager
+                  .runOnEventCallback(
+                    invocationContext: invocationContext,
+                    event: event,
+                  );
+              if (invocationContext.isAborted) {
+                break;
               }
+              final Event outputEvent = _buildOutputEvent(
+                originalEvent: event,
+                modifiedEvent: modified,
+                runConfig: invocationContext.runConfig,
+              );
 
-              if (event.partial != true) {
-                if (_isTranscription(event) &&
-                    (_hasNonEmptyTranscriptionText(event.inputTranscription) ||
-                        _hasNonEmptyTranscriptionText(
-                          event.outputTranscription,
-                        ))) {
-                  isTranscribing = false;
-                  if (_shouldAppendEvent(outputEvent, isLiveCall)) {
+              if (isLiveCall) {
+                if (outputEvent.partial == true && _isTranscription(outputEvent)) {
+                  isTranscribing = true;
+                }
+
+                if (isTranscribing && _isToolCallOrResponse(outputEvent)) {
+                  bufferedEvents.add((
+                    event: outputEvent,
+                    barrierEventId: event.id,
+                  ));
+                  continue;
+                }
+
+                if (outputEvent.partial != true) {
+                  if (_isTranscription(outputEvent) &&
+                      (_hasNonEmptyTranscriptionText(
+                            outputEvent.inputTranscription,
+                          ) ||
+                          _hasNonEmptyTranscriptionText(
+                            outputEvent.outputTranscription,
+                          ))) {
+                    isTranscribing = false;
+                    if (_shouldAppendEvent(outputEvent, isLiveCall)) {
+                      await _appendEventWithPersistBarrier(
+                        invocationContext,
+                        outputEvent,
+                        barrierEventId: event.id,
+                      );
+                      if (invocationContext.isAborted) {
+                        break;
+                      }
+                    } else {
+                      PersistBarrier.markPersisted(invocationContext, event.id);
+                    }
+
+                    for (final buffered in bufferedEvents) {
+                      if (invocationContext.isAborted) {
+                        break;
+                      }
+                      if (_shouldAppendEvent(buffered.event, isLiveCall)) {
+                        await _appendEventWithPersistBarrier(
+                          invocationContext,
+                          buffered.event,
+                          barrierEventId: buffered.barrierEventId,
+                        );
+                        if (invocationContext.isAborted) {
+                          break;
+                        }
+                      } else {
+                        PersistBarrier.markPersisted(
+                          invocationContext,
+                          buffered.barrierEventId,
+                        );
+                      }
+                      output.add(buffered.event);
+                    }
+                    bufferedEvents.clear();
+                  } else if (_shouldAppendEvent(outputEvent, isLiveCall)) {
                     await _appendEventWithPersistBarrier(
                       invocationContext,
                       outputEvent,
@@ -1326,63 +1462,54 @@ class Runner {
                     if (invocationContext.isAborted) {
                       break;
                     }
+                  } else {
+                    PersistBarrier.markPersisted(invocationContext, event.id);
                   }
-
-                  for (final buffered in bufferedEvents) {
-                    if (invocationContext.isAborted) {
-                      break;
-                    }
-                    if (_shouldAppendEvent(buffered.event, isLiveCall)) {
-                      await _appendEventWithPersistBarrier(
-                        invocationContext,
-                        buffered.event,
-                        barrierEventId: buffered.barrierEventId,
-                      );
-                      if (invocationContext.isAborted) {
-                        break;
-                      }
-                    }
-                    output.add(buffered.event);
-                  }
-                  bufferedEvents.clear();
-                } else if (_shouldAppendEvent(outputEvent, isLiveCall)) {
-                  await _appendEventWithPersistBarrier(
-                    invocationContext,
-                    outputEvent,
-                    barrierEventId: event.id,
-                  );
-                  if (invocationContext.isAborted) {
-                    break;
-                  }
+                } else {
+                  PersistBarrier.markPersisted(invocationContext, event.id);
                 }
+              } else if (outputEvent.partial != true &&
+                  _shouldAppendEvent(outputEvent, isLiveCall)) {
+                await _appendEventWithPersistBarrier(
+                  invocationContext,
+                  outputEvent,
+                  barrierEventId: event.id,
+                );
+                if (invocationContext.isAborted) {
+                  break;
+                }
+              } else {
+                PersistBarrier.markPersisted(invocationContext, event.id);
               }
-            } else if (event.partial != true &&
-                _shouldAppendEvent(outputEvent, isLiveCall)) {
-              await _appendEventWithPersistBarrier(
-                invocationContext,
-                outputEvent,
-                barrierEventId: event.id,
-              );
+
               if (invocationContext.isAborted) {
                 break;
               }
+              output.add(outputEvent);
             }
-
-            if (invocationContext.isAborted) {
-              break;
-            }
-            output.add(outputEvent);
           }
 
-          final Set<String> keepOpenOnProduce = currentKeepOpen();
-          if (!isLiveCall &&
-              ((invocationContext.abortSignal?.aborted ?? false) ||
-                  (invocationContext.isAborted &&
-                      hasUnsealedToolCalls(
-                        session.events,
-                        invocationId: invocationContext.invocationId,
-                        keepOpen: keepOpenOnProduce,
-                      )))) {
+          if (isLiveCall &&
+              bufferedEvents.isNotEmpty &&
+              !invocationContext.isAborted) {
+            for (final buffered in bufferedEvents) {
+              if (invocationContext.isAborted) {
+                break;
+              }
+              if (_shouldAppendEvent(buffered.event, isLiveCall)) {
+                await _appendEventWithPersistBarrier(
+                  invocationContext,
+                  buffered.event,
+                  barrierEventId: buffered.barrierEventId,
+                );
+              }
+              output.add(buffered.event);
+            }
+            bufferedEvents.clear();
+          }
+
+          if (!isLiveCall && invocationContext.isAborted) {
+            final Set<String> keepOpenOnProduce = currentKeepOpen();
             final List<Event> abortEvents =
                 await _synthesizeAbortEventsIfNeeded(
                   invocationContext,
@@ -1394,15 +1521,14 @@ class Runner {
           }
         }
       } catch (error) {
+        // Notify plugins BEFORE abort sealing, matching Python lifecycle order.
+        await _notifyRunError(
+          invocationContext.pluginManager,
+          invocationContext,
+          error,
+        );
         final Set<String> keepOpenOnError = currentKeepOpen();
-        if (!isLiveCall &&
-            ((invocationContext.abortSignal?.aborted ?? false) ||
-                (invocationContext.isAborted &&
-                    hasUnsealedToolCalls(
-                      session.events,
-                      invocationId: invocationContext.invocationId,
-                      keepOpen: keepOpenOnError,
-                    )))) {
+        if (!isLiveCall && invocationContext.isAborted) {
           try {
             await _synthesizeAbortEventsIfNeeded(
               invocationContext,
@@ -1410,14 +1536,6 @@ class Runner {
             );
           } catch (_) {}
         }
-        // Notify plugins of the unhandled execution error. Covers failures in
-        // before_run_callback, early-exit, and the main execution loop.
-        // Notification-only; the original exception is always re-raised.
-        await _notifyRunError(
-          invocationContext.pluginManager,
-          invocationContext,
-          error,
-        );
         rethrow;
       }
     }
@@ -1452,31 +1570,16 @@ class Runner {
       final bool wasAborted =
           invocationContext.isAborted || streamCancelledExternally;
       final Set<String> initialKeepOpen = currentKeepOpen();
-      final bool hasUnsealedCalls =
-          !isLiveCall &&
-          hasUnsealedToolCalls(
-            session.events,
-            invocationId: invocationContext.invocationId,
-            keepOpen: initialKeepOpen,
-          );
       if (!produceDone.isCompleted &&
-          (!streamCompletedNormally || wasAborted || hasUnsealedCalls)) {
+          (!streamCompletedNormally || wasAborted)) {
         invocationContext.markAborted();
         await produceDone.future;
       }
       final Set<String> finalKeepOpen =
-          (!streamCompletedNormally && !wasAborted && hasUnsealedCalls)
+          (streamCancelledExternally && !explicitAbortBeforeCancel)
           ? initialKeepOpen
           : currentKeepOpen();
-      final bool hasUnsealedCallsAfterDrain =
-          !isLiveCall &&
-          hasUnsealedToolCalls(
-            session.events,
-            invocationId: invocationContext.invocationId,
-            keepOpen: finalKeepOpen,
-          );
-      if (!isLiveCall &&
-          (wasAborted || hasUnsealedCalls || hasUnsealedCallsAfterDrain)) {
+      if (!isLiveCall && wasAborted) {
         try {
           await _synthesizeAbortEventsIfNeeded(
             invocationContext,
@@ -1497,7 +1600,9 @@ class Runner {
             invocationContext,
             error,
           );
-          rethrow;
+          if (!streamCancelledExternally) {
+            rethrow;
+          }
         }
       }
     }
@@ -1528,8 +1633,9 @@ class Runner {
     InvocationContext context,
     Event event, {
     String? barrierEventId,
+    bool allowWhenAborted = false,
   }) async {
-    if (context.isAborted) {
+    if (!allowWhenAborted && context.isAborted) {
       return;
     }
     try {
@@ -1571,6 +1677,7 @@ class Runner {
             ...internal,
           };
 
+    final bool useModifiedNodeInfo = !modifiedEvent.nodeInfo.isEmpty;
     final Event outputEvent = originalEvent.copyWith(
       author: modifiedEvent.author.isEmpty
           ? originalEvent.author
@@ -1578,6 +1685,9 @@ class Runner {
       actions: _isEmptyEventActions(modifiedEvent.actions)
           ? originalEvent.actions.copyWith()
           : modifiedEvent.actions.copyWith(),
+      nodeInfo: useModifiedNodeInfo
+          ? modifiedEvent.nodeInfo.copyWith()
+          : originalEvent.nodeInfo.copyWith(),
       longRunningToolIds: modifiedEvent.longRunningToolIds == null
           ? (originalEvent.longRunningToolIds == null
                 ? null
@@ -1613,12 +1723,17 @@ class Runner {
       groundingMetadata:
           modifiedEvent.groundingMetadata ?? originalEvent.groundingMetadata,
       interactionId: modifiedEvent.interactionId ?? originalEvent.interactionId,
+      environmentId: modifiedEvent.environmentId ?? originalEvent.environmentId,
       liveSessionId: modifiedEvent.liveSessionId ?? originalEvent.liveSessionId,
       liveSessionResumptionUpdate:
           modifiedEvent.liveSessionResumptionUpdate ??
           originalEvent.liveSessionResumptionUpdate,
       goAway: modifiedEvent.goAway ?? originalEvent.goAway,
+      voiceActivity: modifiedEvent.voiceActivity ?? originalEvent.voiceActivity,
     );
+    if (modifiedEvent.hasOutput) {
+      outputEvent.output = modifiedEvent.output;
+    }
     _applyRunConfigCustomMetadata(outputEvent, runConfig);
     return outputEvent;
   }
@@ -1643,20 +1758,167 @@ class Runner {
     return delegator;
   }
 
+  BaseAgent? _resolveResumedAgent(
+    BaseAgent rootAgent,
+    Event callEvent,
+    List<Event> events,
+  ) {
+    final Map<String, OpenInterrupt> openInterrupts = indexOpenInterrupts(
+      events.sublist(0, events.length - 1),
+    );
+    final List<FunctionResponse> frs = events.last.getFunctionResponses();
+    if (frs.isNotEmpty && frs.first.id != null) {
+      final OpenInterrupt? interrupt = openInterrupts[frs.first.id!];
+      if (interrupt != null) {
+        for (final String candidateAuthor in interrupt.allAuthors) {
+          final BaseAgent? resumed = rootAgent.findAgent(candidateAuthor);
+          if (resumed != null) {
+            return resumed;
+          }
+        }
+      }
+    }
+    if (callEvent.author.isNotEmpty) {
+      final BaseAgent? resumed = rootAgent.findAgent(callEvent.author);
+      if (resumed != null) {
+        return resumed;
+      }
+    }
+    if (callEvent.branch == null || callEvent.branch!.isEmpty) {
+      return null;
+    }
+    final Set<String> runIds = <String>{
+      for (final String rid in BranchPath.fromString(callEvent.branch).runIds)
+        if (int.tryParse(rid) == null) rid,
+    };
+    if (runIds.isEmpty) {
+      return null;
+    }
+    for (int i = events.length - 1; i >= 0; i -= 1) {
+      final Event ev = events[i];
+      if (ev.author.isEmpty) {
+        continue;
+      }
+      if (ev.getFunctionCalls().any(
+        (FunctionCall fc) => fc.id != null && runIds.contains(fc.id),
+      )) {
+        final BaseAgent? resumed = rootAgent.findAgent(ev.author);
+        if (resumed != null) {
+          return resumed;
+        }
+      }
+    }
+    return null;
+  }
+
+  String? _findStaticNodePath(
+    BaseAgent root,
+    BaseAgent target, [
+    String prefix = '',
+  ]) {
+    final String currentPath = prefix.isEmpty
+        ? root.name
+        : '$prefix/${root.name}';
+    if (identical(root, target)) {
+      return currentPath;
+    }
+    for (final BaseAgent sub in root.subAgents) {
+      final String? found = _findStaticNodePath(sub, target, currentPath);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  void _restoreBranchFromHistory(
+    InvocationContext invocationContext,
+    BaseAgent node, {
+    required BaseAgent root,
+    String? invocationId,
+  }) {
+    final List<Event> liveEvents = applyRewinds(
+      invocationContext.session.events,
+    );
+    final String? expectedStaticPath = _findStaticNodePath(root, node);
+    final Set<String> toolCallIds = <String>{
+      for (final Event ev in liveEvents)
+        for (final FunctionCall fc in ev.getFunctionCalls())
+          if (fc.id != null && fc.id!.isNotEmpty) fc.id!,
+    };
+    for (int i = liveEvents.length - 1; i >= 0; i -= 1) {
+      final Event event = liveEvents[i];
+      if (invocationId != null && event.invocationId != invocationId) {
+        continue;
+      }
+      if (event.branch == null || event.branch!.isEmpty) {
+        continue;
+      }
+      if (BranchPath.isToolBranch(event.branch!, node.name, toolCallIds)) {
+        continue;
+      }
+      bool matched = false;
+      if (expectedStaticPath != null &&
+          expectedStaticPath.isNotEmpty &&
+          event.nodeInfo.path.isNotEmpty) {
+        final String eventStaticPath = NodePathBuilder.fromString(
+          event.nodeInfo.path,
+        ).staticPath;
+        if (eventStaticPath == expectedStaticPath) {
+          matched = true;
+        }
+      } else if (event.author == node.name || event.nodeInfo.name == node.name) {
+        matched = true;
+      }
+      if (matched) {
+        invocationContext.branch = event.branch;
+        break;
+      }
+    }
+  }
+
   BaseAgent _findAgentToRun(Session session, BaseAgent rootAgent) {
-    final Event? matchingFunctionCall =
-        session.events.isNotEmpty && !isAbortEvent(session.events.last)
-            ? flow_functions.findMatchingFunctionCall(session.events)
-            : null;
-    if (matchingFunctionCall != null &&
-        matchingFunctionCall.author.isNotEmpty) {
-      final BaseAgent? agent = rootAgent.findAgent(matchingFunctionCall.author);
-      if (agent != null) {
-        return _resolveTaskDelegator(agent, rootAgent);
+    if (rootAgent is Workflow) {
+      return rootAgent;
+    }
+
+    final List<Event> filteredEvents = applyRewinds(session.events);
+    Event? lastNonUserEvent;
+    for (final Event ev in filteredEvents.reversed) {
+      if (ev.author != 'user') {
+        lastNonUserEvent = ev;
+        break;
       }
     }
 
-    for (final Event event in session.events.reversed) {
+    final Event? matchingFunctionCall =
+        filteredEvents.isNotEmpty &&
+            !isAbortEvent(filteredEvents.last) &&
+            !(lastNonUserEvent != null && isAbortEvent(lastNonUserEvent))
+        ? flow_functions.findMatchingFunctionCall(filteredEvents)
+        : null;
+    if (matchingFunctionCall != null &&
+        matchingFunctionCall.author.isNotEmpty) {
+      final Event answerEvent = filteredEvents.last;
+      final ResumeRoute route = decideResumeAction(
+        matchingFunctionCall,
+        answerEvent,
+        isResumable: resumabilityConfigOrDefault,
+      );
+      if (route == ResumeRoute.routeToAuthor ||
+          route == ResumeRoute.replayCalls) {
+        final BaseAgent? resumed = _resolveResumedAgent(
+          rootAgent,
+          matchingFunctionCall,
+          filteredEvents,
+        );
+        if (resumed != null) {
+          return _resolveTaskDelegator(resumed, rootAgent);
+        }
+      }
+    }
+
+    for (final Event event in filteredEvents.reversed) {
       if (event.author == 'user' || isAbortEvent(event)) {
         continue;
       }
@@ -1739,9 +2001,10 @@ class Runner {
   }
 
   bool _isMediaMimeType(String mimeType) {
-    return mimeType.startsWith('audio/') ||
-        mimeType.startsWith('video/') ||
-        mimeType.startsWith('image/');
+    final String lower = mimeType.toLowerCase();
+    return lower.startsWith('audio/') ||
+        lower.startsWith('video/') ||
+        lower.startsWith('image/');
   }
 
   void _applyRunConfigCustomMetadata(Event event, RunConfig? runConfig) {
@@ -1821,14 +2084,25 @@ class Runner {
 
   Future<void> _cleanupToolsets(
     Set<BaseToolset> toolsets, {
-    bool ignoreErrors = false,
+    bool ignoreErrors = true,
   }) async {
     Object? firstError;
     StackTrace? firstStackTrace;
     for (final BaseToolset toolset in toolsets) {
       try {
-        await toolset.close();
+        await toolset.close().timeout(const Duration(seconds: 10));
+      } on TimeoutException {
+        developer.log(
+          'Toolset ${toolset.runtimeType} cleanup timed out',
+          name: 'adk_dart.runner',
+        );
       } catch (error, stackTrace) {
+        developer.log(
+          'Error closing toolset ${toolset.runtimeType}: $error',
+          name: 'adk_dart.runner',
+          error: error,
+          stackTrace: stackTrace,
+        );
         if (!ignoreErrors && firstError == null) {
           firstError = error;
           firstStackTrace = stackTrace;
@@ -1842,22 +2116,15 @@ class Runner {
 
   /// Closes toolsets, plugin manager resources, and flushes the session service.
   Future<void> close() async {
+    await _cleanupToolsets(_collectToolsets(agent), ignoreErrors: true);
+
     Object? firstError;
     StackTrace? firstStackTrace;
     try {
-      await _cleanupToolsets(_collectToolsets(agent));
+      await pluginManager.close();
     } catch (error, stackTrace) {
       firstError = error;
       firstStackTrace = stackTrace;
-    }
-
-    try {
-      await pluginManager.close();
-    } catch (error, stackTrace) {
-      if (firstError == null) {
-        firstError = error;
-        firstStackTrace = stackTrace;
-      }
     } finally {
       try {
         await sessionService.flush();
@@ -1900,13 +2167,14 @@ class InMemoryRunner extends Runner {
     super.plugins,
     super.app,
     super.pluginCloseTimeout,
-    super.autoCreateSession = true,
+    super.autoCreateSession = false,
     super.eventsCompactionConfig,
     super.skipPostInvocationCompaction = false,
   }) : super(
          appName: app == null ? (appName ?? 'InMemoryRunner') : appName,
          artifactService: InMemoryArtifactService(),
          sessionService: InMemorySessionService(),
+         memoryService: InMemoryMemoryService(),
        );
 }
 

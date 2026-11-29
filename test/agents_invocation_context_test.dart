@@ -88,7 +88,7 @@ void main() {
         expect(resumableContext.shouldPauseInvocation(pausingEvent), isTrue);
         expect(
           nonResumableContext.shouldPauseInvocation(pausingEvent),
-          isFalse,
+          isTrue,
         );
 
         final Event noMatchEvent = Event(

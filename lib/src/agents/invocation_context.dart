@@ -7,6 +7,7 @@ import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
 import '../auth/auth_credential.dart';
 import '../events/event.dart';
+import '../events/interrupts.dart';
 import '../events/node_path_builder.dart';
 import '../memory/base_memory_service.dart';
 import '../memory/memory_entry.dart';
@@ -34,6 +35,21 @@ class LlmCallsLimitExceededError implements Exception {
 
   @override
   String toString() => 'LlmCallsLimitExceededError: $message';
+}
+
+class _InvocationCostManager {
+  int numberOfLlmCalls = 0;
+
+  void incrementAndEnforceLlmCallsLimit(RunConfig? runConfig) {
+    numberOfLlmCalls += 1;
+    if (runConfig != null &&
+        runConfig.maxLlmCalls > 0 &&
+        numberOfLlmCalls > runConfig.maxLlmCalls) {
+      throw LlmCallsLimitExceededError(
+        'Max number of llm calls `${runConfig.maxLlmCalls}` exceeded',
+      );
+    }
+  }
 }
 
 /// One tool call running in the background of a live invocation.
@@ -296,9 +312,10 @@ class InvocationContext {
   /// to the call that started it. When a tool builds its own `Runner` (such as
   /// an `AgentTool` subclass that overrides `run`), it stays `null` and plugins
   /// treat the nested run as an independent top-level invocation.
+  /// Caller's [invocationId] when running nested inside it.
   String? parentInvocationId;
 
-  int _numberOfLlmCalls = 0;
+  _InvocationCostManager _invocationCostManager = _InvocationCostManager();
 
   /// Whether resumable execution is enabled.
   bool get isResumable => resumabilityConfig?.isResumable ?? false;
@@ -514,12 +531,15 @@ class InvocationContext {
 
   /// Returns the key used to store agent state for [agentName].
   ///
-  /// When [nodePath] is set and ends with [agentName], returns [nodePath] so
-  /// repeated sub-agent invocations in workflow graphs do not collide.
+  /// When [nodePath] is set and its leaf node name matches [agentName], returns
+  /// [nodePath] so repeated sub-agent invocations in workflow graphs do not collide.
   String agentStateKey(String agentName) {
     final String? path = nodePath;
-    if (path != null && path.isNotEmpty && path.split('.').last == agentName) {
-      return path;
+    if (path != null && path.isNotEmpty) {
+      if (NodePathBuilder.fromString(path).nodeName == agentName ||
+          (!path.contains('/') && path.split('.').last == agentName)) {
+        return path;
+      }
     }
     return agentName;
   }
@@ -567,19 +587,22 @@ class InvocationContext {
     }
 
     for (final Event event in getEvents(currentInvocation: true)) {
+      final String key = event.nodeInfo.path.isNotEmpty
+          ? event.nodeInfo.path
+          : event.author;
       if (event.actions.endOfAgent == true) {
-        endOfAgents[event.author] = true;
-        agentStates.remove(event.author);
+        endOfAgents[key] = true;
+        agentStates.remove(key);
       } else if (event.actions.agentState != null) {
-        agentStates[event.author] = Map<String, Object?>.from(
+        agentStates[key] = Map<String, Object?>.from(
           event.actions.agentState!,
         );
-        endOfAgents[event.author] = false;
+        endOfAgents[key] = false;
       } else if (event.author != 'user' &&
           event.content != null &&
-          !agentStates.containsKey(event.author)) {
-        agentStates[event.author] = <String, Object?>{};
-        endOfAgents[event.author] = false;
+          !agentStates.containsKey(key)) {
+        agentStates[key] = <String, Object?>{};
+        endOfAgents[key] = false;
       }
     }
   }
@@ -588,15 +611,7 @@ class InvocationContext {
   ///
   /// Throws an [LlmCallsLimitExceededError] when the limit is exceeded.
   void incrementLlmCallCount() {
-    _numberOfLlmCalls += 1;
-    final RunConfig? config = runConfig;
-    if (config != null &&
-        config.maxLlmCalls > 0 &&
-        _numberOfLlmCalls > config.maxLlmCalls) {
-      throw LlmCallsLimitExceededError(
-        'Max number of llm calls `${config.maxLlmCalls}` exceeded',
-      );
-    }
+    _invocationCostManager.incrementAndEnforceLlmCallsLimit(runConfig);
   }
 
   /// Returns events filtered by invocation and/or branch scopes.
@@ -666,33 +681,42 @@ class InvocationContext {
     return events.toList();
   }
 
-  /// Whether [event] should pause resumable invocation execution.
+  /// Whether [event] should pause invocation execution.
   bool shouldPauseInvocation(Event event) {
-    if (!isResumable) {
-      return false;
-    }
-
+    final Set<String> interruptIds = extractEventInterruptIds(event);
     final List<FunctionCall> calls = event.getFunctionCalls();
-    if (calls.isEmpty) {
+    if (interruptIds.isEmpty || calls.isEmpty) {
       return false;
     }
 
-    final Set<String> interruptIds = <String>{
-      ...?event.longRunningToolIds,
-      for (final FunctionCall call in calls)
-        if (call.id != null &&
-            (call.name == 'adk_request_input' ||
-                call.name == 'adk_request_credential'))
-          call.id!,
-    };
-    if (interruptIds.isEmpty) {
-      return false;
+    final List<Event> events = session.events;
+    int eventIndex = -1;
+    for (int i = events.length - 1; i >= 0; i -= 1) {
+      if (events[i].id == event.id) {
+        eventIndex = i;
+        break;
+      }
     }
 
     for (final FunctionCall call in calls) {
       final String? id = call.id;
       if (id != null && interruptIds.contains(id)) {
-        return true;
+        bool isResolvingSubBranch = false;
+        if (eventIndex != -1) {
+          for (int i = eventIndex + 1; i < events.length; i += 1) {
+            final Event later = events[i];
+            if (later.author == 'user' &&
+                later.branch != null &&
+                later.branch!.isNotEmpty &&
+                BranchPath.fromString(later.branch).runIds.contains(id)) {
+              isResolvingSubBranch = true;
+              break;
+            }
+          }
+        }
+        if (!isResolvingSubBranch) {
+          return true;
+        }
       }
     }
 
@@ -771,25 +795,13 @@ class InvocationContext {
       agent: agent ?? this.agent,
       userContent: userContent ?? this.userContent?.copyWith(),
       session: session,
-      agentStates: agentStates.map(
-        (String key, Map<String, Object?> value) =>
-            MapEntry<String, Map<String, Object?>>(
-              key,
-              Map<String, Object?>.from(value),
-            ),
-      ),
-      endOfAgents: Map<String, bool>.from(endOfAgents),
+      agentStates: agentStates,
+      endOfAgents: endOfAgents,
       endInvocation: endInvocation,
       liveRequestQueue: liveRequestQueue,
-      activeStreamingTools: activeStreamingTools == null
-          ? null
-          : Map<String, ActiveStreamingTool>.from(activeStreamingTools!),
-      activeNonBlockingToolTasks: activeNonBlockingToolTasks == null
-          ? null
-          : Map<String, Future<void>>.from(activeNonBlockingToolTasks!),
-      activeBackgroundTools: Map<String, ActiveBackgroundTool>.from(
-        activeBackgroundTools,
-      ),
+      activeStreamingTools: activeStreamingTools,
+      activeNonBlockingToolTasks: activeNonBlockingToolTasks,
+      activeBackgroundTools: activeBackgroundTools,
       transcriptionCache: transcriptionCache == null
           ? null
           : List<Object?>.from(transcriptionCache!),
@@ -809,18 +821,13 @@ class InvocationContext {
       abortSignal: abortSignal ?? this.abortSignal,
       tokenCompactionChecked: tokenCompactionChecked,
       pluginManager: pluginManager,
-      canonicalToolsCache: canonicalToolsCache == null
-          ? null
-          : List<BaseTool>.from(canonicalToolsCache!),
-      credentialByKey: credentialByKey.map(
-        (String key, AuthCredential value) =>
-            MapEntry<String, AuthCredential>(key, value.copyWith()),
-      ),
+      canonicalToolsCache: canonicalToolsCache,
+      credentialByKey: credentialByKey,
       callbackContextData: callbackContextData,
       privateMetadata: privateMetadata,
     )
       ..parentInvocationId = parentInvocationId
-      .._numberOfLlmCalls = _numberOfLlmCalls
+      .._invocationCostManager = _invocationCostManager
       .._abortState =
           (abortSignal == null || identical(abortSignal, this.abortSignal))
           ? _abortState
