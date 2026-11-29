@@ -119,7 +119,7 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
   HttpE2BSandboxClient({
     this.apiKey,
     this.baseUrl = defaultE2BApiBaseUrl,
-    this.useRemoteHttp = false,
+    this.useRemoteHttp = true,
     HttpClient Function()? httpClientFactory,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
@@ -136,11 +136,16 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
 
   bool _running = false;
   String? _sandboxId;
+  String? _envdBaseUrl;
+  String? _envdAccessToken;
   int _timeoutSeconds = 300;
   final Map<String, List<int>> _files = <String, List<int>>{};
 
   /// Active sandbox identifier, if started.
   String? get sandboxId => _sandboxId;
+
+  /// Active sandbox `envd` endpoint URL, if returned during creation.
+  String? get envdBaseUrl => _envdBaseUrl;
 
   /// Current configured sandbox TTL in seconds.
   int get timeoutSeconds => _timeoutSeconds;
@@ -165,6 +170,19 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
       );
       _sandboxId = (response['sandboxID'] ?? response['id'] ?? 'sbx-default')
           .toString();
+      final String? domain = response['domain'] as String?;
+      final String? explicitEnvdUrl = response['envdUrl'] as String?;
+      _envdAccessToken = response['envdAccessToken'] as String?;
+      if (explicitEnvdUrl != null && explicitEnvdUrl.isNotEmpty) {
+        _envdBaseUrl = explicitEnvdUrl;
+      } else if (domain != null && domain.isNotEmpty) {
+        _envdBaseUrl = 'https://49983-$_sandboxId.$domain';
+      } else if (_sandboxId != null && _sandboxId!.isNotEmpty) {
+        final String host = Uri.tryParse(baseUrl)?.host ?? '';
+        if (host.startsWith('api.')) {
+          _envdBaseUrl = 'https://49983-$_sandboxId.${host.substring(4)}';
+        }
+      }
     } else {
       _sandboxId = 'sbx-${DateTime.now().microsecondsSinceEpoch}';
     }
@@ -196,12 +214,14 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
     }
     if (useRemoteHttp && _sandboxId != null) {
       final Map<String, Object?> response = await _postJson(
-        '/sandboxes/$_sandboxId/commands',
+        '/commands',
         <String, Object?>{
           'cmd': command,
           'cwd': cwd,
           'timeout': timeout.inMilliseconds / 1000.0,
         },
+        overrideBaseUrl: _envdBaseUrl,
+        fallbackPath: '/sandboxes/$_sandboxId/commands',
       );
       return EnvironmentExecutionResult(
         exitCode: (response['exitCode'] as num?)?.toInt() ?? 0,
@@ -220,11 +240,17 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
     }
     if (useRemoteHttp && _sandboxId != null) {
       final Map<String, Object?> response = await _postJson(
-        '/sandboxes/$_sandboxId/files/read',
+        '/files/read',
         <String, Object?>{'path': path},
+        overrideBaseUrl: _envdBaseUrl,
+        fallbackPath: '/sandboxes/$_sandboxId/files/read',
       );
       final Object? content = response['content'];
+      final Object? encoding = response['encoding'];
       if (content is String) {
+        if (encoding == 'base64') {
+          return base64Decode(content);
+        }
         return utf8.encode(content);
       }
       if (content is List) {
@@ -250,12 +276,14 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
     }
     if (useRemoteHttp && _sandboxId != null) {
       await _postJson(
-        '/sandboxes/$_sandboxId/files/write',
+        '/files/write',
         <String, Object?>{
           'path': path,
           'content': base64Encode(bytes),
           'encoding': 'base64',
         },
+        overrideBaseUrl: _envdBaseUrl,
+        fallbackPath: '/sandboxes/$_sandboxId/files/write',
       );
     }
     _files[path] = List<int>.from(bytes);
@@ -264,29 +292,70 @@ class HttpE2BSandboxClient implements E2BSandboxClient {
   @override
   Future<void> close() async {
     if (useRemoteHttp && _sandboxId != null && _running) {
-      await _postJson('/sandboxes/$_sandboxId/kill', <String, Object?>{});
+      await _delete('/sandboxes/$_sandboxId');
     }
     _running = false;
     _sandboxId = null;
+    _envdBaseUrl = null;
+    _envdAccessToken = null;
   }
 
-  Future<Map<String, Object?>> _postJson(
-    String path,
-    Map<String, Object?> body, {
-    String? overrideApiKey,
-  }) async {
+  Future<void> _delete(String path) async {
     final HttpClient httpClient = _httpClientFactory();
     try {
       final String normalized = baseUrl.endsWith('/')
           ? baseUrl.substring(0, baseUrl.length - 1)
           : baseUrl;
       final Uri uri = Uri.parse('$normalized$path');
+      final HttpClientRequest request = await httpClient.deleteUrl(uri);
+      final String? effectiveKey = apiKey ?? Platform.environment['E2B_API_KEY'];
+      if (effectiveKey != null && effectiveKey.isNotEmpty) {
+        request.headers.set('X-API-Key', effectiveKey);
+      }
+      final HttpClientResponse response = await request.close();
+      final String responseText = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 404) {
+          return;
+        }
+        throw HttpException(
+          'E2B API error (${response.statusCode}): $responseText',
+          uri: uri,
+        );
+      }
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  Future<Map<String, Object?>> _postJson(
+    String path,
+    Map<String, Object?> body, {
+    String? overrideApiKey,
+    String? overrideBaseUrl,
+    String? fallbackPath,
+  }) async {
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final String targetBase = overrideBaseUrl ?? baseUrl;
+      final String targetPath = overrideBaseUrl != null
+          ? path
+          : (fallbackPath ?? path);
+      final String normalized = targetBase.endsWith('/')
+          ? targetBase.substring(0, targetBase.length - 1)
+          : targetBase;
+      final Uri uri = Uri.parse('$normalized$targetPath');
       final HttpClientRequest request = await httpClient.postUrl(uri);
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       final String? effectiveKey =
           overrideApiKey ?? apiKey ?? Platform.environment['E2B_API_KEY'];
       if (effectiveKey != null && effectiveKey.isNotEmpty) {
         request.headers.set('X-API-Key', effectiveKey);
+      }
+      if (overrideBaseUrl != null &&
+          _envdAccessToken != null &&
+          _envdAccessToken!.isNotEmpty) {
+        request.headers.set('X-Access-Token', _envdAccessToken!);
       }
       request.add(utf8.encode(jsonEncode(body)));
       final HttpClientResponse response = await request.close();

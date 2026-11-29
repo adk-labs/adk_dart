@@ -93,30 +93,41 @@ class DaytonaEnvironment extends BaseEnvironment {
         if (envVars != null) 'env': envVars,
       };
 
+      final Uri uri = Uri.parse('$_effectiveApiUrl/sandbox');
       final http.Response response = await client.post(
-        Uri.parse('$_effectiveApiUrl/sandbox'),
+        uri,
         headers: _headers,
         body: jsonEncode(payload),
       );
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final dynamic data = jsonDecode(response.body);
-        if (data is Map && data.containsKey('id')) {
-          _sandboxId = data['id'] as String;
-        } else {
-          _sandboxId = 'daytona-${DateTime.now().millisecondsSinceEpoch}';
-        }
-      } else {
-        _sandboxId = 'daytona-${DateTime.now().millisecondsSinceEpoch}';
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'Failed to create Daytona sandbox (${response.statusCode}): '
+          '${response.body}',
+          uri: uri,
+        );
       }
-      isInitialized = true;
-    } catch (_) {
-      _sandboxId = 'daytona-${DateTime.now().millisecondsSinceEpoch}';
+
+      final dynamic data = jsonDecode(response.body);
+      if (data is! Map || data['id'] == null || '${data['id']}'.isEmpty) {
+        throw StateError(
+          'Daytona sandbox creation response is missing a valid id.',
+        );
+      }
+      _sandboxId = '${data['id']}';
       isInitialized = true;
     } finally {
       if (_httpClient == null) {
         client.close();
       }
+    }
+  }
+
+  void _requireInitialized() {
+    if (!isInitialized || _sandboxId == null) {
+      throw StateError(
+        'DaytonaEnvironment is not initialized. Call initialize() first.',
+      );
     }
   }
 
@@ -149,7 +160,7 @@ class DaytonaEnvironment extends BaseEnvironment {
     Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
-    await initialize(ctx: ctx);
+    _requireInitialized();
 
     final http.Client client = _httpClient ?? http.Client();
     try {
@@ -193,18 +204,23 @@ class DaytonaEnvironment extends BaseEnvironment {
 
   @override
   Future<Uint8List> readFile(Object path, {Context? ctx}) async {
-    await initialize(ctx: ctx);
+    _requireInitialized();
     final String pathStr = _resolvePath(path);
     final http.Client client = _httpClient ?? http.Client();
     try {
-      final http.Response response = await client.get(
-        Uri.parse('$_effectiveApiUrl/sandbox/$_sandboxId/file?path=$pathStr'),
-        headers: _headers,
-      );
+      final Uri uri = Uri.parse(
+        '$_effectiveApiUrl/sandbox/$_sandboxId/file',
+      ).replace(queryParameters: <String, String>{'path': pathStr});
+      final http.Response response = await client.get(uri, headers: _headers);
       if (response.statusCode >= 200 && response.statusCode < 300) {
+        await _refreshActivity(client);
         return response.bodyBytes;
       }
-      throw HttpException('Failed to read file $pathStr: ${response.body}');
+      throw HttpException(
+        'Failed to read file $pathStr (${response.statusCode}): '
+        '${response.body}',
+        uri: uri,
+      );
     } finally {
       if (_httpClient == null) {
         client.close();
@@ -219,28 +235,72 @@ class DaytonaEnvironment extends BaseEnvironment {
         'content must be str or bytes, got ${content.runtimeType}',
       );
     }
-    await initialize(ctx: ctx);
+    _requireInitialized();
     final Uint8List data = encodeWriteFileContent(content);
     final String pathStr = _resolvePath(path);
     final http.Client client = _httpClient ?? http.Client();
     try {
-      final Map<String, dynamic> payload = <String, dynamic>{
-        'path': pathStr,
-        'content': content is String ? content : base64Encode(data),
-        if (content is! String) 'encoding': 'base64',
+      await _ensureParentDirs(client, pathStr);
+      final Uri uri = Uri.parse(
+        '$_effectiveApiUrl/sandbox/$_sandboxId/file',
+      ).replace(queryParameters: <String, String>{'path': pathStr});
+      final Map<String, String> uploadHeaders = <String, String>{
+        if (_effectiveApiKey.isNotEmpty)
+          'Authorization': 'Bearer $_effectiveApiKey',
+        'Content-Type': 'application/octet-stream',
       };
       final http.Response response = await client.post(
-        Uri.parse('$_effectiveApiUrl/sandbox/$_sandboxId/file'),
-        headers: _headers,
-        body: jsonEncode(payload),
+        uri,
+        headers: uploadHeaders,
+        body: data,
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException('Failed to write file $pathStr: ${response.body}');
+        throw HttpException(
+          'Failed to write file $pathStr (${response.statusCode}): '
+          '${response.body}',
+          uri: uri,
+        );
       }
+      await _refreshActivity(client);
     } finally {
       if (_httpClient == null) {
         client.close();
       }
+    }
+  }
+
+  Future<void> _ensureParentDirs(http.Client client, String pathStr) async {
+    final int lastSlash = pathStr.lastIndexOf('/');
+    if (lastSlash <= 0) {
+      return;
+    }
+    final String parentDir = pathStr.substring(0, lastSlash);
+    if (parentDir.isEmpty || parentDir == '/') {
+      return;
+    }
+    try {
+      final Uri uri = Uri.parse(
+        '$_effectiveApiUrl/sandbox/$_sandboxId/folder',
+      ).replace(
+        queryParameters: <String, String>{'path': parentDir, 'mode': '755'},
+      );
+      await client.post(uri, headers: _headers);
+    } catch (_) {
+      // Best-effort parent directory creation.
+    }
+  }
+
+  Future<void> _refreshActivity(http.Client client) async {
+    if (_sandboxId == null) {
+      return;
+    }
+    try {
+      await client.post(
+        Uri.parse('$_effectiveApiUrl/sandbox/$_sandboxId/start'),
+        headers: _headers,
+      );
+    } catch (_) {
+      // Best-effort activity refresh.
     }
   }
 

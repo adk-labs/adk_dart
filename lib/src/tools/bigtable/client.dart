@@ -1,9 +1,11 @@
 /// Bigtable REST client models and request helpers.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../_google_access_token.dart';
 import '../_google_auth_token.dart';
 import '../../version.dart';
 
@@ -37,7 +39,7 @@ class BigtableInstanceListResult {
 /// Admin client interface for Bigtable.
 abstract class BigtableAdminClient {
   /// Lists instances visible to the configured project.
-  BigtableInstanceListResult listInstances();
+  FutureOr<BigtableInstanceListResult> listInstances();
 
   /// Returns an admin instance handle.
   BigtableAdminInstance instance(String instanceId);
@@ -61,16 +63,16 @@ abstract class BigtableAdminInstance {
   Map<String, Object?> get labels;
 
   /// Reloads instance metadata.
-  void reload();
+  FutureOr<void> reload();
 
   /// Lists tables in this instance.
-  Iterable<BigtableTableAdmin> listTables();
+  FutureOr<Iterable<BigtableTableAdmin>> listTables();
 
   /// Returns an admin handle for [tableId].
   BigtableTableAdmin table(String tableId);
 
   /// Lists clusters in this instance.
-  Iterable<BigtableClusterAdmin> listClusters();
+  FutureOr<Iterable<BigtableClusterAdmin>> listClusters();
 
   /// Returns an admin handle for [clusterId].
   BigtableClusterAdmin cluster(String clusterId);
@@ -82,7 +84,7 @@ abstract class BigtableTableAdmin {
   String get tableId;
 
   /// Column family descriptors for this table.
-  Map<String, Object?> listColumnFamilies();
+  FutureOr<Map<String, Object?>> listColumnFamilies();
 }
 
 /// Admin cluster interface for Bigtable.
@@ -103,13 +105,13 @@ abstract class BigtableClusterAdmin {
   Object? get defaultStorageType;
 
   /// Reloads cluster metadata.
-  void reload();
+  FutureOr<void> reload();
 }
 
 /// Data client interface for Bigtable query operations.
 abstract class BigtableDataClient {
   /// Executes a query in [instanceId].
-  BigtableQueryIterator executeQuery({
+  FutureOr<BigtableQueryIterator> executeQuery({
     required String query,
     required String instanceId,
     Map<String, Object?>? parameters,
@@ -263,15 +265,15 @@ class _RestBigtableApiClient {
   static const String _adminBaseUrl = 'https://bigtableadmin.googleapis.com';
   static const String _dataBaseUrl = 'https://bigtable.googleapis.com';
 
-  Map<String, Object?> requestJson({
+  Future<Map<String, Object?>> requestJson({
     required String method,
     required String baseUrl,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
     Set<int> acceptedStatusCodes = const <int>{200},
-  }) {
-    final _ApiResponse response = request(
+  }) async {
+    final _ApiResponse response = await request(
       method: method,
       baseUrl: baseUrl,
       path: path,
@@ -295,123 +297,64 @@ class _RestBigtableApiClient {
     return decoded.map((Object? key, Object? value) => MapEntry('$key', value));
   }
 
-  _ApiResponse request({
+  Future<_ApiResponse> request({
     required String method,
     required String baseUrl,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
-  }) {
+  }) async {
     final Uri uri = Uri.parse(baseUrl).replace(
       path: path,
       queryParameters: queryParameters == null || queryParameters.isEmpty
           ? null
           : queryParameters,
     );
-    final String accessToken = _resolveAccessTokenSync();
+    final String accessToken = await _resolveAccessToken();
 
-    final List<String> args = <String>[
-      '-sS',
-      '-X',
-      method.toUpperCase(),
-      uri.toString(),
-      '-H',
-      'Authorization: Bearer $accessToken',
-      '-H',
-      'Accept: application/json',
-      '-H',
-      'User-Agent: $userAgent',
-      if (body != null) ...<String>[
-        '-H',
-        'Content-Type: application/json',
-        '--data-binary',
-        jsonEncode(body),
-      ],
-      '-w',
-      '\n%{http_code}',
-    ];
-
-    final ProcessResult result = Process.runSync('curl', args);
-    if (result.exitCode != 0) {
-      throw HttpException(
-        'Bigtable API curl invocation failed: ${result.stderr}',
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest httpRequest = await client.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      httpRequest.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $accessToken',
+      );
+      httpRequest.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      httpRequest.headers.set(HttpHeaders.userAgentHeader, userAgent);
+      if (body != null) {
+        httpRequest.headers.contentType = ContentType.json;
+        httpRequest.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await httpRequest.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      return _ApiResponse(
+        statusCode: response.statusCode,
+        bodyText: bodyText,
         uri: uri,
       );
+    } finally {
+      client.close(force: true);
     }
-
-    final String responseText = '${result.stdout}';
-    final int separator = responseText.lastIndexOf('\n');
-    final String bodyText = separator < 0
-        ? ''
-        : responseText.substring(0, separator);
-    final String statusText = separator < 0
-        ? responseText.trim()
-        : responseText.substring(separator + 1).trim();
-    final int statusCode = int.tryParse(statusText) ?? 0;
-
-    return _ApiResponse(statusCode: statusCode, bodyText: bodyText, uri: uri);
   }
 
-  String _resolveAccessTokenSync() {
+  Future<String> _resolveAccessToken() async {
     final String? explicit = tryExtractGoogleAccessToken(credentials);
     if (explicit != null && explicit.isNotEmpty) {
       return explicit;
     }
 
-    const List<String> envKeys = <String>[
-      'GOOGLE_OAUTH_ACCESS_TOKEN',
-      'GOOGLE_ACCESS_TOKEN',
-      'ACCESS_TOKEN',
-    ];
-    for (final String key in envKeys) {
-      final String value = (Platform.environment[key] ?? '').trim();
-      if (value.isNotEmpty) {
-        return value;
-      }
+    try {
+      return await resolveDefaultGoogleAccessToken(scopes: _bigtableScopes);
+    } on StateError {
+      throw StateError(
+        'Unable to resolve Bigtable access token. '
+        'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
+        'or login with `gcloud auth application-default login`.',
+      );
     }
-
-    final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-      'auth',
-      'application-default',
-      'print-access-token',
-      '--scopes',
-      _bigtableScopes.join(','),
-    ]);
-    if (gcloud.exitCode == 0) {
-      final String token = '${gcloud.stdout}'.trim();
-      if (token.isNotEmpty) {
-        return token;
-      }
-    }
-
-    final ProcessResult metadata = Process.runSync('curl', <String>[
-      '-sS',
-      '-H',
-      'Metadata-Flavor: Google',
-      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-    ]);
-    if (metadata.exitCode == 0) {
-      final String text = '${metadata.stdout}'.trim();
-      if (text.isNotEmpty) {
-        try {
-          final Object? decoded = jsonDecode(text);
-          if (decoded is Map && decoded['access_token'] != null) {
-            final String token = '${decoded['access_token']}'.trim();
-            if (token.isNotEmpty) {
-              return token;
-            }
-          }
-        } on FormatException {
-          // Ignore malformed metadata response.
-        }
-      }
-    }
-
-    throw StateError(
-      'Unable to resolve Bigtable access token. '
-      'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
-      'or login with `gcloud auth application-default login`.',
-    );
   }
 }
 
@@ -432,13 +375,13 @@ class _RestBigtableAdminClient implements BigtableAdminClient {
   final _RestBigtableApiClient _api;
 
   @override
-  BigtableInstanceListResult listInstances() {
+  Future<BigtableInstanceListResult> listInstances() async {
     String? pageToken;
     final List<BigtableInstanceSummary> instances = <BigtableInstanceSummary>[];
     final List<String> failedLocations = <String>[];
 
     do {
-      final Map<String, Object?> payload = _api.requestJson(
+      final Map<String, Object?> payload = await _api.requestJson(
         method: 'GET',
         baseUrl: _RestBigtableApiClient._adminBaseUrl,
         path: '/v2/projects/${Uri.encodeComponent(project)}/instances',
@@ -504,40 +447,20 @@ class _RestBigtableAdminInstance implements BigtableAdminInstance {
       '/instances/${Uri.encodeComponent(instanceId)}';
 
   @override
-  String get displayName {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _string(_payload['displayName']) ?? '';
-  }
+  String get displayName => _string(_payload['displayName']) ?? '';
 
   @override
-  Object? get state {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _payload['state'];
-  }
+  Object? get state => _payload['state'];
 
   @override
-  Object? get type {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _payload['type'];
-  }
+  Object? get type => _payload['type'];
 
   @override
-  Map<String, Object?> get labels {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _map(_payload['labels']);
-  }
+  Map<String, Object?> get labels => _map(_payload['labels']);
 
   @override
-  void reload() {
-    _payload = api.requestJson(
+  Future<void> reload() async {
+    _payload = await api.requestJson(
       method: 'GET',
       baseUrl: _RestBigtableApiClient._adminBaseUrl,
       path: _instancePath,
@@ -545,10 +468,11 @@ class _RestBigtableAdminInstance implements BigtableAdminInstance {
   }
 
   @override
-  Iterable<BigtableTableAdmin> listTables() sync* {
+  Future<Iterable<BigtableTableAdmin>> listTables() async {
     String? pageToken;
+    final List<BigtableTableAdmin> tables = <BigtableTableAdmin>[];
     do {
-      final Map<String, Object?> payload = api.requestJson(
+      final Map<String, Object?> payload = await api.requestJson(
         method: 'GET',
         baseUrl: _RestBigtableApiClient._adminBaseUrl,
         path: '$_instancePath/tables',
@@ -562,17 +486,20 @@ class _RestBigtableAdminInstance implements BigtableAdminInstance {
             ? ''
             : name.split('/').last;
         if (tableId.isNotEmpty) {
-          yield _RestBigtableTableAdmin(
-            api: api,
-            project: project,
-            instanceId: instanceId,
-            tableId: tableId,
-            payload: item,
+          tables.add(
+            _RestBigtableTableAdmin(
+              api: api,
+              project: project,
+              instanceId: instanceId,
+              tableId: tableId,
+              payload: item,
+            ),
           );
         }
       }
       pageToken = _string(payload['nextPageToken']);
     } while (pageToken != null && pageToken.isNotEmpty);
+    return tables;
   }
 
   @override
@@ -586,10 +513,11 @@ class _RestBigtableAdminInstance implements BigtableAdminInstance {
   }
 
   @override
-  Iterable<BigtableClusterAdmin> listClusters() sync* {
+  Future<Iterable<BigtableClusterAdmin>> listClusters() async {
     String? pageToken;
+    final List<BigtableClusterAdmin> clusters = <BigtableClusterAdmin>[];
     do {
-      final Map<String, Object?> payload = api.requestJson(
+      final Map<String, Object?> payload = await api.requestJson(
         method: 'GET',
         baseUrl: _RestBigtableApiClient._adminBaseUrl,
         path: '$_instancePath/clusters',
@@ -605,17 +533,20 @@ class _RestBigtableAdminInstance implements BigtableAdminInstance {
             ? ''
             : name.split('/').last;
         if (clusterId.isNotEmpty) {
-          yield _RestBigtableClusterAdmin(
-            api: api,
-            project: project,
-            instanceId: instanceId,
-            clusterId: clusterId,
-            payload: item,
+          clusters.add(
+            _RestBigtableClusterAdmin(
+              api: api,
+              project: project,
+              instanceId: instanceId,
+              clusterId: clusterId,
+              payload: item,
+            ),
           );
         }
       }
       pageToken = _string(payload['nextPageToken']);
     } while (pageToken != null && pageToken.isNotEmpty);
+    return clusters;
   }
 
   @override
@@ -652,9 +583,9 @@ class _RestBigtableTableAdmin implements BigtableTableAdmin {
       '/tables/${Uri.encodeComponent(tableId)}';
 
   @override
-  Map<String, Object?> listColumnFamilies() {
+  Future<Map<String, Object?>> listColumnFamilies() async {
     if (_payload.isEmpty || _map(_payload['columnFamilies']).isEmpty) {
-      _payload = api.requestJson(
+      _payload = await api.requestJson(
         method: 'GET',
         baseUrl: _RestBigtableApiClient._adminBaseUrl,
         path: _tablePath,
@@ -687,40 +618,20 @@ class _RestBigtableClusterAdmin implements BigtableClusterAdmin {
       '/clusters/${Uri.encodeComponent(clusterId)}';
 
   @override
-  String get location {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _string(_payload['location']) ?? '';
-  }
+  String get location => _string(_payload['location']) ?? '';
 
   @override
-  Object? get state {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _payload['state'];
-  }
+  Object? get state => _payload['state'];
 
   @override
-  Object? get serveNodes {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _payload['serveNodes'];
-  }
+  Object? get serveNodes => _payload['serveNodes'];
 
   @override
-  Object? get defaultStorageType {
-    if (_payload.isEmpty) {
-      reload();
-    }
-    return _payload['defaultStorageType'];
-  }
+  Object? get defaultStorageType => _payload['defaultStorageType'];
 
   @override
-  void reload() {
-    _payload = api.requestJson(
+  Future<void> reload() async {
+    _payload = await api.requestJson(
       method: 'GET',
       baseUrl: _RestBigtableApiClient._adminBaseUrl,
       path: _clusterPath,
@@ -745,17 +656,17 @@ class _RestBigtableDataClient implements BigtableDataClient {
   final _RestBigtableApiClient _api;
 
   @override
-  BigtableQueryIterator executeQuery({
+  Future<BigtableQueryIterator> executeQuery({
     required String query,
     required String instanceId,
     Map<String, Object?>? parameters,
     Map<String, Object?>? parameterTypes,
-  }) {
+  }) async {
     final List<BigtableQueryRow> rows = <BigtableQueryRow>[];
     String? pageToken;
 
     do {
-      final Map<String, Object?> payload = _api.requestJson(
+      final Map<String, Object?> payload = await _api.requestJson(
         method: 'POST',
         baseUrl: _RestBigtableApiClient._dataBaseUrl,
         path:

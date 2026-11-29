@@ -91,16 +91,18 @@ Future<Map<String, Object?>> searchCatalog({
               : 'global');
     final String searchScope = 'projects/$projectId/locations/$searchLocation';
 
-    final List<DataplexSearchEntryResult> results = dataplexClient
-        .searchEntries(
+    final Iterable<DataplexSearchEntryResult> searchResults =
+        await dataplexClient.searchEntries(
           name: searchScope,
           query: queryParts
               .where((String item) => item.isNotEmpty)
               .join(' AND '),
           pageSize: pageSize,
           semanticSearch: true,
-        )
-        .toList(growable: false);
+        );
+    final List<DataplexSearchEntryResult> results = searchResults.toList(
+      growable: false,
+    );
 
     return <String, Object?>{
       'status': 'SUCCESS',

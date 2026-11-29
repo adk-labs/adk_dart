@@ -80,14 +80,14 @@ String _generatePostgresqlForEmbeddingQuery(
   ''';
 }
 
-List<double> _getEmbeddingForQuery({
+Future<List<double>> _getEmbeddingForQuery({
   required SpannerDatabase database,
   required SpannerDatabaseDialect dialect,
   required String? spannerGsqlEmbeddingModelName,
   required String? spannerPgVertexAiEmbeddingModelEndpoint,
   required String query,
   int? outputDimensionality,
-}) {
+}) async {
   late final String embeddingQuery;
   late final Map<String, Object?> params;
 
@@ -105,7 +105,7 @@ List<double> _getEmbeddingForQuery({
   }
 
   final SpannerSnapshot snapshot = database.snapshot();
-  final SpannerResultSet resultSet = snapshot.executeSql(
+  final SpannerResultSet resultSet = await snapshot.executeSql(
     sql: embeddingQuery,
     params: params,
   );
@@ -437,7 +437,7 @@ Future<Map<String, Object?>> similaritySearch({
       );
       embedding = embeddings.first;
     } else {
-      embedding = _getEmbeddingForQuery(
+      embedding = await _getEmbeddingForQuery(
         database: database,
         dialect: dialect,
         spannerGsqlEmbeddingModelName: spannerGsqlEmbeddingModelName,
@@ -480,7 +480,7 @@ Future<Map<String, Object?>> similaritySearch({
         : <String, Object?>{_googlesqlParameterQueryEmbedding: embedding};
 
     final SpannerSnapshot snapshot = database.snapshot();
-    final SpannerResultSet resultSet = snapshot.executeSql(
+    final SpannerResultSet resultSet = await snapshot.executeSql(
       sql: sql,
       params: params,
     );

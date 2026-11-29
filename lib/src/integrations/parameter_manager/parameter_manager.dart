@@ -4,6 +4,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:googleapis_auth/auth_io.dart' as auth;
+import 'package:http/http.dart' as http;
+
 import '../../tools/_google_access_token.dart';
 
 /// Custom parameter version fetcher callback used by [ParameterManagerClient].
@@ -52,8 +55,7 @@ class ParameterManagerClient {
     String? location,
     Future<String> Function()? defaultTokenResolver,
     ParameterManagerFetcher? fetcher,
-  }) : _serviceAccountJson = serviceAccountJson,
-       _authToken = authToken,
+  }) : _authToken = authToken,
        _location = location,
        _defaultTokenResolver =
            defaultTokenResolver ?? resolveDefaultGoogleAccessToken,
@@ -86,7 +88,6 @@ class ParameterManagerClient {
     }
   }
 
-  final String? _serviceAccountJson;
   final String? _authToken;
   final String? _location;
   final Future<String> Function() _defaultTokenResolver;
@@ -151,11 +152,22 @@ class ParameterManagerClient {
       if (directToken is String && directToken.trim().isNotEmpty) {
         return directToken.trim();
       }
-      return _defaultTokenResolver();
-    }
-
-    if (_serviceAccountJson != null && _serviceAccountJson.isNotEmpty) {
-      return _defaultTokenResolver();
+      final auth.ServiceAccountCredentials serviceAccountCredentials =
+          auth.ServiceAccountCredentials.fromJson(_parsedCredentials!);
+      final http.Client client = http.Client();
+      try {
+        final auth.AccessCredentials creds =
+            await auth.obtainAccessCredentialsViaServiceAccount(
+              serviceAccountCredentials,
+              const <String>[
+                'https://www.googleapis.com/auth/cloud-platform',
+              ],
+              client,
+            );
+        return creds.accessToken.data;
+      } finally {
+        client.close();
+      }
     }
 
     return _defaultTokenResolver();
@@ -172,7 +184,7 @@ class ParameterManagerClient {
     final String baseHost = (location != null && location.trim().isNotEmpty)
         ? 'https://parametermanager.${location.trim()}.rep.googleapis.com'
         : 'https://parametermanager.googleapis.com';
-    final Uri uri = Uri.parse('$baseHost/v1/$normalizedPath');
+    final Uri uri = Uri.parse('$baseHost/v1/$normalizedPath:render');
 
     final HttpClient httpClient = HttpClient();
     try {
@@ -194,10 +206,14 @@ class ParameterManagerClient {
           'Unexpected Parameter Manager response payload.',
         );
       }
+      final Object? rendered = decoded['renderedPayload'];
+      if (rendered is String && rendered.isNotEmpty) {
+        return utf8.decode(base64Decode(rendered));
+      }
       final Object? payload = decoded['payload'];
       if (payload is! Map) {
         throw const FormatException(
-          'Parameter Manager response is missing payload.',
+          'Parameter Manager response is missing renderedPayload/payload.',
         );
       }
       final Object? encodedData = payload['data'];

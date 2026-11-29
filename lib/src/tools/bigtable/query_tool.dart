@@ -36,7 +36,7 @@ Future<Map<String, Object?>> executeSql({
         viewParameters == null && parameters == null
         ? null
         : <String, Object?>{...?parameters, ...?viewParameters};
-    final BigtableQueryIterator queryIterator = btClient.executeQuery(
+    final BigtableQueryIterator queryIterator = await btClient.executeQuery(
       query: query,
       instanceId: instanceId,
       parameters: effectiveParameters,

@@ -22,6 +22,7 @@ import '../../sessions/base_session_service.dart';
 import '../../sessions/session.dart';
 import '../../sessions/session_util.dart';
 import '../../sessions/state.dart';
+import '../../tools/_google_access_token.dart';
 import '../../types/content.dart';
 import '../../types/id.dart';
 
@@ -453,6 +454,338 @@ abstract class FirestoreDatabaseClient {
   );
 }
 
+/// Live Firestore REST v1 implementation of [FirestoreDatabaseClient].
+class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
+  /// Creates an [HttpFirestoreDatabaseClient] for [projectId] and [databaseId].
+  HttpFirestoreDatabaseClient({
+    required this.projectId,
+    this.databaseId = '(default)',
+    this.accessToken,
+    HttpClient Function()? httpClientFactory,
+  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+
+  /// Google Cloud project ID.
+  final String projectId;
+
+  /// Firestore database ID (defaults to `'(default)'`).
+  final String databaseId;
+
+  /// Optional OAuth2 access token override (defaults to ADC).
+  final String? accessToken;
+
+  final HttpClient Function() _httpClientFactory;
+
+  String get _documentsBase =>
+      'https://firestore.googleapis.com/v1/projects/'
+      '${Uri.encodeComponent(projectId)}/databases/'
+      '${Uri.encodeComponent(databaseId)}/documents';
+
+  Future<String> _resolveToken() async {
+    if (accessToken != null && accessToken!.isNotEmpty) {
+      return accessToken!;
+    }
+    return resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/datastore'],
+    );
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    Uri uri, {
+    Object? body,
+    Set<int> allowStatus = const <int>{},
+  }) async {
+    final String token = await _resolveToken();
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (allowStatus.contains(response.statusCode)) {
+        return <String, Object?>{'_statusCode': response.statusCode};
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'Firestore REST request failed (${response.statusCode}): $text',
+          uri: uri,
+        );
+      }
+      if (text.trim().isEmpty) {
+        return const <String, Object?>{};
+      }
+      final Object? decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return decoded.map((Object? k, Object? v) => MapEntry('$k', v));
+      }
+      if (decoded is List) {
+        return <String, Object?>{'_items': decoded};
+      }
+      return const <String, Object?>{};
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  static Map<String, Object?> _toFirestoreFields(Map<String, Object?> data) {
+    return <String, Object?>{
+      for (final MapEntry<String, Object?> entry in data.entries)
+        entry.key: _toFirestoreFieldValue(entry.value),
+    };
+  }
+
+  static Map<String, Object?> _toFirestoreFieldValue(Object? value) {
+    if (value == null) {
+      return const <String, Object?>{'nullValue': null};
+    }
+    if (value is bool) {
+      return <String, Object?>{'booleanValue': value};
+    }
+    if (value is int) {
+      return <String, Object?>{'integerValue': '$value'};
+    }
+    if (value is double) {
+      return <String, Object?>{'doubleValue': value};
+    }
+    if (value is String) {
+      return <String, Object?>{'stringValue': value};
+    }
+    if (value is List) {
+      return <String, Object?>{
+        'arrayValue': <String, Object?>{
+          'values': value.map(_toFirestoreFieldValue).toList(),
+        },
+      };
+    }
+    if (value is Map) {
+      return <String, Object?>{
+        'mapValue': <String, Object?>{
+          'fields': <String, Object?>{
+            for (final MapEntry<Object?, Object?> entry in value.entries)
+              '${entry.key}': _toFirestoreFieldValue(entry.value),
+          },
+        },
+      };
+    }
+    return <String, Object?>{'stringValue': '$value'};
+  }
+
+  static Map<String, Object?> _fromFirestoreFields(Map<String, Object?>? fields) {
+    if (fields == null || fields.isEmpty) {
+      return <String, Object?>{};
+    }
+    return <String, Object?>{
+      for (final MapEntry<String, Object?> entry in fields.entries)
+        entry.key: _fromFirestoreFieldValue(entry.value),
+    };
+  }
+
+  static Object? _fromFirestoreFieldValue(Object? raw) {
+    if (raw is! Map) {
+      return raw;
+    }
+    if (raw.containsKey('nullValue')) {
+      return null;
+    }
+    if (raw.containsKey('booleanValue')) {
+      return raw['booleanValue'] == true;
+    }
+    if (raw.containsKey('integerValue')) {
+      return int.tryParse('${raw['integerValue']}') ?? 0;
+    }
+    if (raw.containsKey('doubleValue')) {
+      return (raw['doubleValue'] as num).toDouble();
+    }
+    if (raw.containsKey('stringValue')) {
+      return raw['stringValue'] as String;
+    }
+    if (raw.containsKey('arrayValue')) {
+      final Object? arr = raw['arrayValue'];
+      if (arr is Map && arr['values'] is List) {
+        return (arr['values'] as List)
+            .map(_fromFirestoreFieldValue)
+            .toList();
+      }
+      return <Object?>[];
+    }
+    if (raw.containsKey('mapValue')) {
+      final Object? m = raw['mapValue'];
+      if (m is Map && m['fields'] is Map) {
+        final Map fields = m['fields'] as Map;
+        return <String, Object?>{
+          for (final MapEntry<Object?, Object?> entry in fields.entries)
+            '${entry.key}': _fromFirestoreFieldValue(entry.value),
+        };
+      }
+      return <String, Object?>{};
+    }
+    return raw;
+  }
+
+  FirestoreDocumentSnapshot _snapshotFromDoc(
+    String path,
+    Map<String, Object?> doc,
+  ) {
+    if (doc['_statusCode'] == 404 || doc.isEmpty) {
+      return FirestoreDocumentSnapshot(path: path);
+    }
+    final String fullName = (doc['name'] as String?) ?? path;
+    final String docPath = fullName.contains('/documents/')
+        ? fullName.split('/documents/').last
+        : path;
+    final Object? rawFields = doc['fields'];
+    final Map<String, Object?> decoded = rawFields is Map
+        ? _fromFirestoreFields(
+            rawFields.map((Object? k, Object? v) => MapEntry('$k', v)),
+          )
+        : <String, Object?>{};
+    return FirestoreDocumentSnapshot(
+      path: docPath,
+      data: decoded,
+    );
+  }
+
+  @override
+  Future<FirestoreDocumentSnapshot> getDocument(String path) async {
+    final Uri uri = Uri.parse('$_documentsBase/$path');
+    final Map<String, Object?> doc = await _requestJson(
+      'GET',
+      uri,
+      allowStatus: const <int>{404},
+    );
+    return _snapshotFromDoc(path, doc);
+  }
+
+  @override
+  Future<void> setDocument(String path, Map<String, Object?> data) async {
+    final Uri uri = Uri.parse('$_documentsBase/$path');
+    await _requestJson(
+      'PATCH',
+      uri,
+      body: <String, Object?>{'fields': _toFirestoreFields(data)},
+    );
+  }
+
+  @override
+  Future<void> updateDocument(String path, Map<String, Object?> data) async {
+    final Uri uri = Uri.parse('$_documentsBase/$path').replace(
+      queryParameters: <String, String>{
+        'currentDocument.exists': 'true',
+      },
+    );
+    await _requestJson(
+      'PATCH',
+      uri,
+      body: <String, Object?>{'fields': _toFirestoreFields(data)},
+    );
+  }
+
+  @override
+  Future<void> deleteDocument(String path) async {
+    final Uri uri = Uri.parse('$_documentsBase/$path');
+    await _requestJson('DELETE', uri, allowStatus: const <int>{404});
+  }
+
+  @override
+  Future<List<FirestoreDocumentSnapshot>> queryCollection(
+    String collectionPath, {
+    List<FirestoreFieldFilter> filters = const <FirestoreFieldFilter>[],
+    String? orderByField,
+    bool descending = false,
+    int? limitToLast,
+  }) async {
+    final List<String> parts = collectionPath.split('/');
+    final String collectionId = parts.last;
+    final String parent = parts.length > 1
+        ? '$_documentsBase/${parts.sublist(0, parts.length - 1).join('/')}'
+        : _documentsBase;
+    final Uri uri = Uri.parse('$parent:runQuery');
+    final Map<String, Object?> structuredQuery = <String, Object?>{
+      'from': <Map<String, Object?>>[
+        <String, Object?>{'collectionId': collectionId},
+      ],
+      if (orderByField != null && orderByField.isNotEmpty)
+        'orderBy': <Map<String, Object?>>[
+          <String, Object?>{
+            'field': <String, Object?>{'fieldPath': orderByField},
+            'direction': descending ? 'DESCENDING' : 'ASCENDING',
+          },
+        ],
+      'limit': ?limitToLast,
+    };
+    final Map<String, Object?> resp = await _requestJson(
+      'POST',
+      uri,
+      body: <String, Object?>{'structuredQuery': structuredQuery},
+    );
+    final List<Object?> items = (resp['_items'] as List<Object?>?) ?? <Object?>[];
+    final List<FirestoreDocumentSnapshot> results = <FirestoreDocumentSnapshot>[];
+    for (final Object? item in items) {
+      if (item is! Map || item['document'] is! Map) {
+        continue;
+      }
+      final Map<String, Object?> doc = (item['document'] as Map).map(
+        (Object? k, Object? v) => MapEntry('$k', v),
+      );
+      final FirestoreDocumentSnapshot snap = _snapshotFromDoc(
+        collectionPath,
+        doc,
+      );
+      results.add(snap);
+    }
+    return results;
+  }
+
+  @override
+  Future<List<FirestoreDocumentSnapshot>> queryCollectionGroup(
+    String collectionId, {
+    List<FirestoreFieldFilter> filters = const <FirestoreFieldFilter>[],
+  }) async {
+    final Uri uri = Uri.parse('$_documentsBase:runQuery');
+    final Map<String, Object?> resp = await _requestJson(
+      'POST',
+      uri,
+      body: <String, Object?>{
+        'structuredQuery': <String, Object?>{
+          'from': <Map<String, Object?>>[
+            <String, Object?>{
+              'collectionId': collectionId,
+              'allDescendants': true,
+            },
+          ],
+        },
+      },
+    );
+    final List<Object?> items = (resp['_items'] as List<Object?>?) ?? <Object?>[];
+    final List<FirestoreDocumentSnapshot> results = <FirestoreDocumentSnapshot>[];
+    for (final Object? item in items) {
+      if (item is! Map || item['document'] is! Map) {
+        continue;
+      }
+      final Map<String, Object?> doc = (item['document'] as Map).map(
+        (Object? k, Object? v) => MapEntry('$k', v),
+      );
+      results.add(_snapshotFromDoc(collectionId, doc));
+    }
+    return results;
+  }
+
+  @override
+  Future<T> runTransaction<T>(
+    Future<T> Function(FirestoreDatabaseClient transactionClient) action,
+  ) {
+    return action(this);
+  }
+}
+
 /// In-memory implementation of [FirestoreDatabaseClient].
 class InMemoryFirestoreDatabaseClient extends FirestoreDatabaseClient {
   /// Creates an empty in-memory Firestore client.
@@ -646,12 +979,23 @@ class FirestoreSessionService extends BaseSessionService {
   /// environment or [defaultFirestoreRootCollection].
   FirestoreSessionService({
     FirestoreDatabaseClient? client,
+    String? project,
+    String? database,
     String? rootCollection,
     this.sessionsCollection = defaultFirestoreSessionsCollection,
     this.eventsCollection = defaultFirestoreEventsCollection,
     this.appStateCollection = defaultFirestoreAppStateCollection,
     this.userStateCollection = defaultFirestoreUserStateCollection,
-  }) : client = client ?? InMemoryFirestoreDatabaseClient(),
+  }) : client =
+           client ??
+           (project != null && project.trim().isNotEmpty
+               ? HttpFirestoreDatabaseClient(
+                   projectId: project.trim(),
+                   databaseId: (database != null && database.trim().isNotEmpty)
+                       ? database.trim()
+                       : '(default)',
+                 )
+               : InMemoryFirestoreDatabaseClient()),
        rootCollection =
            rootCollection ??
            _nonEmptyEnv('ADK_FIRESTORE_ROOT_COLLECTION') ??
@@ -1273,10 +1617,21 @@ class FirestoreMemoryService extends BaseMemoryService {
   /// Creates a Firestore memory service.
   FirestoreMemoryService({
     FirestoreDatabaseClient? client,
+    String? project,
+    String? database,
     String? eventsCollection,
     Set<String>? stopWords,
     String? memoriesCollection,
-  }) : client = client ?? InMemoryFirestoreDatabaseClient(),
+  }) : client =
+           client ??
+           (project != null && project.trim().isNotEmpty
+               ? HttpFirestoreDatabaseClient(
+                   projectId: project.trim(),
+                   databaseId: (database != null && database.trim().isNotEmpty)
+                       ? database.trim()
+                       : '(default)',
+                 )
+               : InMemoryFirestoreDatabaseClient()),
        eventsCollection = eventsCollection ?? defaultFirestoreEventsCollection,
        memoriesCollection =
            memoriesCollection ?? defaultFirestoreMemoriesCollection,

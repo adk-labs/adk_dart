@@ -168,8 +168,12 @@ class FunctionTool extends BaseTool {
       }
     }
 
-    return _invokeCallable(processedArgs, toolContext);
+    return _invokeCallable(prepareInvocationArgs(processedArgs), toolContext);
   }
+
+  /// Hook for subclasses to transform validated [args] immediately before
+  /// invoking [func].
+  Map<String, dynamic> prepareInvocationArgs(Map<String, dynamic> args) => args;
 
   /// Preprocesses raw tool [args] against [declaration] before execution.
   Map<String, dynamic> preprocessArgs(

@@ -5,6 +5,8 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../../auth/auth_credential.dart';
 import '../../version.dart';
 import '../_google_credentials.dart';
@@ -692,14 +694,7 @@ Map<String, Object?> _removeAccessTokenFields(Map credentials) {
 }
 
 String _fingerprintHash(String input) {
-  const int offset = 0x811c9dc5;
-  const int prime = 0x01000193;
-  int hash = offset;
-  for (final int byte in utf8.encode(input)) {
-    hash ^= byte;
-    hash = (hash * prime) & 0xFFFFFFFF;
-  }
-  return hash.toRadixString(16).padLeft(8, '0');
+  return sha256.convert(utf8.encode(input)).toString();
 }
 
 String _stableSerialize(Object? value) {

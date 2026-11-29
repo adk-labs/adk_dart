@@ -197,8 +197,9 @@ void main() {
       final daytona_pkg.DaytonaEnvironment daytona =
           daytona_pkg.DaytonaEnvironment(
             apiKey: 'test-key',
-            httpClient: _SseStreamingHttpClient(''),
+            httpClient: _SseStreamingHttpClient('{"id":"sbx-daytona-1"}'),
           );
+      await daytona.initialize();
       final String loneSurrogate = String.fromCharCodes(<int>[0xD800]);
       await expectLater(
         () => daytona.writeFile('/home/daytona/a.txt', loneSurrogate),
@@ -211,6 +212,7 @@ void main() {
 
       final HttpE2BSandboxClient e2bClient = HttpE2BSandboxClient(
         apiKey: 'e2b_test_key',
+        useRemoteHttp: false,
       );
       final E2BEnvironment e2b = E2BEnvironment(
         apiKey: 'e2b_test_key',

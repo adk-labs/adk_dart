@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../agents/context.dart';
+import '../../tools/_google_access_token.dart';
 import '../../tools/computer_use/base_computer.dart';
 import '../../tools/environment/base_environment.dart';
 import '../../tools/tool_context.dart';
@@ -74,6 +75,215 @@ abstract class AgentEngineEnvironmentClient {
 
   /// Waits until [sandboxResourceName] transitions to `'STATE_RUNNING'`.
   Future<void> waitUntilRunning(String sandboxResourceName) async {}
+
+  /// Pauses [sandboxResourceName] when closing without deletion.
+  Future<void> pauseSandbox(String sandboxResourceName) async {}
+
+  /// Resumes a paused [sandboxResourceName].
+  Future<void> resumeSandbox(String sandboxResourceName) async {}
+}
+
+/// Live Vertex AI `v1beta1` REST implementation of [AgentEngineEnvironmentClient].
+class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
+  /// Creates an [HttpAgentEngineEnvironmentClient].
+  HttpAgentEngineEnvironmentClient({
+    this.accessToken,
+    HttpClient Function()? httpClientFactory,
+  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+
+  /// Optional OAuth2 access token override (defaults to ADC).
+  final String? accessToken;
+  final HttpClient Function() _httpClientFactory;
+
+  late final ShellBackedAgentEngineSandboxClient _shellHelper =
+      ShellBackedAgentEngineSandboxClient(commandRunner: execute);
+
+  static String _locationFromResource(String resourceName) {
+    final RegExpMatch? match = RegExp(
+      r'locations/([^/]+)',
+    ).firstMatch(resourceName);
+    return match?.group(1) ?? 'us-central1';
+  }
+
+  static Uri _v1beta1Uri(String resourcePath, {String? suffix}) {
+    final String location = _locationFromResource(resourcePath);
+    final String clean = resourcePath.startsWith('/')
+        ? resourcePath.substring(1)
+        : resourcePath;
+    final String fullSuffix = suffix ?? '';
+    return Uri.parse(
+      'https://$location-aiplatform.googleapis.com/v1beta1/$clean$fullSuffix',
+    );
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    Uri uri, {
+    Map<String, Object?>? body,
+  }) async {
+    final String token = (accessToken != null && accessToken!.isNotEmpty)
+        ? accessToken!
+        : await resolveDefaultGoogleAccessToken(
+            scopes: const <String>[
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+          );
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AgentEngineSandboxApiException(
+          code: response.statusCode,
+          message: 'Vertex AI Agent Engine API error: $text',
+        );
+      }
+      if (text.trim().isEmpty) {
+        return const <String, Object?>{};
+      }
+      final Object? decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return decoded.map(
+          (Object? k, Object? v) => MapEntry('$k', v),
+        );
+      }
+      return const <String, Object?>{};
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  @override
+  Future<String> createSandbox({
+    required String agentEngineResourceName,
+    String? sandboxConfig,
+    Duration? ttl,
+  }) async {
+    final Map<String, Object?> body = <String, Object?>{
+      if (sandboxConfig != null && sandboxConfig.isNotEmpty)
+        'spec': <String, Object?>{'template': sandboxConfig},
+      if (ttl != null) 'ttl': '${ttl.inSeconds}s',
+    };
+    final Map<String, Object?> op = await _requestJson(
+      'POST',
+      _v1beta1Uri(agentEngineResourceName, suffix: '/sandboxEnvironments'),
+      body: body,
+    );
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    if (op['name'] is String) {
+      return op['name'] as String;
+    }
+    throw const AgentEngineSandboxApiException(
+      message: 'Vertex AI createSandbox response missing resource name.',
+    );
+  }
+
+  @override
+  Future<EnvironmentExecutionResult> execute({
+    required String sandboxResourceName,
+    required String command,
+    String? workingDir,
+    Duration? timeout,
+    Map<String, String>? envVars,
+  }) async {
+    final Map<String, Object?> response = await _requestJson(
+      'POST',
+      _v1beta1Uri(sandboxResourceName, suffix: ':executeCode'),
+      body: <String, Object?>{
+        'inputs': <String, Object?>{
+          'command': command,
+          'workingDirectory': ?workingDir,
+          if (timeout != null) 'timeoutSeconds': timeout.inSeconds,
+          if (envVars != null && envVars.isNotEmpty) 'env': envVars,
+        },
+      },
+    );
+    return EnvironmentExecutionResult(
+      exitCode: (response['exitCode'] as num?)?.toInt() ?? 0,
+      stdout: '${response['stdout'] ?? ''}',
+      stderr: '${response['stderr'] ?? ''}',
+      timedOut: response['timedOut'] == true,
+    );
+  }
+
+  @override
+  Future<Uint8List> readFile({
+    required String sandboxResourceName,
+    required String path,
+  }) => _shellHelper.readFile(
+    sandboxResourceName: sandboxResourceName,
+    path: path,
+  );
+
+  @override
+  Future<void> writeFile({
+    required String sandboxResourceName,
+    required String path,
+    required List<int> bytes,
+  }) => _shellHelper.writeFile(
+    sandboxResourceName: sandboxResourceName,
+    path: path,
+    bytes: bytes,
+  );
+
+  @override
+  Future<void> deleteSandbox(String sandboxResourceName) async {
+    await _requestJson('DELETE', _v1beta1Uri(sandboxResourceName));
+  }
+
+  @override
+  Future<String> getSandboxState(String sandboxResourceName) async {
+    final Map<String, Object?> payload = await _requestJson(
+      'GET',
+      _v1beta1Uri(sandboxResourceName),
+    );
+    return '${payload['state'] ?? AgentEngineEnvironment.sandboxStateRunning}';
+  }
+
+  @override
+  Future<void> waitUntilRunning(String sandboxResourceName) async {
+    for (int i = 0; i < 60; i += 1) {
+      final String state = await getSandboxState(sandboxResourceName);
+      if (state == AgentEngineEnvironment.sandboxStateRunning) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    throw TimeoutException(
+      'Timed out waiting for sandbox $sandboxResourceName to reach STATE_RUNNING.',
+    );
+  }
+
+  @override
+  Future<void> pauseSandbox(String sandboxResourceName) async {
+    await _requestJson(
+      'POST',
+      _v1beta1Uri(sandboxResourceName, suffix: ':pause'),
+      body: const <String, Object?>{},
+    );
+  }
+
+  @override
+  Future<void> resumeSandbox(String sandboxResourceName) async {
+    await _requestJson(
+      'POST',
+      _v1beta1Uri(sandboxResourceName, suffix: ':resume'),
+      body: const <String, Object?>{},
+    );
+  }
 }
 
 /// Command-based [AgentEngineEnvironmentClient] that delegates file I/O over shell commands when direct file APIs are unavailable.
@@ -270,7 +480,8 @@ class ShellBackedAgentEngineSandboxClient
     final String encoded = base64Encode(bytes);
     if (encoded.length <= AgentEngineEnvironment.writeChunkBase64Chars) {
       final String command =
-          'mkdir -p $quotedDir && printf %s ${_shellQuote(encoded)} | base64 -d > $quotedPath';
+          'set -o pipefail && mkdir -p -- $quotedDir && '
+          'printf %s -- ${_shellQuote(encoded)} | base64 -d > $quotedPath';
       final EnvironmentExecutionResult res = await execute(
         sandboxResourceName: sandboxResourceName,
         command: command,
@@ -287,7 +498,8 @@ class ShellBackedAgentEngineSandboxClient
         '${parentDir == '/' ? '' : parentDir}/.adk_stage.XXXXXX';
     final EnvironmentExecutionResult mktempRes = await execute(
       sandboxResourceName: sandboxResourceName,
-      command: 'mkdir -p $quotedDir && mktemp ${_shellQuote(tempTemplate)}',
+      command:
+          'set -o pipefail && mkdir -p -- $quotedDir && mktemp -- ${_shellQuote(tempTemplate)}',
     );
     if (mktempRes.exitCode != 0 || mktempRes.stdout.trim().isEmpty) {
       throw StateError(
@@ -316,10 +528,10 @@ class ShellBackedAgentEngineSandboxClient
         }
       }
       final String finalizeCommand =
-          'base64 -d < $quotedTemp > $quotedTempNew && '
-          'if [ -e $quotedPath ]; then chmod --reference=$quotedPath $quotedTempNew; fi && '
-          'mv -fT $quotedTempNew $quotedPath && '
-          'rm -f $quotedTemp';
+          'set -o pipefail && base64 -d < $quotedTemp > $quotedTempNew && '
+          'if [ -e $quotedPath ]; then chmod --reference=$quotedPath -- $quotedTempNew; fi && '
+          'mv -fT -- $quotedTempNew $quotedPath && '
+          'rm -f -- $quotedTemp';
       final EnvironmentExecutionResult finalizeRes = await execute(
         sandboxResourceName: sandboxResourceName,
         command: finalizeCommand,
@@ -332,7 +544,7 @@ class ShellBackedAgentEngineSandboxClient
     } catch (_) {
       await execute(
         sandboxResourceName: sandboxResourceName,
-        command: 'rm -f $quotedTemp $quotedTempNew',
+        command: 'rm -f -- $quotedTemp $quotedTempNew',
       );
       rethrow;
     }
@@ -359,6 +571,12 @@ class ShellBackedAgentEngineSandboxClient
       await _waitUntilRunningFn(sandboxResourceName);
     }
   }
+
+  @override
+  Future<void> pauseSandbox(String sandboxResourceName) async {}
+
+  @override
+  Future<void> resumeSandbox(String sandboxResourceName) async {}
 }
 
 /// Default workspace directory inside Agent Engine sandboxes.
@@ -476,10 +694,25 @@ class AgentEngineEnvironment extends BaseEnvironment {
   final Duration unreachableRetryDelay;
 
   final AgentEngineEnvironmentClient? _client;
-  final Map<String, Uint8List> _inMemoryFallbackFiles = <String, Uint8List>{};
+  late final AgentEngineEnvironmentClient _effectiveClient =
+      _client ?? HttpAgentEngineEnvironmentClient();
   String? _activeSandboxResourceName;
   bool _createdSandbox = false;
   bool _initialized = false;
+  bool _paused = false;
+  Future<void> _lifecycleChain = Future<void>.value();
+
+  Future<T> _withLifecycleLock<T>(Future<T> Function() action) {
+    final Completer<T> completer = Completer<T>();
+    _lifecycleChain = _lifecycleChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
 
   /// Active sandbox resource name once initialized.
   String? get activeSandboxResourceName => _activeSandboxResourceName;
@@ -553,27 +786,46 @@ class AgentEngineEnvironment extends BaseEnvironment {
   }
 
   @override
-  Future<void> initialize({Context? ctx}) async {
-    if (_initialized) {
-      return;
-    }
-    if (sandboxResourceName != null && sandboxResourceName!.trim().isNotEmpty) {
-      _activeSandboxResourceName = sandboxResourceName!.trim();
-      _createdSandbox = false;
-    } else if (_client != null) {
-      _activeSandboxResourceName = await _client.createSandbox(
-        agentEngineResourceName: agentEngineResourceName!.trim(),
-        sandboxConfig: sandboxConfig,
-        ttl: ttl,
+  Future<void> initialize({Context? ctx}) {
+    return _withLifecycleLock<void>(() async {
+      if (_initialized) {
+        return;
+      }
+      if (_paused && _activeSandboxResourceName != null) {
+        try {
+          await _effectiveClient.resumeSandbox(_activeSandboxResourceName!);
+        } catch (_) {
+          await _effectiveClient.waitUntilRunning(_activeSandboxResourceName!);
+        }
+        _paused = false;
+        _initialized = true;
+        super.isInitialized = true;
+        return;
+      }
+      if (sandboxResourceName != null &&
+          sandboxResourceName!.trim().isNotEmpty) {
+        _activeSandboxResourceName = sandboxResourceName!.trim();
+        _createdSandbox = false;
+      } else {
+        _activeSandboxResourceName = await _effectiveClient.createSandbox(
+          agentEngineResourceName: agentEngineResourceName!.trim(),
+          sandboxConfig: sandboxConfig,
+          ttl: ttl,
+        );
+        _createdSandbox = true;
+      }
+      _paused = false;
+      _initialized = true;
+      super.isInitialized = true;
+    });
+  }
+
+  void _requireInitialized() {
+    if (!_initialized || _activeSandboxResourceName == null) {
+      throw StateError(
+        'AgentEngineEnvironment is not initialized. Call initialize() first.',
       );
-      _createdSandbox = true;
-    } else {
-      _activeSandboxResourceName =
-          '${agentEngineResourceName!.trim()}/sandboxes/default';
-      _createdSandbox = true;
     }
-    _initialized = true;
-    super.isInitialized = true;
   }
 
   @override
@@ -584,7 +836,7 @@ class AgentEngineEnvironment extends BaseEnvironment {
     Map<String, String>? envVars,
     Context? ctx,
   }) async {
-    await initialize(ctx: ctx);
+    _requireInitialized();
     final Duration resolvedTimeout = timeout ?? const Duration(seconds: 30);
     final Duration effectiveTimeout = resolvedTimeout > maxExecutionTimeout
         ? maxExecutionTimeout
@@ -595,17 +847,14 @@ class AgentEngineEnvironment extends BaseEnvironment {
       workingDir: effectiveWorkingDir,
       envVars: envVars,
     );
-    if (_client != null) {
-      return _executeWithRetry(
-        client: _client,
-        sandboxName: _activeSandboxResourceName!,
-        command: wrappedCommand,
-        workingDir: effectiveWorkingDir,
-        timeout: effectiveTimeout,
-        envVars: envVars,
-      );
-    }
-    return const EnvironmentExecutionResult(exitCode: 0);
+    return _executeWithRetry(
+      client: _effectiveClient,
+      sandboxName: _activeSandboxResourceName!,
+      command: wrappedCommand,
+      workingDir: effectiveWorkingDir,
+      timeout: effectiveTimeout,
+      envVars: envVars,
+    );
   }
 
   Future<EnvironmentExecutionResult> _executeWithRetry({
@@ -660,19 +909,12 @@ class AgentEngineEnvironment extends BaseEnvironment {
 
   @override
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
-    await initialize(ctx: ctx);
-    final String resolved = _resolvePath('$path');
-    if (_client != null) {
-      return _client.readFile(
-        sandboxResourceName: _activeSandboxResourceName!,
-        path: resolved,
-      );
-    }
-    final Uint8List? bytes = _inMemoryFallbackFiles[resolved];
-    if (bytes == null) {
-      throw StateError("File not found in AgentEngineEnvironment: '$resolved'");
-    }
-    return Uint8List.fromList(bytes);
+    _requireInitialized();
+    final String resolved = _resolvePath(path);
+    return _effectiveClient.readFile(
+      sandboxResourceName: _activeSandboxResourceName!,
+      path: resolved,
+    );
   }
 
   @override
@@ -688,38 +930,46 @@ class AgentEngineEnvironment extends BaseEnvironment {
         '($maxWriteFileBytes bytes).',
       );
     }
-    await initialize(ctx: ctx);
-    final String resolved = _resolvePath('$path');
-    if (_client != null) {
-      await _client.writeFile(
-        sandboxResourceName: _activeSandboxResourceName!,
-        path: resolved,
-        bytes: bytes,
-      );
-      return;
-    }
-    _inMemoryFallbackFiles[resolved] = Uint8List.fromList(bytes);
+    _requireInitialized();
+    final String resolved = _resolvePath(path);
+    await _effectiveClient.writeFile(
+      sandboxResourceName: _activeSandboxResourceName!,
+      path: resolved,
+      bytes: bytes,
+    );
   }
 
   @override
-  Future<void> close() async {
-    if (!_initialized) {
-      return;
-    }
-    final String? active = _activeSandboxResourceName;
-    final bool shouldDelete = deleteOnClose && _createdSandbox;
-    _initialized = false;
-    super.isInitialized = false;
-    _activeSandboxResourceName = null;
-    _createdSandbox = false;
-    _inMemoryFallbackFiles.clear();
-    if (shouldDelete && active != null && _client != null) {
-      await _client.deleteSandbox(active);
-    }
+  Future<void> close() {
+    return _withLifecycleLock<void>(() async {
+      if (!_initialized) {
+        return;
+      }
+      final String? active = _activeSandboxResourceName;
+      final bool shouldDelete = deleteOnClose && _createdSandbox;
+      _initialized = false;
+      super.isInitialized = false;
+      if (shouldDelete) {
+        _activeSandboxResourceName = null;
+        _createdSandbox = false;
+        _paused = false;
+        if (active != null) {
+          await _effectiveClient.deleteSandbox(active);
+        }
+      } else if (active != null) {
+        _paused = true;
+        try {
+          await _effectiveClient.pauseSandbox(active);
+        } catch (_) {
+          // Best-effort pause when closing without deletion.
+        }
+      }
+    });
   }
 
-  String _resolvePath(String path) {
-    final String normalized = path.replaceAll(r'\', '/');
+  String _resolvePath(Object path) {
+    final String raw = path is FileSystemEntity ? path.path : '$path';
+    final String normalized = raw.replaceAll(r'\', '/');
     if (normalized.startsWith('/')) {
       return normalized;
     }
@@ -727,18 +977,29 @@ class AgentEngineEnvironment extends BaseEnvironment {
     return '$base/$normalized';
   }
 
+  static final RegExp _envVarKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
   String _wrapCommandWithEnvAndWorkingDir({
     required String command,
     required String workingDir,
     Map<String, String>? envVars,
   }) {
-    final List<String> prefixes = <String>[];
+    final List<String> prefixes = <String>['set -o pipefail'];
     if (workingDir.isNotEmpty) {
       prefixes.add(
-        'mkdir -p ${_shellQuote(workingDir)} && cd ${_shellQuote(workingDir)}',
+        'mkdir -p -- ${_shellQuote(workingDir)} && cd -- ${_shellQuote(workingDir)}',
       );
     }
     if (envVars != null && envVars.isNotEmpty) {
+      for (final String key in envVars.keys) {
+        if (!_envVarKeyPattern.hasMatch(key)) {
+          throw ArgumentError.value(
+            key,
+            'envVars',
+            'Invalid environment variable name: must match ^[A-Za-z_][A-Za-z0-9_]*\$',
+          );
+        }
+      }
       final String exports = envVars.entries
           .map(
             (MapEntry<String, String> e) =>
@@ -746,9 +1007,6 @@ class AgentEngineEnvironment extends BaseEnvironment {
           )
           .join(' && ');
       prefixes.add(exports);
-    }
-    if (prefixes.isEmpty) {
-      return command;
     }
     return '${prefixes.join(' && ')} && $command';
   }
@@ -2009,6 +2267,226 @@ class InMemoryVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
   }
 }
 
+/// Live Vertex AI `v1beta1` REST implementation of [VmaasVertexAiControlClient].
+class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
+  /// Creates an [HttpVmaasVertexAiControlClient].
+  HttpVmaasVertexAiControlClient({
+    required this.projectId,
+    this.location = 'us-central1',
+    this.accessToken,
+    HttpClient Function()? httpClientFactory,
+  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+
+  /// Google Cloud project ID.
+  final String projectId;
+
+  /// Google Cloud location.
+  final String location;
+
+  /// Optional OAuth2 access token override (defaults to ADC).
+  final String? accessToken;
+  final HttpClient Function() _httpClientFactory;
+
+  String get _baseUrl => 'https://$location-aiplatform.googleapis.com/v1beta1';
+
+  Uri _uri(String path) {
+    final String clean = path.startsWith('/') ? path.substring(1) : path;
+    return Uri.parse('$_baseUrl/$clean');
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    Uri uri, {
+    Map<String, Object?>? body,
+  }) async {
+    final String token = (accessToken != null && accessToken!.isNotEmpty)
+        ? accessToken!
+        : await resolveDefaultGoogleAccessToken(
+            scopes: const <String>[
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+          );
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AgentEngineSandboxApiException(
+          code: response.statusCode,
+          message: 'Vertex AI VMaaS control API error: $text',
+        );
+      }
+      if (text.trim().isEmpty) {
+        return const <String, Object?>{};
+      }
+      final Object? decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return decoded.map(
+          (Object? k, Object? v) => MapEntry('$k', v),
+        );
+      }
+      return const <String, Object?>{};
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> listAgentEngines() async {
+    final Map<String, Object?> payload = await _requestJson(
+      'GET',
+      _uri('projects/$projectId/locations/$location/reasoningEngines'),
+    );
+    final Object? raw = payload['reasoningEngines'];
+    if (raw is! List) {
+      return const <Map<String, Object?>>[];
+    }
+    return raw
+        .whereType<Map>()
+        .map(
+          (Map item) => item.map((Object? k, Object? v) => MapEntry('$k', v)),
+        )
+        .toList();
+  }
+
+  @override
+  Future<String> createAgentEngine({required String displayName}) async {
+    final Map<String, Object?> op = await _requestJson(
+      'POST',
+      _uri('projects/$projectId/locations/$location/reasoningEngines'),
+      body: <String, Object?>{'displayName': displayName},
+    );
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    return '${op['name'] ?? ''}';
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> listSandboxTemplates(
+    String agentEngineName,
+  ) async {
+    final Map<String, Object?> payload = await _requestJson(
+      'GET',
+      _uri('$agentEngineName/sandboxEnvironmentTemplates'),
+    );
+    final Object? raw = payload['sandboxEnvironmentTemplates'];
+    if (raw is! List) {
+      return const <Map<String, Object?>>[];
+    }
+    return raw
+        .whereType<Map>()
+        .map(
+          (Map item) => item.map((Object? k, Object? v) => MapEntry('$k', v)),
+        )
+        .toList();
+  }
+
+  @override
+  Future<String> createSandboxTemplate({
+    required String agentEngineName,
+    required String displayName,
+    required Map<String, Object?> config,
+  }) async {
+    final Map<String, Object?> op = await _requestJson(
+      'POST',
+      _uri('$agentEngineName/sandboxEnvironmentTemplates'),
+      body: <String, Object?>{
+        'displayName': displayName,
+        ...config,
+      },
+    );
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    return '${op['name'] ?? ''}';
+  }
+
+  @override
+  Future<String> createSandbox({
+    required String agentEngineName,
+    required String displayName,
+    required Map<String, Object?> spec,
+    String? serviceAccountEmail,
+    Duration? ttl,
+  }) async {
+    final Map<String, Object?> op = await _requestJson(
+      'POST',
+      _uri('$agentEngineName/sandboxEnvironments'),
+      body: <String, Object?>{
+        'displayName': displayName,
+        'spec': spec,
+        if (serviceAccountEmail != null && serviceAccountEmail.isNotEmpty)
+          'serviceAccountEmail': serviceAccountEmail,
+        if (ttl != null) 'ttl': '${ttl.inSeconds}s',
+      },
+    );
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    return '${op['name'] ?? ''}';
+  }
+
+  @override
+  Future<Map<String, Object?>> getSandbox(String sandboxName) {
+    return _requestJson('GET', _uri(sandboxName));
+  }
+
+  @override
+  Future<void> pauseSandbox(String sandboxName) async {
+    await _requestJson(
+      'POST',
+      _uri('$sandboxName:pause'),
+      body: const <String, Object?>{},
+    );
+  }
+
+  @override
+  Future<void> resumeSandbox(String sandboxName) async {
+    await _requestJson(
+      'POST',
+      _uri('$sandboxName:resume'),
+      body: const <String, Object?>{},
+    );
+  }
+
+  @override
+  Future<void> deleteSandbox(String sandboxName) async {
+    await _requestJson('DELETE', _uri(sandboxName));
+  }
+
+  @override
+  Future<({String stdout, String stderr})> executeBash({
+    required String sandboxName,
+    required String command,
+  }) async {
+    final Map<String, Object?> response = await _requestJson(
+      'POST',
+      _uri('$sandboxName:executeCode'),
+      body: <String, Object?>{
+        'inputs': <String, Object?>{'command': command},
+      },
+    );
+    return (
+      stdout: '${response['stdout'] ?? ''}',
+      stderr: '${response['stderr'] ?? ''}',
+    );
+  }
+}
+
 /// Manages the lifecycle of Vertex AI Agent Engine sandboxes, templates, and
 /// parent engines for computer-use and container workloads.
 ///
@@ -2033,7 +2511,7 @@ class SandboxManager {
   }) : _ownsClient = controlClient == null,
        _controlClient =
            controlClient ??
-           InMemoryVmaasVertexAiControlClient(
+           HttpVmaasVertexAiControlClient(
              projectId: projectId ?? 'default-project',
              location: location,
            );

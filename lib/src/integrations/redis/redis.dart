@@ -3,6 +3,8 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import '../../errors/already_exists_error.dart';
 import '../../errors/session_not_found_error.dart';
@@ -297,15 +299,308 @@ RegExp _globToRegExp(String pattern) {
 ///   state: {'app:version': '1.0', 'user:lang': 'en', 'count': 1},
 /// );
 /// ```
+/// Pure-Dart RESP2 TCP socket implementation of [RedisStoreClient].
+class RespRedisStoreClient extends RedisStoreClient {
+  /// Creates a [RespRedisStoreClient] from [config].
+  RespRedisStoreClient({required this.config});
+
+  /// Redis connection configuration.
+  final RedisSessionServiceConfig config;
+
+  ({String host, int port, String? password, int db, bool ssl}) _resolvedTarget() {
+    if (config.uri != null && config.uri!.trim().isNotEmpty) {
+      final Uri parsed = Uri.parse(config.uri!.trim());
+      final String? userInfo = parsed.userInfo.isNotEmpty ? parsed.userInfo : null;
+      final String? pw = userInfo != null
+          ? (userInfo.contains(':') ? userInfo.split(':').last : userInfo)
+          : config.password;
+      final int db = parsed.pathSegments.isNotEmpty
+          ? (int.tryParse(parsed.pathSegments.first) ?? config.db)
+          : config.db;
+      return (
+        host: parsed.host.isEmpty ? (config.host ?? 'localhost') : parsed.host,
+        port: parsed.hasPort ? parsed.port : (config.port ?? 6379),
+        password: pw,
+        db: db,
+        ssl: parsed.scheme == 'rediss' || config.ssl,
+      );
+    }
+    return (
+      host: config.host ?? 'localhost',
+      port: config.port ?? 6379,
+      password: config.password,
+      db: config.db,
+      ssl: config.ssl,
+    );
+  }
+
+  Future<T> _withConnection<T>(
+    Future<T> Function(_RespConnection conn) action,
+  ) async {
+    final target = _resolvedTarget();
+    final Socket socket = target.ssl
+        ? await SecureSocket.connect(target.host, target.port)
+        : await Socket.connect(target.host, target.port);
+    final _RespConnection conn = _RespConnection(socket);
+    try {
+      if (target.password != null && target.password!.isNotEmpty) {
+        await conn.command(<String>['AUTH', target.password!]);
+      }
+      if (target.db != 0) {
+        await conn.command(<String>['SELECT', '${target.db}']);
+      }
+      return await action(conn);
+    } finally {
+      await conn.close();
+    }
+  }
+
+  @override
+  Future<String?> get(String key) {
+    return _withConnection((_RespConnection conn) async {
+      final Object? result = await conn.command(<String>['GET', key]);
+      return result as String?;
+    });
+  }
+
+  @override
+  Future<bool> set(
+    String key,
+    String value, {
+    bool nx = false,
+    int? exSeconds,
+  }) {
+    return _withConnection((_RespConnection conn) async {
+      final List<String> args = <String>['SET', key, value];
+      if (exSeconds != null && exSeconds > 0) {
+        args.addAll(<String>['EX', '$exSeconds']);
+      }
+      if (nx) {
+        args.add('NX');
+      }
+      final Object? result = await conn.command(args);
+      return result == 'OK';
+    });
+  }
+
+  @override
+  Future<void> delete(String key) {
+    return _withConnection((_RespConnection conn) async {
+      await conn.command(<String>['DEL', key]);
+    });
+  }
+
+  @override
+  Future<bool> exists(String key) {
+    return _withConnection((_RespConnection conn) async {
+      final Object? result = await conn.command(<String>['EXISTS', key]);
+      return (result is int ? result : int.tryParse('$result') ?? 0) > 0;
+    });
+  }
+
+  @override
+  Stream<String> scanIter({required String match}) async* {
+    final List<String> keys = await _withConnection((_RespConnection conn) async {
+      final List<String> collected = <String>[];
+      String cursor = '0';
+      do {
+        final Object? res = await conn.command(
+          <String>['SCAN', cursor, 'MATCH', match, 'COUNT', '100'],
+        );
+        if (res is List && res.length >= 2) {
+          cursor = '${res[0]}';
+          final Object? batch = res[1];
+          if (batch is List) {
+            for (final Object? k in batch) {
+              if (k != null) {
+                collected.add('$k');
+              }
+            }
+          }
+        } else {
+          break;
+        }
+      } while (cursor != '0');
+      return collected;
+    });
+    for (final String key in keys) {
+      yield key;
+    }
+  }
+
+  @override
+  Future<void> transaction(
+    Future<void> Function(RedisStoreClient pipe) action,
+    String watchedKey,
+  ) {
+    return _withConnection((_RespConnection conn) async {
+      await conn.command(<String>['WATCH', watchedKey]);
+      await conn.command(<String>['MULTI']);
+      final _RespTxClient txClient = _RespTxClient(conn);
+      try {
+        await action(txClient);
+        await conn.command(<String>['EXEC']);
+      } catch (_) {
+        await conn.command(<String>['DISCARD']);
+        rethrow;
+      }
+    });
+  }
+}
+
+class _RespTxClient extends RedisStoreClient {
+  _RespTxClient(this.conn);
+  final _RespConnection conn;
+
+  @override
+  Future<String?> get(String key) async =>
+      await conn.command(<String>['GET', key]) as String?;
+
+  @override
+  Future<bool> set(
+    String key,
+    String value, {
+    bool nx = false,
+    int? exSeconds,
+  }) async {
+    final List<String> args = <String>['SET', key, value];
+    if (exSeconds != null && exSeconds > 0) {
+      args.addAll(<String>['EX', '$exSeconds']);
+    }
+    if (nx) {
+      args.add('NX');
+    }
+    await conn.command(args);
+    return true;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    await conn.command(<String>['DEL', key]);
+  }
+
+  @override
+  Future<bool> exists(String key) async => false;
+
+  @override
+  Stream<String> scanIter({required String match}) => const Stream<String>.empty();
+
+  @override
+  Future<void> transaction(
+    Future<void> Function(RedisStoreClient pipe) action,
+    String watchedKey,
+  ) => action(this);
+}
+
+class _RespConnection {
+  _RespConnection(this._socket) : _iterator = StreamIterator<Uint8List>(_socket);
+
+  final Socket _socket;
+  final StreamIterator<Uint8List> _iterator;
+  final List<int> _buffer = <int>[];
+
+  Future<Object?> command(List<String> args) async {
+    final BytesBuilder out = BytesBuilder(copy: false);
+    out.add(utf8.encode('*${args.length}\r\n'));
+    for (final String arg in args) {
+      final List<int> bytes = utf8.encode(arg);
+      out.add(utf8.encode('\$${bytes.length}\r\n'));
+      out.add(bytes);
+      out.add(const <int>[13, 10]);
+    }
+    _socket.add(out.takeBytes());
+    await _socket.flush();
+    return _readValue();
+  }
+
+  Future<int> _readByte() async {
+    while (_buffer.isEmpty) {
+      if (!await _iterator.moveNext()) {
+        throw const SocketException('Redis connection closed unexpectedly.');
+      }
+      _buffer.addAll(_iterator.current);
+    }
+    return _buffer.removeAt(0);
+  }
+
+  Future<String> _readLine() async {
+    final List<int> line = <int>[];
+    while (true) {
+      final int b = await _readByte();
+      if (b == 13) {
+        final int next = await _readByte();
+        if (next == 10) {
+          return utf8.decode(line);
+        }
+        line.add(b);
+        line.add(next);
+      } else {
+        line.add(b);
+      }
+    }
+  }
+
+  Future<List<int>> _readExact(int length) async {
+    final List<int> out = <int>[];
+    for (int i = 0; i < length; i += 1) {
+      out.add(await _readByte());
+    }
+    return out;
+  }
+
+  Future<Object?> _readValue() async {
+    final int prefix = await _readByte();
+    switch (prefix) {
+      case 43: // '+'
+        return _readLine();
+      case 45: // '-'
+        throw StateError('Redis error: ${await _readLine()}');
+      case 58: // ':'
+        return int.parse(await _readLine());
+      case 36: // '$'
+        final int len = int.parse(await _readLine());
+        if (len < 0) {
+          return null;
+        }
+        final List<int> bytes = await _readExact(len);
+        await _readExact(2); // \r\n
+        return utf8.decode(bytes);
+      case 42: // '*'
+        final int count = int.parse(await _readLine());
+        if (count < 0) {
+          return null;
+        }
+        final List<Object?> items = <Object?>[];
+        for (int i = 0; i < count; i += 1) {
+          items.add(await _readValue());
+        }
+        return items;
+      default:
+        throw StateError('Unexpected RESP prefix byte: $prefix');
+    }
+  }
+
+  Future<void> close() async {
+    await _iterator.cancel();
+    await _socket.close();
+  }
+}
+
+/// Connects to Redis and executes session operations over RESP2.
 class RedisSessionService extends BaseSessionService {
   /// Creates a Redis session service.
   ///
-  /// Uses [redisClient] when provided, or an [InMemoryRedisStoreClient] by default.
+  /// Uses [redisClient] when provided, a [RespRedisStoreClient] when [config]
+  /// is explicitly passed, or an [InMemoryRedisStoreClient] otherwise.
   RedisSessionService({
     RedisSessionServiceConfig? config,
     RedisStoreClient? redisClient,
   }) : config = config ?? RedisSessionServiceConfig(),
-       _redisClient = redisClient ?? InMemoryRedisStoreClient();
+       _redisClient =
+           redisClient ??
+           (config != null
+               ? RespRedisStoreClient(config: config)
+               : InMemoryRedisStoreClient());
 
   /// Configuration for Redis connection and key management.
   final RedisSessionServiceConfig config;

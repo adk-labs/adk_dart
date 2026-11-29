@@ -13,7 +13,7 @@ Future<Map<String, Object?>> listInstances({
       project: projectId,
       credentials: credentials,
     );
-    final BigtableInstanceListResult listed = btClient.listInstances();
+    final BigtableInstanceListResult listed = await btClient.listInstances();
     final List<String> instanceIds = listed.instances
         .map((BigtableInstanceSummary instance) => instance.instanceId)
         .toList(growable: false);
@@ -35,7 +35,7 @@ Future<Map<String, Object?>> getInstanceInfo({
       credentials: credentials,
     );
     final BigtableAdminInstance instance = btClient.instance(instanceId);
-    instance.reload();
+    await instance.reload();
 
     final Map<String, Object?> instanceInfo = <String, Object?>{
       'project_id': projectId,
@@ -63,8 +63,8 @@ Future<Map<String, Object?>> listTables({
       credentials: credentials,
     );
     final BigtableAdminInstance instance = btClient.instance(instanceId);
-    final List<String> tableIds = instance
-        .listTables()
+    final Iterable<BigtableTableAdmin> tables = await instance.listTables();
+    final List<String> tableIds = tables
         .map((BigtableTableAdmin table) => table.tableId)
         .toList(growable: false);
     return <String, Object?>{'status': 'SUCCESS', 'results': tableIds};
@@ -85,8 +85,9 @@ Future<Map<String, Object?>> listClusters({
       credentials: credentials,
     );
     final BigtableAdminInstance instance = btClient.instance(instanceId);
-    final List<String> clusterIds = instance
-        .listClusters()
+    final Iterable<BigtableClusterAdmin> clusters = await instance
+        .listClusters();
+    final List<String> clusterIds = clusters
         .map((BigtableClusterAdmin cluster) => cluster.clusterId)
         .toList(growable: false);
     return <String, Object?>{'status': 'SUCCESS', 'results': clusterIds};
@@ -109,7 +110,7 @@ Future<Map<String, Object?>> getClusterInfo({
     );
     final BigtableAdminInstance instance = btClient.instance(instanceId);
     final BigtableClusterAdmin cluster = instance.cluster(clusterId);
-    cluster.reload();
+    await cluster.reload();
 
     final Map<String, Object?> clusterInfo = <String, Object?>{
       'project_id': projectId,
@@ -140,7 +141,8 @@ Future<Map<String, Object?>> getTableInfo({
     );
     final BigtableAdminInstance instance = btClient.instance(instanceId);
     final BigtableTableAdmin table = instance.table(tableId);
-    final Map<String, Object?> columnFamilies = table.listColumnFamilies();
+    final Map<String, Object?> columnFamilies = await table
+        .listColumnFamilies();
 
     final Map<String, Object?> tableInfo = <String, Object?>{
       'project_id': projectId,

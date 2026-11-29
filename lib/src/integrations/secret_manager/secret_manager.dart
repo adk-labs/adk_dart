@@ -60,4 +60,12 @@ class SecretManagerClient extends apihub_secret.SecretManagerClient {
     }
     return 'https://secretmanager.googleapis.com';
   }
+
+  @override
+  Future<String> getSecret(String resourceName, {String? apiEndpoint}) {
+    return super.getSecret(
+      resourceName,
+      apiEndpoint: apiEndpoint ?? this.apiEndpoint,
+    );
+  }
 }

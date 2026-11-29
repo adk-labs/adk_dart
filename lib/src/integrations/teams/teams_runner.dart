@@ -221,11 +221,28 @@ class TeamsHttpApp {
 
   /// Handles a decoded JSON activity payload on `/api/messages`.
   Future<List<Object>> handleMessagesPayload(
-    Map<String, Object?> payload,
-  ) async {
+    Map<String, Object?> payload, {
+    String? authorizationHeader,
+  }) async {
+    validateBearerToken(authorizationHeader);
     final TeamsActivity activity = TeamsActivity.fromJson(payload);
+    final String? serviceUrl = payload['serviceUrl'] as String?;
+    final String? conversationId = activity.conversationId;
+    final String? activityId = payload['id'] as String?;
     final SimpleTeamsTurnContext context = SimpleTeamsTurnContext(
       activity: activity,
+      onSendActivity:
+          (serviceUrl != null &&
+              serviceUrl.isNotEmpty &&
+              conversationId != null &&
+              conversationId.isNotEmpty)
+          ? (Object reply) => _postReplyToServiceUrl(
+              serviceUrl: serviceUrl,
+              conversationId: conversationId,
+              replyToId: activityId,
+              activityOrText: reply,
+            )
+          : null,
     );
     if (agentApp is SimpleTeamsAgentApplication) {
       await (agentApp as SimpleTeamsAgentApplication).dispatch(context);
@@ -233,6 +250,112 @@ class TeamsHttpApp {
       await _onMessage(context);
     }
     return context.sentActivities;
+  }
+
+  /// Validates an incoming Bot Framework / Entra JWT bearer token against
+  /// [authConfiguration] when configured.
+  void validateBearerToken(String? authorizationHeader) {
+    final String? expectedAudience = _extractExpectedAudience(
+      authConfiguration,
+    );
+    if (expectedAudience == null && authConfiguration == null) {
+      return;
+    }
+    if (authorizationHeader == null ||
+        !authorizationHeader.toLowerCase().startsWith('bearer ')) {
+      throw const HttpException('Missing or invalid Bearer authorization.');
+    }
+    final String token = authorizationHeader.substring(7).trim();
+    final List<String> parts = token.split('.');
+    if (parts.length != 3) {
+      throw const HttpException('Invalid JWT format.');
+    }
+    final Object? decoded;
+    try {
+      final String normalized = base64Url.normalize(parts[1]);
+      decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+    } catch (_) {
+      throw const HttpException('Malformed JWT claims.');
+    }
+    if (decoded is! Map) {
+      throw const HttpException('Malformed JWT claims.');
+    }
+    final Object? exp = decoded['exp'];
+    if (exp is num) {
+      final int nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if (exp.toInt() < nowSeconds) {
+        throw const HttpException('JWT token has expired.');
+      }
+    }
+    if (expectedAudience != null && expectedAudience.isNotEmpty) {
+      final Object? aud = decoded['aud'];
+      final bool matches = aud is String
+          ? aud == expectedAudience
+          : (aud is List && aud.contains(expectedAudience));
+      if (!matches) {
+        throw const HttpException('JWT audience mismatch.');
+      }
+    }
+  }
+
+  static String? _extractExpectedAudience(Object? authConfig) {
+    if (authConfig == null) {
+      return null;
+    }
+    if (authConfig is String) {
+      final String trimmed = authConfig.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+    if (authConfig is Map) {
+      final Object? raw =
+          authConfig['clientId'] ??
+          authConfig['CLIENT_ID'] ??
+          authConfig['appId'] ??
+          authConfig['microsoftAppId'];
+      if (raw is String && raw.trim().isNotEmpty) {
+        return raw.trim();
+      }
+    }
+    return null;
+  }
+
+  Future<Object?> _postReplyToServiceUrl({
+    required String serviceUrl,
+    required String conversationId,
+    String? replyToId,
+    required Object activityOrText,
+  }) async {
+    final String base = serviceUrl.endsWith('/')
+        ? serviceUrl.substring(0, serviceUrl.length - 1)
+        : serviceUrl;
+    final Uri uri = Uri.parse(
+      '$base/v3/conversations/${Uri.encodeComponent(conversationId)}/activities',
+    );
+    final Map<String, Object?> body = activityOrText is TeamsActivity
+        ? activityOrText.toJson()
+        : <String, Object?>{
+            'type': 'message',
+            'text': '$activityOrText',
+            if (replyToId != null && replyToId.isNotEmpty)
+              'replyToId': replyToId,
+          };
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest request = await client.postUrl(uri);
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'Bot Framework reply failed (${response.statusCode}): $text',
+          uri: uri,
+        );
+      }
+      return text.trim().isEmpty ? null : jsonDecode(text);
+    } finally {
+      client.close(force: true);
+    }
   }
 }
 
@@ -448,6 +571,9 @@ class TeamsRunner {
     server.listen((HttpRequest request) async {
       if (request.method == 'POST' && request.uri.path == '/api/messages') {
         try {
+          app.validateBearerToken(
+            request.headers.value(HttpHeaders.authorizationHeader),
+          );
           final String body = await utf8.decoder.bind(request).join();
           final Object? decoded = body.isEmpty ? null : jsonDecode(body);
           if (decoded is Map) {
@@ -455,9 +581,16 @@ class TeamsRunner {
               for (final MapEntry<Object?, Object?> e in decoded.entries)
                 '${e.key}': e.value,
             };
-            await app.handleMessagesPayload(map);
+            await app.handleMessagesPayload(
+              map,
+              authorizationHeader: request.headers.value(
+                HttpHeaders.authorizationHeader,
+              ),
+            );
           }
           request.response.statusCode = HttpStatus.ok;
+        } on HttpException {
+          request.response.statusCode = HttpStatus.unauthorized;
         } catch (_) {
           request.response.statusCode = HttpStatus.internalServerError;
         } finally {

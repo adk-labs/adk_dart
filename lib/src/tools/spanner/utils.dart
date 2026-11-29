@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../_google_access_token.dart';
 import '../_google_auth_token.dart';
 import '../pubsub/client.dart' as pubsub;
 import '../tool_context.dart';
@@ -48,7 +49,7 @@ Future<Map<String, Object?>> executeSql({
     }
 
     final SpannerSnapshot snapshot = database.snapshot();
-    final SpannerResultSet resultSet = snapshot.executeSql(
+    final SpannerResultSet resultSet = await snapshot.executeSql(
       sql: query,
       params: params,
       paramTypes: paramsTypes,
@@ -224,6 +225,14 @@ Future<List<List<double>>> embedContentsAsync({
   Object? genAiClient,
 }) async {
   if (identical(_spannerEmbedderAsync, _defaultSpannerEmbedderAsync)) {
+    if (!identical(_spannerEmbedder, _defaultSpannerEmbedder)) {
+      return embedContents(
+        vertexAiEmbeddingModelName: vertexAiEmbeddingModelName,
+        contents: contents,
+        outputDimensionality: outputDimensionality,
+        genAiClient: genAiClient,
+      );
+    }
     throw SpannerEmbedderNotConfiguredException();
   }
   try {
@@ -246,11 +255,9 @@ List<List<double>> _defaultSpannerEmbedder({
   int? outputDimensionality,
   Object? genAiClient,
 }) {
-  return _embedViaDefaultVertexAiRuntime(
-    vertexAiEmbeddingModelName: vertexAiEmbeddingModelName,
-    contents: contents,
-    outputDimensionality: outputDimensionality,
-    genAiClient: genAiClient,
+  throw SpannerEmbedderNotConfiguredException(
+    'Synchronous Vertex AI embedding is not supported by the default runtime. '
+    'Use embedContentsAsync() or inject an embedder with setSpannerEmbedders().',
   );
 }
 
@@ -260,6 +267,14 @@ Future<List<List<double>>> _defaultSpannerEmbedderAsync({
   int? outputDimensionality,
   Object? genAiClient,
 }) async {
+  if (_spannerEmbedder != _defaultSpannerEmbedder) {
+    return _spannerEmbedder(
+      vertexAiEmbeddingModelName: vertexAiEmbeddingModelName,
+      contents: contents,
+      outputDimensionality: outputDimensionality,
+      genAiClient: genAiClient,
+    );
+  }
   return _embedViaDefaultVertexAiRuntime(
     vertexAiEmbeddingModelName: vertexAiEmbeddingModelName,
     contents: contents,
@@ -302,14 +317,16 @@ class SpannerVectorStore {
     final SpannerInstance instance = _spannerClient.instance(
       vectorSettings.instanceId,
     );
-    if (!instance.exists()) {
+    final bool instanceExists = instance.exists() as bool;
+    if (!instanceExists) {
       throw ArgumentError(
         "Instance id ${vectorSettings.instanceId} doesn't exist.",
       );
     }
 
     _database = instance.database(vectorSettings.databaseId);
-    if (!_database.exists()) {
+    final bool databaseExists = _database.exists() as bool;
+    if (!databaseExists) {
       throw ArgumentError(
         "Database id ${vectorSettings.databaseId} doesn't exist.",
       );
@@ -447,9 +464,9 @@ class SpannerVectorStore {
   /// Creates the vector store table.
   Future<void> createVectorStore() async {
     final String ddl = createVectorStoreTableDdl(_database.databaseDialect);
-    final SpannerUpdateDdlOperation operation = _database.updateDdl(<String>[
-      ddl,
-    ]);
+    final SpannerUpdateDdlOperation operation = await _database.updateDdl(
+      <String>[ddl],
+    );
     await Future<void>.sync(() => operation.result());
   }
 
@@ -459,9 +476,9 @@ class SpannerVectorStore {
       return;
     }
     final String ddl = createAnnVectorSearchIndexDdl(_database.databaseDialect);
-    final SpannerUpdateDdlOperation operation = _database.updateDdl(<String>[
-      ddl,
-    ]);
+    final SpannerUpdateDdlOperation operation = await _database.updateDdl(
+      <String>[ddl],
+    );
     await Future<void>.sync(() => operation.result());
   }
 
@@ -536,58 +553,7 @@ class SpannerVectorStore {
     Iterable<Map<String, Object?>>? additionalColumnsValues,
     int batchSize = 200,
   }) async {
-    _database.reload();
-
-    final List<String> columns =
-        (_vectorStoreSettings.additionalColumnsToSetup ?? <TableColumn>[])
-            .map((TableColumn column) => column.name)
-            .toList(growable: false);
-
-    for (final SpannerContentBatch batch in prepareAndValidateBatches(
-      contents: contents,
-      additionalColumnsValues: additionalColumnsValues,
-      batchSize: batchSize,
-    )) {
-      final List<List<double>> embeddings = embedContents(
-        vertexAiEmbeddingModelName:
-            _vectorStoreSettings.vertexAiEmbeddingModelName,
-        contents: batch.contentBatch,
-        outputDimensionality: _vectorStoreSettings.vectorLength,
-        genAiClient: _genAiClient,
-      );
-
-      final List<List<Object?>> mutationRows = <List<Object?>>[];
-      for (int i = 0; i < batch.contentBatch.length; i += 1) {
-        final String content = batch.contentBatch[i];
-        final List<double> embedding = embeddings[i];
-        final Map<String, Object?> extraValues = batch.valueBatch[i];
-        final List<Object?> row = <Object?>[content, embedding];
-        for (final String columnName in columns) {
-          row.add(extraValues[columnName]);
-        }
-        mutationRows.add(row);
-      }
-
-      final SpannerBatch spannerBatch = _database.batch();
-      spannerBatch.insertOrUpdate(
-        table: _vectorStoreSettings.tableName,
-        columns: <String>[
-          _vectorStoreSettings.contentColumn,
-          _vectorStoreSettings.embeddingColumn,
-          ...columns,
-        ],
-        values: mutationRows,
-      );
-    }
-  }
-
-  /// Async variant of [addContents] using [embedContentsAsync].
-  Future<void> addContentsAsync({
-    required Iterable<String> contents,
-    Iterable<Map<String, Object?>>? additionalColumnsValues,
-    int batchSize = 200,
-  }) async {
-    _database.reload();
+    await _database.reload();
 
     final List<String> columns =
         (_vectorStoreSettings.additionalColumnsToSetup ?? <TableColumn>[])
@@ -620,7 +586,58 @@ class SpannerVectorStore {
       }
 
       final SpannerBatch spannerBatch = _database.batch();
-      spannerBatch.insertOrUpdate(
+      await spannerBatch.insertOrUpdate(
+        table: _vectorStoreSettings.tableName,
+        columns: <String>[
+          _vectorStoreSettings.contentColumn,
+          _vectorStoreSettings.embeddingColumn,
+          ...columns,
+        ],
+        values: mutationRows,
+      );
+    }
+  }
+
+  /// Async variant of [addContents] using [embedContentsAsync].
+  Future<void> addContentsAsync({
+    required Iterable<String> contents,
+    Iterable<Map<String, Object?>>? additionalColumnsValues,
+    int batchSize = 200,
+  }) async {
+    await _database.reload();
+
+    final List<String> columns =
+        (_vectorStoreSettings.additionalColumnsToSetup ?? <TableColumn>[])
+            .map((TableColumn column) => column.name)
+            .toList(growable: false);
+
+    for (final SpannerContentBatch batch in prepareAndValidateBatches(
+      contents: contents,
+      additionalColumnsValues: additionalColumnsValues,
+      batchSize: batchSize,
+    )) {
+      final List<List<double>> embeddings = await embedContentsAsync(
+        vertexAiEmbeddingModelName:
+            _vectorStoreSettings.vertexAiEmbeddingModelName,
+        contents: batch.contentBatch,
+        outputDimensionality: _vectorStoreSettings.vectorLength,
+        genAiClient: _genAiClient,
+      );
+
+      final List<List<Object?>> mutationRows = <List<Object?>>[];
+      for (int i = 0; i < batch.contentBatch.length; i += 1) {
+        final String content = batch.contentBatch[i];
+        final List<double> embedding = embeddings[i];
+        final Map<String, Object?> extraValues = batch.valueBatch[i];
+        final List<Object?> row = <Object?>[content, embedding];
+        for (final String columnName in columns) {
+          row.add(extraValues[columnName]);
+        }
+        mutationRows.add(row);
+      }
+
+      final SpannerBatch spannerBatch = _database.batch();
+      await spannerBatch.insertOrUpdate(
         table: _vectorStoreSettings.tableName,
         columns: <String>[
           _vectorStoreSettings.contentColumn,
@@ -672,12 +689,12 @@ Object? _ensureJsonEncodable(Object? value) {
   }
 }
 
-List<List<double>> _embedViaDefaultVertexAiRuntime({
+Future<List<List<double>>> _embedViaDefaultVertexAiRuntime({
   required String vertexAiEmbeddingModelName,
   required List<String> contents,
   required int? outputDimensionality,
   required Object? genAiClient,
-}) {
+}) async {
   if (contents.isEmpty) {
     return <List<double>>[];
   }
@@ -685,7 +702,7 @@ List<List<double>> _embedViaDefaultVertexAiRuntime({
   final _ResolvedVertexEmbeddingModel resolvedModel = _resolveVertexModel(
     vertexAiEmbeddingModelName,
   );
-  final String accessToken = _resolveVertexAccessToken(
+  final String accessToken = await _resolveVertexAccessToken(
     genAiClient: genAiClient,
   );
 
@@ -705,39 +722,30 @@ List<List<double>> _embedViaDefaultVertexAiRuntime({
       },
   };
 
-  final List<String> args = <String>[
-    '-sS',
-    '-X',
-    'POST',
-    uri.toString(),
-    '-H',
-    'Authorization: Bearer $accessToken',
-    '-H',
-    'Content-Type: application/json',
-    '-H',
-    'Accept: application/json',
-    '--data-binary',
-    jsonEncode(payload),
-    '-w',
-    '\n%{http_code}',
-  ];
-  final ProcessResult result = Process.runSync('curl', args);
-  if (result.exitCode != 0) {
+  final HttpClient httpClient = HttpClient();
+  late final int statusCode;
+  late final String bodyText;
+  try {
+    final HttpClientRequest request = await httpClient.postUrl(uri);
+    request.headers.set(
+      HttpHeaders.authorizationHeader,
+      'Bearer $accessToken',
+    );
+    request.headers.contentType = ContentType.json;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    request.write(jsonEncode(payload));
+    final HttpClientResponse response = await request.close();
+    statusCode = response.statusCode;
+    bodyText = await utf8.decoder.bind(response).join();
+  } on Object catch (error) {
     throw SpannerEmbedderNotConfiguredException(
       'Default Spanner embedder runtime failed to invoke Vertex AI: '
-      '${result.stderr}. Inject an embedder with setSpannerEmbedders().',
+      '$error. Inject an embedder with setSpannerEmbedders().',
     );
+  } finally {
+    httpClient.close(force: true);
   }
 
-  final String responseText = '${result.stdout}';
-  final int separator = responseText.lastIndexOf('\n');
-  final String bodyText = separator < 0
-      ? ''
-      : responseText.substring(0, separator);
-  final String statusText = separator < 0
-      ? responseText.trim()
-      : responseText.substring(separator + 1).trim();
-  final int statusCode = int.tryParse(statusText) ?? 0;
   if (statusCode < 200 || statusCode >= 300) {
     throw SpannerEmbedderNotConfiguredException(
       'Default Spanner embedder runtime received Vertex AI error '
@@ -785,62 +793,22 @@ List<List<double>> _embedViaDefaultVertexAiRuntime({
   return embeddings;
 }
 
-String _resolveVertexAccessToken({required Object? genAiClient}) {
+Future<String> _resolveVertexAccessToken({required Object? genAiClient}) async {
   final String? fromClient = tryExtractGoogleAccessToken(genAiClient);
   if (fromClient != null && fromClient.isNotEmpty) {
     return fromClient;
   }
-  final String? fromEnv = _firstNonEmptyEnvValue(const <String>[
-    'GOOGLE_OAUTH_ACCESS_TOKEN',
-    'GOOGLE_ACCESS_TOKEN',
-    'ACCESS_TOKEN',
-  ]);
-  if (fromEnv != null) {
-    return fromEnv;
+  try {
+    return await resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+  } on StateError {
+    throw SpannerEmbedderNotConfiguredException(
+      'No default Vertex AI access token available. '
+      'Set GOOGLE_OAUTH_ACCESS_TOKEN or inject an embedder with '
+      'setSpannerEmbedders().',
+    );
   }
-
-  final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-    'auth',
-    'application-default',
-    'print-access-token',
-    '--scopes',
-    'https://www.googleapis.com/auth/cloud-platform',
-  ]);
-  if (gcloud.exitCode == 0) {
-    final String token = '${gcloud.stdout}'.trim();
-    if (token.isNotEmpty) {
-      return token;
-    }
-  }
-
-  final ProcessResult metadata = Process.runSync('curl', <String>[
-    '-sS',
-    '-H',
-    'Metadata-Flavor: Google',
-    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-  ]);
-  if (metadata.exitCode == 0) {
-    final String text = '${metadata.stdout}'.trim();
-    if (text.isNotEmpty) {
-      try {
-        final Object? decoded = jsonDecode(text);
-        if (decoded is Map && decoded['access_token'] != null) {
-          final String token = '${decoded['access_token']}'.trim();
-          if (token.isNotEmpty) {
-            return token;
-          }
-        }
-      } on FormatException {
-        // Ignore malformed metadata response.
-      }
-    }
-  }
-
-  throw SpannerEmbedderNotConfiguredException(
-    'No default Vertex AI access token available. '
-    'Set GOOGLE_OAUTH_ACCESS_TOKEN or inject an embedder with '
-    'setSpannerEmbedders().',
-  );
 }
 
 _ResolvedVertexEmbeddingModel _resolveVertexModel(String rawModelName) {

@@ -15,6 +15,101 @@ const String dataAgentBaseUrl = 'https://geminidataanalytics.googleapis.com/v1';
 /// Client identifier value sent in Data Agent request headers.
 const String dataAgentClientId = 'GOOGLE_ADK';
 
+final RegExp _segmentRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
+final RegExp _dataAgentNameRe = RegExp(
+  r'^projects/[a-zA-Z0-9][a-zA-Z0-9_.-]*/locations/[a-zA-Z0-9][a-zA-Z0-9_.-]*/dataAgents/[a-zA-Z0-9][a-zA-Z0-9_.-]*$',
+);
+final RegExp _updateMaskFieldRe = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_.]*$');
+
+Map<String, Object?>? _validatePathSegment(String value, String fieldName) {
+  if (!_segmentRe.hasMatch(value)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details':
+          'Invalid $fieldName format. Expected alphanumeric characters, '
+          "hyphens, underscores, or periods, got: '$value'",
+    };
+  }
+  return null;
+}
+
+Map<String, Object?>? _validateDataAgentName(String dataAgentName) {
+  if (!_dataAgentNameRe.hasMatch(dataAgentName)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details':
+          'Invalid data_agent_name format. Expected format: '
+          'projects/{project}/locations/{location}/dataAgents/{agent}, '
+          "got: '$dataAgentName'",
+    };
+  }
+  return null;
+}
+
+Future<Map<String, Object?>> _awaitLro({
+  required Map<String, Object?> operation,
+  required Map<String, String> headers,
+  DataAgentHttpGet? httpGet,
+  Duration pollInterval = const Duration(milliseconds: 500),
+  Duration totalTimeout = const Duration(minutes: 2),
+}) async {
+  if (operation['done'] == true) {
+    if (operation['error'] != null) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': jsonEncode(operation['error']),
+      };
+    }
+    return <String, Object?>{
+      'status': 'SUCCESS',
+      'response': operation['response'] ?? operation,
+    };
+  }
+
+  final Object? opNameObj = operation['name'];
+  final String opName = opNameObj is String ? opNameObj : '';
+  if (opName.isEmpty || !opName.contains('/operations/')) {
+    if (operation.containsKey('done') && operation['done'] == false) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details':
+            'Operation is not completed and does not contain a pollable '
+            "'/operations/' name: $operation",
+      };
+    }
+    return <String, Object?>{'status': 'SUCCESS', 'response': operation};
+  }
+
+  final DataAgentHttpGet getFn = httpGet ?? _defaultHttpGet;
+  final DateTime deadline = DateTime.now().add(totalTimeout);
+  final Uri pollUri = Uri.parse('$dataAgentBaseUrl/$opName');
+
+  while (DateTime.now().isBefore(deadline)) {
+    await Future<void>.delayed(pollInterval);
+    final Map<String, Object?> polled = await getFn(
+      uri: pollUri,
+      headers: headers,
+    );
+    if (polled['done'] == true) {
+      if (polled['error'] != null) {
+        return <String, Object?>{
+          'status': 'ERROR',
+          'error_details': jsonEncode(polled['error']),
+        };
+      }
+      return <String, Object?>{
+        'status': 'SUCCESS',
+        'response': polled['response'] ?? polled,
+      };
+    }
+  }
+
+  return <String, Object?>{
+    'status': 'ERROR',
+    'error_details': 'Timed out waiting for operation $opName to complete.',
+  };
+}
+
 /// Performs a Data Agent HTTP GET request.
 typedef DataAgentHttpGet =
     Future<Map<String, Object?>> Function({
@@ -64,6 +159,7 @@ Future<Map<String, Object?>> createDataAgent({
   Object? settings,
   ToolContext? toolContext,
   DataAgentHttpPost? httpPost,
+  DataAgentHttpGet? httpGet,
 }) async {
   try {
     final DataAgentToolConfig config = settings is DataAgentToolConfig
@@ -77,7 +173,21 @@ Future<Map<String, Object?>> createDataAgent({
             '`enable_data_agent_modification=True` in DataAgentToolConfig.',
       };
     }
+    final Map<String, Object?>? projectError = _validatePathSegment(
+      projectId,
+      'project_id',
+    );
+    if (projectError != null) {
+      return projectError;
+    }
     final String effectiveLocation = location ?? config.location ?? 'global';
+    final Map<String, Object?>? locationError = _validatePathSegment(
+      effectiveLocation,
+      'location',
+    );
+    if (locationError != null) {
+      return locationError;
+    }
     final Map<String, String> headers = _getHttpHeaders(credentials);
     final Uri uri = Uri.parse(
       '$dataAgentBaseUrl/projects/$projectId/locations/$effectiveLocation/dataAgents',
@@ -92,7 +202,11 @@ Future<Map<String, Object?>> createDataAgent({
       payload: payload,
       headers: headers,
     );
-    return <String, Object?>{'status': 'SUCCESS', 'response': response};
+    return await _awaitLro(
+      operation: response,
+      headers: headers,
+      httpGet: httpGet,
+    );
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -103,25 +217,104 @@ Future<Map<String, Object?>> listAccessibleDataAgents({
   required String projectId,
   required Object credentials,
   String? location,
+  int? pageSize,
+  String? pageToken,
   Object? settings,
   ToolContext? toolContext,
   DataAgentHttpGet? httpGet,
 }) async {
   try {
+    final Map<String, Object?>? projectError = _validatePathSegment(
+      projectId,
+      'project_id',
+    );
+    if (projectError != null) {
+      return projectError;
+    }
+    if (pageSize != null && pageSize <= 0) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': 'page_size must be a positive integer.',
+      };
+    }
     final DataAgentToolConfig config = settings is DataAgentToolConfig
         ? settings
         : DataAgentToolConfig.fromObject(settings);
     final String effectiveLocation = location ?? config.location ?? 'global';
+    final Map<String, Object?>? locationError = _validatePathSegment(
+      effectiveLocation,
+      'location',
+    );
+    if (locationError != null) {
+      return locationError;
+    }
     final Map<String, String> headers = _getHttpHeaders(credentials);
-    final Uri uri = Uri.parse(
+    final Uri baseUri = Uri.parse(
       '$dataAgentBaseUrl/projects/$projectId/locations/$effectiveLocation/dataAgents:listAccessible',
     );
-    final Map<String, Object?> response = await (httpGet ?? _defaultHttpGet)(
-      uri: uri,
-      headers: headers,
-    );
-    final List<Object?> agents = _readList(response['dataAgents']);
-    return <String, Object?>{'status': 'SUCCESS', 'response': agents};
+    final DataAgentHttpGet getFn = httpGet ?? _defaultHttpGet;
+
+    if (pageSize != null || pageToken != null) {
+      final Map<String, String> queryParams = <String, String>{
+        if (pageSize != null) 'pageSize': '$pageSize',
+        'pageToken': ?pageToken,
+      };
+      final Map<String, Object?> response = await getFn(
+        uri: baseUri.replace(
+          queryParameters: queryParams.isEmpty ? null : queryParams,
+        ),
+        headers: headers,
+      );
+      final List<Object?> agents = _readList(response['dataAgents']);
+      final String? nextPageToken = response['nextPageToken'] is String
+          ? (response['nextPageToken'] as String)
+          : null;
+      return <String, Object?>{
+        'status': 'SUCCESS',
+        'response': agents,
+        if (nextPageToken != null && nextPageToken.isNotEmpty)
+          'nextPageToken': nextPageToken,
+      };
+    }
+
+    final List<Object?> allAgents = <Object?>[];
+    String? currentToken;
+    final Set<String> seenTokens = <String>{};
+    const int maxPages = 50;
+    for (int page = 0; page < maxPages; page += 1) {
+      final Uri pageUri = currentToken == null || currentToken.isEmpty
+          ? baseUri
+          : baseUri.replace(
+              queryParameters: <String, String>{'pageToken': currentToken},
+            );
+      final Map<String, Object?> response = await getFn(
+        uri: pageUri,
+        headers: headers,
+      );
+      allAgents.addAll(_readList(response['dataAgents']));
+      final Object? rawNext = response['nextPageToken'];
+      final String? next = rawNext is String && rawNext.isNotEmpty
+          ? rawNext
+          : null;
+      if (next == null) {
+        currentToken = null;
+        break;
+      }
+      if (!seenTokens.add(next)) {
+        return <String, Object?>{
+          'status': 'SUCCESS',
+          'response': allAgents,
+          'paginationWarning': 'API cycled page tokens; stopped early.',
+        };
+      }
+      currentToken = next;
+    }
+
+    return <String, Object?>{
+      'status': 'SUCCESS',
+      'response': allAgents,
+      'nextPageToken': ?currentToken,
+    };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -134,6 +327,7 @@ Future<Map<String, Object?>> deleteDataAgent({
   Object? settings,
   ToolContext? toolContext,
   DataAgentHttpDelete? httpDelete,
+  DataAgentHttpGet? httpGet,
 }) async {
   try {
     final DataAgentToolConfig config = settings is DataAgentToolConfig
@@ -147,11 +341,21 @@ Future<Map<String, Object?>> deleteDataAgent({
             '`enable_data_agent_modification=True` in DataAgentToolConfig.',
       };
     }
+    final Map<String, Object?>? nameError = _validateDataAgentName(
+      dataAgentName,
+    );
+    if (nameError != null) {
+      return nameError;
+    }
     final Map<String, String> headers = _getHttpHeaders(credentials);
     final Uri uri = Uri.parse('$dataAgentBaseUrl/$dataAgentName');
     final Map<String, Object?> response =
         await (httpDelete ?? _defaultHttpDelete)(uri: uri, headers: headers);
-    return <String, Object?>{'status': 'SUCCESS', 'response': response};
+    return await _awaitLro(
+      operation: response,
+      headers: headers,
+      httpGet: httpGet,
+    );
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -166,6 +370,7 @@ Future<Map<String, Object?>> updateDataAgent({
   Object? settings,
   ToolContext? toolContext,
   DataAgentHttpPatch? httpPatch,
+  DataAgentHttpGet? httpGet,
 }) async {
   try {
     final DataAgentToolConfig config = settings is DataAgentToolConfig
@@ -179,6 +384,12 @@ Future<Map<String, Object?>> updateDataAgent({
             '`enable_data_agent_modification=True` in DataAgentToolConfig.',
       };
     }
+    final Map<String, Object?>? nameError = _validateDataAgentName(
+      dataAgentName,
+    );
+    if (nameError != null) {
+      return nameError;
+    }
     final List<String> fields = updateMask
         .split(',')
         .map((String f) => f.trim())
@@ -191,6 +402,15 @@ Future<Map<String, Object?>> updateDataAgent({
             'update_mask must be a non-empty comma-separated list of fields, e.g. "displayName,description".',
       };
     }
+    for (final String field in fields) {
+      if (!_updateMaskFieldRe.hasMatch(field)) {
+        return <String, Object?>{
+          'status': 'ERROR',
+          'error_details':
+              "Invalid update_mask field '$field'. Expected field path like 'displayName'.",
+        };
+      }
+    }
     final Map<String, Object?> payload = agentConfig is String
         ? (_tryDecodeJson(agentConfig) as Map<String, Object?>? ??
               <String, Object?>{})
@@ -199,15 +419,19 @@ Future<Map<String, Object?>> updateDataAgent({
     final Map<String, String> headers = _getHttpHeaders(credentials);
     final String cleanMask = fields.join(',');
     final Uri uri = Uri.parse(
-      '$dataAgentBaseUrl/$dataAgentName?updateMask=$cleanMask',
-    );
+      '$dataAgentBaseUrl/$dataAgentName',
+    ).replace(queryParameters: <String, String>{'updateMask': cleanMask});
     final Map<String, Object?> response =
         await (httpPatch ?? _defaultHttpPatch)(
           uri: uri,
           payload: payload,
           headers: headers,
         );
-    return <String, Object?>{'status': 'SUCCESS', 'response': response};
+    return await _awaitLro(
+      operation: response,
+      headers: headers,
+      httpGet: httpGet,
+    );
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -222,6 +446,12 @@ Future<Map<String, Object?>> getDataAgentInfo({
   DataAgentHttpGet? httpGet,
 }) async {
   try {
+    final Map<String, Object?>? nameError = _validateDataAgentName(
+      dataAgentName,
+    );
+    if (nameError != null) {
+      return nameError;
+    }
     final Map<String, String> headers = _getHttpHeaders(credentials);
     final Uri uri = Uri.parse('$dataAgentBaseUrl/$dataAgentName');
     final Map<String, Object?> response = await (httpGet ?? _defaultHttpGet)(

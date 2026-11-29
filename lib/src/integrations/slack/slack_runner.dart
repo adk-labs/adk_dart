@@ -2,6 +2,8 @@
 library;
 
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
 
 import '../../events/event.dart';
 import '../../platform/time.dart';
@@ -138,9 +140,13 @@ class SlackRunner {
       return;
     }
 
-    final String sessionId = threadTs.isEmpty
+    final String rawSessionId = threadTs.isEmpty
         ? channelId
         : '$channelId-$threadTs';
+    final String sessionId = rawSessionId.replaceAll(
+      RegExp(r'[^A-Za-z0-9_-]'),
+      '_',
+    );
     String? thinkingTs;
     try {
       final Map<String, Object?> thinkingResponse = await say(
@@ -204,13 +210,76 @@ class SlackRunner {
 
   /// Starts Slack Socket Mode using [appToken].
   Future<void> start(String appToken) async {
-    final SlackSocketModeHandlerFactory? factory = socketModeHandlerFactory;
-    if (factory == null) {
-      throw UnsupportedError(
-        'Slack socket mode is not configured. Provide '
-        '`socketModeHandlerFactory` when creating SlackRunner.',
-      );
+    final SlackSocketModeHandler handler = socketModeHandlerFactory != null
+        ? socketModeHandlerFactory!(slackApp, appToken)
+        : DefaultSlackSocketModeHandler(slackApp: slackApp, appToken: appToken);
+    await handler.start();
+  }
+}
+
+/// Default WebSocket-based Socket Mode handler for Slack.
+class DefaultSlackSocketModeHandler implements SlackSocketModeHandler {
+  /// Creates a [DefaultSlackSocketModeHandler].
+  DefaultSlackSocketModeHandler({
+    required this.slackApp,
+    required this.appToken,
+    this.connectionsOpenUri,
+  });
+
+  /// Slack app adapter receiving dispatched events.
+  final SlackAppAdapter slackApp;
+
+  /// Slack App-Level Token (`xapp-...`) used for `apps.connections.open`.
+  final String appToken;
+
+  /// Optional override for the `apps.connections.open` endpoint.
+  final Uri? connectionsOpenUri;
+
+  @override
+  Future<void> start() async {
+    final Uri openUri =
+        connectionsOpenUri ??
+        Uri.parse('https://slack.com/api/apps.connections.open');
+    final HttpClient httpClient = HttpClient();
+    late final String wssUrl;
+    try {
+      final HttpClientRequest request = await httpClient.postUrl(openUri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $appToken');
+      request.headers.contentType = ContentType.json;
+      final HttpClientResponse response = await request.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'Slack apps.connections.open failed (${response.statusCode}): $bodyText',
+          uri: openUri,
+        );
+      }
+      final Object? decoded = jsonDecode(bodyText);
+      if (decoded is! Map || decoded['ok'] != true || decoded['url'] is! String) {
+        throw StateError('Slack apps.connections.open returned invalid payload: $bodyText');
+      }
+      wssUrl = decoded['url'] as String;
+    } finally {
+      httpClient.close(force: true);
     }
-    await factory(slackApp, appToken).start();
+
+    final WebSocket socket = await WebSocket.connect(wssUrl);
+    try {
+      await for (final Object? rawMessage in socket) {
+        if (rawMessage is! String || rawMessage.trim().isEmpty) {
+          continue;
+        }
+        final Object? decoded = jsonDecode(rawMessage);
+        if (decoded is! Map) {
+          continue;
+        }
+        final String? envelopeId = decoded['envelope_id'] as String?;
+        if (envelopeId != null && envelopeId.isNotEmpty) {
+          socket.add(jsonEncode(<String, Object?>{'envelope_id': envelopeId}));
+        }
+      }
+    } finally {
+      await socket.close();
+    }
   }
 }

@@ -8,10 +8,17 @@ import '../../skills/skill_runtime.dart';
 import '../../tools/_google_access_token.dart';
 
 const String _gcpSkillRegistryBaseUrl =
-    'https://aiplatform.googleapis.com/v1beta1';
+    'https://agentregistry.googleapis.com/v1alpha';
 const List<String> _cloudPlatformScopes = <String>[
   'https://www.googleapis.com/auth/cloud-platform',
 ];
+final RegExp _safeRegistryIdPattern = RegExp(
+  r'^[a-z0-9]+(?:[._-][a-z0-9]+)*$',
+);
+
+bool _isValidRegistryId(String name) {
+  return name.length <= 256 && _safeRegistryIdPattern.hasMatch(name);
+}
 
 /// HTTP response payload used by [GcpSkillRegistry].
 class GcpSkillRegistryHttpResponse {
@@ -58,6 +65,7 @@ class GcpSkillRegistry extends SkillRegistry {
     String? projectId,
     String? location,
     Uri? apiBaseUri,
+    String? quotaProjectId,
     GcpSkillRegistryHttpGetProvider? httpGetProvider,
     GcpSkillRegistryHttpPostProvider? httpPostProvider,
     GcpSkillRegistryAuthHeadersProvider? authHeadersProvider,
@@ -67,7 +75,18 @@ class GcpSkillRegistry extends SkillRegistry {
        location =
            (location ?? Platform.environment['GOOGLE_CLOUD_LOCATION'] ?? '')
                .trim(),
-       _apiBaseUri = apiBaseUri ?? Uri.parse(_gcpSkillRegistryBaseUrl),
+       _quotaProjectId =
+           (quotaProjectId ??
+                   Platform.environment['GOOGLE_CLOUD_QUOTA_PROJECT'] ??
+                   '')
+               .trim(),
+       _apiBaseUri =
+           apiBaseUri ??
+           Uri.parse(
+             (Platform.environment['AGENT_REGISTRY_ENDPOINT'] ?? '').trim().isNotEmpty
+                 ? Platform.environment['AGENT_REGISTRY_ENDPOINT']!.trim()
+                 : _gcpSkillRegistryBaseUrl,
+           ),
        _httpGetProvider =
            httpGetProvider ?? _defaultGcpSkillRegistryHttpGetProvider,
        _httpPostProvider =
@@ -85,26 +104,41 @@ class GcpSkillRegistry extends SkillRegistry {
   /// Google Cloud location.
   final String location;
 
+  final String _quotaProjectId;
   final Uri _apiBaseUri;
   final GcpSkillRegistryHttpGetProvider _httpGetProvider;
   final GcpSkillRegistryHttpPostProvider _httpPostProvider;
   final GcpSkillRegistryAuthHeadersProvider _authHeadersProvider;
 
-  String get _basePath => 'projects/$projectId/locations/$location';
+  String get _basePath =>
+      'projects/${Uri.encodeComponent(projectId)}/locations/${Uri.encodeComponent(location)}';
 
   @override
   Future<Skill> getSkill({required String name, String? version}) async {
+    final String resourceName = _skillResourceName(name);
     final Map<String, Object?> skillResource = await _makeGetRequest(
-      _skillResourceName(name),
+      resourceName,
     );
     final String? zippedFilesystem =
         _readString(skillResource['zippedFilesystem']) ??
         _readString(skillResource['zipped_filesystem']);
-    if (zippedFilesystem == null || zippedFilesystem.trim().isEmpty) {
-      throw ArgumentError("Skill '$name' does not contain zipped filesystem.");
+    if (zippedFilesystem != null && zippedFilesystem.trim().isNotEmpty) {
+      return loadSkillFromZipBytes(base64Decode(zippedFilesystem));
     }
 
-    return loadSkillFromZipBytes(base64Decode(zippedFilesystem));
+    final String? revisionName =
+        (version != null && version.trim().isNotEmpty)
+        ? '$resourceName/revisions/${Uri.encodeComponent(version.trim())}'
+        : (_readString(skillResource['defaultRevision']) ??
+              _readString(skillResource['default_revision']));
+    if (revisionName == null || revisionName.trim().isEmpty) {
+      throw ArgumentError(
+        "Skill '$name' does not contain zipped filesystem or defaultRevision.",
+      );
+    }
+
+    final List<int> zipBytes = await _downloadMediaBytes(revisionName.trim());
+    return loadSkillFromZipBytes(zipBytes);
   }
 
   @override
@@ -112,10 +146,15 @@ class GcpSkillRegistry extends SkillRegistry {
     required String query,
     Map<String, Object?>? filters,
   }) async {
-    final Map<String, Object?> response = await _makePostRequest(
-      'skills:search',
-      body: <String, Object?>{'search_string': query},
-    );
+    Map<String, Object?> response;
+    try {
+      response = await _makePostRequest(
+        'skills:search',
+        body: <String, Object?>{'search_string': query},
+      );
+    } catch (_) {
+      response = await _makeGetRequest('skills');
+    }
     final List<Object?> retrievedSkills =
         _readList(response['skills']) ??
         _readList(response['retrievedSkills']) ??
@@ -152,15 +191,86 @@ class GcpSkillRegistry extends SkillRegistry {
     return 'Searches for relevant skills in Google Cloud Skill Registry.';
   }
 
+  Future<Map<String, String>> _buildHeaders() async {
+    final Map<String, String> headers = <String, String>{
+      ...await _authHeadersProvider(),
+      'Content-Type': 'application/json',
+      if (_quotaProjectId.isNotEmpty) 'x-goog-user-project': _quotaProjectId,
+    };
+    return headers;
+  }
+
+  Future<List<int>> _downloadMediaBytes(String revisionPath) async {
+    final Uri uri = _buildRequestUri(revisionPath).replace(
+      queryParameters: const <String, String>{'alt': 'media'},
+    );
+    final Map<String, String> headers = await _buildHeaders();
+    if (_httpGetProvider != _defaultGcpSkillRegistryHttpGetProvider) {
+      final GcpSkillRegistryHttpResponse response = await _httpGetProvider(
+        uri,
+        headers: headers,
+      );
+      _throwIfUnsuccessful(response);
+      final String? rawB64 =
+          _readString(response.body['zippedFilesystem']) ??
+          _readString(response.body['zipped_filesystem']) ??
+          _readString(response.body['data']);
+      if (rawB64 != null && rawB64.isNotEmpty) {
+        return base64Decode(rawB64);
+      }
+      throw StateError('Media download returned empty zip payload.');
+    }
+
+    final HttpClient client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 10);
+    try {
+      Uri currentUri = uri;
+      Map<String, String> currentHeaders = Map<String, String>.from(headers);
+      for (int hop = 0; hop < 5; hop += 1) {
+        final HttpClientRequest request = await client.getUrl(currentUri);
+        request.followRedirects = false;
+        currentHeaders.forEach(request.headers.set);
+        final HttpClientResponse response = await request.close();
+        if (response.isRedirect &&
+            response.headers.value(HttpHeaders.locationHeader) != null) {
+          final Uri nextUri = currentUri.resolve(
+            response.headers.value(HttpHeaders.locationHeader)!,
+          );
+          await response.drain<void>();
+          if (nextUri.origin != currentUri.origin) {
+            currentHeaders = Map<String, String>.from(currentHeaders)
+              ..removeWhere(
+                (String k, _) =>
+                    k.toLowerCase() == 'authorization' ||
+                    k.toLowerCase().startsWith('x-goog-'),
+              );
+          }
+          currentUri = nextUri;
+          continue;
+        }
+        final List<int> bytes = await response.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw StateError(
+            'Media download failed with status ${response.statusCode}.',
+          );
+        }
+        return bytes;
+      }
+      throw StateError('Too many redirects downloading skill media.');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<Map<String, Object?>> _makeGetRequest(String path) async {
     final Uri uri = _buildRequestUri(path);
     try {
       final GcpSkillRegistryHttpResponse response = await _httpGetProvider(
         uri,
-        headers: <String, String>{
-          ...await _authHeadersProvider(),
-          'Content-Type': 'application/json',
-        },
+        headers: await _buildHeaders(),
       );
       _throwIfUnsuccessful(response);
       return response.body;
@@ -184,10 +294,7 @@ class GcpSkillRegistry extends SkillRegistry {
     try {
       final GcpSkillRegistryHttpResponse response = await _httpPostProvider(
         uri,
-        headers: <String, String>{
-          ...await _authHeadersProvider(),
-          'Content-Type': 'application/json',
-        },
+        headers: await _buildHeaders(),
         body: body,
       );
       _throwIfUnsuccessful(response);
@@ -209,7 +316,14 @@ class GcpSkillRegistry extends SkillRegistry {
     if (trimmed.startsWith('projects/')) {
       return trimmed;
     }
-    return '$_basePath/skills/$trimmed';
+    if (!_isValidRegistryId(trimmed)) {
+      throw ArgumentError.value(
+        name,
+        'name',
+        'Invalid skill registry ID: must be <= 256 chars and match ^[a-z0-9]+(?:[._-][a-z0-9]+)*\$',
+      );
+    }
+    return '$_basePath/skills/${Uri.encodeComponent(trimmed)}';
   }
 
   Uri _buildRequestUri(String path) {

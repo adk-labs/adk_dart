@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../agents/readonly_context.dart';
+import '../../tools/_google_access_token.dart';
+import '../../tools/_google_auth_token.dart';
 import '../../tools/_google_credentials.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
@@ -453,11 +455,416 @@ GcsPageResult<String> _paginateStrings(
 typedef GcsClientFactory =
     GcsClient Function({Object? credentials, String? project});
 
-final InMemoryGcsClient _defaultSharedGcsClient = InMemoryGcsClient();
+/// Live GCS JSON REST v1 implementation of [GcsClient].
+class HttpGcsClient extends GcsClient {
+  /// Creates an [HttpGcsClient].
+  HttpGcsClient({
+    this.credentials,
+    this.project,
+    HttpClient Function()? httpClientFactory,
+  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+
+  /// Optional Google credentials or token.
+  final Object? credentials;
+
+  /// Optional GCP project ID.
+  final String? project;
+
+  final HttpClient Function() _httpClientFactory;
+
+  static const String _storageBaseUrl = 'https://storage.googleapis.com/storage/v1';
+  static const String _uploadBaseUrl =
+      'https://storage.googleapis.com/upload/storage/v1';
+
+  Future<String> _resolveToken() async {
+    final String? explicit = tryExtractGoogleAccessToken(credentials);
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    return resolveDefaultGoogleAccessToken(scopes: gcsDefaultScope);
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    Uri uri, {
+    Map<String, Object?>? body,
+    Set<int> allowStatus = const <int>{},
+  }) async {
+    final String token = await _resolveToken();
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.userAgentHeader, gcsToolUserAgent);
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (allowStatus.contains(response.statusCode)) {
+        return <String, Object?>{'_statusCode': response.statusCode};
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'GCS API request failed (${response.statusCode}): $text',
+          uri: uri,
+        );
+      }
+      if (text.trim().isEmpty) {
+        return const <String, Object?>{};
+      }
+      final Object? decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return decoded.map((Object? k, Object? v) => MapEntry('$k', v));
+      }
+      return const <String, Object?>{};
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  Future<List<int>> _requestBytes(Uri uri) async {
+    final String token = await _resolveToken();
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.getUrl(uri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.userAgentHeader, gcsToolUserAgent);
+      final HttpClientResponse response = await request.close();
+      final List<int> bytes = await response.fold<List<int>>(
+        <int>[],
+        (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'GCS download failed (${response.statusCode}): ${utf8.decode(bytes, allowMalformed: true)}',
+          uri: uri,
+        );
+      }
+      return bytes;
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  Future<void> _uploadBytes(Uri uri, List<int> bytes) async {
+    final String token = await _resolveToken();
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final HttpClientRequest request = await httpClient.postUrl(uri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.userAgentHeader, gcsToolUserAgent);
+      request.headers.contentType = ContentType.binary;
+      request.add(bytes);
+      final HttpClientResponse response = await request.close();
+      final String text = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'GCS upload failed (${response.statusCode}): $text',
+          uri: uri,
+        );
+      }
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  @override
+  Future<GcsPageResult<String>> listBuckets({
+    int? maxResults,
+    String? pageToken,
+  }) async {
+    final String? proj = project;
+    if (proj == null || proj.isEmpty) {
+      throw ArgumentError('project must be provided to list GCS buckets.');
+    }
+    final Uri uri = Uri.parse('$_storageBaseUrl/b').replace(
+      queryParameters: <String, String>{
+        'project': proj,
+        if (maxResults != null) 'maxResults': '$maxResults',
+        if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
+      },
+    );
+    final Map<String, Object?> payload = await _requestJson('GET', uri);
+    final List<String> names = <String>[];
+    final Object? items = payload['items'];
+    if (items is List) {
+      for (final Object? item in items) {
+        if (item is Map && item['name'] is String) {
+          names.add(item['name'] as String);
+        }
+      }
+    }
+    return GcsPageResult<String>(
+      items: names,
+      nextPageToken: payload['nextPageToken'] as String?,
+    );
+  }
+
+  @override
+  Future<GcsBucketClient> getBucket(String bucketName) async {
+    final Uri uri = Uri.parse(
+      '$_storageBaseUrl/b/${Uri.encodeComponent(bucketName)}',
+    );
+    final Map<String, Object?> payload = await _requestJson('GET', uri);
+    return _HttpGcsBucket(client: this, name: bucketName, properties: payload);
+  }
+
+  @override
+  GcsBucketClient bucket(String bucketName) {
+    return _HttpGcsBucket(
+      client: this,
+      name: bucketName,
+      properties: <String, Object?>{'name': bucketName},
+    );
+  }
+
+  @override
+  Future<GcsBucketClient> createBucket(
+    String bucketName, {
+    String? project,
+    String? location,
+  }) async {
+    final String? effectiveProject = project ?? this.project;
+    if (effectiveProject == null || effectiveProject.isEmpty) {
+      throw ArgumentError('project must be provided to create a GCS bucket.');
+    }
+    final Uri uri = Uri.parse(
+      '$_storageBaseUrl/b',
+    ).replace(queryParameters: <String, String>{'project': effectiveProject});
+    final Map<String, Object?> payload = await _requestJson(
+      'POST',
+      uri,
+      body: <String, Object?>{
+        'name': bucketName,
+        if (location != null && location.isNotEmpty) 'location': location,
+      },
+    );
+    return _HttpGcsBucket(client: this, name: bucketName, properties: payload);
+  }
+}
+
+class _HttpGcsBucket extends GcsBucketClient {
+  _HttpGcsBucket({
+    required this.client,
+    required this.name,
+    required Map<String, Object?> properties,
+  }) : _properties = Map<String, Object?>.from(properties);
+
+  final HttpGcsClient client;
+  @override
+  final String name;
+  Map<String, Object?> _properties;
+
+  @override
+  Map<String, Object?> get properties =>
+      Map<String, Object?>.unmodifiable(_properties);
+
+  @override
+  bool get versioningEnabled {
+    final Object? v = _properties['versioning'];
+    return v is Map && v['enabled'] == true;
+  }
+
+  @override
+  set versioningEnabled(bool value) {
+    _properties['versioning'] = <String, Object?>{'enabled': value};
+  }
+
+  @override
+  bool get uniformBucketLevelAccessEnabled {
+    final Object? iam = _properties['iamConfiguration'];
+    if (iam is Map) {
+      final Object? ubla = iam['uniformBucketLevelAccess'];
+      return ubla is Map && ubla['enabled'] == true;
+    }
+    return false;
+  }
+
+  @override
+  set uniformBucketLevelAccessEnabled(bool value) {
+    final Map<String, Object?> iam = _properties['iamConfiguration'] is Map
+        ? Map<String, Object?>.from(_properties['iamConfiguration']! as Map)
+        : <String, Object?>{};
+    iam['uniformBucketLevelAccess'] = <String, Object?>{'enabled': value};
+    _properties['iamConfiguration'] = iam;
+  }
+
+  @override
+  Future<void> patch() async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(name)}',
+    );
+    _properties = await client._requestJson('PATCH', uri, body: _properties);
+  }
+
+  @override
+  Future<void> delete() async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(name)}',
+    );
+    await client._requestJson('DELETE', uri);
+  }
+
+  @override
+  Future<GcsPageResult<String>> listBlobs({
+    String? prefix,
+    int? maxResults,
+    String? pageToken,
+  }) async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(name)}/o',
+    ).replace(
+      queryParameters: <String, String>{
+        if (prefix != null && prefix.isNotEmpty) 'prefix': prefix,
+        if (maxResults != null) 'maxResults': '$maxResults',
+        if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
+      },
+    );
+    final Map<String, Object?> payload = await client._requestJson('GET', uri);
+    final List<String> names = <String>[];
+    final Object? items = payload['items'];
+    if (items is List) {
+      for (final Object? item in items) {
+        if (item is Map && item['name'] is String) {
+          names.add(item['name'] as String);
+        }
+      }
+    }
+    return GcsPageResult<String>(
+      items: names,
+      nextPageToken: payload['nextPageToken'] as String?,
+    );
+  }
+
+  @override
+  Future<GcsBlobClient?> getBlob(String objectName, {int? generation}) async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(name)}/o/${Uri.encodeComponent(objectName)}',
+    ).replace(
+      queryParameters: <String, String>{
+        if (generation != null) 'generation': '$generation',
+      },
+    );
+    final Map<String, Object?> payload = await client._requestJson(
+      'GET',
+      uri,
+      allowStatus: const <int>{404},
+    );
+    if (payload['_statusCode'] == 404) {
+      return null;
+    }
+    return _HttpGcsBlob(
+      client: client,
+      bucketName: name,
+      name: objectName,
+      properties: payload,
+    );
+  }
+
+  @override
+  GcsBlobClient blob(String objectName) {
+    return _HttpGcsBlob(
+      client: client,
+      bucketName: name,
+      name: objectName,
+      properties: <String, Object?>{'name': objectName, 'bucket': name},
+    );
+  }
+
+  @override
+  Future<void> deleteBlobs(List<String> blobs) async {
+    for (final String objectName in blobs) {
+      final Uri uri = Uri.parse(
+        '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(name)}/o/${Uri.encodeComponent(objectName)}',
+      );
+      await client._requestJson(
+        'DELETE',
+        uri,
+        allowStatus: const <int>{404},
+      );
+    }
+  }
+}
+
+class _HttpGcsBlob extends GcsBlobClient {
+  _HttpGcsBlob({
+    required this.client,
+    required this.bucketName,
+    required this.name,
+    required Map<String, Object?> properties,
+  }) : _properties = Map<String, Object?>.from(properties);
+
+  final HttpGcsClient client;
+  final String bucketName;
+  @override
+  final String name;
+  final Map<String, Object?> _properties;
+
+  @override
+  int get generation =>
+      int.tryParse('${_properties['generation'] ?? 0}') ?? 0;
+
+  @override
+  Map<String, Object?> get properties =>
+      Map<String, Object?>.unmodifiable(_properties);
+
+  @override
+  Future<void> uploadFromString(String data) async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._uploadBaseUrl}/b/${Uri.encodeComponent(bucketName)}/o',
+    ).replace(
+      queryParameters: <String, String>{
+        'uploadType': 'media',
+        'name': name,
+      },
+    );
+    await client._uploadBytes(uri, utf8.encode(data));
+  }
+
+  @override
+  Future<void> uploadFromFilename(String filePath) async {
+    final List<int> bytes = await File(filePath).readAsBytes();
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._uploadBaseUrl}/b/${Uri.encodeComponent(bucketName)}/o',
+    ).replace(
+      queryParameters: <String, String>{
+        'uploadType': 'media',
+        'name': name,
+      },
+    );
+    await client._uploadBytes(uri, bytes);
+  }
+
+  @override
+  Future<List<int>> downloadAsBytes() async {
+    final Uri uri = Uri.parse(
+      '${HttpGcsClient._storageBaseUrl}/b/${Uri.encodeComponent(bucketName)}/o/${Uri.encodeComponent(name)}',
+    ).replace(
+      queryParameters: <String, String>{
+        'alt': 'media',
+        if (generation > 0) 'generation': '$generation',
+      },
+    );
+    return client._requestBytes(uri);
+  }
+
+  @override
+  Future<void> downloadToFilename(String filePath) async {
+    final List<int> bytes = await downloadAsBytes();
+    await File(filePath).writeAsBytes(bytes, flush: true);
+  }
+}
+
 GcsClientFactory _gcsClientFactory = _defaultGcsClientFactory;
 
 GcsClient _defaultGcsClientFactory({Object? credentials, String? project}) {
-  return _defaultSharedGcsClient;
+  return HttpGcsClient(credentials: credentials, project: project);
 }
 
 /// Overrides the [GcsClient] factory used by GCS tools.

@@ -23,7 +23,7 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
   CloudRunSandboxCodeExecutor({
     this.sandboxBin = '/usr/local/gcp/bin/sandbox',
     this.allowEgress = false,
-    super.timeoutSeconds,
+    super.timeoutSeconds = 300,
     bool stateful = false,
     bool optimizeDataFile = false,
     super.errorRetryAttempts = 2,
@@ -74,14 +74,7 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
     if (allowEgress) {
       command.add('--allow-egress');
     }
-    // We run the same python binary as the current process, using its
-    // absolute path to avoid PATH resolution issues inside the sandbox
-    // (where PATH might be empty).
-    command.add(
-      Platform.resolvedExecutable.isNotEmpty
-          ? Platform.resolvedExecutable
-          : 'python3',
-    );
+    command.add('python3');
 
     try {
       final Process process = await Process.start(
@@ -110,7 +103,7 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
       } on TimeoutException {
         timedOut = true;
         process.kill(ProcessSignal.sigkill);
-        exitCode = -1;
+        exitCode = -9;
       }
 
       final String stdout = await stdoutFuture;
@@ -124,7 +117,7 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
               ? filtered
               : 'Code execution timed out after $seconds seconds.',
           timedOut: true,
-          exitCode: -1,
+          exitCode: -9,
         );
       }
 

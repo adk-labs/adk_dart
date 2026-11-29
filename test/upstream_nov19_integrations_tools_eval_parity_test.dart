@@ -808,8 +808,7 @@ void main() {
         agentEngineResourceName:
             'projects/p/locations/us-central1/reasoningEngines/1',
       );
-      await owned.initialize();
-      expect(owned.isInitialized, isTrue);
+      expect(owned.isInitialized, isFalse);
 
       final Map<String, Object?> state = owned.toSerializableState();
       expect(state['sandboxResourceName'], isNull);

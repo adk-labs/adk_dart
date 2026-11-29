@@ -33,7 +33,7 @@ abstract class EventarcPublisherClient {
   FutureOr<void> close();
 }
 
-/// Default in-memory [EventarcPublisherClient] implementation.
+/// Default HTTP [EventarcPublisherClient] implementation.
 class DefaultEventarcPublisherClient extends EventarcPublisherClient {
   /// Creates a publisher client for [credentials] and [userAgent].
   DefaultEventarcPublisherClient({this.credentials, this.userAgent});
@@ -46,6 +46,43 @@ class DefaultEventarcPublisherClient extends EventarcPublisherClient {
 
   /// Whether [close] has been called on this client.
   bool isClosed = false;
+
+  /// Publishes a CloudEvent to [bus].
+  Future<Map<String, dynamic>> publish({
+    required String bus,
+    required String type,
+    required String source,
+    Object? data,
+    bool isBase64Encoded = false,
+    String? datacontenttype,
+    String? subject,
+    String? id,
+    String? time,
+    Map<String, String>? customAttributes,
+    Map<String, Object?>? protoMessage,
+  }) {
+    if (isClosed) {
+      throw StateError('EventarcPublisherClient is closed.');
+    }
+    final EventarcCredentialsConfig? creds =
+        credentials is EventarcCredentialsConfig
+        ? credentials as EventarcCredentialsConfig
+        : null;
+    return message_tool.publishEventarcMessage(
+      bus: bus,
+      type: type,
+      source: source,
+      credentials: creds,
+      data: data,
+      isBase64Encoded: isBase64Encoded,
+      datacontenttype: datacontenttype,
+      subject: subject,
+      id: id,
+      time: time,
+      customAttributes: customAttributes,
+      protoMessage: protoMessage,
+    );
+  }
 
   @override
   Future<void> close() async {

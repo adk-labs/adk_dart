@@ -566,6 +566,7 @@ void main() {
         image: 'base',
         timeout: 300,
         apiKey: 'e2b-key',
+        client: HttpE2BSandboxClient(apiKey: 'e2b-key', useRemoteHttp: false),
       );
       await env.initialize();
       await env.writeFile('/tmp/test.txt', 'hello e2b');
@@ -626,6 +627,13 @@ void main() {
       final AgentEngineSandboxComputer computer = AgentEngineSandboxComputer(
         projectId: 'p',
         sandboxTemplateName: 'tpl-1',
+        sandboxManager: SandboxManager(
+          projectId: 'p',
+          controlClient: InMemoryVmaasVertexAiControlClient(
+            projectId: 'p',
+            location: 'us-central1',
+          ),
+        ),
       );
       await computer.initialize();
       final ComputerState state = await computer.navigate('https://example.com');

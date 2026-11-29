@@ -51,7 +51,8 @@ class HttpOpenSandboxClient implements OpenSandboxClient {
     required this.endpoint,
     this.apiKey,
     HttpClient? httpClient,
-  }) : _httpClient = httpClient ?? HttpClient();
+  }) : _httpClient = httpClient ?? HttpClient(),
+       _ownsHttpClient = httpClient == null;
 
   /// Base URL of the OpenSandbox server.
   final Uri endpoint;
@@ -60,12 +61,18 @@ class HttpOpenSandboxClient implements OpenSandboxClient {
   final String? apiKey;
 
   final HttpClient _httpClient;
+  final bool _ownsHttpClient;
 
   @override
   Future<String> createOrAttachSandbox({
     required String image,
     Duration? timeout,
     Map<String, String>? envVars,
+    String? snapshotId,
+    Duration? readyTimeout,
+    Map<String, String>? metadata,
+    Map<String, Object?>? networkPolicy,
+    bool secureAccess = false,
   }) async {
     final Map<String, Object?> response = await _postJson(
       '/v1/sandboxes',
@@ -73,6 +80,14 @@ class HttpOpenSandboxClient implements OpenSandboxClient {
         'image': image,
         if (timeout != null) 'timeout_seconds': timeout.inSeconds,
         if (envVars != null && envVars.isNotEmpty) 'env': envVars,
+        if (snapshotId != null && snapshotId.isNotEmpty)
+          'snapshot_id': snapshotId,
+        if (readyTimeout != null)
+          'ready_timeout_seconds': readyTimeout.inSeconds,
+        if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
+        if (networkPolicy != null && networkPolicy.isNotEmpty)
+          'network_policy': networkPolicy,
+        if (secureAccess) 'secure_access': true,
       },
     );
     final Object? id = response['sandbox_id'] ?? response['id'];
@@ -147,6 +162,21 @@ class HttpOpenSandboxClient implements OpenSandboxClient {
     );
   }
 
+  /// Renews the sandbox TTL to [timeout].
+  Future<void> renewSandbox(String sandboxId, Duration timeout) async {
+    await _postJson(
+      '/v1/sandboxes/$sandboxId/renew-expiration',
+      <String, Object?>{'timeout_seconds': timeout.inSeconds},
+    );
+  }
+
+  /// Releases any owned HTTP client resources.
+  Future<void> dispose() async {
+    if (_ownsHttpClient) {
+      _httpClient.close(force: true);
+    }
+  }
+
   Future<Map<String, Object?>> _postJson(
     String path,
     Map<String, Object?> body,
@@ -214,11 +244,16 @@ Directory _coerceOpenSandboxWorkingDir(
 class OpenSandboxEnvironment extends BaseEnvironment {
   /// Creates an OpenSandbox execution environment.
   OpenSandboxEnvironment({
-    this.image = 'ubuntu:latest',
+    this.image = 'python:3.11',
     Object? workingDir,
     this.sandboxId,
-    this.timeout = const Duration(minutes: 10),
+    this.snapshotId,
+    this.timeout = const Duration(seconds: 300),
+    this.readyTimeout = const Duration(seconds: 60),
     this.envVars = const <String, String>{},
+    this.metadata,
+    this.networkPolicy,
+    this.secureAccess = false,
     Uri? endpoint,
     String? apiKey,
     OpenSandboxClient? client,
@@ -230,18 +265,61 @@ class OpenSandboxEnvironment extends BaseEnvironment {
        _client =
            client ??
            HttpOpenSandboxClient(
-             endpoint: endpoint ?? Uri.parse('http://localhost:8080'),
-             apiKey: apiKey,
+             endpoint: endpoint ?? _resolveOpenSandboxEndpoint(),
+             apiKey: apiKey ?? Platform.environment['OPEN_SANDBOX_API_KEY'],
            ),
        super(
          workingDirectory: _coerceOpenSandboxWorkingDir(
            workingDir,
            fallback: workingDirectory ?? Directory(openSandboxHome),
          ),
-       );
+       ) {
+    if (timeout < const Duration(seconds: 60)) {
+      throw ArgumentError.value(
+        timeout,
+        'timeout',
+        'OpenSandbox timeout must be >= 60 seconds.',
+      );
+    }
+    if (sandboxId != null &&
+        sandboxId!.isNotEmpty &&
+        ((snapshotId != null && snapshotId!.isNotEmpty) ||
+            metadata != null ||
+            networkPolicy != null)) {
+      throw ArgumentError(
+        'Cannot specify sandboxId together with snapshotId, metadata, or networkPolicy.',
+      );
+    }
+  }
+
+  static Uri _resolveOpenSandboxEndpoint() {
+    final String domain =
+        Platform.environment['OPEN_SANDBOX_DOMAIN']?.trim() ?? '';
+    if (domain.isNotEmpty) {
+      final String protocol =
+          Platform.environment['OPEN_SANDBOX_PROTOCOL']?.trim() ?? 'https';
+      return Uri.parse('$protocol://$domain');
+    }
+    return Uri.parse('http://localhost:8080');
+  }
 
   /// Container image used when creating a new sandbox.
   final String image;
+
+  /// Optional snapshot ID to restore when creating a sandbox.
+  final String? snapshotId;
+
+  /// Timeout waiting for the sandbox to become ready.
+  final Duration readyTimeout;
+
+  /// Optional metadata labels attached to the sandbox.
+  final Map<String, String>? metadata;
+
+  /// Optional network policy configuration for the sandbox.
+  final Map<String, Object?>? networkPolicy;
+
+  /// Whether to enable secure access mode for the sandbox.
+  final bool secureAccess;
 
   final Directory _workingDir;
 
@@ -282,15 +360,55 @@ class OpenSandboxEnvironment extends BaseEnvironment {
     if (_initialized) {
       return;
     }
-    _activeSandboxId =
-        sandboxId ??
-        await _client.createOrAttachSandbox(
-          image: image,
-          timeout: timeout,
-          envVars: envVars,
-        );
+    if (sandboxId != null) {
+      _activeSandboxId = sandboxId;
+    } else if (_client is HttpOpenSandboxClient) {
+      _activeSandboxId = await _client.createOrAttachSandbox(
+        image: image,
+        timeout: timeout,
+        envVars: envVars,
+        snapshotId: snapshotId,
+        readyTimeout: readyTimeout,
+        metadata: metadata,
+        networkPolicy: networkPolicy,
+        secureAccess: secureAccess,
+      );
+    } else {
+      _activeSandboxId = await _client.createOrAttachSandbox(
+        image: image,
+        timeout: timeout,
+        envVars: envVars,
+      );
+    }
     _initialized = true;
     super.isInitialized = true;
+  }
+
+  Future<T> _withSandboxRenewal<T>(
+    Future<T> Function(String sandboxId) action, {
+    Context? ctx,
+  }) async {
+    await initialize(ctx: ctx);
+    final OpenSandboxClient client = _client;
+    if (client is HttpOpenSandboxClient) {
+      try {
+        await client.renewSandbox(_activeSandboxId!, timeout);
+      } catch (_) {
+        // Best-effort TTL renewal.
+      }
+    }
+    try {
+      return await action(_activeSandboxId!);
+    } on HttpException catch (error) {
+      if (sandboxId == null && error.message.contains('404')) {
+        _initialized = false;
+        super.isInitialized = false;
+        _activeSandboxId = null;
+        await initialize(ctx: ctx);
+        return await action(_activeSandboxId!);
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -301,25 +419,29 @@ class OpenSandboxEnvironment extends BaseEnvironment {
     Map<String, String>? envVars,
     Context? ctx,
   }) async {
-    await initialize(ctx: ctx);
     final Map<String, String> mergedEnv = <String, String>{
       ...this.envVars,
       ...?envVars,
     };
-    return _client.execute(
-      sandboxId: _activeSandboxId!,
-      command: command,
-      workingDir: workingDir ?? this.workingDir.path,
-      timeout: timeout,
-      envVars: mergedEnv.isEmpty ? null : mergedEnv,
+    return _withSandboxRenewal(
+      (String id) => _client.execute(
+        sandboxId: id,
+        command: command,
+        workingDir: workingDir ?? this.workingDir.path,
+        timeout: timeout,
+        envVars: mergedEnv.isEmpty ? null : mergedEnv,
+      ),
+      ctx: ctx,
     );
   }
 
   @override
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
-    await initialize(ctx: ctx);
-    final String resolved = _resolvePath('$path');
-    return _client.readFile(sandboxId: _activeSandboxId!, path: resolved);
+    final String resolved = _resolvePath(path);
+    return _withSandboxRenewal(
+      (String id) => _client.readFile(sandboxId: id, path: resolved),
+      ctx: ctx,
+    );
   }
 
   @override
@@ -329,31 +451,37 @@ class OpenSandboxEnvironment extends BaseEnvironment {
 
   /// Writes raw [bytes] to [path] inside the sandbox.
   Future<void> writeBytes(Object path, List<int> bytes, {Context? ctx}) async {
-    await initialize(ctx: ctx);
-    final String resolved = _resolvePath('$path');
-    await _client.writeFile(
-      sandboxId: _activeSandboxId!,
-      path: resolved,
-      bytes: bytes,
+    final String resolved = _resolvePath(path);
+    await _withSandboxRenewal(
+      (String id) =>
+          _client.writeFile(sandboxId: id, path: resolved, bytes: bytes),
+      ctx: ctx,
     );
   }
 
   @override
   Future<void> close() async {
-    if (!_initialized) {
-      return;
-    }
-    final String? id = _activeSandboxId;
-    _initialized = false;
-    super.isInitialized = false;
-    _activeSandboxId = null;
-    if (id != null && sandboxId == null) {
-      await _client.closeSandbox(id);
+    try {
+      if (_initialized) {
+        final String? id = _activeSandboxId;
+        _initialized = false;
+        super.isInitialized = false;
+        _activeSandboxId = null;
+        if (id != null && sandboxId == null) {
+          await _client.closeSandbox(id);
+        }
+      }
+    } finally {
+      final OpenSandboxClient client = _client;
+      if (client is HttpOpenSandboxClient) {
+        await client.dispose();
+      }
     }
   }
 
-  String _resolvePath(String path) {
-    final String normalized = path.replaceAll(r'\', '/');
+  String _resolvePath(Object path) {
+    final String raw = path is FileSystemEntity ? path.path : '$path';
+    final String normalized = raw.replaceAll(r'\', '/');
     if (normalized.startsWith('/')) {
       return normalized;
     }

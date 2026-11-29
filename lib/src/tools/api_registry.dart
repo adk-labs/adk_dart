@@ -255,10 +255,11 @@ Uri _buildListMcpServersUri({
     '$base/v1beta/projects/${Uri.encodeComponent(projectId)}/locations/'
     '${Uri.encodeComponent(location)}/mcpServers',
   );
-  if (pageToken == null || pageToken.isEmpty) {
-    return uri;
-  }
-  return uri.replace(queryParameters: <String, String>{'pageToken': pageToken});
+  final Map<String, String> queryParams = <String, String>{
+    'filter': 'enabled=false',
+    if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
+  };
+  return uri.replace(queryParameters: queryParams);
 }
 
 Future<ApiRegistryHttpResponse> _defaultApiRegistryHttpGetProvider(

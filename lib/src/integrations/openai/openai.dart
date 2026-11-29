@@ -568,9 +568,18 @@ abstract class OpenAiChatCompletionsClient {
 class HttpOpenAiChatCompletionsClient implements OpenAiChatCompletionsClient {
   /// Creates an HTTP Chat Completions client.
   HttpOpenAiChatCompletionsClient({http.Client? httpClient})
-    : _httpClient = httpClient ?? http.Client();
+    : _httpClient = httpClient ?? http.Client(),
+      _ownsHttpClient = httpClient == null;
 
   final http.Client _httpClient;
+  final bool _ownsHttpClient;
+
+  /// Closes the owned [http.Client] if one was created by this instance.
+  void close() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   @override
   Future<Map<String, Object?>> create({
@@ -976,9 +985,18 @@ abstract class OpenAiResponsesClient {
 class HttpOpenAiResponsesClient implements OpenAiResponsesClient {
   /// Creates an HTTP client for the OpenAI Responses API.
   HttpOpenAiResponsesClient({http.Client? httpClient})
-    : _httpClient = httpClient ?? http.Client();
+    : _httpClient = httpClient ?? http.Client(),
+      _ownsHttpClient = httpClient == null;
 
   final http.Client _httpClient;
+  final bool _ownsHttpClient;
+
+  /// Closes the owned [http.Client] if one was created by this instance.
+  void close() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   @override
   Future<Map<String, Object?>> create({

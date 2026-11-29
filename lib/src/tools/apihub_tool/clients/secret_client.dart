@@ -50,15 +50,25 @@ class SecretManagerClient {
   final String? authToken;
 
   /// Resolves the secret text stored at [resourceName].
-  Future<String> getSecret(String resourceName) async {
+  Future<String> getSecret(String resourceName, {String? apiEndpoint}) async {
     final String resolvedAuthToken = await _resolveAuthToken(
       serviceAccountJson: serviceAccountJson,
       authToken: authToken,
     );
-    return _secretManagerSecretFetcher(
+    if (apiEndpoint == null ||
+        apiEndpoint == 'https://secretmanager.googleapis.com' ||
+        _secretManagerSecretFetcher != _defaultSecretManagerSecretFetcher) {
+      return _secretManagerSecretFetcher(
+        resourceName: resourceName,
+        serviceAccountJson: serviceAccountJson,
+        authToken: resolvedAuthToken,
+      );
+    }
+    return _defaultSecretManagerSecretFetcher(
       resourceName: resourceName,
       serviceAccountJson: serviceAccountJson,
       authToken: resolvedAuthToken,
+      apiEndpoint: apiEndpoint,
     );
   }
 }
@@ -67,6 +77,7 @@ Future<String> _defaultSecretManagerSecretFetcher({
   required String resourceName,
   String? serviceAccountJson,
   String? authToken,
+  String apiEndpoint = 'https://secretmanager.googleapis.com',
 }) async {
   final String token = await _resolveAuthToken(
     serviceAccountJson: serviceAccountJson,
@@ -75,8 +86,11 @@ Future<String> _defaultSecretManagerSecretFetcher({
   final String normalizedResourceName = resourceName.startsWith('/')
       ? resourceName.substring(1)
       : resourceName;
+  final String base = apiEndpoint.endsWith('/')
+      ? apiEndpoint.substring(0, apiEndpoint.length - 1)
+      : apiEndpoint;
   final Uri uri = Uri.parse(
-    'https://secretmanager.googleapis.com/v1/$normalizedResourceName:access',
+    '$base/v1/$normalizedResourceName:access',
   );
 
   final HttpClient client = HttpClient();

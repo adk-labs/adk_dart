@@ -10,7 +10,9 @@ import '../../auth/auth_credential.dart';
 import '../../auth/auth_schemes.dart';
 import '../../auth/auth_tool.dart';
 import '../../auth/base_auth_provider.dart';
+import '../../events/event.dart';
 import '../../flows/llm_flows/functions.dart';
+import '../../tools/_google_access_token.dart';
 import '../../types/content.dart';
 
 /// Default interval between non-interactive token polling attempts.
@@ -19,9 +21,13 @@ const Duration defaultNonInteractivePollInterval = Duration(seconds: 1);
 /// Default timeout for non-interactive token polling.
 const Duration defaultNonInteractivePollTimeout = Duration(seconds: 10);
 
-/// Default endpoint for the Google Cloud IAM Connectors API.
+/// Default endpoint for the Google Cloud Agent Identity Credentials API.
+const String _defaultAgentIdentityCredentialsEndpoint =
+    'https://agentidentitycredentials.googleapis.com';
+
+/// Default endpoint for the Google Cloud IAM Connector Credentials API.
 const String defaultIamConnectorsEndpoint =
-    'https://iamconnectors.googleapis.com';
+    'https://iamconnectorcredentials.googleapis.com';
 
 /// Security scheme identifying a Google Cloud Auth Provider or IAM Connector.
 ///
@@ -198,12 +204,28 @@ class HttpAgentIdentityCredentialsClient
     implements AgentIdentityCredentialsClient {
   /// Creates an [HttpAgentIdentityCredentialsClient].
   HttpAgentIdentityCredentialsClient({
+    String? endpoint,
+    this.accessToken,
+    HttpClient Function()? httpClientFactory,
     Future<AgentIdentityCredentialsResponse> Function({
       required String userId,
       required GcpAuthProviderScheme authScheme,
     })?
     handler,
-  }) : _handler = handler;
+  }) : endpoint =
+           endpoint ??
+           Platform.environment['AGENT_IDENTITY_CREDENTIALS_TARGET_HOST'] ??
+           _defaultAgentIdentityCredentialsEndpoint,
+       _httpClientFactory = httpClientFactory ?? HttpClient.new,
+       _handler = handler;
+
+  /// Base URL of the Agent Identity Credentials service.
+  final String endpoint;
+
+  /// Optional OAuth2 bearer access token used to call the service.
+  final String? accessToken;
+
+  final HttpClient Function() _httpClientFactory;
 
   final Future<AgentIdentityCredentialsResponse> Function({
     required String userId,
@@ -219,8 +241,146 @@ class HttpAgentIdentityCredentialsClient
     if (_handler != null) {
       return _handler(userId: userId, authScheme: authScheme);
     }
-    throw StateError(
-      'AgentIdentityCredentialsClient is not configured with a live handler.',
+    final String token = (accessToken != null && accessToken!.isNotEmpty)
+        ? accessToken!
+        : await resolveDefaultGoogleAccessToken(
+            scopes: const <String>[
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+          );
+    final HttpClient httpClient = _httpClientFactory();
+    try {
+      final String base = endpoint.endsWith('/')
+          ? endpoint.substring(0, endpoint.length - 1)
+          : endpoint;
+      final Uri uri = Uri.parse(
+        '$base/v1/${authScheme.name}:retrieveCredentials',
+      );
+      final HttpClientRequest request = await httpClient.postUrl(uri);
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      final Map<String, Object?> body = <String, Object?>{
+        'auth_provider': authScheme.name,
+        'user_id': userId,
+        if (authScheme.scopes != null) 'scopes': authScheme.scopes,
+        'continue_uri': authScheme.continueUri ?? '',
+      };
+      request.add(utf8.encode(jsonEncode(body)));
+      final HttpClientResponse response = await request.close();
+      final String responseText = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'Agent Identity retrieveCredentials failed (${response.statusCode}): $responseText',
+          uri: uri,
+        );
+      }
+      final Object? decoded = responseText.trim().isEmpty
+          ? null
+          : jsonDecode(responseText);
+      if (decoded is! Map) {
+        return const AgentIdentityCredentialsResponse(
+          state: AgentIdentityResponseState.unspecified,
+        );
+      }
+      return _parseAgentIdentityResponse(_toStringKeyMap(decoded));
+    } finally {
+      httpClient.close(force: false);
+    }
+  }
+
+  static AgentIdentityCredentialsResponse _parseAgentIdentityResponse(
+    Map<String, Object?> json,
+  ) {
+    final Map<String, Object?> successPayload = _toStringKeyMap(
+      json['success'],
+    );
+    if (successPayload.isNotEmpty) {
+      final Map<String, Object?> httpAuth = _toStringKeyMap(
+        successPayload['http_authorization'] ??
+            successPayload['httpAuthorization'] ??
+            successPayload,
+      );
+      return AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.success,
+        httpAuthorization: AgentIdentityHttpAuthorization(
+          authorizationHeader:
+              (httpAuth['authorization_header'] ??
+                      httpAuth['authorizationHeader'] ??
+                      httpAuth['header'] ??
+                      'Authorization')
+                  as String,
+          token: (httpAuth['token'] ?? '') as String,
+          apiKey: (httpAuth['api_key'] ?? httpAuth['apiKey']) as String?,
+        ),
+      );
+    }
+
+    final Map<String, Object?> consentPayload = _toStringKeyMap(
+      json['uri_consent_required'] ?? json['uriConsentRequired'],
+    );
+    if (consentPayload.isNotEmpty) {
+      return AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.uriConsentRequired,
+        consentUri:
+            (consentPayload['consent_uri'] ?? consentPayload['consentUri'])
+                as String?,
+        stateId:
+            (consentPayload['state_id'] ?? consentPayload['stateId'])
+                as String?,
+      );
+    }
+
+    if (json['consent_rejected'] != null || json['consentRejected'] != null) {
+      return const AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.consentRejected,
+      );
+    }
+    if (json['pending'] != null) {
+      return const AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.pending,
+      );
+    }
+
+    final String stateStr = '${json['state'] ?? ''}'.toLowerCase();
+    if (stateStr.contains('success')) {
+      final Map<String, Object?> httpAuth = _toStringKeyMap(
+        json['http_authorization'] ?? json['httpAuthorization'],
+      );
+      return AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.success,
+        httpAuthorization: httpAuth.isEmpty
+            ? null
+            : AgentIdentityHttpAuthorization(
+                authorizationHeader:
+                    (httpAuth['authorization_header'] ??
+                            httpAuth['authorizationHeader'] ??
+                            httpAuth['header'] ??
+                            'Authorization')
+                        as String,
+                token: (httpAuth['token'] ?? '') as String,
+                apiKey: (httpAuth['api_key'] ?? httpAuth['apiKey']) as String?,
+              ),
+      );
+    }
+    if (stateStr.contains('uri_consent_required')) {
+      return AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.uriConsentRequired,
+        consentUri: (json['consent_uri'] ?? json['consentUri']) as String?,
+        stateId: (json['state_id'] ?? json['stateId']) as String?,
+      );
+    }
+    if (stateStr.contains('consent_rejected')) {
+      return const AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.consentRejected,
+      );
+    }
+    if (stateStr.contains('pending')) {
+      return const AgentIdentityCredentialsResponse(
+        state: AgentIdentityResponseState.pending,
+      );
+    }
+    return const AgentIdentityCredentialsResponse(
+      state: AgentIdentityResponseState.unspecified,
     );
   }
 }
@@ -385,10 +545,14 @@ class HttpIamConnectorCredentialsClient
     implements IamConnectorCredentialsClient {
   /// Creates an [HttpIamConnectorCredentialsClient].
   HttpIamConnectorCredentialsClient({
-    this.endpoint = defaultIamConnectorsEndpoint,
+    String? endpoint,
     this.accessToken,
     HttpClient Function()? httpClientFactory,
-  }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
+  }) : endpoint =
+           endpoint ??
+           Platform.environment['IAM_CONNECTOR_CREDENTIALS_TARGET_HOST'] ??
+           defaultIamConnectorsEndpoint,
+       _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   /// Base URL of the IAM Connectors service.
   final String endpoint;
@@ -403,34 +567,37 @@ class HttpIamConnectorCredentialsClient
     required String userId,
     required GcpAuthProviderScheme authScheme,
   }) async {
+    final String token = (accessToken != null && accessToken!.isNotEmpty)
+        ? accessToken!
+        : await resolveDefaultGoogleAccessToken(
+            scopes: const <String>[
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+          );
     final HttpClient httpClient = _httpClientFactory();
     try {
       final String base = endpoint.endsWith('/')
           ? endpoint.substring(0, endpoint.length - 1)
           : endpoint;
       final Uri uri = Uri.parse(
-        '$base/v1alpha/${authScheme.name}:retrieveAuthorization',
+        '$base/v1alpha/${authScheme.name}:retrieveCredentials',
       );
       final HttpClientRequest request = await httpClient.postUrl(uri);
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-      if (accessToken != null && accessToken!.isNotEmpty) {
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer $accessToken',
-        );
-      }
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       final Map<String, Object?> body = <String, Object?>{
-        'client_user_id': userId,
+        'connector': authScheme.name,
+        'user_id': userId,
         if (authScheme.scopes != null) 'scopes': authScheme.scopes,
-        if (authScheme.continueUri != null)
-          'continue_uri': authScheme.continueUri,
+        'continue_uri': authScheme.continueUri ?? '',
+        'force_refresh': false,
       };
       request.add(utf8.encode(jsonEncode(body)));
       final HttpClientResponse response = await request.close();
       final String responseText = await utf8.decoder.bind(response).join();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
-          'IAM Connector retrieveAuthorization failed (${response.statusCode}): $responseText',
+          'IAM Connector retrieveCredentials failed (${response.statusCode}): $responseText',
           uri: uri,
         );
       }
@@ -629,50 +796,70 @@ AuthCredential buildHttpAuthCredential({
   required String token,
   String? apiKey,
 }) {
-  if (header.toLowerCase() == 'authorization' &&
-      token.toLowerCase().startsWith('bearer ')) {
-    final String bearerToken = token.substring(7);
+    if (header.toLowerCase() == 'authorization' &&
+        token.toLowerCase().startsWith('bearer ')) {
+      final String bearerToken = token.substring(7).trim();
+      return AuthCredential(
+        authType: AuthCredentialType.http,
+        http: HttpAuth(
+          scheme: 'bearer',
+          credentials: HttpCredentials(token: bearerToken),
+          additionalHeaders: (apiKey != null && apiKey.isNotEmpty)
+              ? <String, String>{'X-GOOG-API-KEY': apiKey}
+              : null,
+        ),
+      );
+    }
+
+    final Map<String, String> additionalHeaders = <String, String>{
+      header: token,
+      if (apiKey != null && apiKey.isNotEmpty) 'X-GOOG-API-KEY': apiKey,
+    };
     return AuthCredential(
       authType: AuthCredentialType.http,
       http: HttpAuth(
-        scheme: 'bearer',
-        credentials: HttpCredentials(token: bearerToken),
-        additionalHeaders: (apiKey != null && apiKey.isNotEmpty)
-            ? <String, String>{'X-GOOG-API-KEY': apiKey}
-            : null,
+        scheme: '',
+        credentials: HttpCredentials(token: ''),
+        additionalHeaders: additionalHeaders,
       ),
     );
   }
 
-  final Map<String, String> additionalHeaders = <String, String>{
-    header: token,
-    if (apiKey != null && apiKey.isNotEmpty) 'X-GOOG-API-KEY': apiKey,
-  };
-  return AuthCredential(
-    authType: AuthCredentialType.http,
-    http: HttpAuth(
-      scheme: '',
-      credentials: HttpCredentials(token: ''),
-      additionalHeaders: additionalHeaders,
-    ),
-  );
-}
+  /// Returns `true` if the user consent flow is completed for the current
+  /// function call by matching `functionCallId` across `session.events`.
+  bool isConsentCompleted(Context context) {
+    final String? targetToolCallId = context.functionCallId;
+    if (targetToolCallId == null || targetToolCallId.isEmpty) {
+      return false;
+    }
 
-/// Returns `true` if the current turn's user content already contains a
-/// completed `adk_request_credential` function response.
-bool isConsentCompleted(Context context) {
-  final Content? userContent = context.userContent;
-  if (userContent == null) {
+    final Map<String, FunctionCall> eucCalls = <String, FunctionCall>{};
+    final Map<String, FunctionResponse> eucResponses =
+        <String, FunctionResponse>{};
+
+    for (final Event event in context.session.events) {
+      for (final FunctionCall call in event.getFunctionCalls()) {
+        if (call.name == requestEucFunctionCallName && call.id != null) {
+          eucCalls[call.id!] = call;
+        }
+      }
+      for (final FunctionResponse response in event.getFunctionResponses()) {
+        if (response.name == requestEucFunctionCallName &&
+            response.id != null) {
+          eucResponses[response.id!] = response;
+        }
+      }
+    }
+
+    for (final String callId in eucResponses.keys) {
+      final FunctionCall? call = eucCalls[callId];
+      if (call != null &&
+          call.args['functionCallId'] == targetToolCallId) {
+        return true;
+      }
+    }
     return false;
   }
-  for (final Part part in userContent.parts) {
-    if (part.functionResponse != null &&
-        part.functionResponse!.name == requestEucFunctionCallName) {
-      return true;
-    }
-  }
-  return false;
-}
 
 String _extractConnectorState(Map<String, Object?> metadata) {
   final Object? raw = metadata['state'];

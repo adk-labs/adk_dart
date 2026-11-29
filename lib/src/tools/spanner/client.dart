@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../_google_access_token.dart';
 import '../_google_auth_token.dart';
 import '../../version.dart';
 
@@ -47,7 +48,7 @@ abstract class SpannerClient {
 /// Instance interface for Cloud Spanner.
 abstract class SpannerInstance {
   /// Whether this instance exists.
-  bool exists();
+  FutureOr<bool> exists();
 
   /// Returns a database handle for [databaseId].
   SpannerDatabase database(String databaseId, {String? databaseRole});
@@ -59,19 +60,19 @@ abstract class SpannerDatabase {
   SpannerDatabaseDialect get databaseDialect;
 
   /// Whether this database exists.
-  bool exists();
+  FutureOr<bool> exists();
 
   /// Returns tables in [schema].
-  Iterable<SpannerTable> listTables({String schema = '_default'});
+  FutureOr<Iterable<SpannerTable>> listTables({String schema = '_default'});
 
   /// Creates a read-only snapshot.
   SpannerSnapshot snapshot({bool multiUse = false});
 
   /// Reloads database metadata.
-  void reload();
+  FutureOr<void> reload();
 
   /// Starts a DDL update operation.
-  SpannerUpdateDdlOperation updateDdl(List<String> statements);
+  FutureOr<SpannerUpdateDdlOperation> updateDdl(List<String> statements);
 
   /// Creates a mutation batch.
   SpannerBatch batch();
@@ -80,7 +81,7 @@ abstract class SpannerDatabase {
 /// Snapshot interface for executing SQL reads.
 abstract class SpannerSnapshot {
   /// Executes SQL and returns a result set.
-  SpannerResultSet executeSql({
+  FutureOr<SpannerResultSet> executeSql({
     required String sql,
     Map<String, Object?>? params,
     Map<String, Object?>? paramTypes,
@@ -108,7 +109,7 @@ abstract class SpannerUpdateDdlOperation {
 /// Batch interface for mutation writes.
 abstract class SpannerBatch {
   /// Inserts or updates rows in [table].
-  void insertOrUpdate({
+  FutureOr<void> insertOrUpdate({
     required String table,
     required List<String> columns,
     required List<List<Object?>> values,
@@ -213,70 +214,56 @@ class _RestSpannerClient implements SpannerClient {
     _userAgent = value.trim().isEmpty ? spannerUserAgent : value;
   }
 
-  _ApiResponse request({
+  Future<_ApiResponse> request({
     required String method,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
-  }) {
+  }) async {
     final Uri uri = Uri.parse(_baseApiUrl).replace(
       path: path,
       queryParameters: queryParameters == null || queryParameters.isEmpty
           ? null
           : queryParameters,
     );
-    final String accessToken = _resolveAccessTokenSync();
+    final String accessToken = await _resolveAccessToken();
 
-    final List<String> args = <String>[
-      '-sS',
-      '-X',
-      method.toUpperCase(),
-      uri.toString(),
-      '-H',
-      'Authorization: Bearer $accessToken',
-      '-H',
-      'Accept: application/json',
-      '-H',
-      'User-Agent: $_userAgent',
-      if (body != null) ...<String>[
-        '-H',
-        'Content-Type: application/json',
-        '--data-binary',
-        jsonEncode(body),
-      ],
-      '-w',
-      '\n%{http_code}',
-    ];
-
-    final ProcessResult result = Process.runSync('curl', args);
-    if (result.exitCode != 0) {
-      throw HttpException(
-        'Spanner API curl invocation failed: ${result.stderr}',
+    final HttpClient httpClient = HttpClient();
+    try {
+      final HttpClientRequest httpRequest = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      httpRequest.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $accessToken',
+      );
+      httpRequest.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      httpRequest.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      if (body != null) {
+        httpRequest.headers.contentType = ContentType.json;
+        httpRequest.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await httpRequest.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      return _ApiResponse(
+        statusCode: response.statusCode,
+        bodyText: bodyText,
         uri: uri,
       );
+    } finally {
+      httpClient.close(force: true);
     }
-
-    final String responseText = '${result.stdout}';
-    final int separator = responseText.lastIndexOf('\n');
-    final String bodyText = separator < 0
-        ? ''
-        : responseText.substring(0, separator);
-    final String statusText = separator < 0
-        ? responseText.trim()
-        : responseText.substring(separator + 1).trim();
-    final int statusCode = int.tryParse(statusText) ?? 0;
-
-    return _ApiResponse(statusCode: statusCode, bodyText: bodyText, uri: uri);
   }
 
-  Map<String, Object?> requestJson({
+  Future<Map<String, Object?>> requestJson({
     required String method,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
     Set<int> acceptedStatusCodes = const <int>{200},
-  }) {
-    final _ApiResponse response = request(
+  }) async {
+    final _ApiResponse response = await request(
       method: method,
       path: path,
       queryParameters: queryParameters,
@@ -302,66 +289,21 @@ class _RestSpannerClient implements SpannerClient {
     return decoded.map((Object? key, Object? value) => MapEntry('$key', value));
   }
 
-  String _resolveAccessTokenSync() {
+  Future<String> _resolveAccessToken() async {
     final String? explicit = tryExtractGoogleAccessToken(credentials);
     if (explicit != null && explicit.isNotEmpty) {
       return explicit;
     }
 
-    const List<String> envKeys = <String>[
-      'GOOGLE_OAUTH_ACCESS_TOKEN',
-      'GOOGLE_ACCESS_TOKEN',
-      'ACCESS_TOKEN',
-    ];
-    for (final String key in envKeys) {
-      final String value = (Platform.environment[key] ?? '').trim();
-      if (value.isNotEmpty) {
-        return value;
-      }
+    try {
+      return await resolveDefaultGoogleAccessToken(scopes: _spannerScopes);
+    } on StateError {
+      throw StateError(
+        'Unable to resolve Cloud Spanner access token. '
+        'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
+        'or login with `gcloud auth application-default login`.',
+      );
     }
-
-    final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-      'auth',
-      'application-default',
-      'print-access-token',
-      '--scopes',
-      _spannerScopes.join(','),
-    ]);
-    if (gcloud.exitCode == 0) {
-      final String token = '${gcloud.stdout}'.trim();
-      if (token.isNotEmpty) {
-        return token;
-      }
-    }
-
-    final ProcessResult metadata = Process.runSync('curl', <String>[
-      '-sS',
-      '-H',
-      'Metadata-Flavor: Google',
-      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-    ]);
-    if (metadata.exitCode == 0) {
-      final String text = '${metadata.stdout}'.trim();
-      if (text.isNotEmpty) {
-        try {
-          final Object? decoded = jsonDecode(text);
-          if (decoded is Map && decoded['access_token'] != null) {
-            final String token = '${decoded['access_token']}'.trim();
-            if (token.isNotEmpty) {
-              return token;
-            }
-          }
-        } on FormatException {
-          // Ignore malformed metadata response.
-        }
-      }
-    }
-
-    throw StateError(
-      'Unable to resolve Cloud Spanner access token. '
-      'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
-      'or login with `gcloud auth application-default login`.',
-    );
   }
 }
 
@@ -376,8 +318,8 @@ class _RestSpannerInstance implements SpannerInstance {
       '/instances/${Uri.encodeComponent(instanceId)}';
 
   @override
-  bool exists() {
-    final _ApiResponse response = client.request(
+  Future<bool> exists() async {
+    final _ApiResponse response = await client.request(
       method: 'GET',
       path: _instancePath,
     );
@@ -429,16 +371,12 @@ class _RestSpannerDatabase implements SpannerDatabase {
       'projects/${client.project}/instances/$instanceId/databases/$databaseId';
 
   @override
-  SpannerDatabaseDialect get databaseDialect {
-    if (_metadata.isEmpty) {
-      reload();
-    }
-    return _parseDialect(_string(_metadata['databaseDialect']));
-  }
+  SpannerDatabaseDialect get databaseDialect =>
+      _parseDialect(_string(_metadata['databaseDialect']));
 
   @override
-  bool exists() {
-    final _ApiResponse response = client.request(
+  Future<bool> exists() async {
+    final _ApiResponse response = await client.request(
       method: 'GET',
       path: _databasePath,
     );
@@ -466,14 +404,15 @@ class _RestSpannerDatabase implements SpannerDatabase {
   }
 
   @override
-  Iterable<SpannerTable> listTables({String schema = '_default'}) sync* {
-    final SpannerResultSet resultSet = snapshot().executeSql(
+  Future<Iterable<SpannerTable>> listTables({String schema = '_default'}) async {
+    final SpannerResultSet resultSet = await snapshot().executeSql(
       sql:
           'SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES '
           'WHERE TABLE_SCHEMA = @schema ORDER BY TABLE_NAME',
       params: <String, Object?>{'schema': schema},
       paramTypes: const <String, Object?>{'schema': 'STRING'},
     );
+    final List<SpannerTable> tables = <SpannerTable>[];
     for (final Object? row in resultSet.rows) {
       final List<Object?> values = _asRow(row);
       if (values.isEmpty) {
@@ -481,9 +420,10 @@ class _RestSpannerDatabase implements SpannerDatabase {
       }
       final String tableName = '${values.first}';
       if (tableName.isNotEmpty) {
-        yield SpannerTable(tableId: tableName);
+        tables.add(SpannerTable(tableId: tableName));
       }
     }
+    return tables;
   }
 
   @override
@@ -497,8 +437,8 @@ class _RestSpannerDatabase implements SpannerDatabase {
   }
 
   @override
-  void reload() {
-    _metadata = client.requestJson(
+  Future<void> reload() async {
+    _metadata = await client.requestJson(
       method: 'GET',
       path: _databasePath,
       acceptedStatusCodes: const <int>{200},
@@ -506,8 +446,8 @@ class _RestSpannerDatabase implements SpannerDatabase {
   }
 
   @override
-  SpannerUpdateDdlOperation updateDdl(List<String> statements) {
-    final Map<String, Object?> payload = client.requestJson(
+  Future<SpannerUpdateDdlOperation> updateDdl(List<String> statements) async {
+    final Map<String, Object?> payload = await client.requestJson(
       method: 'POST',
       path: '$_databasePath:updateDdl',
       body: <String, Object?>{'statements': statements},
@@ -542,12 +482,12 @@ class _RestSpannerSnapshot implements SpannerSnapshot {
   String? _sessionName;
 
   @override
-  SpannerResultSet executeSql({
+  Future<SpannerResultSet> executeSql({
     required String sql,
     Map<String, Object?>? params,
     Map<String, Object?>? paramTypes,
-  }) {
-    final String sessionName = _resolveSessionName();
+  }) async {
+    final String sessionName = await _resolveSessionName();
     try {
       final Map<String, Object?> body = <String, Object?>{
         'sql': sql,
@@ -558,7 +498,7 @@ class _RestSpannerSnapshot implements SpannerSnapshot {
                 MapEntry<String, Object?>(key, _toSpannerType(value)),
           ),
       };
-      final Map<String, Object?> payload = client.requestJson(
+      final Map<String, Object?> payload = await client.requestJson(
         method: 'POST',
         path: '/v1/$sessionName:executeSql',
         body: body,
@@ -568,17 +508,17 @@ class _RestSpannerSnapshot implements SpannerSnapshot {
       return _RestSpannerResultSet.fromResultSet(resultSet);
     } finally {
       if (!multiUse) {
-        _deleteSession(sessionName);
+        await _deleteSession(sessionName);
       }
     }
   }
 
-  String _resolveSessionName() {
+  Future<String> _resolveSessionName() async {
     if (multiUse && _sessionName != null) {
       return _sessionName!;
     }
 
-    final Map<String, Object?> payload = client.requestJson(
+    final Map<String, Object?> payload = await client.requestJson(
       method: 'POST',
       path: '/v1/$databaseName/sessions',
       queryParameters: databaseRole == null || databaseRole!.isEmpty
@@ -597,8 +537,8 @@ class _RestSpannerSnapshot implements SpannerSnapshot {
     return name;
   }
 
-  void _deleteSession(String sessionName) {
-    final _ApiResponse response = client.request(
+  Future<void> _deleteSession(String sessionName) async {
+    final _ApiResponse response = await client.request(
       method: 'DELETE',
       path: '/v1/$sessionName',
     );
@@ -687,13 +627,13 @@ class _RestSpannerUpdateDdlOperation implements SpannerUpdateDdlOperation {
   final String operationName;
 
   @override
-  void result() {
+  Future<void> result() async {
     if (operationName.isEmpty) {
       return;
     }
     const int maxAttempts = 180;
     for (int attempt = 0; attempt < maxAttempts; attempt += 1) {
-      final Map<String, Object?> payload = client.requestJson(
+      final Map<String, Object?> payload = await client.requestJson(
         method: 'GET',
         path: '/v1/$operationName',
         acceptedStatusCodes: const <int>{200},
@@ -708,7 +648,7 @@ class _RestSpannerUpdateDdlOperation implements SpannerUpdateDdlOperation {
         }
         return;
       }
-      sleep(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(seconds: 1));
     }
     throw TimeoutException(
       'Timed out waiting for Spanner operation `$operationName`.',
@@ -723,15 +663,15 @@ class _RestSpannerBatch implements SpannerBatch {
   final String databaseName;
 
   @override
-  void insertOrUpdate({
+  Future<void> insertOrUpdate({
     required String table,
     required List<String> columns,
     required List<List<Object?>> values,
-  }) {
+  }) async {
     if (values.isEmpty) {
       return;
     }
-    client.requestJson(
+    await client.requestJson(
       method: 'POST',
       path: '/v1/$databaseName:commit',
       body: <String, Object?>{

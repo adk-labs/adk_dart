@@ -24,8 +24,10 @@ Future<Map<String, Object?>> listTableNames({
     final SpannerDatabase database = instance.database(databaseId);
 
     final String schema = namedSchema.isEmpty ? '_default' : namedSchema;
-    final List<String> tables = database
-        .listTables(schema: schema)
+    final Iterable<SpannerTable> tableList = await database.listTables(
+      schema: schema,
+    );
+    final List<String> tables = tableList
         .map((SpannerTable table) => table.tableId)
         .toList(growable: false);
 
@@ -129,7 +131,7 @@ Future<Map<String, Object?>> getTableSchema({
     final Map<String, Object?> schema =
         (results['schema'] as Map<String, Object?>);
 
-    final SpannerResultSet columnsResultSet = snapshot.executeSql(
+    final SpannerResultSet columnsResultSet = await snapshot.executeSql(
       sql: columnsQuery,
       params: params,
       paramTypes: paramTypes,
@@ -152,7 +154,7 @@ Future<Map<String, Object?>> getTableSchema({
       };
     }
 
-    final SpannerResultSet keyResultSet = snapshot.executeSql(
+    final SpannerResultSet keyResultSet = await snapshot.executeSql(
       sql: keyColumnUsageQuery,
       params: params,
       paramTypes: paramTypes,
@@ -178,7 +180,7 @@ Future<Map<String, Object?>> getTableSchema({
     }
 
     final List<Object?> metadata = (results['metadata'] as List<Object?>);
-    final SpannerResultSet metadataResultSet = snapshot.executeSql(
+    final SpannerResultSet metadataResultSet = await snapshot.executeSql(
       sql: tableMetadataQuery,
       params: params,
       paramTypes: paramTypes,
@@ -248,7 +250,7 @@ Future<Map<String, Object?>> listTableIndexes({
 
     final List<Object?> indexes = <Object?>[];
     final SpannerSnapshot snapshot = database.snapshot();
-    final SpannerResultSet resultSet = snapshot.executeSql(
+    final SpannerResultSet resultSet = await snapshot.executeSql(
       sql: sqlQuery,
       params: params,
       paramTypes: paramTypes,
@@ -315,7 +317,7 @@ Future<Map<String, Object?>> listTableIndexColumns({
 
     final List<Object?> indexColumns = <Object?>[];
     final SpannerSnapshot snapshot = database.snapshot();
-    final SpannerResultSet resultSet = snapshot.executeSql(
+    final SpannerResultSet resultSet = await snapshot.executeSql(
       sql: sqlQuery,
       params: params,
       paramTypes: paramTypes,
@@ -378,7 +380,7 @@ Future<Map<String, Object?>> listNamedSchemas({
 
     final List<String> namedSchemas = <String>[];
     final SpannerSnapshot snapshot = database.snapshot();
-    final SpannerResultSet resultSet = snapshot.executeSql(sql: sqlQuery);
+    final SpannerResultSet resultSet = await snapshot.executeSql(sql: sqlQuery);
     for (final Object? row in resultSet.rows) {
       final List<Object?> values = _asRow(row);
       if (values.isEmpty) {

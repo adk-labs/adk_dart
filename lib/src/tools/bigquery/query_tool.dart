@@ -1,6 +1,7 @@
 /// BigQuery SQL execution helpers for ADK tool handlers.
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
@@ -8,8 +9,94 @@ import '../tool_context.dart';
 import 'client.dart';
 import 'config.dart';
 
-/// State key used to persist BigQuery protected-session metadata.
+/// State key used to persist BigQuery protected-session metadata (legacy).
 const String bigQuerySessionInfoKey = 'bigquery_session_info';
+
+const int _maxRememberedSessions = 1024;
+final LinkedHashMap<String, (String, String)> _bqSessions =
+    LinkedHashMap<String, (String, String)>();
+
+String _sessionCacheKey(ToolContext toolContext) {
+  final session = toolContext.session;
+  return '${session.appName}\u0000${session.userId}\u0000${session.id}';
+}
+
+(String, String)? _getRememberedSession(String key) {
+  final (String, String)? value = _bqSessions.remove(key);
+  if (value != null) {
+    _bqSessions[key] = value;
+  }
+  return value;
+}
+
+void _rememberSession(String key, String sessionId, String datasetId) {
+  _bqSessions.remove(key);
+  _bqSessions[key] = (sessionId, datasetId);
+  while (_bqSessions.length > _maxRememberedSessions) {
+    _bqSessions.remove(_bqSessions.keys.first);
+  }
+}
+
+/// Escapes backslashes and single quotes for SQL string literals.
+String _escapeSingleQuotes(String value) {
+  return value.replaceAll('\\', r'\\').replaceAll("'", r"\'");
+}
+
+/// Checks if [name] is a valid BigQuery table identifier.
+bool _isValidTableIdentifier(String name) {
+  return RegExp(r'^[A-Za-z0-9_.:-]+$').hasMatch(name);
+}
+
+/// Checks if [name] is a valid BigQuery column identifier.
+bool _isValidColumnIdentifier(String name) {
+  return RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(name);
+}
+
+/// Dry runs [subquery] and validates it is a `SELECT` statement.
+Future<Map<String, Object?>?> _validateSubquery({
+  required String subquery,
+  required String projectId,
+  required Object credentials,
+  required BigQueryToolConfig settings,
+  required String callerId,
+}) async {
+  try {
+    final BigQueryClient bqClient = getBigQueryClient(
+      project: projectId,
+      credentials: credentials,
+      location: settings.location,
+      userAgent: <String?>[
+        settings.applicationName,
+        callerId,
+      ].whereType<String>(),
+    );
+    final Map<String, String> jobLabels = settings.jobLabels == null
+        ? <String, String>{}
+        : Map<String, String>.from(settings.jobLabels!);
+    jobLabels['adk-bigquery-tool'] = callerId;
+    if (settings.applicationName != null &&
+        settings.applicationName!.isNotEmpty) {
+      jobLabels['adk-bigquery-application-name'] = settings.applicationName!;
+    }
+    final BigQueryQueryJob dryRunJob = await bqClient.query(
+      query: subquery,
+      project: projectId,
+      jobConfig: BigQueryQueryJobConfig(dryRun: true, labels: jobLabels),
+    );
+    if ((dryRunJob.statementType ?? '').toUpperCase() != 'SELECT') {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': 'Subquery must be a SELECT statement.',
+      };
+    }
+    return null;
+  } catch (error) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Subquery dry run validation failed: $error',
+    };
+  }
+}
 
 Future<Map<String, Object?>> _executeSql({
   required String projectId,
@@ -57,7 +144,7 @@ Future<Map<String, Object?>> _executeSql({
     }
 
     if (settings.writeMode == WriteMode.blocked) {
-      final BigQueryQueryJob dryRunQueryJob = bqClient.query(
+      final BigQueryQueryJob dryRunQueryJob = await bqClient.query(
         query: query,
         project: projectId,
         jobConfig: BigQueryQueryJobConfig(dryRun: true, labels: jobLabels),
@@ -69,17 +156,18 @@ Future<Map<String, Object?>> _executeSql({
         };
       }
     } else if (settings.writeMode == WriteMode.protected) {
-      final List<String>? existingSession = _readSessionInfo(
-        toolContext.state[bigQuerySessionInfoKey],
+      final String sessionKey = _sessionCacheKey(toolContext);
+      final (String, String)? existingSession = _getRememberedSession(
+        sessionKey,
       );
 
       String bqSessionId;
       String bqSessionDatasetId;
       if (existingSession != null) {
-        bqSessionId = existingSession[0];
-        bqSessionDatasetId = existingSession[1];
+        bqSessionId = existingSession.$1;
+        bqSessionDatasetId = existingSession.$2;
       } else {
-        final BigQueryQueryJob sessionCreatorJob = bqClient.query(
+        final BigQueryQueryJob sessionCreatorJob = await bqClient.query(
           query: 'SELECT 1',
           project: projectId,
           jobConfig: BigQueryQueryJobConfig(
@@ -98,17 +186,14 @@ Future<Map<String, Object?>> _executeSql({
           };
         }
 
-        toolContext.state[bigQuerySessionInfoKey] = <String>[
-          bqSessionId,
-          bqSessionDatasetId,
-        ];
+        _rememberSession(sessionKey, bqSessionId, bqSessionDatasetId);
       }
 
       connectionProperties.add(
         BigQueryConnectionProperty('session_id', bqSessionId),
       );
 
-      final BigQueryQueryJob dryRunQueryJob = bqClient.query(
+      final BigQueryQueryJob dryRunQueryJob = await bqClient.query(
         query: query,
         project: projectId,
         jobConfig: BigQueryQueryJobConfig(
@@ -122,7 +207,7 @@ Future<Map<String, Object?>> _executeSql({
       if (statementType != 'SELECT') {
         final String? destinationDatasetId =
             dryRunQueryJob.destination?.datasetId;
-        if (destinationDatasetId != null &&
+        if (destinationDatasetId == null ||
             destinationDatasetId != bqSessionDatasetId) {
           return <String, Object?>{
             'status': 'ERROR',
@@ -136,7 +221,7 @@ Future<Map<String, Object?>> _executeSql({
     }
 
     if (dryRun) {
-      final BigQueryQueryJob dryRunJob = bqClient.query(
+      final BigQueryQueryJob dryRunJob = await bqClient.query(
         query: query,
         project: projectId,
         jobConfig: BigQueryQueryJobConfig(
@@ -157,12 +242,13 @@ Future<Map<String, Object?>> _executeSql({
       maximumBytesBilled: settings.maximumBytesBilled,
     );
 
-    final Iterable<Map<String, Object?>> rowIterator = bqClient.queryAndWait(
-      query: query,
-      project: projectId,
-      jobConfig: jobConfig,
-      maxResults: settings.maxQueryResultRows,
-    );
+    final Iterable<Map<String, Object?>> rowIterator =
+        await bqClient.queryAndWait(
+          query: query,
+          project: projectId,
+          jobConfig: jobConfig,
+          maxResults: settings.maxQueryResultRows,
+        );
 
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
     for (final Map<String, Object?> row in rowIterator) {
@@ -234,9 +320,47 @@ Future<Map<String, Object?>> forecast({
   required Object credentials,
   required Object settings,
   required ToolContext toolContext,
-}) {
+}) async {
   const String model = 'TimesFM 2.0';
   const double confidenceLevel = 0.95;
+
+  final BigQueryToolConfig toolSettings = BigQueryToolConfig.fromObject(
+    settings,
+  );
+  final String trimmedHistory = historyData.trim();
+  final String upperHistory = trimmedHistory.toUpperCase();
+  final bool isHistoryQuery =
+      upperHistory.startsWith('SELECT') || upperHistory.startsWith('WITH');
+  if (isHistoryQuery) {
+    final Map<String, Object?>? validationError = await _validateSubquery(
+      subquery: trimmedHistory,
+      projectId: projectId,
+      credentials: credentials,
+      settings: toolSettings,
+      callerId: 'forecast',
+    );
+    if (validationError != null) {
+      return validationError;
+    }
+  } else if (!_isValidTableIdentifier(trimmedHistory)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid history_data table identifier: $historyData',
+    };
+  }
+
+  if (!_isValidColumnIdentifier(dataCol)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid data_col identifier: $dataCol',
+    };
+  }
+  if (!_isValidColumnIdentifier(timestampCol)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid timestamp_col identifier: $timestampCol',
+    };
+  }
 
   final String historyDataSource = _asTableOrSubquery(
     historyData,
@@ -246,20 +370,26 @@ Future<Map<String, Object?>> forecast({
   String query;
   if (idCols != null && idCols.isNotEmpty) {
     if (!idCols.every((Object? item) => item is String)) {
-      return Future<Map<String, Object?>>.value(<String, Object?>{
+      return <String, Object?>{
         'status': 'ERROR',
         'error_details': 'All elements in id_cols must be strings.',
-      });
+      };
+    }
+    if (!idCols.cast<String>().every(_isValidColumnIdentifier)) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': 'Invalid column identifier in id_cols.',
+      };
     }
 
     final String idColsStr =
-        '[${idCols.cast<String>().map((String col) => "'$col'").join(', ')}]';
+        '[${idCols.cast<String>().map((String col) => "'${_escapeSingleQuotes(col)}'").join(', ')}]';
     query =
         '''
   SELECT * FROM AI.FORECAST(
     $historyDataSource,
-    data_col => '$dataCol',
-    timestamp_col => '$timestampCol',
+    data_col => '${_escapeSingleQuotes(dataCol)}',
+    timestamp_col => '${_escapeSingleQuotes(timestampCol)}',
     model => '$model',
     id_cols => $idColsStr,
     horizon => $horizon,
@@ -271,8 +401,8 @@ Future<Map<String, Object?>> forecast({
         '''
   SELECT * FROM AI.FORECAST(
     $historyDataSource,
-    data_col => '$dataCol',
-    timestamp_col => '$timestampCol',
+    data_col => '${_escapeSingleQuotes(dataCol)}',
+    timestamp_col => '${_escapeSingleQuotes(timestampCol)}',
     model => '$model',
     horizon => $horizon,
     confidence_level => $confidenceLevel
@@ -284,7 +414,7 @@ Future<Map<String, Object?>> forecast({
     projectId: projectId,
     query: query,
     credentials: credentials,
-    settings: BigQueryToolConfig.fromObject(settings),
+    settings: toolSettings,
     toolContext: toolContext,
     callerId: 'forecast',
   );
@@ -309,6 +439,19 @@ Future<Map<String, Object?>> analyzeContribution({
       'error_details': 'All elements in dimension_id_cols must be strings.',
     };
   }
+  final List<String> dimensionCols = dimensionIdCols.cast<String>();
+  if (!dimensionCols.every(_isValidColumnIdentifier)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid column identifier in dimension_id_cols.',
+    };
+  }
+  if (!_isValidColumnIdentifier(isTestCol)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid is_test_col identifier: $isTestCol',
+    };
+  }
 
   final String upperPruning = pruningMethod.toUpperCase();
   if (upperPruning != 'NO_PRUNING' &&
@@ -319,16 +462,40 @@ Future<Map<String, Object?>> analyzeContribution({
     };
   }
 
+  final BigQueryToolConfig toolSettings = BigQueryToolConfig.fromObject(
+    settings,
+  );
+  final String trimmedInput = inputData.trim();
+  final String upperInput = trimmedInput.toUpperCase();
+  final bool isInputQuery =
+      upperInput.startsWith('SELECT') || upperInput.startsWith('WITH');
+  if (isInputQuery) {
+    final Map<String, Object?>? validationError = await _validateSubquery(
+      subquery: trimmedInput,
+      projectId: projectId,
+      credentials: credentials,
+      settings: toolSettings,
+      callerId: 'analyze_contribution',
+    );
+    if (validationError != null) {
+      return validationError;
+    }
+  } else if (!_isValidTableIdentifier(trimmedInput)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid input_data table identifier: $inputData',
+    };
+  }
+
   final String modelName = 'contribution_analysis_model_${_randomIdentifier()}';
 
-  final List<String> dimensionCols = dimensionIdCols.cast<String>();
   final String idColsStr =
-      '[${dimensionCols.map((String col) => "'$col'").join(', ')}]';
+      '[${dimensionCols.map((String col) => "'${_escapeSingleQuotes(col)}'").join(', ')}]';
 
   final String optionsStr = <String>[
     "MODEL_TYPE = 'CONTRIBUTION_ANALYSIS'",
-    "CONTRIBUTION_METRIC = '$contributionMetric'",
-    "IS_TEST_COL = '$isTestCol'",
+    "CONTRIBUTION_METRIC = '${_escapeSingleQuotes(contributionMetric)}'",
+    "IS_TEST_COL = '${_escapeSingleQuotes(isTestCol)}'",
     'DIMENSION_ID_COLS = $idColsStr',
     'TOP_K_INSIGHTS_BY_APRIORI_SUPPORT = $topKInsights',
     "PRUNING_METHOD = '$upperPruning'",
@@ -409,12 +576,53 @@ Future<Map<String, Object?>> detectAnomalies({
   required Object settings,
   required ToolContext toolContext,
 }) async {
+  if (!_isValidColumnIdentifier(timesSeriesTimestampCol)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details':
+          'Invalid times_series_timestamp_col identifier: '
+          '$timesSeriesTimestampCol',
+    };
+  }
+  if (!_isValidColumnIdentifier(timesSeriesDataCol)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details':
+          'Invalid times_series_data_col identifier: $timesSeriesDataCol',
+    };
+  }
+
+  final BigQueryToolConfig toolSettings = BigQueryToolConfig.fromObject(
+    settings,
+  );
+  final String trimmedHistory = historyData.trim();
+  final String upperHistory = trimmedHistory.toUpperCase();
+  final bool isHistoryQuery =
+      upperHistory.startsWith('SELECT') || upperHistory.startsWith('WITH');
+  if (isHistoryQuery) {
+    final Map<String, Object?>? validationError = await _validateSubquery(
+      subquery: trimmedHistory,
+      projectId: projectId,
+      credentials: credentials,
+      settings: toolSettings,
+      callerId: 'detect_anomalies',
+    );
+    if (validationError != null) {
+      return validationError;
+    }
+  } else if (!_isValidTableIdentifier(trimmedHistory)) {
+    return <String, Object?>{
+      'status': 'ERROR',
+      'error_details': 'Invalid history_data table identifier: $historyData',
+    };
+  }
+
   final String historyDataSource = _asTableOrSubquery(historyData);
 
   final List<String> options = <String>[
     "MODEL_TYPE = 'ARIMA_PLUS'",
-    "TIME_SERIES_TIMESTAMP_COL = '$timesSeriesTimestampCol'",
-    "TIME_SERIES_DATA_COL = '$timesSeriesDataCol'",
+    "TIME_SERIES_TIMESTAMP_COL = '${_escapeSingleQuotes(timesSeriesTimestampCol)}'",
+    "TIME_SERIES_DATA_COL = '${_escapeSingleQuotes(timesSeriesDataCol)}'",
     'HORIZON = $horizon',
   ];
 
@@ -428,8 +636,14 @@ Future<Map<String, Object?>> detectAnomalies({
       };
     }
     idCols = timesSeriesIdCols.cast<String>();
+    if (!idCols.every(_isValidColumnIdentifier)) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': 'Invalid column identifier in times_series_id_cols.',
+      };
+    }
     final String idColsStr =
-        '[${idCols.map((String col) => "'$col'").join(', ')}]';
+        '[${idCols.map((String col) => "'${_escapeSingleQuotes(col)}'").join(', ')}]';
     options.add('TIME_SERIES_ID_COL = $idColsStr');
   }
 
@@ -453,6 +667,27 @@ Future<Map<String, Object?>> detectAnomalies({
   ''';
 
   if (targetData != null && targetData.trim().isNotEmpty) {
+    final String trimmedTarget = targetData.trim();
+    final String upperTarget = trimmedTarget.toUpperCase();
+    final bool isTargetQuery =
+        upperTarget.startsWith('SELECT') || upperTarget.startsWith('WITH');
+    if (isTargetQuery) {
+      final Map<String, Object?>? validationError = await _validateSubquery(
+        subquery: trimmedTarget,
+        projectId: projectId,
+        credentials: credentials,
+        settings: toolSettings,
+        callerId: 'detect_anomalies',
+      );
+      if (validationError != null) {
+        return validationError;
+      }
+    } else if (!_isValidTableIdentifier(trimmedTarget)) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details': 'Invalid target_data table identifier: $targetData',
+      };
+    }
     final String targetDataSource = _asTableOrSubquery(
       targetData,
       forceSelect: true,
@@ -514,17 +749,6 @@ Future<Map<String, Object?>> detectAnomalies({
       'error_details': 'Error during anomaly detection: $error',
     };
   }
-}
-
-List<String>? _readSessionInfo(Object? rawValue) {
-  if (rawValue is List && rawValue.length >= 2) {
-    final String sessionId = '${rawValue[0]}';
-    final String datasetId = '${rawValue[1]}';
-    if (sessionId.isNotEmpty && datasetId.isNotEmpty) {
-      return <String>[sessionId, datasetId];
-    }
-  }
-  return null;
 }
 
 Object? _ensureJsonEncodable(Object? value) {

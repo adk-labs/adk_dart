@@ -4,6 +4,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
@@ -59,6 +62,307 @@ abstract interface class OciGenAiClient {
   Stream<Map<String, Object?>> chatStream(Map<String, Object?> chatDetails);
 }
 
+/// Parsed OCI CLI configuration profile (`~/.oci/config`).
+class OciConfig {
+  /// Creates an [OciConfig].
+  const OciConfig({
+    required this.tenancy,
+    required this.user,
+    required this.fingerprint,
+    required this.keyFile,
+    this.region,
+  });
+
+  /// Tenancy OCID.
+  final String tenancy;
+
+  /// User OCID.
+  final String user;
+
+  /// API key fingerprint.
+  final String fingerprint;
+
+  /// Path to the RSA PEM private key file.
+  final String keyFile;
+
+  /// Optional OCI region.
+  final String? region;
+
+  /// Key ID formatted as `<tenancy>/<user>/<fingerprint>`.
+  String get keyId => '$tenancy/$user/$fingerprint';
+
+  /// Parses an OCI config INI string for [profile] (defaults to `'DEFAULT'`).
+  static OciConfig parse(String iniContent, {String profile = 'DEFAULT'}) {
+    String? currentSection;
+    final Map<String, String> values = <String, String>{};
+    for (final String rawLine in iniContent.split('\n')) {
+      final String line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) {
+        continue;
+      }
+      if (line.startsWith('[') && line.endsWith(']')) {
+        currentSection = line.substring(1, line.length - 1).trim();
+        continue;
+      }
+      if (currentSection == profile) {
+        final int eq = line.indexOf('=');
+        if (eq > 0) {
+          final String key = line.substring(0, eq).trim();
+          final String value = line.substring(eq + 1).trim();
+          values[key] = value;
+        }
+      }
+    }
+    final String tenancy = values['tenancy'] ?? '';
+    final String user = values['user'] ?? '';
+    final String fingerprint = values['fingerprint'] ?? '';
+    String keyFile = values['key_file'] ?? '';
+    if (keyFile.startsWith('~/')) {
+      final String home = Platform.environment['HOME'] ?? '';
+      if (home.isNotEmpty) {
+        keyFile = '$home/${keyFile.substring(2)}';
+      }
+    }
+    if (tenancy.isEmpty ||
+        user.isEmpty ||
+        fingerprint.isEmpty ||
+        keyFile.isEmpty) {
+      throw StateError(
+        'OCI config profile "$profile" is missing required fields '
+        '(tenancy, user, fingerprint, key_file).',
+      );
+    }
+    return OciConfig(
+      tenancy: tenancy,
+      user: user,
+      fingerprint: fingerprint,
+      keyFile: keyFile,
+      region: values['region'],
+    );
+  }
+
+  /// Loads an [OciConfig] from [configPath] (defaults to `OCI_CONFIG_FILE` or `~/.oci/config`).
+  static OciConfig? loadFromFile({
+    String? configPath,
+    String profile = 'DEFAULT',
+  }) {
+    final String home = Platform.environment['HOME'] ?? '';
+    final String resolvedPath =
+        configPath ??
+        Platform.environment['OCI_CONFIG_FILE'] ??
+        (home.isNotEmpty ? '$home/.oci/config' : '');
+    if (resolvedPath.isEmpty) {
+      return null;
+    }
+    final File file = File(resolvedPath);
+    if (!file.existsSync()) {
+      return null;
+    }
+    return parse(file.readAsStringSync(), profile: profile);
+  }
+}
+
+/// Signs OCI REST requests using OCI HTTP Request Signatures (`rsa-sha256`).
+class OciRequestSigner {
+  /// Creates an [OciRequestSigner] from [config] and PEM private key text.
+  OciRequestSigner({required this.config, required String privateKeyPem})
+    : _rsaKey = _parseRsaPrivateKeyPem(privateKeyPem);
+
+  /// Loads [OciRequestSigner] from [config] by reading `config.keyFile`.
+  factory OciRequestSigner.fromConfig(OciConfig config) {
+    final String pem = File(config.keyFile).readAsStringSync();
+    return OciRequestSigner(config: config, privateKeyPem: pem);
+  }
+
+  /// OCI configuration used for `keyId`.
+  final OciConfig config;
+  final _RsaPrivateKey _rsaKey;
+
+  /// Computes OCI HTTP signature headers (`date`, `host`, `x-content-sha256`, `authorization`).
+  Map<String, String> signRequest({
+    required String method,
+    required Uri uri,
+    required List<int> bodyBytes,
+    String contentType = 'application/json',
+    DateTime? now,
+  }) {
+    final DateTime utcNow = (now ?? DateTime.now()).toUtc();
+    final String dateHeader = HttpDate.format(utcNow);
+    final String hostHeader = uri.hasPort && uri.port != 443 && uri.port != 80
+        ? '${uri.host}:${uri.port}'
+        : uri.host;
+    final String contentSha256 = base64Encode(
+      sha256.convert(bodyBytes).bytes,
+    );
+    final String target =
+        '${uri.path.isEmpty ? '/' : uri.path}'
+        '${uri.hasQuery ? '?${uri.query}' : ''}';
+    final String requestTarget = '${method.toLowerCase()} $target';
+
+    final List<String> headerNames = <String>[
+      '(request-target)',
+      'date',
+      'host',
+      if (bodyBytes.isNotEmpty) ...<String>[
+        'x-content-sha256',
+        'content-type',
+        'content-length',
+      ],
+    ];
+
+    final List<String> signingLines = <String>[
+      '(request-target): $requestTarget',
+      'date: $dateHeader',
+      'host: $hostHeader',
+      if (bodyBytes.isNotEmpty) ...<String>[
+        'x-content-sha256: $contentSha256',
+        'content-type: $contentType',
+        'content-length: ${bodyBytes.length}',
+      ],
+    ];
+    final String signingString = signingLines.join('\n');
+    final String signatureB64 = base64Encode(
+      _signRsaSha256(_rsaKey, utf8.encode(signingString)),
+    );
+    final String authHeader =
+        'Signature version="1",'
+        'keyId="${config.keyId}",'
+        'algorithm="rsa-sha256",'
+        'headers="${headerNames.join(' ')}",'
+        'signature="$signatureB64"';
+
+    return <String, String>{
+      'date': dateHeader,
+      'host': hostHeader,
+      if (bodyBytes.isNotEmpty) 'x-content-sha256': contentSha256,
+      'authorization': authHeader,
+    };
+  }
+}
+
+class _RsaPrivateKey {
+  const _RsaPrivateKey({required this.modulus, required this.privateExponent});
+  final BigInt modulus;
+  final BigInt privateExponent;
+}
+
+_RsaPrivateKey _parseRsaPrivateKeyPem(String pem) {
+  final String normalized = pem
+      .replaceAll('\r\n', '\n')
+      .split('\n')
+      .where((String line) => !line.startsWith('-----') && line.trim().isNotEmpty)
+      .join();
+  final Uint8List der = Uint8List.fromList(base64Decode(normalized));
+  final ({List<int> bytes, int nextOffset, int tag}) root = _readDerTlv(der, 0);
+  if (root.tag != 0x30) {
+    throw const FormatException('Expected ASN.1 SEQUENCE for RSA private key.');
+  }
+  final List<({List<int> bytes, int nextOffset, int tag})> fields =
+      _readDerSequence(root.bytes);
+  // PKCS#8 PrivateKeyInfo: [version, algorithm, privateKey OCTET STRING]
+  if (fields.length >= 3 && fields[2].tag == 0x04) {
+    final ({List<int> bytes, int nextOffset, int tag}) inner = _readDerTlv(
+      Uint8List.fromList(fields[2].bytes),
+      0,
+    );
+    final List<({List<int> bytes, int nextOffset, int tag})> rsaFields =
+        _readDerSequence(inner.bytes);
+    return _rsaFromPkcs1Fields(rsaFields);
+  }
+  // PKCS#1 RSAPrivateKey: [version, modulus, publicExp, privateExp, ...]
+  return _rsaFromPkcs1Fields(fields);
+}
+
+_RsaPrivateKey _rsaFromPkcs1Fields(
+  List<({List<int> bytes, int nextOffset, int tag})> fields,
+) {
+  if (fields.length < 4 || fields[1].tag != 0x02 || fields[3].tag != 0x02) {
+    throw const FormatException('Invalid PKCS#1 RSA private key structure.');
+  }
+  return _RsaPrivateKey(
+    modulus: _bytesToBigInt(fields[1].bytes),
+    privateExponent: _bytesToBigInt(fields[3].bytes),
+  );
+}
+
+List<({List<int> bytes, int nextOffset, int tag})> _readDerSequence(
+  List<int> seqBytes,
+) {
+  final Uint8List data = Uint8List.fromList(seqBytes);
+  final List<({List<int> bytes, int nextOffset, int tag})> items =
+      <({List<int> bytes, int nextOffset, int tag})>[];
+  int offset = 0;
+  while (offset < data.length) {
+    final ({List<int> bytes, int nextOffset, int tag}) tlv = _readDerTlv(
+      data,
+      offset,
+    );
+    items.add(tlv);
+    offset = tlv.nextOffset;
+  }
+  return items;
+}
+
+({List<int> bytes, int nextOffset, int tag}) _readDerTlv(
+  Uint8List data,
+  int offset,
+) {
+  final int tag = data[offset++];
+  int length = data[offset++];
+  if ((length & 0x80) != 0) {
+    final int numBytes = length & 0x7f;
+    length = 0;
+    for (int i = 0; i < numBytes; i += 1) {
+      length = (length << 8) | data[offset++];
+    }
+  }
+  final List<int> bytes = data.sublist(offset, offset + length);
+  return (tag: tag, bytes: bytes, nextOffset: offset + length);
+}
+
+Uint8List _signRsaSha256(_RsaPrivateKey key, List<int> message) {
+  final List<int> digest = sha256.convert(message).bytes;
+  const List<int> sha256DigestInfoPrefix = <int>[
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+    0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+  ];
+  final List<int> t = <int>[...sha256DigestInfoPrefix, ...digest];
+  final int k = (key.modulus.bitLength + 7) ~/ 8;
+  final int psLen = k - t.length - 3;
+  if (psLen < 8) {
+    throw StateError('RSA modulus too short for SHA-256 signature.');
+  }
+  final Uint8List em = Uint8List(k);
+  em[0] = 0x00;
+  em[1] = 0x01;
+  for (int i = 2; i < 2 + psLen; i += 1) {
+    em[i] = 0xff;
+  }
+  em[2 + psLen] = 0x00;
+  em.setRange(3 + psLen, k, t);
+  final BigInt m = _bytesToBigInt(em);
+  final BigInt s = m.modPow(key.privateExponent, key.modulus);
+  return _bigIntToBytes(s, k);
+}
+
+BigInt _bytesToBigInt(List<int> bytes) {
+  BigInt result = BigInt.zero;
+  for (final int b in bytes) {
+    result = (result << 8) | BigInt.from(b & 0xff);
+  }
+  return result;
+}
+
+Uint8List _bigIntToBytes(BigInt value, int length) {
+  final Uint8List out = Uint8List(length);
+  BigInt v = value;
+  for (int i = length - 1; i >= 0; i -= 1) {
+    out[i] = (v & BigInt.from(0xff)).toInt();
+    v = v >> 8;
+  }
+  return out;
+}
+
 /// Default HTTP/SSE implementation of [OciGenAiClient].
 ///
 /// ```dart
@@ -72,6 +376,9 @@ class HttpOciGenAiClient implements OciGenAiClient {
   HttpOciGenAiClient({
     this.serviceEndpoint = defaultOciServiceEndpoint,
     this.bearerToken,
+    this.signer,
+    this.configPath,
+    this.configProfile = 'DEFAULT',
     this.defaultHeaders = const <String, String>{},
     HttpClient Function()? httpClientFactory,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
@@ -82,10 +389,38 @@ class HttpOciGenAiClient implements OciGenAiClient {
   /// Optional bearer token or session token for authentication.
   final String? bearerToken;
 
+  /// Optional explicit OCI HTTP request signer.
+  final OciRequestSigner? signer;
+
+  /// Optional path to `~/.oci/config`.
+  final String? configPath;
+
+  /// OCI config profile name (defaults to `'DEFAULT'`).
+  final String configProfile;
+
   /// Additional HTTP headers included on every request.
   final Map<String, String> defaultHeaders;
 
   final HttpClient Function() _httpClientFactory;
+  OciRequestSigner? _cachedSigner;
+
+  OciRequestSigner? _resolveSigner() {
+    if (signer != null) {
+      return signer;
+    }
+    if (_cachedSigner != null) {
+      return _cachedSigner;
+    }
+    final OciConfig? loaded = OciConfig.loadFromFile(
+      configPath: configPath,
+      profile: configProfile,
+    );
+    if (loaded != null) {
+      _cachedSigner = OciRequestSigner.fromConfig(loaded);
+      return _cachedSigner;
+    }
+    return null;
+  }
 
   Uri _buildChatUri() {
     final String normalized = serviceEndpoint.endsWith('/')
@@ -94,16 +429,31 @@ class HttpOciGenAiClient implements OciGenAiClient {
     return Uri.parse('$normalized/20231130/actions/chat');
   }
 
-  void _applyHeaders(HttpClientRequest request, {required bool stream}) {
+  void _applyHeaders(
+    HttpClientRequest request, {
+    required bool stream,
+    required Uri uri,
+    required List<int> bodyBytes,
+  }) {
     request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
     request.headers.set(
       HttpHeaders.acceptHeader,
       stream ? 'text/event-stream' : 'application/json',
     );
-    final String? token =
-        bearerToken ?? Platform.environment['OCI_SESSION_TOKEN'];
-    if (token != null && token.isNotEmpty) {
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    final OciRequestSigner? resolvedSigner = _resolveSigner();
+    if (resolvedSigner != null) {
+      final Map<String, String> sigHeaders = resolvedSigner.signRequest(
+        method: 'POST',
+        uri: uri,
+        bodyBytes: bodyBytes,
+      );
+      sigHeaders.forEach(request.headers.set);
+    } else {
+      final String? token =
+          bearerToken ?? Platform.environment['OCI_SESSION_TOKEN'];
+      if (token != null && token.isNotEmpty) {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
     }
     defaultHeaders.forEach(request.headers.set);
   }
@@ -111,18 +461,18 @@ class HttpOciGenAiClient implements OciGenAiClient {
   @override
   Future<Map<String, Object?>> chat(Map<String, Object?> chatDetails) async {
     final HttpClient httpClient = _httpClientFactory();
+    final Uri uri = _buildChatUri();
+    final List<int> bodyBytes = utf8.encode(jsonEncode(chatDetails));
     try {
-      final HttpClientRequest request = await httpClient.postUrl(
-        _buildChatUri(),
-      );
-      _applyHeaders(request, stream: false);
-      request.add(utf8.encode(jsonEncode(chatDetails)));
+      final HttpClientRequest request = await httpClient.postUrl(uri);
+      _applyHeaders(request, stream: false, uri: uri, bodyBytes: bodyBytes);
+      request.add(bodyBytes);
       final HttpClientResponse response = await request.close();
       final String bodyText = await utf8.decoder.bind(response).join();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
           'OCI Generative AI request failed (${response.statusCode}): $bodyText',
-          uri: _buildChatUri(),
+          uri: uri,
         );
       }
       if (bodyText.trim().isEmpty) {
@@ -145,12 +495,12 @@ class HttpOciGenAiClient implements OciGenAiClient {
     Map<String, Object?> chatDetails,
   ) async* {
     final HttpClient httpClient = _httpClientFactory();
+    final Uri uri = _buildChatUri();
+    final List<int> bodyBytes = utf8.encode(jsonEncode(chatDetails));
     try {
-      final HttpClientRequest request = await httpClient.postUrl(
-        _buildChatUri(),
-      );
-      _applyHeaders(request, stream: true);
-      request.add(utf8.encode(jsonEncode(chatDetails)));
+      final HttpClientRequest request = await httpClient.postUrl(uri);
+      _applyHeaders(request, stream: true, uri: uri, bodyBytes: bodyBytes);
+      request.add(bodyBytes);
       final HttpClientResponse response = await request.close();
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final String bodyText = await utf8.decoder.bind(response).join();

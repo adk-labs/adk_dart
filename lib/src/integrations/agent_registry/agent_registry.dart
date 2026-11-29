@@ -21,10 +21,10 @@ import '../../utils/google_client_headers.dart';
 export '../agent_identity/agent_identity.dart' show GcpAuthProviderScheme;
 
 const String _agentRegistryBaseUrl =
-    'https://agentregistry.googleapis.com/v1alpha';
+    'https://agentregistry.googleapis.com/v1';
 const String _gcpMcpServerDestinationIdKey = 'gcp.mcp.server.destination.id';
 const String _runtimeReferenceAttribute =
-    'apphub.googleapis.com/RuntimeReference';
+    'agentregistry.googleapis.com/system/RuntimeReference';
 
 /// Selects the `authProviderBinding` from the most recently updated binding.
 Map<String, Object?>? selectAuthProviderBinding(
@@ -174,8 +174,10 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
     this.authScheme,
     this.authCredential,
     this.continueUri,
+    AgentRegistry? bindingRegistry,
     AuthConfig? authConfig,
-  }) : super(
+  }) : _bindingRegistry = bindingRegistry,
+       super(
          authConfig:
              authConfig ??
              _buildAuthConfig(
@@ -202,6 +204,70 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
   /// Optional caller-supplied continue URI preserved across rebinds.
   final String? continueUri;
 
+  AgentRegistry? _bindingRegistry;
+  AuthConfig? _reboundAuthConfig;
+  Future<void>? _rebindInFlight;
+
+  @override
+  AuthConfig? getAuthConfig() {
+    if (_bindingRegistry != null &&
+        (Platform.environment['GOOGLE_CLOUD_AGENT_ENGINE_ID'] ?? '').isNotEmpty) {
+      unawaited(rebindForDeployment());
+    }
+    return (_reboundAuthConfig ?? super.getAuthConfig())?.copyWith();
+  }
+
+  /// Re-resolves the auth binding for an Agent Engine deployment.
+  Future<void> rebindForDeployment([AgentRegistry? registry]) async {
+    final AgentRegistry? targetRegistry = registry ?? _bindingRegistry;
+    if (targetRegistry == null) {
+      return;
+    }
+    if (_rebindInFlight != null) {
+      await _rebindInFlight;
+      return;
+    }
+    final Future<void> task = _performRebind(targetRegistry);
+    _rebindInFlight = task;
+    try {
+      await task;
+    } finally {
+      if (identical(_rebindInFlight, task)) {
+        _rebindInFlight = null;
+      }
+      _bindingRegistry = null;
+    }
+  }
+
+  Future<void> _performRebind(AgentRegistry registry) async {
+    final String? resourceId = (mcpServerId != null && mcpServerId!.isNotEmpty)
+        ? mcpServerId
+        : destinationResourceId;
+    if (resourceId == null || resourceId.isEmpty) {
+      return;
+    }
+    try {
+      final String? deployedAgentId = await registry.getDeployedAgentId();
+      if (deployedAgentId == null || deployedAgentId.isEmpty) {
+        return;
+      }
+      final GcpAuthProviderScheme? reboundScheme = await registry
+          .resolveAuthProviderScheme(
+            resourceId,
+            deployedAgentId,
+            continueUri: continueUri,
+          );
+      if (reboundScheme != null) {
+        _reboundAuthConfig = _buildAuthConfig(
+          authScheme: reboundScheme,
+          authCredential: authCredential,
+        );
+      }
+    } catch (_) {
+      // Keep the auth provider chosen at deploy time if lookup fails.
+    }
+  }
+
   /// Resolves dynamic headers for [readonlyContext], awaiting [asyncHeaderProvider]
   /// when present.
   Future<Map<String, String>> resolveHeaders(
@@ -220,6 +286,11 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
 
   @override
   Future<List<BaseTool>> getTools({ReadonlyContext? readonlyContext}) async {
+    if (_bindingRegistry != null &&
+        (Platform.environment['GOOGLE_CLOUD_AGENT_ENGINE_ID'] ?? '')
+            .isNotEmpty) {
+      await rebindForDeployment();
+    }
     final List<BaseTool> tools = await super.getTools(
       readonlyContext: readonlyContext,
     );
@@ -427,7 +498,7 @@ class AgentRegistry {
     Object? authScheme,
     AuthCredential? authCredential,
     String? continueUri,
-    bool resolveBindings = false,
+    bool resolveBindings = true,
   }) async {
     final Map<String, Object?> serverDetails = await getMcpServer(
       mcpServerName,
@@ -512,6 +583,7 @@ class AgentRegistry {
       authScheme: resolvedAuthScheme,
       authCredential: authCredential,
       continueUri: continueUri,
+      bindingRegistry: resolveBindings && authScheme == null ? this : null,
     );
   }
 
@@ -613,6 +685,98 @@ class AgentRegistry {
     }
   }
 
+  String? _deployedAgentId;
+
+  /// Returns the Agent Registry ID of the Agent Engine deployment, if found.
+  Future<String?> getDeployedAgentId() async {
+    if (_deployedAgentId != null && _deployedAgentId!.isNotEmpty) {
+      return _deployedAgentId;
+    }
+    final String? engineId =
+        Platform.environment['GOOGLE_CLOUD_AGENT_ENGINE_ID'];
+    final String? engineLocation =
+        Platform.environment['GOOGLE_CLOUD_AGENT_ENGINE_LOCATION'];
+    if (engineId == null ||
+        engineId.isEmpty ||
+        engineLocation == null ||
+        engineLocation.isEmpty) {
+      return null;
+    }
+    final String runtimePath =
+        '/locations/$engineLocation/reasoningEngines/$engineId';
+    final Map<String, Object?> data = await _makeRequest(
+      'agents',
+      params: <String, String>{
+        'filter':
+            'attributes."$_runtimeReferenceAttribute".uri:"$runtimePath"',
+      },
+    );
+    final Object? agents = data['agents'];
+    if (agents is List) {
+      for (final Object? agent in agents) {
+        if (agent is! Map) {
+          continue;
+        }
+        final Object? attrs = agent['attributes'];
+        final Object? runtimeRef = attrs is Map
+            ? attrs[_runtimeReferenceAttribute]
+            : null;
+        final String uri = runtimeRef is Map
+            ? _readString(runtimeRef['uri'])
+            : '';
+        if (uri.contains(runtimePath)) {
+          final String id = _readString(agent['agentId']);
+          if (id.isNotEmpty) {
+            _deployedAgentId = id;
+            return id;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Lists registered endpoints.
+  Future<Map<String, Object?>> listEndpoints({
+    String? filter,
+    int? pageSize,
+    String? pageToken,
+  }) {
+    return _makeRequest(
+      'endpoints',
+      params: <String, String>{
+        if (filter != null && filter.isNotEmpty) 'filter': filter,
+        if (pageSize != null) 'pageSize': '$pageSize',
+        if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
+      },
+    );
+  }
+
+  /// Retrieves details of a specific endpoint by resource [name].
+  Future<Map<String, Object?>> getEndpoint(String name) {
+    return _makeRequest(name);
+  }
+
+  /// Retrieves and parses an endpoint into a model resource name.
+  Future<String> getModelName(String endpointName) async {
+    final Map<String, Object?> endpointDetails = await getEndpoint(endpointName);
+    String? uri = getConnectionUri(endpointDetails);
+    if (uri == null || uri.isEmpty) {
+      throw StateError(
+        'Connection URI not found for endpoint: $endpointName',
+      );
+    }
+    uri = uri.replaceFirst(RegExp(r':\w+$'), '');
+    if (uri.startsWith('projects/')) {
+      return uri;
+    }
+    final Match? match = RegExp(r'(projects/.+)').firstMatch(uri);
+    if (match != null) {
+      return match.group(1)!;
+    }
+    return uri;
+  }
+
   /// Lists registered A2A agents.
   Future<Map<String, Object?>> listAgents({
     String? filter,
@@ -683,7 +847,7 @@ class AgentRegistry {
     Object? authScheme,
     AuthCredential? authCredential,
     String? continueUri,
-    bool resolveBindings = false,
+    bool resolveBindings = true,
   }) async {
     final Map<String, Object?> agentInfo = await getAgentInfo(agentName);
     final String? agentId = switch (agentInfo['agentId']) {
@@ -845,8 +1009,8 @@ class AgentRegistry {
 
   Uri _buildRequestUri(String path, {Map<String, String>? params}) {
     final String resolvedPath = path.startsWith('projects/')
-        ? '/v1alpha/$path'
-        : '/v1alpha/$_basePath/$path';
+        ? '/v1/$path'
+        : '/v1/$_basePath/$path';
     return Uri.parse(_agentRegistryBaseUrl).replace(
       path: resolvedPath,
       queryParameters: params == null || params.isEmpty ? null : params,

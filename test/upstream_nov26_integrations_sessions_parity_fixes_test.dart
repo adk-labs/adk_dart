@@ -100,6 +100,59 @@ class _EchoUserSessionModel extends BaseLlm {
   }
 }
 
+class _InMemoryBytesAgentEngineClient implements AgentEngineEnvironmentClient {
+  _InMemoryBytesAgentEngineClient(this.store);
+
+  final Map<String, List<int>> store;
+
+  @override
+  Future<String> createSandbox({
+    required String agentEngineResourceName,
+    String? sandboxConfig,
+    Duration? ttl,
+  }) async => '$agentEngineResourceName/sandboxes/mem';
+
+  @override
+  Future<void> deleteSandbox(String sandboxResourceName) async {}
+
+  @override
+  Future<EnvironmentExecutionResult> execute({
+    required String sandboxResourceName,
+    required String command,
+    String? workingDir,
+    Duration? timeout,
+    Map<String, String>? envVars,
+  }) async => const EnvironmentExecutionResult(exitCode: 0);
+
+  @override
+  Future<String> getSandboxState(String sandboxResourceName) async =>
+      AgentEngineEnvironment.sandboxStateRunning;
+
+  @override
+  Future<void> pauseSandbox(String sandboxResourceName) async {}
+
+  @override
+  Future<Uint8List> readFile({
+    required String sandboxResourceName,
+    required String path,
+  }) async => Uint8List.fromList(store[path]!);
+
+  @override
+  Future<void> resumeSandbox(String sandboxResourceName) async {}
+
+  @override
+  Future<void> waitUntilRunning(String sandboxResourceName) async {}
+
+  @override
+  Future<void> writeFile({
+    required String sandboxResourceName,
+    required String path,
+    required List<int> bytes,
+  }) async {
+    store[path] = List<int>.from(bytes);
+  }
+}
+
 void main() {
   group('1. OpenAIDecisionsClassifier upstream parity (aa98d180b)', () {
     test('rejects null question instructions before sending request', () async {
@@ -379,19 +432,23 @@ void main() {
         agentEngineResourceName: 'projects/p/locations/us-central1/reasoningEngines/1',
         client: client,
       );
+      await env.initialize();
 
       final List<int> actual = await env.readFile('/workspace/big.bin');
       expect(sliceIndices, <int>[0, 1, 2]);
       expect(actual, equals(expectedBytes));
     });
 
-    test('in-memory fallback readFile supports files larger than 1 MiB', () async {
-      final AgentEngineEnvironment env = AgentEngineEnvironment(
-        agentEngineResourceName: 'projects/p/locations/us-central1/reasoningEngines/1',
-      );
+    test('readFile supports files larger than 1 MiB via client', () async {
       final Uint8List big = Uint8List.fromList(
         List<int>.generate(1024 * 1024 + 42, (int i) => i & 0xff),
       );
+      final Map<String, List<int>> store = <String, List<int>>{};
+      final AgentEngineEnvironment env = AgentEngineEnvironment(
+        agentEngineResourceName: 'projects/p/locations/us-central1/reasoningEngines/1',
+        client: _InMemoryBytesAgentEngineClient(store),
+      );
+      await env.initialize();
       await env.writeBytes('/workspace/big_mem.bin', big);
       final List<int> readBack = await env.readFile('/workspace/big_mem.bin');
       expect(readBack, equals(big));

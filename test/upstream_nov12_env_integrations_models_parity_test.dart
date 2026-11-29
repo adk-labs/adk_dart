@@ -629,7 +629,13 @@ void main() {
         expect(daytonaEnv.isInitialized, isFalse);
 
         // E2BEnvironment (in-memory default client)
-        final E2BEnvironment e2bEnv = E2BEnvironment(apiKey: 'e2b-key');
+        final E2BEnvironment e2bEnv = E2BEnvironment(
+          apiKey: 'e2b-key',
+          client: HttpE2BSandboxClient(
+            apiKey: 'e2b-key',
+            useRemoteHttp: false,
+          ),
+        );
         await e2bEnv.initialize(ctx: ctx);
         expect(e2bEnv.isInitialized, isTrue);
         await e2bEnv.writeFile('/home/user/f.txt', 'e2b-data', ctx: ctx);

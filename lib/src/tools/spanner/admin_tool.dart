@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../_google_access_token.dart';
 import '../_google_auth_token.dart';
 import '../../version.dart';
 import 'spanner_credentials.dart';
@@ -16,16 +17,16 @@ const String spannerAdminUserAgent =
 /// REST-style client for Spanner admin APIs.
 abstract class SpannerAdminClient {
   /// Lists instance ids within the configured project.
-  Iterable<String> listInstances();
+  FutureOr<Iterable<String>> listInstances();
 
   /// Returns instance details for [instanceId].
-  Map<String, Object?> getInstance(String instanceId);
+  FutureOr<Map<String, Object?>> getInstance(String instanceId);
 
   /// Lists instance config ids within the configured project.
-  Iterable<String> listInstanceConfigs();
+  FutureOr<Iterable<String>> listInstanceConfigs();
 
   /// Returns instance config details for [configId].
-  Map<String, Object?> getInstanceConfig(String configId);
+  FutureOr<Map<String, Object?>> getInstanceConfig(String configId);
 
   /// Creates a new instance and waits for completion.
   FutureOr<void> createInstance({
@@ -36,7 +37,7 @@ abstract class SpannerAdminClient {
   });
 
   /// Lists database ids within [instanceId].
-  Iterable<String> listDatabases(String instanceId);
+  FutureOr<Iterable<String>> listDatabases(String instanceId);
 
   /// Creates a database and waits for completion.
   FutureOr<void> createDatabase({
@@ -94,9 +95,10 @@ Future<Map<String, Object?>> listInstances({
       project: projectId,
       credentials: credentials,
     );
+    final Iterable<String> instances = await client.listInstances();
     return <String, Object?>{
       'status': 'SUCCESS',
-      'results': client.listInstances().toList(growable: false),
+      'results': instances.toList(growable: false),
     };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -116,7 +118,7 @@ Future<Map<String, Object?>> getInstance({
     );
     return <String, Object?>{
       'status': 'SUCCESS',
-      'results': client.getInstance(instanceId),
+      'results': await client.getInstance(instanceId),
     };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -133,9 +135,10 @@ Future<Map<String, Object?>> listInstanceConfigs({
       project: projectId,
       credentials: credentials,
     );
+    final Iterable<String> configs = await client.listInstanceConfigs();
     return <String, Object?>{
       'status': 'SUCCESS',
-      'results': client.listInstanceConfigs().toList(growable: false),
+      'results': configs.toList(growable: false),
     };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -155,7 +158,7 @@ Future<Map<String, Object?>> getInstanceConfig({
     );
     return <String, Object?>{
       'status': 'SUCCESS',
-      'results': client.getInstanceConfig(configId),
+      'results': await client.getInstanceConfig(configId),
     };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -202,9 +205,10 @@ Future<Map<String, Object?>> listDatabases({
       project: projectId,
       credentials: credentials,
     );
+    final Iterable<String> databases = await client.listDatabases(instanceId);
     return <String, Object?>{
       'status': 'SUCCESS',
-      'results': client.listDatabases(instanceId).toList(growable: false),
+      'results': databases.toList(growable: false),
     };
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -263,15 +267,16 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
   }
 
   @override
-  Iterable<String> listInstances() sync* {
-    final Map<String, Object?> response = requestJson(
+  Future<Iterable<String>> listInstances() async {
+    final Map<String, Object?> response = await requestJson(
       method: 'GET',
       path: '/v1/projects/$project/instances',
     );
     final Object? instances = response['instances'];
     if (instances is! List) {
-      return;
+      return const <String>[];
     }
+    final List<String> results = <String>[];
     for (final Object? item in instances) {
       if (item is! Map) {
         continue;
@@ -280,13 +285,14 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
       if (name == null) {
         continue;
       }
-      yield '$name'.split('/').last;
+      results.add('$name'.split('/').last);
     }
+    return results;
   }
 
   @override
-  Map<String, Object?> getInstance(String instanceId) {
-    final Map<String, Object?> instance = requestJson(
+  Future<Map<String, Object?>> getInstance(String instanceId) async {
+    final Map<String, Object?> instance = await requestJson(
       method: 'GET',
       path: '/v1/projects/$project/instances/$instanceId',
     );
@@ -301,15 +307,16 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
   }
 
   @override
-  Iterable<String> listInstanceConfigs() sync* {
-    final Map<String, Object?> response = requestJson(
+  Future<Iterable<String>> listInstanceConfigs() async {
+    final Map<String, Object?> response = await requestJson(
       method: 'GET',
       path: '/v1/projects/$project/instanceConfigs',
     );
     final Object? configs = response['instanceConfigs'];
     if (configs is! List) {
-      return;
+      return const <String>[];
     }
+    final List<String> results = <String>[];
     for (final Object? item in configs) {
       if (item is! Map) {
         continue;
@@ -318,13 +325,14 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
       if (name == null) {
         continue;
       }
-      yield '$name'.split('/').last;
+      results.add('$name'.split('/').last);
     }
+    return results;
   }
 
   @override
-  Map<String, Object?> getInstanceConfig(String configId) {
-    final Map<String, Object?> config = requestJson(
+  Future<Map<String, Object?>> getInstanceConfig(String configId) async {
+    final Map<String, Object?> config = await requestJson(
       method: 'GET',
       path: '/v1/projects/$project/instanceConfigs/$configId',
     );
@@ -357,7 +365,7 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
     required String displayName,
     int nodes = 1,
   }) async {
-    final Map<String, Object?> operation = requestJson(
+    final Map<String, Object?> operation = await requestJson(
       method: 'POST',
       path: '/v1/projects/$project/instances',
       queryParameters: <String, String>{'instanceId': instanceId},
@@ -371,15 +379,16 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
   }
 
   @override
-  Iterable<String> listDatabases(String instanceId) sync* {
-    final Map<String, Object?> response = requestJson(
+  Future<Iterable<String>> listDatabases(String instanceId) async {
+    final Map<String, Object?> response = await requestJson(
       method: 'GET',
       path: '/v1/projects/$project/instances/$instanceId/databases',
     );
     final Object? databases = response['databases'];
     if (databases is! List) {
-      return;
+      return const <String>[];
     }
+    final List<String> results = <String>[];
     for (final Object? item in databases) {
       if (item is! Map) {
         continue;
@@ -388,8 +397,9 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
       if (name == null) {
         continue;
       }
-      yield '$name'.split('/').last;
+      results.add('$name'.split('/').last);
     }
+    return results;
   }
 
   @override
@@ -397,7 +407,7 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
     required String instanceId,
     required String databaseId,
   }) async {
-    final Map<String, Object?> operation = requestJson(
+    final Map<String, Object?> operation = await requestJson(
       method: 'POST',
       path: '/v1/projects/$project/instances/$instanceId/databases',
       body: <String, Object?>{
@@ -422,7 +432,7 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
         );
       }
       await Future<void>.delayed(const Duration(seconds: 1));
-      current = requestJson(method: 'GET', path: '/v1/$name');
+      current = await requestJson(method: 'GET', path: '/v1/$name');
     }
 
     final Object? error = current['error'];
@@ -439,70 +449,56 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
     return '$done'.toLowerCase() == 'true';
   }
 
-  _ApiResponse request({
+  Future<_ApiResponse> request({
     required String method,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
-  }) {
+  }) async {
     final Uri uri = Uri.parse(_baseApiUrl).replace(
       path: path,
       queryParameters: queryParameters == null || queryParameters.isEmpty
           ? null
           : queryParameters,
     );
-    final String accessToken = _resolveAccessTokenSync();
+    final String accessToken = await _resolveAccessToken();
 
-    final List<String> args = <String>[
-      '-sS',
-      '-X',
-      method.toUpperCase(),
-      uri.toString(),
-      '-H',
-      'Authorization: Bearer $accessToken',
-      '-H',
-      'Accept: application/json',
-      '-H',
-      'User-Agent: $_userAgent',
-      if (body != null) ...<String>[
-        '-H',
-        'Content-Type: application/json',
-        '--data-binary',
-        jsonEncode(body),
-      ],
-      '-w',
-      '\n%{http_code}',
-    ];
-
-    final ProcessResult result = Process.runSync('curl', args);
-    if (result.exitCode != 0) {
-      throw HttpException(
-        'Spanner admin API curl invocation failed: ${result.stderr}',
+    final HttpClient httpClient = HttpClient();
+    try {
+      final HttpClientRequest httpRequest = await httpClient.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      httpRequest.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $accessToken',
+      );
+      httpRequest.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      httpRequest.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      if (body != null) {
+        httpRequest.headers.contentType = ContentType.json;
+        httpRequest.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await httpRequest.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      return _ApiResponse(
+        statusCode: response.statusCode,
+        bodyText: bodyText,
         uri: uri,
       );
+    } finally {
+      httpClient.close(force: true);
     }
-
-    final String responseText = '${result.stdout}';
-    final int separator = responseText.lastIndexOf('\n');
-    final String bodyText = separator < 0
-        ? ''
-        : responseText.substring(0, separator);
-    final String statusText = separator < 0
-        ? responseText.trim()
-        : responseText.substring(separator + 1).trim();
-    final int statusCode = int.tryParse(statusText) ?? 0;
-
-    return _ApiResponse(statusCode: statusCode, bodyText: bodyText, uri: uri);
   }
 
-  Map<String, Object?> requestJson({
+  Future<Map<String, Object?>> requestJson({
     required String method,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
     Set<int> acceptedStatusCodes = const <int>{200},
-  }) {
-    final _ApiResponse response = request(
+  }) async {
+    final _ApiResponse response = await request(
       method: method,
       path: path,
       queryParameters: queryParameters,
@@ -525,66 +521,21 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
     return decoded.map((Object? key, Object? value) => MapEntry('$key', value));
   }
 
-  String _resolveAccessTokenSync() {
+  Future<String> _resolveAccessToken() async {
     final String? explicit = tryExtractGoogleAccessToken(credentials);
     if (explicit != null && explicit.isNotEmpty) {
       return explicit;
     }
 
-    const List<String> envKeys = <String>[
-      'GOOGLE_OAUTH_ACCESS_TOKEN',
-      'GOOGLE_ACCESS_TOKEN',
-      'ACCESS_TOKEN',
-    ];
-    for (final String key in envKeys) {
-      final String value = (Platform.environment[key] ?? '').trim();
-      if (value.isNotEmpty) {
-        return value;
-      }
+    try {
+      return await resolveDefaultGoogleAccessToken(scopes: spannerDefaultScope);
+    } on StateError {
+      throw StateError(
+        'Unable to resolve Cloud Spanner admin access token. '
+        'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
+        'or login with `gcloud auth application-default login`.',
+      );
     }
-
-    final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-      'auth',
-      'application-default',
-      'print-access-token',
-      '--scopes',
-      spannerDefaultScope.join(','),
-    ]);
-    if (gcloud.exitCode == 0) {
-      final String token = '${gcloud.stdout}'.trim();
-      if (token.isNotEmpty) {
-        return token;
-      }
-    }
-
-    final ProcessResult metadata = Process.runSync('curl', <String>[
-      '-sS',
-      '-H',
-      'Metadata-Flavor: Google',
-      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-    ]);
-    if (metadata.exitCode == 0) {
-      final String text = '${metadata.stdout}'.trim();
-      if (text.isNotEmpty) {
-        try {
-          final Object? decoded = jsonDecode(text);
-          if (decoded is Map && decoded['access_token'] != null) {
-            final String token = '${decoded['access_token']}'.trim();
-            if (token.isNotEmpty) {
-              return token;
-            }
-          }
-        } on FormatException {
-          // Ignore malformed metadata response.
-        }
-      }
-    }
-
-    throw StateError(
-      'Unable to resolve Cloud Spanner admin access token. '
-      'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
-      'or login with `gcloud auth application-default login`.',
-    );
   }
 }
 

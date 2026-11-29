@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import '../_google_access_token.dart';
 import '../_google_auth_token.dart';
 import '../../version.dart';
 
@@ -186,7 +187,7 @@ class DataplexSearchEntryResult {
 /// Dataplex catalog client interface.
 abstract class DataplexCatalogClient {
   /// Searches catalog entries under [name] using [query].
-  Iterable<DataplexSearchEntryResult> searchEntries({
+  FutureOr<Iterable<DataplexSearchEntryResult>> searchEntries({
     required String name,
     required String query,
     int pageSize = 10,
@@ -197,31 +198,31 @@ abstract class DataplexCatalogClient {
 /// BigQuery client interface.
 abstract class BigQueryClient {
   /// Lists datasets in [projectId].
-  Iterable<BigQueryDatasetListItem> listDatasets(String projectId);
+  FutureOr<Iterable<BigQueryDatasetListItem>> listDatasets(String projectId);
 
   /// Gets dataset metadata.
-  BigQueryResourceInfo getDataset(BigQueryDatasetReference reference);
+  FutureOr<BigQueryResourceInfo> getDataset(BigQueryDatasetReference reference);
 
   /// Lists tables in [reference].
-  Iterable<BigQueryTableListItem> listTables(
+  FutureOr<Iterable<BigQueryTableListItem>> listTables(
     BigQueryDatasetReference reference,
   );
 
   /// Gets table metadata.
-  BigQueryResourceInfo getTable(BigQueryTableReference reference);
+  FutureOr<BigQueryResourceInfo> getTable(BigQueryTableReference reference);
 
   /// Gets job metadata by [jobId].
-  BigQueryJobInfo getJob(String jobId);
+  FutureOr<BigQueryJobInfo> getJob(String jobId);
 
   /// Submits a query job.
-  BigQueryQueryJob query({
+  FutureOr<BigQueryQueryJob> query({
     required String query,
     required String project,
     required BigQueryQueryJobConfig jobConfig,
   });
 
   /// Submits a query and returns rows after completion.
-  Iterable<Map<String, Object?>> queryAndWait({
+  FutureOr<Iterable<Map<String, Object?>>> queryAndWait({
     required String query,
     required String project,
     required BigQueryQueryJobConfig jobConfig,
@@ -393,23 +394,29 @@ class _RestBigQueryClient implements BigQueryClient {
   static const String _baseApiUrl = 'https://bigquery.googleapis.com';
 
   @override
-  Iterable<BigQueryDatasetListItem> listDatasets(String projectId) sync* {
-    final List<Map<String, Object?>> items = _collectListEntriesSync(
+  Future<Iterable<BigQueryDatasetListItem>> listDatasets(
+    String projectId,
+  ) async {
+    final List<Map<String, Object?>> items = await _collectListEntries(
       listKey: 'datasets',
       path: '/bigquery/v2/projects/${Uri.encodeComponent(projectId)}/datasets',
     );
+    final List<BigQueryDatasetListItem> results = <BigQueryDatasetListItem>[];
     for (final Map<String, Object?> item in items) {
       final Map<String, Object?> reference = _map(item['datasetReference']);
       final String datasetId = _string(reference['datasetId']) ?? '';
       if (datasetId.isNotEmpty) {
-        yield _RestBigQueryDatasetListItem(datasetId);
+        results.add(_RestBigQueryDatasetListItem(datasetId));
       }
     }
+    return results;
   }
 
   @override
-  BigQueryResourceInfo getDataset(BigQueryDatasetReference reference) {
-    final Map<String, Object?> payload = _requestJsonSync(
+  Future<BigQueryResourceInfo> getDataset(
+    BigQueryDatasetReference reference,
+  ) async {
+    final Map<String, Object?> payload = await _requestJson(
       method: 'GET',
       path:
           '/bigquery/v2/projects/${Uri.encodeComponent(reference.projectId)}'
@@ -419,27 +426,31 @@ class _RestBigQueryClient implements BigQueryClient {
   }
 
   @override
-  Iterable<BigQueryTableListItem> listTables(
+  Future<Iterable<BigQueryTableListItem>> listTables(
     BigQueryDatasetReference reference,
-  ) sync* {
-    final List<Map<String, Object?>> items = _collectListEntriesSync(
+  ) async {
+    final List<Map<String, Object?>> items = await _collectListEntries(
       listKey: 'tables',
       path:
           '/bigquery/v2/projects/${Uri.encodeComponent(reference.projectId)}'
           '/datasets/${Uri.encodeComponent(reference.datasetId)}/tables',
     );
+    final List<BigQueryTableListItem> results = <BigQueryTableListItem>[];
     for (final Map<String, Object?> item in items) {
       final Map<String, Object?> tableReference = _map(item['tableReference']);
       final String tableId = _string(tableReference['tableId']) ?? '';
       if (tableId.isNotEmpty) {
-        yield _RestBigQueryTableListItem(tableId);
+        results.add(_RestBigQueryTableListItem(tableId));
       }
     }
+    return results;
   }
 
   @override
-  BigQueryResourceInfo getTable(BigQueryTableReference reference) {
-    final Map<String, Object?> payload = _requestJsonSync(
+  Future<BigQueryResourceInfo> getTable(
+    BigQueryTableReference reference,
+  ) async {
+    final Map<String, Object?> payload = await _requestJson(
       method: 'GET',
       path:
           '/bigquery/v2/projects/${Uri.encodeComponent(reference.projectId)}'
@@ -450,10 +461,10 @@ class _RestBigQueryClient implements BigQueryClient {
   }
 
   @override
-  BigQueryJobInfo getJob(String jobId) {
+  Future<BigQueryJobInfo> getJob(String jobId) async {
     final String resolvedProject = _requiredProject();
     final _ParsedJobId parsed = _parseJobId(jobId);
-    final Map<String, Object?> payload = _requestJsonSync(
+    final Map<String, Object?> payload = await _requestJson(
       method: 'GET',
       path:
           '/bigquery/v2/projects/${Uri.encodeComponent(resolvedProject)}'
@@ -466,12 +477,12 @@ class _RestBigQueryClient implements BigQueryClient {
   }
 
   @override
-  BigQueryQueryJob query({
+  Future<BigQueryQueryJob> query({
     required String query,
     required String project,
     required BigQueryQueryJobConfig jobConfig,
-  }) {
-    final Map<String, Object?> payload = _insertQueryJobSync(
+  }) async {
+    final Map<String, Object?> payload = await _insertQueryJob(
       queryText: query,
       projectId: project,
       jobConfig: jobConfig,
@@ -480,13 +491,13 @@ class _RestBigQueryClient implements BigQueryClient {
   }
 
   @override
-  Iterable<Map<String, Object?>> queryAndWait({
+  Future<Iterable<Map<String, Object?>>> queryAndWait({
     required String query,
     required String project,
     required BigQueryQueryJobConfig jobConfig,
     required int maxResults,
-  }) sync* {
-    final Map<String, Object?> jobPayload = _insertQueryJobSync(
+  }) async {
+    final Map<String, Object?> jobPayload = await _insertQueryJob(
       queryText: query,
       projectId: project,
       jobConfig: jobConfig,
@@ -501,20 +512,18 @@ class _RestBigQueryClient implements BigQueryClient {
     final String? resolvedLocation =
         _string(jobReference['location']) ?? location;
 
-    _waitForQueryJobDoneSync(
+    await _waitForQueryJobDone(
       projectId: project,
       jobId: jobId,
       location: resolvedLocation,
     );
 
-    for (final Map<String, Object?> row in _readQueryResultsSync(
+    return _readQueryResults(
       projectId: project,
       jobId: jobId,
       location: resolvedLocation,
       maxResults: maxResults,
-    )) {
-      yield row;
-    }
+    );
   }
 
   String _requiredProject() {
@@ -543,10 +552,10 @@ class _RestBigQueryClient implements BigQueryClient {
     );
   }
 
-  List<Map<String, Object?>> _collectListEntriesSync({
+  Future<List<Map<String, Object?>>> _collectListEntries({
     required String listKey,
     required String path,
-  }) {
+  }) async {
     final List<Map<String, Object?>> entries = <Map<String, Object?>>[];
     String? nextPageToken;
     do {
@@ -554,7 +563,7 @@ class _RestBigQueryClient implements BigQueryClient {
         if (nextPageToken != null && nextPageToken.isNotEmpty)
           'pageToken': nextPageToken,
       };
-      final Map<String, Object?> payload = _requestJsonSync(
+      final Map<String, Object?> payload = await _requestJson(
         method: 'GET',
         path: path,
         queryParameters: query,
@@ -568,11 +577,11 @@ class _RestBigQueryClient implements BigQueryClient {
     return entries;
   }
 
-  Map<String, Object?> _insertQueryJobSync({
+  Future<Map<String, Object?>> _insertQueryJob({
     required String queryText,
     required String projectId,
     required BigQueryQueryJobConfig jobConfig,
-  }) {
+  }) async {
     final Map<String, Object?> queryConfiguration = <String, Object?>{
       'query': queryText,
       'useLegacySql': false,
@@ -603,21 +612,21 @@ class _RestBigQueryClient implements BigQueryClient {
         'jobReference': <String, Object?>{'location': location},
     };
 
-    return _requestJsonSync(
+    return _requestJson(
       method: 'POST',
       path: '/bigquery/v2/projects/${Uri.encodeComponent(projectId)}/jobs',
       body: body,
     );
   }
 
-  void _waitForQueryJobDoneSync({
+  Future<void> _waitForQueryJobDone({
     required String projectId,
     required String jobId,
     required String? location,
-  }) {
+  }) async {
     const int maxAttempts = 90;
     for (int attempt = 0; attempt < maxAttempts; attempt += 1) {
-      final Map<String, Object?> payload = _requestJsonSync(
+      final Map<String, Object?> payload = await _requestJson(
         method: 'GET',
         path:
             '/bigquery/v2/projects/${Uri.encodeComponent(projectId)}'
@@ -636,19 +645,19 @@ class _RestBigQueryClient implements BigQueryClient {
         return;
       }
       final int delayMs = min(250 * (attempt + 1), 2000);
-      sleep(Duration(milliseconds: delayMs));
+      await Future<void>.delayed(Duration(milliseconds: delayMs));
     }
     throw TimeoutException(
       'Timed out waiting for BigQuery query job `$jobId` to complete.',
     );
   }
 
-  List<Map<String, Object?>> _readQueryResultsSync({
+  Future<List<Map<String, Object?>>> _readQueryResults({
     required String projectId,
     required String jobId,
     required String? location,
     required int maxResults,
-  }) {
+  }) async {
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
     String? pageToken;
 
@@ -664,7 +673,7 @@ class _RestBigQueryClient implements BigQueryClient {
         if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
       };
 
-      final Map<String, Object?> payload = _requestJsonSync(
+      final Map<String, Object?> payload = await _requestJson(
         method: 'GET',
         path:
             '/bigquery/v2/projects/${Uri.encodeComponent(projectId)}'
@@ -784,140 +793,59 @@ class _RestBigQueryClient implements BigQueryClient {
     }
   }
 
-  Map<String, Object?> _requestJsonSync({
+  Future<Map<String, Object?>> _requestJson({
     required String method,
     required String path,
     Map<String, String>? queryParameters,
     Map<String, Object?>? body,
-  }) {
+  }) async {
     final Uri uri = Uri.parse(_baseApiUrl).replace(
       path: path,
       queryParameters: queryParameters == null || queryParameters.isEmpty
           ? null
           : queryParameters,
     );
-    final String accessToken = _resolveAccessTokenSync();
-
-    final List<String> args = <String>[
-      '-sS',
-      '-X',
-      method.toUpperCase(),
-      uri.toString(),
-      '-H',
-      'Authorization: Bearer $accessToken',
-      '-H',
-      'Accept: application/json',
-      if (userAgents.isNotEmpty) ...<String>[
-        '-H',
-        'User-Agent: ${userAgents.join(' ')}',
-      ],
-      if (body != null) ...<String>[
-        '-H',
-        'Content-Type: application/json',
-        '--data-binary',
-        jsonEncode(body),
-      ],
-      '-w',
-      '\n%{http_code}',
-    ];
-
-    final ProcessResult result = Process.runSync('curl', args);
-    if (result.exitCode != 0) {
-      throw HttpException(
-        'BigQuery API request failed to execute curl command: '
-        '${result.stderr}',
-        uri: uri,
-      );
-    }
-
-    final String responseText = '${result.stdout}';
-    final int separator = responseText.lastIndexOf('\n');
-    final String bodyText = separator < 0
-        ? ''
-        : responseText.substring(0, separator);
-    final String statusText = separator < 0
-        ? responseText.trim()
-        : responseText.substring(separator + 1).trim();
-    final int statusCode = int.tryParse(statusText) ?? 0;
-
-    if (statusCode < 200 || statusCode >= 300) {
-      throw HttpException(
-        'BigQuery API request failed ($statusCode): $bodyText',
-        uri: uri,
-      );
-    }
-
-    if (bodyText.trim().isEmpty) {
-      return <String, Object?>{};
-    }
-
-    final Object? decoded = jsonDecode(bodyText);
-    if (decoded is! Map) {
-      throw StateError('BigQuery API response is not a JSON object.');
-    }
-    return decoded.map((Object? key, Object? value) => MapEntry('$key', value));
-  }
-
-  String _resolveAccessTokenSync() {
-    final String? explicit = tryExtractGoogleAccessToken(credentials);
-    if (explicit != null && explicit.isNotEmpty) {
-      return explicit;
-    }
-
-    const List<String> envKeys = <String>[
-      'GOOGLE_OAUTH_ACCESS_TOKEN',
-      'GOOGLE_ACCESS_TOKEN',
-      'ACCESS_TOKEN',
-    ];
-    for (final String key in envKeys) {
-      final String value = (Platform.environment[key] ?? '').trim();
-      if (value.isNotEmpty) {
-        return value;
-      }
-    }
-
-    final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-      'auth',
-      'application-default',
-      'print-access-token',
-      '--scopes',
-      _bigQueryScopes.join(','),
-    ]);
-    if (gcloud.exitCode == 0) {
-      final String token = '${gcloud.stdout}'.trim();
-      if (token.isNotEmpty) {
-        return token;
-      }
-    }
-
-    final ProcessResult metadata = Process.runSync('curl', <String>[
-      '-sS',
-      '-H',
-      'Metadata-Flavor: Google',
-      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-    ]);
-    if (metadata.exitCode == 0) {
-      final String text = '${metadata.stdout}'.trim();
-      if (text.isNotEmpty) {
-        try {
-          final Object? decoded = jsonDecode(text);
-          if (decoded is Map && decoded['access_token'] != null) {
-            final String token = '${decoded['access_token']}'.trim();
-            if (token.isNotEmpty) {
-              return token;
-            }
-          }
-        } on FormatException {
-          // Ignore malformed metadata response.
-        }
-      }
-    }
-
-    throw StateError(
-      'Unable to resolve BigQuery access token. '
-      'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
-      'or login with `gcloud auth application-default login`.',
+    final String accessToken = await _resolveAccessToken(
+      credentials: credentials,
+      scopes: _bigQueryScopes,
+      serviceName: 'BigQuery',
     );
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest request = await client.openUrl(
+        method.toUpperCase(),
+        uri,
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (userAgents.isNotEmpty) {
+        request.headers.set(HttpHeaders.userAgentHeader, userAgents.join(' '));
+      }
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final HttpClientResponse response = await request.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw HttpException(
+          'BigQuery API request failed (${response.statusCode}): $bodyText',
+          uri: uri,
+        );
+      }
+      if (bodyText.trim().isEmpty) {
+        return <String, Object?>{};
+      }
+      final Object? decoded = jsonDecode(bodyText);
+      if (decoded is! Map) {
+        throw StateError('BigQuery API response is not a JSON object.');
+      }
+      return decoded.map(
+        (Object? key, Object? value) => MapEntry('$key', value),
+      );
+    } finally {
+      client.close(force: true);
+    }
   }
 }
 
@@ -1086,16 +1014,16 @@ class _RestDataplexCatalogClient implements DataplexCatalogClient {
   final List<String> userAgents;
 
   @override
-  Iterable<DataplexSearchEntryResult> searchEntries({
+  Future<Iterable<DataplexSearchEntryResult>> searchEntries({
     required String name,
     required String query,
     int pageSize = 10,
     bool semanticSearch = true,
-  }) sync* {
+  }) async {
     final Uri uri = Uri.parse(
       '$_baseApiUrl/v1/${Uri.encodeFull(name)}:searchEntries',
     );
-    final String accessToken = _resolveAccessTokenSync(
+    final String accessToken = await _resolveAccessToken(
       credentials: credentials,
       scopes: _dataplexScopes,
       serviceName: 'Dataplex',
@@ -1106,138 +1034,72 @@ class _RestDataplexCatalogClient implements DataplexCatalogClient {
       'semanticSearch': semanticSearch,
     };
 
-    final List<String> args = <String>[
-      '-sS',
-      '-X',
-      'POST',
-      uri.toString(),
-      '-H',
-      'Authorization: Bearer $accessToken',
-      '-H',
-      'Accept: application/json',
-      if (userAgents.isNotEmpty) ...<String>[
-        '-H',
-        'User-Agent: ${userAgents.join(' ')}',
-      ],
-      '-H',
-      'Content-Type: application/json',
-      '--data-binary',
-      jsonEncode(requestBody),
-      '-w',
-      '\n%{http_code}',
-    ];
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest request = await client.postUrl(uri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (userAgents.isNotEmpty) {
+        request.headers.set(HttpHeaders.userAgentHeader, userAgents.join(' '));
+      }
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(requestBody));
+      final HttpClientResponse response = await request.close();
+      final String bodyText = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw DataplexCatalogApiException('${response.statusCode} $bodyText');
+      }
+      if (bodyText.trim().isEmpty) {
+        return const <DataplexSearchEntryResult>[];
+      }
+      final Object? decoded = jsonDecode(bodyText);
+      if (decoded is! Map) {
+        throw DataplexCatalogApiException(
+          'Dataplex API response is not a JSON object.',
+        );
+      }
 
-    final ProcessResult result = Process.runSync('curl', args);
-    if (result.exitCode != 0) {
-      throw DataplexCatalogApiException(
-        'request failed to execute curl command: ${result.stderr}',
-      );
-    }
-
-    final String responseText = '${result.stdout}';
-    final int separator = responseText.lastIndexOf('\n');
-    final String bodyText = separator < 0
-        ? ''
-        : responseText.substring(0, separator);
-    final String statusText = separator < 0
-        ? responseText.trim()
-        : responseText.substring(separator + 1).trim();
-    final int statusCode = int.tryParse(statusText) ?? 0;
-
-    if (statusCode < 200 || statusCode >= 300) {
-      throw DataplexCatalogApiException('$statusCode $bodyText');
-    }
-
-    if (bodyText.trim().isEmpty) {
-      return;
-    }
-
-    final Object? decoded = jsonDecode(bodyText);
-    if (decoded is! Map) {
-      throw DataplexCatalogApiException(
-        'Dataplex API response is not a JSON object.',
-      );
-    }
-
-    final List<Map<String, Object?>> results = _listOfMaps(decoded['results']);
-    for (final Map<String, Object?> resultItem in results) {
-      final Map<String, Object?> entry = _map(resultItem['dataplexEntry']);
-      final Map<String, Object?> source = _map(entry['entrySource']);
-      yield DataplexSearchEntryResult(
-        name: _string(entry['name']) ?? '',
-        displayName: _string(source['displayName']) ?? '',
-        entryType: _string(entry['entryType']) ?? '',
-        updateTime: _string(entry['updateTime']) ?? '',
-        linkedResource: _string(source['resource']) ?? '',
-        description: _string(source['description']) ?? '',
-        location: _string(source['location']) ?? '',
-      );
+      final List<Map<String, Object?>> results = _listOfMaps(decoded['results']);
+      final List<DataplexSearchEntryResult> entries =
+          <DataplexSearchEntryResult>[];
+      for (final Map<String, Object?> resultItem in results) {
+        final Map<String, Object?> entry = _map(resultItem['dataplexEntry']);
+        final Map<String, Object?> source = _map(entry['entrySource']);
+        entries.add(
+          DataplexSearchEntryResult(
+            name: _string(entry['name']) ?? '',
+            displayName: _string(source['displayName']) ?? '',
+            entryType: _string(entry['entryType']) ?? '',
+            updateTime: _string(entry['updateTime']) ?? '',
+            linkedResource: _string(source['resource']) ?? '',
+            description: _string(source['description']) ?? '',
+            location: _string(source['location']) ?? '',
+          ),
+        );
+      }
+      return entries;
+    } finally {
+      client.close(force: true);
     }
   }
 }
 
-String _resolveAccessTokenSync({
+Future<String> _resolveAccessToken({
   required Object credentials,
   required List<String> scopes,
   required String serviceName,
-}) {
+}) async {
   final String? explicit = tryExtractGoogleAccessToken(credentials);
   if (explicit != null && explicit.isNotEmpty) {
     return explicit;
   }
-
-  const List<String> envKeys = <String>[
-    'GOOGLE_OAUTH_ACCESS_TOKEN',
-    'GOOGLE_ACCESS_TOKEN',
-    'ACCESS_TOKEN',
-  ];
-  for (final String key in envKeys) {
-    final String value = (Platform.environment[key] ?? '').trim();
-    if (value.isNotEmpty) {
-      return value;
-    }
+  try {
+    return await resolveDefaultGoogleAccessToken(scopes: scopes);
+  } on StateError {
+    throw StateError(
+      'Unable to resolve $serviceName access token. '
+      'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
+      'or login with `gcloud auth application-default login`.',
+    );
   }
-
-  final ProcessResult gcloud = Process.runSync('gcloud', <String>[
-    'auth',
-    'application-default',
-    'print-access-token',
-    '--scopes',
-    scopes.join(','),
-  ]);
-  if (gcloud.exitCode == 0) {
-    final String token = '${gcloud.stdout}'.trim();
-    if (token.isNotEmpty) {
-      return token;
-    }
-  }
-
-  final ProcessResult metadata = Process.runSync('curl', <String>[
-    '-sS',
-    '-H',
-    'Metadata-Flavor: Google',
-    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-  ]);
-  if (metadata.exitCode == 0) {
-    final String text = '${metadata.stdout}'.trim();
-    if (text.isNotEmpty) {
-      try {
-        final Object? decoded = jsonDecode(text);
-        if (decoded is Map && decoded['access_token'] != null) {
-          final String token = '${decoded['access_token']}'.trim();
-          if (token.isNotEmpty) {
-            return token;
-          }
-        }
-      } on FormatException {
-        // Ignore malformed metadata response.
-      }
-    }
-  }
-
-  throw StateError(
-    'Unable to resolve $serviceName access token. '
-    'Provide oauth2 credentials, set GOOGLE_OAUTH_ACCESS_TOKEN, '
-    'or login with `gcloud auth application-default login`.',
-  );
 }

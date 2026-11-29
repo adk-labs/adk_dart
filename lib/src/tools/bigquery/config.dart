@@ -46,6 +46,8 @@ class BigQueryToolConfig {
     this.maxQueryResultRows = 50,
     this.applicationName,
     this.computeProjectId,
+    this.defaultProjectId,
+    this.defaultDatasetId,
     this.location,
     Map<String, String>? jobLabels,
   }) : jobLabels = jobLabels == null
@@ -56,6 +58,7 @@ class BigQueryToolConfig {
     _validateMaximumBytesBilled(maximumBytesBilled);
     _validateApplicationName(applicationName);
     _validateJobLabels(this.jobLabels);
+    _validateDefaultProjectId(defaultProjectId, computeProjectId);
     if (maxQueryResultRows <= 0) {
       throw ArgumentError('max_query_result_rows must be > 0.');
     }
@@ -75,6 +78,12 @@ class BigQueryToolConfig {
 
   /// Optional compute project id override for query jobs.
   final String? computeProjectId;
+
+  /// GCP project ID the tools should use when the model does not name one.
+  final String? defaultProjectId;
+
+  /// BigQuery dataset ID the tools should use when the model does not name one.
+  final String? defaultDatasetId;
 
   /// Optional BigQuery location override.
   final String? location;
@@ -102,6 +111,10 @@ class BigQueryToolConfig {
       'applicationName',
       'compute_project_id',
       'computeProjectId',
+      'default_project_id',
+      'defaultProjectId',
+      'default_dataset_id',
+      'defaultDatasetId',
       'location',
       'job_labels',
       'jobLabels',
@@ -136,6 +149,12 @@ class BigQueryToolConfig {
     final String? computeProjectId = _readString(
       json['compute_project_id'] ?? json['computeProjectId'],
     );
+    final String? defaultProjectId = _readString(
+      json['default_project_id'] ?? json['defaultProjectId'],
+    );
+    final String? defaultDatasetId = _readString(
+      json['default_dataset_id'] ?? json['defaultDatasetId'],
+    );
     final String? location = _readString(json['location']);
 
     final Object? labelsRaw = json['job_labels'] ?? json['jobLabels'];
@@ -156,6 +175,8 @@ class BigQueryToolConfig {
       maxQueryResultRows: maxQueryResultRows,
       applicationName: applicationName,
       computeProjectId: computeProjectId,
+      defaultProjectId: defaultProjectId,
+      defaultDatasetId: defaultDatasetId,
       location: location,
       jobLabels: jobLabels,
     );
@@ -174,6 +195,10 @@ class BigQueryToolConfig {
         'application_name': applicationName,
       if (computeProjectId != null && computeProjectId!.isNotEmpty)
         'compute_project_id': computeProjectId,
+      if (defaultProjectId != null && defaultProjectId!.isNotEmpty)
+        'default_project_id': defaultProjectId,
+      if (defaultDatasetId != null && defaultDatasetId!.isNotEmpty)
+        'default_dataset_id': defaultDatasetId,
       if (location != null && location!.isNotEmpty) 'location': location,
       if (jobLabels != null && jobLabels!.isNotEmpty) 'job_labels': jobLabels,
     };
@@ -186,6 +211,8 @@ class BigQueryToolConfig {
     int? maxQueryResultRows,
     Object? applicationName = _sentinel,
     Object? computeProjectId = _sentinel,
+    Object? defaultProjectId = _sentinel,
+    Object? defaultDatasetId = _sentinel,
     Object? location = _sentinel,
     Object? jobLabels = _sentinel,
   }) {
@@ -201,6 +228,12 @@ class BigQueryToolConfig {
       computeProjectId: identical(computeProjectId, _sentinel)
           ? this.computeProjectId
           : computeProjectId as String?,
+      defaultProjectId: identical(defaultProjectId, _sentinel)
+          ? this.defaultProjectId
+          : defaultProjectId as String?,
+      defaultDatasetId: identical(defaultDatasetId, _sentinel)
+          ? this.defaultDatasetId
+          : defaultDatasetId as String?,
       location: identical(location, _sentinel)
           ? this.location
           : location as String?,
@@ -235,6 +268,24 @@ class BigQueryToolConfig {
   static void _validateApplicationName(String? value) {
     if (value != null && value.contains(' ')) {
       throw ArgumentError('Application name should not contain spaces.');
+    }
+  }
+
+  static void _validateDefaultProjectId(
+    String? defaultProjectId,
+    String? computeProjectId,
+  ) {
+    if (defaultProjectId != null &&
+        defaultProjectId.isNotEmpty &&
+        computeProjectId != null &&
+        computeProjectId.isNotEmpty &&
+        defaultProjectId != computeProjectId) {
+      throw ArgumentError(
+        'default_project_id "$defaultProjectId" cannot differ from '
+        'compute_project_id "$computeProjectId", as the query tools would '
+        'then default to a project the compute guardrail rejects. Leave '
+        'default_project_id unset to let the model pick the data project.',
+      );
     }
   }
 

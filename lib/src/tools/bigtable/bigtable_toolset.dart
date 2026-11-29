@@ -213,36 +213,97 @@ class BigtableToolset extends BaseToolset {
       GoogleTool(
         func: metadata_tool.listInstances,
         name: 'list_instances',
+        description: 'List Bigtable instance IDs in a Google Cloud project.',
+        declaration: _btDecl(
+          name: 'list_instances',
+          description: 'List Bigtable instance IDs in a Google Cloud project.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+          },
+          required: <String>['project_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
       GoogleTool(
         func: metadata_tool.getInstanceInfo,
         name: 'get_instance_info',
+        description: 'Get metadata information about a Bigtable instance.',
+        declaration: _btDecl(
+          name: 'get_instance_info',
+          description: 'Get metadata information about a Bigtable instance.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+            'instance_id': _btStr('The Bigtable instance ID.'),
+          },
+          required: <String>['project_id', 'instance_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
       GoogleTool(
         func: metadata_tool.listTables,
         name: 'list_tables',
+        description: 'List Bigtable table IDs in an instance.',
+        declaration: _btDecl(
+          name: 'list_tables',
+          description: 'List Bigtable table IDs in an instance.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+            'instance_id': _btStr('The Bigtable instance ID.'),
+          },
+          required: <String>['project_id', 'instance_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
       GoogleTool(
         func: metadata_tool.listClusters,
         name: 'list_clusters',
+        description: 'List Bigtable cluster IDs in an instance.',
+        declaration: _btDecl(
+          name: 'list_clusters',
+          description: 'List Bigtable cluster IDs in an instance.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+            'instance_id': _btStr('The Bigtable instance ID.'),
+          },
+          required: <String>['project_id', 'instance_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
       GoogleTool(
         func: metadata_tool.getClusterInfo,
         name: 'get_cluster_info',
+        description: 'Get metadata information about a Bigtable cluster.',
+        declaration: _btDecl(
+          name: 'get_cluster_info',
+          description: 'Get metadata information about a Bigtable cluster.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+            'instance_id': _btStr('The Bigtable instance ID.'),
+            'cluster_id': _btStr('The Bigtable cluster ID.'),
+          },
+          required: <String>['project_id', 'instance_id', 'cluster_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
       GoogleTool(
         func: metadata_tool.getTableInfo,
         name: 'get_table_info',
+        description: 'Get metadata information about a Bigtable table.',
+        declaration: _btDecl(
+          name: 'get_table_info',
+          description: 'Get metadata information about a Bigtable table.',
+          properties: <String, Object?>{
+            'project_id': _btStr('The Google Cloud project ID.'),
+            'instance_id': _btStr('The Bigtable instance ID.'),
+            'table_id': _btStr('The Bigtable table ID.'),
+          },
+          required: <String>['project_id', 'instance_id', 'table_id'],
+        ),
         credentialsConfig: _credentialsConfig,
         toolSettings: _toolSettings,
       ),
@@ -257,6 +318,27 @@ class BigtableToolset extends BaseToolset {
         GoogleTool(
           func: query_tool.executeSql,
           name: 'execute_sql',
+          description:
+              'Execute a SQL query against a Cloud Bigtable instance.',
+          declaration: _btDecl(
+            name: 'execute_sql',
+            description:
+                'Execute a SQL query against a Cloud Bigtable instance.',
+            properties: <String, Object?>{
+              'project_id': _btStr('The Google Cloud project ID.'),
+              'instance_id': _btStr('The Bigtable instance ID.'),
+              'query': _btStr('The SQL query to execute.'),
+              'parameters': <String, Object?>{
+                'type': 'object',
+                'description': 'Optional query parameter values.',
+              },
+              'parameter_types': <String, Object?>{
+                'type': 'object',
+                'description': 'Optional query parameter types.',
+              },
+            },
+            required: <String>['project_id', 'instance_id', 'query'],
+          ),
           credentialsConfig: _credentialsConfig,
           toolSettings: _toolSettings,
         ),
@@ -270,3 +352,25 @@ class BigtableToolset extends BaseToolset {
   @override
   Future<void> close() async {}
 }
+
+FunctionDeclaration _btDecl({
+  required String name,
+  required String description,
+  required Map<String, Object?> properties,
+  required List<String> required,
+}) {
+  return FunctionDeclaration(
+    name: name,
+    description: description,
+    parameters: <String, Object?>{
+      'type': 'object',
+      'properties': properties,
+      if (required.isNotEmpty) 'required': required,
+    },
+  );
+}
+
+Map<String, Object?> _btStr(String description) => <String, Object?>{
+  'type': 'string',
+  'description': description,
+};

@@ -504,12 +504,12 @@ class ElevenLabsSTT extends LiveIngress {
     this.modelId = 'scribe_v2_realtime',
     this.languageCode,
     this.sampleRate = 16000,
-    this.vadSilenceThresholdSecs = 1.0,
+    this.vadSilenceThresholdSecs = 0.8,
     this.vadThreshold = 0.4,
     this.minSpeechDurationMs = 100,
     this.minSilenceDurationMs = 100,
     this.minChunkMs = 100,
-    this.flushTimeoutSecs = 1.0,
+    this.flushTimeoutSecs = 3.0,
     this.includeTimestamps = false,
     String? apiKey,
     String? baseUrl,
@@ -640,6 +640,8 @@ class ElevenLabsSTT extends LiveIngress {
       }
     });
 
+    final Completer<void> flushCompleter = Completer<void>();
+
     final String commitEvent = includeTimestamps
         ? ElevenLabsRealtimeEvents.committedTranscriptWithTimestamps
         : ElevenLabsRealtimeEvents.committedTranscript;
@@ -648,6 +650,9 @@ class ElevenLabsSTT extends LiveIngress {
       final Object? text = data['text'];
       if (text is String && text.isNotEmpty) {
         eventQueue.add(_SttQueueItem.event(UserTurnFinished(text: text)));
+      }
+      if (!flushCompleter.isCompleted) {
+        flushCompleter.complete();
       }
     });
 
@@ -663,6 +668,9 @@ class ElevenLabsSTT extends LiveIngress {
             StateError('ElevenLabs STT error ($errEvent): $detail'),
           ),
         );
+        if (!flushCompleter.isCompleted) {
+          flushCompleter.complete();
+        }
       });
     }
 
@@ -677,6 +685,9 @@ class ElevenLabsSTT extends LiveIngress {
 
     connection.on(ElevenLabsRealtimeEvents.close, (Map<String, Object?> data) {
       eventQueue.add(const _SttQueueItem.sentinel());
+      if (!flushCompleter.isCompleted) {
+        flushCompleter.complete();
+      }
     });
 
     int minBytes = (rate * 2 * minChunkMs) ~/ 1000;
@@ -744,9 +755,10 @@ class ElevenLabsSTT extends LiveIngress {
         if (!stopForwarding) {
           await drainBuffer(force: true);
           await connection.commit();
-          if (flushTimeoutSecs > 0) {
-            await Future<void>.delayed(
+          if (flushTimeoutSecs > 0 && !flushCompleter.isCompleted) {
+            await flushCompleter.future.timeout(
               Duration(milliseconds: (flushTimeoutSecs * 1000).round()),
+              onTimeout: () {},
             );
           }
           await connection.close();

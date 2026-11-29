@@ -24,8 +24,9 @@ Future<Object> listDatasetIds({
       ].whereType<String>(),
     );
 
-    return bqClient
-        .listDatasets(projectId)
+    final Iterable<BigQueryDatasetListItem> datasets = await bqClient
+        .listDatasets(projectId);
+    return datasets
         .map((BigQueryDatasetListItem dataset) => dataset.datasetId)
         .toList(growable: false);
   } catch (error) {
@@ -54,11 +55,10 @@ Future<Map<String, Object?>> getDatasetInfo({
       ].whereType<String>(),
     );
 
-    return bqClient
-        .getDataset(
-          BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
-        )
-        .toApiRepr();
+    final BigQueryResourceInfo datasetInfo = await bqClient.getDataset(
+      BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
+    );
+    return datasetInfo.toApiRepr();
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -85,10 +85,10 @@ Future<Object> listTableIds({
       ].whereType<String>(),
     );
 
-    return bqClient
-        .listTables(
-          BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
-        )
+    final Iterable<BigQueryTableListItem> tables = await bqClient.listTables(
+      BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
+    );
+    return tables
         .map((BigQueryTableListItem table) => table.tableId)
         .toList(growable: false);
   } catch (error) {
@@ -118,17 +118,16 @@ Future<Map<String, Object?>> getTableInfo({
       ].whereType<String>(),
     );
 
-    return bqClient
-        .getTable(
-          BigQueryTableReference(
-            dataset: BigQueryDatasetReference(
-              projectId: projectId,
-              datasetId: datasetId,
-            ),
-            tableId: tableId,
-          ),
-        )
-        .toApiRepr();
+    final BigQueryResourceInfo tableInfo = await bqClient.getTable(
+      BigQueryTableReference(
+        dataset: BigQueryDatasetReference(
+          projectId: projectId,
+          datasetId: datasetId,
+        ),
+        tableId: tableId,
+      ),
+    );
+    return tableInfo.toApiRepr();
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }
@@ -155,7 +154,8 @@ Future<Map<String, Object?>> getJobInfo({
       ].whereType<String>(),
     );
 
-    return bqClient.getJob(jobId).properties;
+    final BigQueryJobInfo jobInfo = await bqClient.getJob(jobId);
+    return jobInfo.properties;
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
   }

@@ -366,7 +366,13 @@ void main() {
       });
 
       test('E2BEnvironment reports /home/user before init and after close', () async {
-        final E2BEnvironment env = E2BEnvironment(apiKey: 'e2b-key');
+        final E2BEnvironment env = E2BEnvironment(
+          apiKey: 'e2b-key',
+          client: HttpE2BSandboxClient(
+            apiKey: 'e2b-key',
+            useRemoteHttp: false,
+          ),
+        );
         expect(env.workingDir.path, '/home/user');
         expect(env.isInitialized, isFalse);
 
@@ -405,6 +411,15 @@ void main() {
         final AgentEngineEnvironment env = AgentEngineEnvironment(
           agentEngineResourceName:
               'projects/my-proj/locations/us-central1/reasoningEngines/1',
+          client: ShellBackedAgentEngineSandboxClient(
+            commandRunner: ({
+              required String sandboxResourceName,
+              required String command,
+              String? workingDir,
+              Duration? timeout,
+              Map<String, String>? envVars,
+            }) async => const EnvironmentExecutionResult(exitCode: 0),
+          ),
         );
         expect(env.workingDir.path, '/workspace');
         expect(env.isInitialized, isFalse);

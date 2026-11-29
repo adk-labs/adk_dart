@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../types/id.dart';
+import '../_google_access_token.dart';
 import 'config.dart';
 
 final RegExp _busRegex = RegExp(
@@ -27,6 +28,7 @@ Future<Map<String, dynamic>> publishEventarcMessage({
   String? id,
   String? time,
   Map<String, String>? customAttributes,
+  Map<String, Object?>? protoMessage,
   http.Client? httpClient,
 }) async {
   if (!_busRegex.hasMatch(bus)) {
@@ -91,21 +93,26 @@ Future<Map<String, dynamic>> publishEventarcMessage({
     });
   }
 
-  // Target Eventarc Advanced publishing endpoint
+  // Target Eventarc Publishing API v1 :publish endpoint.
   final String endpoint =
-      'https://eventarcpublishing.googleapis.com/v1/$bus:publishEvents';
+      'https://eventarcpublishing.googleapis.com/v1/$bus:publish';
 
   final Map<String, String> headers = <String, String>{
     'Content-Type': 'application/json',
   };
 
-  if (credentials?.accessToken != null) {
-    headers['Authorization'] = 'Bearer ${credentials!.accessToken}';
+  if (credentials?.accessToken != null && credentials!.accessToken!.isNotEmpty) {
+    headers['Authorization'] = 'Bearer ${credentials.accessToken}';
+  } else if (httpClient == null) {
+    final String token = await resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+    headers['Authorization'] = 'Bearer $token';
   }
 
-  final Map<String, dynamic> requestBody = <String, dynamic>{
-    'events': <Map<String, dynamic>>[cloudEvent],
-  };
+  final Map<String, dynamic> requestBody = protoMessage != null
+      ? <String, dynamic>{'protoMessage': protoMessage}
+      : <String, dynamic>{'jsonMessage': jsonEncode(cloudEvent)};
 
   final http.Client client = httpClient ?? http.Client();
   try {
