@@ -1128,11 +1128,14 @@ LlmResponse? convertInteractionEventToLlmResponse(
     if (targetParts.isEmpty) {
       return null;
     }
+    final List<Part> flushedParts =
+        targetParts.map((Part part) => part.copyWith()).toList();
+    targetParts.clear();
     return LlmResponse(
       modelVersion: fallbackModelVersion,
       content: Content(
         role: 'model',
-        parts: targetParts.map((Part part) => part.copyWith()).toList(),
+        parts: flushedParts,
       ),
       partial: false,
       turnComplete: false,

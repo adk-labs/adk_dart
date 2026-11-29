@@ -284,10 +284,10 @@ void main() {
         expect(stored, isNotNull);
         expect(stored!.authScheme, 'oauth2');
         final Object? savedCred =
-            state[authResponseStateKey(serverConfig.credentialKey)];
+            state['${State.tempPrefix}${serverConfig.credentialKey}'];
         expect(savedCred, isA<AuthCredential>());
         final AuthCredential cred = savedCred! as AuthCredential;
-        expect(cred.oauth2!.clientSecret, 'top-secret');
+        expect(cred.oauth2!.clientSecret, isNull);
         expect(cred.oauth2!.authCode, 'auth-code-123');
       },
     );

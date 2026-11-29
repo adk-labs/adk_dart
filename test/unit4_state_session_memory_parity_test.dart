@@ -549,18 +549,25 @@ void main() {
   group('5. InMemorySessionService & BaseSessionService parity', () {
     test('listSessions sorts ascending, trims sessionId, handles idempotent append and duplicate-ID distinct events', () async {
       final InMemorySessionService service = InMemorySessionService();
-      final Session s2 = await service.createSession(
-        appName: 'app',
-        userId: 'u_b',
-        sessionId: 's_b',
-      );
       final Session s1 = await service.createSession(
         appName: 'app',
         userId: 'u_a',
         sessionId: 's_a',
       );
-      s2.lastUpdateTime = 200;
-      s1.lastUpdateTime = 100;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      final Session s2 = await service.createSession(
+        appName: 'app',
+        userId: 'u_b',
+        sessionId: 's_b',
+      );
+      await service.appendEvent(
+        session: s2,
+        event: Event(
+          invocationId: 'inv_ts_2',
+          author: 'user',
+          timestamp: s1.lastUpdateTime + 100,
+        ),
+      );
 
       // Trimmed getSession & deleteSession.
       expect(

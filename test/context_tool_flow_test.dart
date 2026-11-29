@@ -177,15 +177,17 @@ void main() {
       () async {
         final InMemoryCredentialService service = InMemoryCredentialService();
         final Context context = _newContext(credentialService: service);
+        final AuthCredential credential = AuthCredential(
+          authType: AuthCredentialType.http,
+          http: HttpAuth(
+            scheme: 'bearer',
+            credentials: HttpCredentials(token: 't1'),
+          ),
+        );
         final AuthConfig authConfig = AuthConfig(
           authScheme: 'http',
-          rawAuthCredential: AuthCredential(
-            authType: AuthCredentialType.http,
-            http: HttpAuth(
-              scheme: 'bearer',
-              credentials: HttpCredentials(token: 't1'),
-            ),
-          ),
+          rawAuthCredential: credential,
+          exchangedAuthCredential: credential,
         );
 
         await context.saveCredential(authConfig);
