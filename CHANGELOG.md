@@ -1,3 +1,14 @@
+## 2026.11.29
+
+- **Full `adk-python` Runtime, Engine & API Parity Audit (`bee78e7ce`)**:
+  - Updated `adkPackageVersion` to `'2026.11.29'` (`adkVersion` remains `'2.15.1'`).
+  - **Runner, Flows & Compaction**: Aligned `Runner` (`autoCreateSession = false` default, `app`/`agent`/`plugins` validation, `InvocationContext`, `RunConfig`, event compaction, resume flow) and `BaseLlmFlow` / `SingleFlow` processors (dynamic instruction fencing/routing, context cache, code execution, `UnimplementedError` live fallback).
+  - **Tools, Agents & Workflow**: Aligned tool execution, `request_confirmation`, `set_model_response`, auth helpers, `BaseAgent`/`LlmAgent`/`LoopAgent`/`ParallelAgent`/`SequentialAgent`, `agent_transfer`, `Workflow` event-driven scheduler/`JoinNode` loop reactivation/`ReplayManager`, `RemoteA2aAgent` task isolation, and `AgentConfig` (`Agent` alias).
+  - **State, Sessions & Memory**: Aligned `State`, `ReadonlyContext`/`Context`, instruction templating, `InMemory`/`Sqlite`/`Database`/`NetworkDatabase`/`MongoDB`/`Buffered`/`VertexAI` session services, `InMemoryMemoryService`, `VertexAiMemoryBankService.retrieveProfiles`, `VertexAiLoadProfilesTool`, and `loadMemoryTool`/`preloadMemoryTool` singletons.
+  - **Models**: Aligned `LiteLlm` incremental SSE streaming & `responseSchema` payload, `FallbackModel` HTTP `statusCode` failover & live session-resumption owner pinning, `Uint8List`-only base64 serialization, `LLMRegistry` routing/`provider:model` overrides (`gemma-4*`, `Gemma3Ollama`, `anthropic/*`, multi-slash LiteLLM), `Gemini` / `GeminiLlmConnection` / `interactions_utils` / `GeminiContextCacheManager`, `AnthropicLlm` prompt caching & streaming signatures, and `ApigeeLlm` completions/refusals.
+  - **Evaluation**: Fixed tokenizer regexes & `_UnicodeAwareTokenizer`, `LlmAsJudge` `judge_model_options` & `numSamples: 5` + thought filtering, simulator template placeholder order, path-traversal & custom metric guards, `MetricInfo.requiresThreshold`, legacy `.test.json` conversion, `LocalEvalService`, `AgentEvaluator`, efficiency metrics/schemas, and `EvalResult` serialization.
+  - **Artifacts, Auth & Plugins**: Aligned `FileArtifactService` (`apps/{appName}/users/{userId}` isolation, rewind tombstones, `versions`-only delete, reserved names), `GcsArtifactService` (nested versions, `adkIsText`, `gs://` URI, pagination, 412 retry, signed/authenticated URLs), `AuthHandler`/`CredentialManager` PKCE S256 & secret redaction (`temp:`-only storage, default HTTP exchangers/refreshers), `ToolCallIntegrityPlugin` 9-field HMAC & non-short-circuiting `onEventCallback`, `DebugLoggingPlugin` redaction, `SaveFilesAsArtifactsPlugin` >20MB placeholder, `ReflectAndRetryModelPlugin`, `ModelArmorPlugin`, `ContextFilterPlugin.removeAmount`, and `BigQueryAgentAnalyticsPlugin`.
+
 ## 2026.11.28
 
 - **Upstream `adk-python` Parity (`03725e8c6..bee78e7ce`)**:

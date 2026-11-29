@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.11.29
+
+- Bumped package version to `2026.11.29` and dependency `adk_dart: ^2026.11.29`.
+- Aligned `AdkWorkflowController` (`autoCreateSession: true`) and test `Runner.runAsync` overrides with `adk_dart` `2026.11.29`.
+
 ## 2026.11.28
 
 - Bumped package version to `2026.11.28` and dependency `adk_dart: ^2026.11.28`.

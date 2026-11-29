@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.11.29
+
+- Bumped package version to `2026.11.29` and dependency `adk_dart: ^2026.11.29`.
+- **CLI, Dev Web Server & `AgentLoader` Parity (`adk-python`)**:
+  - Added `GoogleOidcVerifier` on `/apps/{app_name}/trigger/*` and rejected `--trigger_oidc_service_accounts` without `--trigger_oidc_audience`.
+  - Supported multi-agent directories in `adk web` / `adk api_server`, gated dev/debug/eval/graph/telemetry-consent routes & `SqliteSpanExporter` behind `enableWebUi`, enforced `Host` DNS-rebinding checks and local-client eval mutation guards, and aligned HTTP error mappings (`AgentLoadError` -> `500`, missing agent -> `404`, `AlreadyExistsError`/`StaleSessionError` -> `409`, `NotFoundError` -> `404`).
+  - Aligned `adk run` HITL `FunctionResponse` resume (`invocationId`) and `--reload_agents` watcher, `AgentLoader`/`NestedAgentLoader`, slash-containing artifact routes/`latest`/`422`, session list/create/rewind, `/run`/`/run_sse`/`/run_live` (`ADK_DEFAULT_APP_NAME`, `modalities`, `avatarConfig`), CORS, A2A `/.well-known/agent-card.json` & `tasks/cancel`, `Runner` caching via `runnersToClean`, `App` plugin merging in `_createRunner`, and CLI flag defaults (`--max_llm_calls`, `--service_name`, `--provider-args`, `create` `.gitignore`).
+
 ## 2026.11.28
 
 - Bumped package version to `2026.11.28` and dependency `adk_dart: ^2026.11.28`.
