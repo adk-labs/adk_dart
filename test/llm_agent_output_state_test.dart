@@ -445,7 +445,7 @@ void main() {
     });
 
     test(
-      'falls back to raw string in outputKey when outputSchema jsonDecode fails',
+      'throws InputValidationError when outputSchema jsonDecode or validation fails',
       () async {
         final sessionService = InMemorySessionService();
         final session = await sessionService.createSession(
@@ -467,11 +467,10 @@ void main() {
           session: session,
         );
 
-        await for (final event in agent.runAsync(ctx)) {
-          await sessionService.appendEvent(session: session, event: event);
-        }
-
-        expect(session.state['result'], equals('not-a-valid-json-response'));
+        await expectLater(
+          agent.runAsync(ctx).toList(),
+          throwsA(isA<InputValidationError>()),
+        );
       },
     );
   });

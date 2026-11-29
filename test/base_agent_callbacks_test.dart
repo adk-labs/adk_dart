@@ -210,7 +210,7 @@ void main() {
     );
 
     test(
-      'runLive executes after callback even when endInvocation is set',
+      'runLive skips after callback when endInvocation is set',
       () async {
         final _LiveEndingAgent agent = _LiveEndingAgent(
           name: 'live_probe',
@@ -224,9 +224,9 @@ void main() {
             .runLive(_newContext(agent))
             .toList();
 
-        expect(events, hasLength(2));
+        expect(events, hasLength(1));
         expect(events.first.content?.parts.single.text, 'live-run');
-        expect(events.last.actions.stateDelta['after_live'], isTrue);
+        expect(events.first.actions.stateDelta.containsKey('after_live'), isFalse);
       },
     );
 

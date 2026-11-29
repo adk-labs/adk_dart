@@ -1210,7 +1210,7 @@ void main() {
     },
   );
 
-  test('mergeParallelFunctionResponseEvents merges state_delta lists', () {
+  test('mergeParallelFunctionResponseEvents replaces state_delta lists', () {
     const String invocationId = 'base_invocation_123';
 
     final Event event1 = Event(
@@ -1254,7 +1254,7 @@ void main() {
     final Event mergedEvent = mergeParallelFunctionResponseEvents(<Event>[event1, event2]);
 
     expect(mergedEvent.actions.stateDelta, equals(<String, Object?>{
-      'items': <Object?>['a', 'b'],
+      'items': <Object?>['b'],
     }));
   });
 

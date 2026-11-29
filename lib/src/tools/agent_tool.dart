@@ -490,6 +490,7 @@ class AgentTool extends BaseTool {
   final bool includePlugins;
 
   /// Whether child grounding metadata is made available to the parent response.
+  @override
   final bool propagateGroundingMetadata;
 
   @override

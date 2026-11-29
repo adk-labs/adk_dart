@@ -7,6 +7,7 @@ import 'dart:developer' as developer;
 import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../types/content.dart';
+import 'abort_signal.dart';
 import 'agent_state.dart';
 import 'callback_context.dart';
 import 'context.dart';
@@ -105,8 +106,11 @@ abstract class BaseAgent {
     // Wrap the full agent lifecycle (before/impl/after callbacks) so that any
     // unhandled error is surfaced to on_agent_error_callback before being
     // re-raised. Notification-only; the original error always propagates.
+    bool beforeCallbackCompleted = false;
+    bool afterCallbackCalled = false;
     try {
-      final Event? before = await _handleBeforeAgentCallback(context);
+      final Event? before = await handleBeforeAgentCallback(context);
+      beforeCallbackCompleted = true;
       if (context.isAborted) {
         return;
       }
@@ -131,6 +135,7 @@ abstract class BaseAgent {
         return;
       }
 
+      afterCallbackCalled = true;
       final Event? after = await _handleAfterAgentCallback(context);
       if (context.isAborted) {
         return;
@@ -139,6 +144,25 @@ abstract class BaseAgent {
         _stampIsolationScope(context, after);
         yield after;
       }
+    } on AdkAbortException {
+      if (beforeCallbackCompleted &&
+          !afterCallbackCalled &&
+          !context.endInvocation) {
+        try {
+          await _handleAfterAgentCallback(context);
+        } on AdkAbortException {
+          rethrow;
+        } catch (error, stackTrace) {
+          developer.log(
+            'after_agent_callback raised on cancellation; suppressing so '
+            'original cancellation propagates.',
+            name: 'adk_dart.agents',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
+      rethrow;
     } catch (error) {
       await _handleAgentErrorCallback(context, error);
       rethrow;
@@ -154,8 +178,11 @@ abstract class BaseAgent {
 
     // Wrap the full agent lifecycle so that any unhandled error is surfaced to
     // on_agent_error_callback before being re-raised. Notification-only.
+    bool beforeCallbackCompleted = false;
+    bool afterCallbackCalled = false;
     try {
-      final Event? before = await _handleBeforeAgentCallback(context);
+      final Event? before = await handleBeforeAgentCallback(context);
+      beforeCallbackCompleted = true;
       if (context.isAborted) {
         return;
       }
@@ -180,9 +207,10 @@ abstract class BaseAgent {
       parentContext.liveSessionResumptionHandle =
           context.liveSessionResumptionHandle;
 
-      if (context.isAborted) {
+      if (context.endInvocation || context.isAborted) {
         return;
       }
+      afterCallbackCalled = true;
       final Event? after = await _handleAfterAgentCallback(context);
       if (context.isAborted) {
         return;
@@ -191,6 +219,25 @@ abstract class BaseAgent {
         _stampIsolationScope(context, after);
         yield after;
       }
+    } on AdkAbortException {
+      if (beforeCallbackCompleted &&
+          !afterCallbackCalled &&
+          !context.endInvocation) {
+        try {
+          await _handleAfterAgentCallback(context);
+        } on AdkAbortException {
+          rethrow;
+        } catch (error, stackTrace) {
+          developer.log(
+            'after_agent_callback raised on cancellation; suppressing so '
+            'original cancellation propagates.',
+            name: 'adk_dart.agents',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      }
+      rethrow;
     } catch (error) {
       await _handleAgentErrorCallback(context, error);
       rethrow;
@@ -385,7 +432,8 @@ abstract class BaseAgent {
     return _coerceAgentCallbacks(afterAgentCallback);
   }
 
-  Future<Event?> _handleBeforeAgentCallback(InvocationContext context) async {
+  /// Runs before-agent callbacks and returns any short-circuit or delta event.
+  Future<Event?> handleBeforeAgentCallback(InvocationContext context) async {
     final CallbackContext callbackContext = Context(context);
 
     Content? callbackContent = await context.pluginManager
@@ -420,7 +468,8 @@ abstract class BaseAgent {
       );
     }
 
-    if (callbackContext.state.hasDelta()) {
+    if (callbackContext.state.hasDelta() ||
+        callbackContext.actions.artifactDelta.isNotEmpty) {
       return Event(
         invocationId: context.invocationId,
         author: name,

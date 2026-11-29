@@ -75,6 +75,9 @@ abstract class BaseTool {
   /// Live response scheduling policy for this tool.
   FunctionResponseScheduling? responseScheduling;
 
+  /// Whether grounding metadata from this tool should propagate to the parent response.
+  bool get propagateGroundingMetadata => false;
+
   /// Returns the function declaration exposed to the model, if any.
   FunctionDeclaration? getDeclaration() => null;
 

@@ -1,5 +1,9 @@
-/// JSON schema transformation helpers.
+/// JSON schema transformation and validation helpers.
 library;
+
+import 'dart:convert';
+
+import '../errors/input_validation_error.dart';
 
 /// Recursively lowercases `type` values in a JSON schema [value].
 void lowercaseSchemaTypes(Object? value) {
@@ -349,4 +353,304 @@ Set<String> topLevelInputKeys(Map<String, Object?> fields) {
     return (true, defaultValue);
   }
   return (false, null);
+}
+
+final RegExp _fenceLangRegex = RegExp(r'^[A-Za-z0-9_+\-]*[ \t]*\r?\n?');
+
+/// Strips a single outer markdown code fence (e.g. ```` ```json ... ``` ````).
+String stripJsonCodeFence(String jsonText) {
+  final String stripped = jsonText.trim();
+  if (stripped.length >= 6 &&
+      stripped.startsWith('```') &&
+      stripped.endsWith('```')) {
+    String inner = stripped.substring(3, stripped.length - 3);
+    inner = inner.replaceFirst(_fenceLangRegex, '');
+    return inner.trim();
+  }
+  return jsonText;
+}
+
+/// Validates [jsonText] against [schema] and returns the decoded value.
+///
+/// Throws [InputValidationError] when [jsonText] is not valid JSON or fails
+/// schema constraints.
+Object? validateSchema(Object schema, String jsonText) {
+  final String unwrapped = stripJsonCodeFence(jsonText);
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(unwrapped);
+  } on FormatException catch (error) {
+    throw InputValidationError('Invalid JSON in schema value: $error');
+  }
+  final List<String> errors = validateJsonValueAgainstSchema(decoded, schema);
+  if (errors.isNotEmpty) {
+    throw InputValidationError(
+      'Validation Error found:\n${errors.join('\n')}',
+    );
+  }
+  return decoded;
+}
+
+/// Validates a decoded JSON [value] against [schema], returning error messages.
+List<String> validateJsonValueAgainstSchema(Object? value, Object schema) {
+  final Map<String, Object?>? normalizedSchema = _coerceJsonSchemaMap(schema);
+  if (normalizedSchema == null) {
+    return const <String>[];
+  }
+  final List<String> errors = <String>[];
+  _validateSchemaValue(value, normalizedSchema, path: r'$', errors: errors);
+  return errors;
+}
+
+Map<String, Object?>? _coerceJsonSchemaMap(Object? schema) {
+  if (schema is Map<String, Object?>) {
+    return schema;
+  }
+  if (schema is Map) {
+    return schema.map(
+      (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+    );
+  }
+  if (schema is String && schema.trim().isNotEmpty) {
+    return <String, Object?>{'type': schema.trim().toLowerCase()};
+  }
+  if (schema is Type) {
+    if (schema == String) {
+      return const <String, Object?>{'type': 'string'};
+    }
+    if (schema == int) {
+      return const <String, Object?>{'type': 'integer'};
+    }
+    if (schema == double || schema == num) {
+      return const <String, Object?>{'type': 'number'};
+    }
+    if (schema == bool) {
+      return const <String, Object?>{'type': 'boolean'};
+    }
+    if (schema == List) {
+      return const <String, Object?>{'type': 'array'};
+    }
+    if (schema == Map || schema == Object) {
+      return const <String, Object?>{'type': 'object'};
+    }
+  }
+  return null;
+}
+
+String? _schemaTypeName(Map<String, Object?> schema) {
+  final Object? rawType = schema['type'];
+  if (rawType is String) {
+    return rawType.toLowerCase();
+  }
+  if (rawType is List) {
+    for (final Object? item in rawType) {
+      if (item is String && item.toLowerCase() != 'null') {
+        return item.toLowerCase();
+      }
+    }
+  }
+  if (schema.containsKey('properties')) {
+    return 'object';
+  }
+  if (schema.containsKey('items')) {
+    return 'array';
+  }
+  return null;
+}
+
+bool _schemaAllowsNullValue(Map<String, Object?> schema) {
+  if (schema['nullable'] == true) {
+    return true;
+  }
+  final Object? rawType = schema['type'];
+  return rawType is List &&
+      rawType.any(
+        (Object? item) => item is String && item.toLowerCase() == 'null',
+      );
+}
+
+void _validateSchemaValue(
+  Object? value,
+  Map<String, Object?> schema, {
+  required String path,
+  required List<String> errors,
+}) {
+  if (value == null && _schemaAllowsNullValue(schema)) {
+    return;
+  }
+
+  final Object? anyOf = schema['anyOf'];
+  if (anyOf is List && anyOf.isNotEmpty) {
+    _validateSchemaAlternatives(value, anyOf, path: path, errors: errors);
+    return;
+  }
+  final Object? oneOf = schema['oneOf'];
+  if (oneOf is List && oneOf.isNotEmpty) {
+    _validateSchemaAlternatives(value, oneOf, path: path, errors: errors);
+    return;
+  }
+
+  final Object? enumValues = schema['enum'];
+  if (enumValues is List && !enumValues.contains(value)) {
+    errors.add('$path: value must be one of ${enumValues.join(', ')}');
+    return;
+  }
+
+  final String? type = _schemaTypeName(schema);
+  switch (type) {
+    case 'object':
+      _validateSchemaObject(value, schema, path: path, errors: errors);
+      return;
+    case 'string':
+      if (value is! String) {
+        errors.add('$path: expected string');
+      }
+      return;
+    case 'integer':
+      if (value is! int) {
+        errors.add('$path: expected integer');
+      }
+      return;
+    case 'number':
+      if (value is! num) {
+        errors.add('$path: expected number');
+      }
+      return;
+    case 'boolean':
+      if (value is! bool) {
+        errors.add('$path: expected boolean');
+      }
+      return;
+    case 'array':
+      _validateSchemaArray(value, schema, path: path, errors: errors);
+      return;
+    case 'null':
+      if (value != null) {
+        errors.add('$path: expected null');
+      }
+      return;
+  }
+}
+
+void _validateSchemaAlternatives(
+  Object? value,
+  List<Object?> alternatives, {
+  required String path,
+  required List<String> errors,
+}) {
+  for (final Object? alternative in alternatives) {
+    if (alternative is! Map) {
+      continue;
+    }
+    final List<String> nestedErrors = <String>[];
+    _validateSchemaValue(
+      value,
+      alternative.map(
+        (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+      ),
+      path: path,
+      errors: nestedErrors,
+    );
+    if (nestedErrors.isEmpty) {
+      return;
+    }
+  }
+  errors.add('$path: value did not match any allowed schema');
+}
+
+void _validateSchemaObject(
+  Object? value,
+  Map<String, Object?> schema, {
+  required String path,
+  required List<String> errors,
+}) {
+  if (value is! Map) {
+    errors.add('$path: expected object');
+    return;
+  }
+
+  final Map<String, Object?> object = value.map(
+    (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+  );
+  final Object? rawProps = schema['properties'];
+  final Map<String, Object?> properties = rawProps is Map
+      ? rawProps.map(
+          (Object? key, Object? item) =>
+              MapEntry<String, Object?>('$key', item),
+        )
+      : const <String, Object?>{};
+
+  final Object? rawRequired = schema['required'];
+  if (rawRequired is List) {
+    for (final Object? key in rawRequired) {
+      if (key is String && !object.containsKey(key)) {
+        errors.add('$path.$key: missing required field');
+      }
+    }
+  }
+
+  for (final MapEntry<String, Object?> entry in properties.entries) {
+    if (!object.containsKey(entry.key) || entry.value is! Map) {
+      continue;
+    }
+    _validateSchemaValue(
+      object[entry.key],
+      (entry.value as Map).map(
+        (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+      ),
+      path: '$path.${entry.key}',
+      errors: errors,
+    );
+  }
+
+  final Object? additionalProperties = schema['additionalProperties'];
+  if (additionalProperties == false) {
+    for (final String key in object.keys) {
+      if (!properties.containsKey(key)) {
+        errors.add('$path.$key: unexpected field');
+      }
+    }
+  } else if (additionalProperties is Map) {
+    final Map<String, Object?> additionalSchema = additionalProperties.map(
+      (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+    );
+    for (final MapEntry<String, Object?> entry in object.entries) {
+      if (properties.containsKey(entry.key)) {
+        continue;
+      }
+      _validateSchemaValue(
+        entry.value,
+        additionalSchema,
+        path: '$path.${entry.key}',
+        errors: errors,
+      );
+    }
+  }
+}
+
+void _validateSchemaArray(
+  Object? value,
+  Map<String, Object?> schema, {
+  required String path,
+  required List<String> errors,
+}) {
+  if (value is! List) {
+    errors.add('$path: expected array');
+    return;
+  }
+  final Object? items = schema['items'];
+  if (items is! Map) {
+    return;
+  }
+  final Map<String, Object?> itemSchema = items.map(
+    (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+  );
+  for (int i = 0; i < value.length; i += 1) {
+    _validateSchemaValue(
+      value[i],
+      itemSchema,
+      path: '$path[$i]',
+      errors: errors,
+    );
+  }
 }

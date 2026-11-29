@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 
 import '../events/event.dart';
+import '../flows/llm_flows/agent_transfer.dart';
 import '../flows/llm_flows/auto_flow.dart';
 import '../flows/llm_flows/base_llm_flow.dart';
 import '../flows/llm_flows/single_flow.dart';
@@ -402,8 +403,12 @@ class LlmAgent extends BaseAgent {
   }
 
   /// Built-in default model name.
-  static const String defaultModel = 'gemini-3.7-flash';
+  static const String defaultModel = 'gemini-3.5-flash';
   static Object _defaultModel = defaultModel;
+
+  /// Built-in default live model name.
+  static const String defaultLiveModel = 'gemini-live-2.5-flash-native-audio';
+  static Object _defaultLiveModel = defaultLiveModel;
 
   /// Model configuration as a model name or [BaseLlm].
   Object model;
@@ -723,6 +728,15 @@ class LlmAgent extends BaseAgent {
     return clonedAgent;
   }
 
+  @override
+  Future<Event?> handleBeforeAgentCallback(InvocationContext context) async {
+    final Event? event = await super.handleBeforeAgentCallback(context);
+    if (event != null) {
+      _maybeSaveOutputToState(event);
+    }
+    return event;
+  }
+
   /// Runs async LLM flow execution for this agent.
   @override
   Stream<Event> runAsyncImpl(InvocationContext context) async* {
@@ -735,13 +749,17 @@ class LlmAgent extends BaseAgent {
     if (agentState != null) {
       final BaseAgent? agentToResume = _getSubagentToResume(context);
       if (agentToResume != null) {
+        bool shouldPause = false;
         await for (final Event event in agentToResume.runAsync(context)) {
           if (context.isAborted) {
             return;
           }
           yield event;
+          if (context.shouldPauseInvocation(event)) {
+            shouldPause = true;
+          }
         }
-        if (context.isAborted) {
+        if (shouldPause || context.isAborted) {
           return;
         }
         context.setAgentState(name, endOfAgent: true);
@@ -825,6 +843,37 @@ class LlmAgent extends BaseAgent {
     return _resolveDefaultModel();
   }
 
+  /// Canonical live [BaseLlm] resolved from local, ancestor, or default config.
+  BaseLlm get canonicalLiveModel {
+    if (model is BaseLlm) {
+      return model as BaseLlm;
+    }
+
+    if (model is String && (model as String).isNotEmpty) {
+      return LLMRegistry.newLlm(model as String);
+    }
+
+    BaseAgent? ancestor = parentAgent;
+    while (ancestor != null) {
+      if (ancestor is LlmAgent) {
+        return ancestor.canonicalLiveModel;
+      }
+      ancestor = ancestor.parentAgent;
+    }
+
+    return _resolveDefaultLiveModel();
+  }
+
+  /// Resolves [canonicalModel] asynchronously for one invocation.
+  Future<BaseLlm> canonicalModelAsync(ReadonlyContext context) async {
+    return canonicalModel;
+  }
+
+  /// Resolves [canonicalLiveModel] asynchronously for one invocation.
+  Future<BaseLlm> canonicalLiveModelAsync(ReadonlyContext context) async {
+    return canonicalLiveModel;
+  }
+
   /// Sets the process-wide default model.
   static void setDefaultModel(Object model) {
     if (model is! String && model is! BaseLlm) {
@@ -836,8 +885,29 @@ class LlmAgent extends BaseAgent {
     _defaultModel = model;
   }
 
+  /// Sets the process-wide default live model.
+  static void setDefaultLiveModel(Object model) {
+    if (model is! String && model is! BaseLlm) {
+      throw ArgumentError(
+        'Default live model must be a model name or BaseLlm.',
+      );
+    }
+    if (model is String && model.isEmpty) {
+      throw ArgumentError('Default live model must be a non-empty string.');
+    }
+    _defaultLiveModel = model;
+  }
+
   static BaseLlm _resolveDefaultModel() {
     final Object defaultValue = _defaultModel;
+    if (defaultValue is BaseLlm) {
+      return defaultValue;
+    }
+    return LLMRegistry.newLlm(defaultValue as String);
+  }
+
+  static BaseLlm _resolveDefaultLiveModel() {
+    final Object defaultValue = _defaultLiveModel;
     if (defaultValue is BaseLlm) {
       return defaultValue;
     }
@@ -874,7 +944,8 @@ class LlmAgent extends BaseAgent {
 
   /// Resolves configured tools into canonical [BaseTool] instances.
   Future<List<BaseTool>> canonicalTools([ReadonlyContext? context]) async {
-    final bool multipleTools = tools.length > 1;
+    final bool multipleTools =
+        tools.length > 1 || getTransferTargets(this).isNotEmpty;
     final List<Future<List<BaseTool>>> futures = tools
         .map(
           (Object toolUnion) => _convertToolUnionToTools(
@@ -1010,8 +1081,7 @@ class LlmAgent extends BaseAgent {
     }
 
     final bool hasTextPart = event.content!.parts.any(
-      (Part part) =>
-          part.text != null && part.text!.isNotEmpty && !part.thought,
+      (Part part) => part.text != null && !part.thought,
     );
     if (!hasTextPart) {
       return;
@@ -1026,11 +1096,10 @@ class LlmAgent extends BaseAgent {
       if (value.trim().isEmpty) {
         return;
       }
-      try {
-        event.actions.stateDelta[outputKey!] = jsonDecode(value);
-      } catch (_) {
-        event.actions.stateDelta[outputKey!] = value;
-      }
+      event.actions.stateDelta[outputKey!] = validateSchema(
+        outputSchema!,
+        value,
+      );
       return;
     }
 

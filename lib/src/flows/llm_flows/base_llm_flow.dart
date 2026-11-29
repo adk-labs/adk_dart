@@ -24,16 +24,13 @@ import '../../live/cascade_live_connection.dart' show LiveTranscription;
 import '../../models/base_llm.dart';
 import '../../models/base_llm_connection.dart';
 import '../../models/conformance_replay_llm.dart';
-import '../../models/registry.dart';
 import '../../plugins/base_plugin.dart';
 import '../../plugins/conformance/conformance_recordings_schema.dart';
 import '../../platform/time.dart';
 import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
-import '../../tools/agent_tool.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
-import '../../tools/mcp_tool/mcp_tool.dart';
 import '../../tools/tool_context.dart';
 import '../../types/content.dart';
 import 'agent_transfer.dart';
@@ -2042,10 +2039,17 @@ class BaseLlmFlow {
           functionResponseEvent,
         );
     if (confirmationEvent != null) {
-      yield confirmationEvent;
+      if (_hasSettledResponses(functionResponseEvent)) {
+        functionResponseEvent.actions.skipSummarization = null;
+        yield functionResponseEvent;
+        yield confirmationEvent;
+      } else {
+        yield confirmationEvent;
+        yield functionResponseEvent;
+      }
+    } else {
+      yield functionResponseEvent;
     }
-
-    yield functionResponseEvent;
 
     final String? jsonResponse = output_schema.getStructuredModelResponse(
       functionResponseEvent,
@@ -2057,7 +2061,11 @@ class BaseLlmFlow {
     final String? transferToAgent =
         functionResponseEvent.actions.transferToAgent;
     if (transferToAgent != null && transferToAgent.isNotEmpty) {
-      final BaseAgent agentToRun = _getAgentToRun(context, transferToAgent);
+      final BaseAgent agentToRun = _getAgentToRun(
+        context,
+        transferToAgent,
+        allowSelfTransfer: true,
+      );
       await for (final Event event in agentToRun.runAsync(context)) {
         if (context.isAborted) {
           return;
@@ -2593,21 +2601,17 @@ class BaseLlmFlow {
     return const <Event>[];
   }
 
+  bool _hasSettledResponses(Event functionResponseEvent) {
+    final Map<String, Object> awaitingIds =
+        functionResponseEvent.actions.requestedToolConfirmations;
+    return functionResponseEvent.getFunctionResponses().any(
+      (FunctionResponse fr) => !awaitingIds.containsKey(fr.id),
+    );
+  }
+
   static bool _toolPropagatesGroundingMetadata(BaseTool tool) {
-    if (tool is McpTool) {
-      return tool.propagateGroundingMetadata;
-    }
-    if (tool is AgentTool) {
-      return tool.propagateGroundingMetadata;
-    }
-    if (tool.name == 'google_search_agent') {
-      return true;
-    }
-    try {
-      return (tool as dynamic).propagateGroundingMetadata == true;
-    } on NoSuchMethodError {
-      return false;
-    }
+    return tool.propagateGroundingMetadata ||
+        tool.name == 'google_search_agent';
   }
 
   Future<BaseLlm> _getLlm(InvocationContext context) async {
@@ -2636,56 +2640,10 @@ class BaseLlmFlow {
 
     final ReadonlyContext ctx = ReadonlyContext(context);
     if (context.liveRequestQueue != null) {
-      try {
-        final Object? resolved = await (agent as dynamic).canonicalLiveModelAsync(
-          ctx,
-        );
-        if (resolved is BaseLlm) {
-          return resolved;
-        }
-      } on NoSuchMethodError {
-        // Fall through to synchronous lookup.
-      }
-      return _resolveCanonicalLiveModel(agent);
+      return agent.canonicalLiveModelAsync(ctx);
     }
 
-    try {
-      final Object? resolved = await (agent as dynamic).canonicalModelAsync(ctx);
-      if (resolved is BaseLlm) {
-        return resolved;
-      }
-    } on NoSuchMethodError {
-      // Fall through to synchronous property.
-    }
-    return agent.canonicalModel;
-  }
-
-  BaseLlm _resolveCanonicalLiveModel(LlmAgent agent) {
-    try {
-      final Object? resolved = (agent as dynamic).canonicalLiveModel;
-      if (resolved is BaseLlm) {
-        return resolved;
-      }
-    } on NoSuchMethodError {
-      // canonicalLiveModel not yet declared on LlmAgent.
-    }
-
-    if (agent.model is BaseLlm) {
-      return agent.model as BaseLlm;
-    }
-    if (agent.model is String && (agent.model as String).isNotEmpty) {
-      return LLMRegistry.newLlm(agent.model as String);
-    }
-
-    BaseAgent? ancestor = agent.parentAgent;
-    while (ancestor != null) {
-      if (ancestor is LlmAgent) {
-        return _resolveCanonicalLiveModel(ancestor);
-      }
-      ancestor = ancestor.parentAgent;
-    }
-
-    return agent.canonicalModel;
+    return agent.canonicalModelAsync(ctx);
   }
 
   BaseAgent _getAgentToRun(
@@ -2698,9 +2656,9 @@ class BaseLlmFlow {
     if (agent == null) {
       throw StateError('Agent $agentName not found in the agent tree.');
     }
-    if (agent.name == currentAgent.name) {
+    if (agentName == currentAgent.name) {
       if (allowSelfTransfer) {
-        return agent;
+        return currentAgent;
       }
       throw ArgumentError("Agent '$agentName' cannot transfer to itself.");
     }
@@ -2720,14 +2678,14 @@ class BaseLlmFlow {
           "Cannot transfer from '${currentAgent.name}' to parent agent '$agentName': disallow_transfer_to_parent is set.",
         );
       }
-      final Set<String> allowedNames = getTransferTargets(
-        currentAgent,
-      ).map((BaseAgent a) => a.name).toSet();
-      if (!allowedNames.contains(agent.name)) {
-        throw ArgumentError(
-          "Agent '${currentAgent.name}' is not allowed to transfer to agent '$agentName'.",
-        );
+      for (final BaseAgent target in getTransferTargets(currentAgent)) {
+        if (target.name == agentName) {
+          return target;
+        }
       }
+      throw ArgumentError(
+        "Agent '${currentAgent.name}' is not allowed to transfer to agent '$agentName'.",
+      );
     }
     return agent;
   }

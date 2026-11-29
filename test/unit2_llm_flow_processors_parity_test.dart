@@ -201,6 +201,7 @@ class _LiveAwareLlmAgent extends LlmAgent {
 
   final BaseLlm liveModelOverride;
 
+  @override
   BaseLlm get canonicalLiveModel => liveModelOverride;
 }
 

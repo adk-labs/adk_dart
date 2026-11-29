@@ -46,9 +46,9 @@ String? getStructuredModelResponse(Event functionResponseEvent) {
   for (final FunctionResponse functionResponse
       in functionResponseEvent.getFunctionResponses()) {
     if (functionResponse.name == 'set_model_response') {
-      Object? response = functionResponse.response;
-      if (response is Map && response.containsKey('result')) {
-        response = response['result'];
+      final Object? response = functionResponseEvent.actions.setModelResponse;
+      if (response == null) {
+        return null;
       }
       return jsonEncode(response);
     }

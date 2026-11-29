@@ -43,6 +43,7 @@ class EventActions {
     this.agentState,
     this.rewindBeforeInvocationId,
     this.route,
+    this.setModelResponse,
     List<UiWidget>? renderUiWidgets,
   }) : stateDelta = stateDelta ?? <String, Object?>{},
        artifactDelta = artifactDelta ?? <String, int>{},
@@ -90,6 +91,9 @@ class EventActions {
   /// Route or routes used for workflow graph edge matching.
   Object? route;
 
+  /// Validated structured output captured by `set_model_response`.
+  Object? setModelResponse;
+
   /// UI widgets that the client should render for this event.
   List<UiWidget> renderUiWidgets;
 
@@ -108,6 +112,7 @@ class EventActions {
     Object? agentState = _sentinel,
     Object? rewindBeforeInvocationId = _sentinel,
     Object? route = _sentinel,
+    Object? setModelResponse = _sentinel,
     List<UiWidget>? renderUiWidgets,
   }) {
     return EventActions(
@@ -146,6 +151,9 @@ class EventActions {
           ? this.rewindBeforeInvocationId
           : rewindBeforeInvocationId as String?,
       route: identical(route, _sentinel) ? this.route : route,
+      setModelResponse: identical(setModelResponse, _sentinel)
+          ? this.setModelResponse
+          : setModelResponse,
       renderUiWidgets:
           renderUiWidgets ??
           this.renderUiWidgets
@@ -193,6 +201,8 @@ Map<String, Object?> eventActionsToJson(EventActions actions) {
     if (actions.rewindBeforeInvocationId != null)
       'rewindBeforeInvocationId': actions.rewindBeforeInvocationId,
     if (actions.route != null) 'route': _coerceBytesInValue(actions.route),
+    if (actions.setModelResponse != null)
+      'setModelResponse': _coerceBytesInValue(actions.setModelResponse),
   };
 }
 
@@ -261,6 +271,7 @@ EventActions eventActionsFromJson(Map<String, Object?> json) {
     agentState: _castMap(json['agentState']),
     rewindBeforeInvocationId: json['rewindBeforeInvocationId'] as String?,
     route: json['route'],
+    setModelResponse: json['setModelResponse'] ?? json['set_model_response'],
   );
 }
 

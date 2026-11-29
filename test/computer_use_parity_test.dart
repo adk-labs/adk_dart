@@ -212,18 +212,21 @@ void main() {
 
         expect(event, isNotNull);
         final Content content = event!.content!;
-        expect(content.parts, hasLength(2));
-        expect(content.parts.first.functionResponse, isNotNull);
+        expect(content.parts, hasLength(1));
+        final FunctionResponse? functionResponse =
+            content.parts.first.functionResponse;
+        expect(functionResponse, isNotNull);
         expect(
-          content.parts.first.functionResponse!.response.containsKey('image'),
+          functionResponse!.response.containsKey('image'),
           isFalse,
         );
         expect(
-          content.parts.first.functionResponse!.response['url'],
+          functionResponse.response['url'],
           'https://example.com',
         );
-        expect(content.parts[1].inlineData?.mimeType, 'image/png');
-        expect(content.parts[1].inlineData?.data, <int>[7, 8, 9]);
+        expect(functionResponse.parts, hasLength(1));
+        expect(functionResponse.parts!.first.inlineData?.mimeType, 'image/png');
+        expect(functionResponse.parts!.first.inlineData?.data, <int>[7, 8, 9]);
       },
     );
   });

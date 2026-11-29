@@ -53,6 +53,9 @@ void main() {
       final Event event = Event(
         invocationId: 'inv',
         author: 'root_agent',
+        actions: EventActions(
+          setModelResponse: <String, dynamic>{'answer': 'done'},
+        ),
         content: Content(
           role: 'user',
           parts: <Part>[

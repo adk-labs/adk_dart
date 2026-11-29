@@ -61,13 +61,19 @@ class LoopAgent extends BaseAgent {
 
   /// Maximum number of loop iterations.
   ///
-  /// `null` or `0` indicates no iteration limit.
+  /// `null` indicates no iteration limit. A value of `0` or less runs the
+  /// sub-agents zero times.
   final int? maxIterations;
 
   /// Returns a cloned loop agent with optional field overrides.
   @override
   LoopAgent clone({Map<String, Object?>? update}) {
-    final Map<String, Object?> cloneUpdate = normalizeCloneUpdate(update);
+    final Map<String, Object?> baseNormalized = normalizeCloneUpdate(update);
+    final Map<String, Object?> cloneUpdate = <String, Object?>{
+      for (final MapEntry<String, Object?> entry in baseNormalized.entries)
+        (entry.key == 'max_iterations' ? 'maxIterations' : entry.key):
+            entry.value,
+    };
     validateCloneUpdateFields(
       update: cloneUpdate,
       allowedFields: <String>{
@@ -130,7 +136,7 @@ class LoopAgent extends BaseAgent {
     bool shouldExit = false;
     bool pauseInvocation = false;
 
-    while ((_hasNoIterationLimit || timesLooped < maxIterations!) &&
+    while ((maxIterations == null || timesLooped < maxIterations!) &&
         !(shouldExit || pauseInvocation)) {
       if (context.isAborted) {
         return;
@@ -203,8 +209,6 @@ class LoopAgent extends BaseAgent {
       yield event;
     }
   }
-
-  bool get _hasNoIterationLimit => maxIterations == null || maxIterations == 0;
 
   (int, int) _getStartState(LoopAgentState? state) {
     if (state == null) {

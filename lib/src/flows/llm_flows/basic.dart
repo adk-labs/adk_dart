@@ -132,18 +132,8 @@ void _forwardLiveSamplingParam(
 }
 
 String? _resolveLiveModelName(LlmAgent agent) {
-  try {
-    final Object? liveModel = (agent as dynamic).canonicalLiveModel;
-    if (liveModel != null) {
-      final Object? name = (liveModel as dynamic).model;
-      if (name is String && name.isNotEmpty) {
-        return name;
-      }
-    }
-  } on NoSuchMethodError {
-    // canonicalLiveModel not yet declared on LlmAgent.
-  }
-  return null;
+  final String name = agent.canonicalLiveModel.model;
+  return name.isNotEmpty ? name : null;
 }
 
 /// Populates baseline request fields from agent configuration.

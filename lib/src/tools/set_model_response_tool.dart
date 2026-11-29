@@ -2,6 +2,7 @@
 library;
 
 import '../models/llm_request.dart';
+import '../utils/schema_utils.dart';
 import 'base_tool.dart';
 import 'tool_context.dart';
 
@@ -40,7 +41,43 @@ class SetModelResponseTool extends BaseTool {
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
-    return _normalizeResponseArgs(args, outputSchema);
+    final Object? result;
+    if (outputSchema is Map) {
+      final Map<Object?, Object?> schemaMap = outputSchema as Map;
+      final Object? rawType = schemaMap['type'];
+      final String? schemaType = rawType is String
+          ? rawType.toLowerCase()
+          : null;
+      final bool isObjectSchema =
+          schemaType == 'object' ||
+          (schemaType == null && schemaMap.containsKey('properties'));
+      if (isObjectSchema) {
+        result = _normalizeResponseArgs(args, outputSchema);
+      } else {
+        result = args.containsKey('response') ? args['response'] : args;
+      }
+    } else {
+      result = args.containsKey('response')
+          ? args['response']
+          : _normalizeResponseArgs(args, outputSchema);
+    }
+
+    final List<String> errors = validateJsonValueAgainstSchema(
+      result,
+      outputSchema,
+    );
+    if (errors.isNotEmpty) {
+      return <String, String>{
+        'error':
+            'Validation Error found:\n${errors.join('\n')}\n'
+            'Recall the set_model_response function correctly, fix the '
+            'errors, and call it again with all required fields using the '
+            'correct types.',
+      };
+    }
+
+    toolContext.actions.setModelResponse = result;
+    return result;
   }
 
   Map<String, dynamic> _normalizeResponseArgs(

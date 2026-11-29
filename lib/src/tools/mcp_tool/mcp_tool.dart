@@ -191,6 +191,7 @@ class McpTool extends BaseAuthenticatedTool {
 
   /// If true, copy `meta.adk_grounding_metadata` from the MCP result into
   /// `temp:_adk_grounding_metadata`.
+  @override
   final bool propagateGroundingMetadata;
 
   /// Raw MCP tool descriptor used by this wrapper.

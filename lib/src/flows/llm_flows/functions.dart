@@ -24,6 +24,7 @@ import '../../tools/agent_tool.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/computer_use/computer_use_tool.dart';
 import '../../tools/function_tool.dart';
+import '../../tools/node_tool.dart';
 import '../../tools/tool_confirmation.dart';
 import '../../tools/tool_context.dart';
 import '../../types/content.dart';
@@ -136,7 +137,18 @@ Event buildAuthRequestEvent(
   final List<Part> parts = <Part>[];
   final Set<String> longRunningIds = <String>{};
 
+  final Map<String, AuthConfig> deduplicatedRequests = <String, AuthConfig>{};
+  final Set<String> seenKeys = <String>{};
   authRequests.forEach((String functionCallId, AuthConfig authConfig) {
+    final String key = authConfig.credentialKey;
+    if (key.isEmpty) {
+      deduplicatedRequests[functionCallId] = authConfig;
+    } else if (seenKeys.add(key)) {
+      deduplicatedRequests[functionCallId] = authConfig;
+    }
+  });
+
+  deduplicatedRequests.forEach((String functionCallId, AuthConfig authConfig) {
     final String id = generateClientFunctionCallId();
     longRunningIds.add(id);
     parts.add(
@@ -195,10 +207,12 @@ Event? generateRequestConfirmationEvent(
         args: <String, dynamic>{
           'originalFunctionCall': <String, dynamic>{
             'name': original.name,
-            'id': original.id,
+            if (original.id != null) 'id': original.id,
             'args': Map<String, dynamic>.from(original.args),
           },
-          'toolConfirmation': confirmation,
+          'toolConfirmation': confirmation is ToolConfirmation
+              ? confirmation.toJson()
+              : confirmation,
         },
       ),
     );
@@ -208,7 +222,7 @@ Event? generateRequestConfirmationEvent(
     invocationId: invocationContext.invocationId,
     author: invocationContext.agent.name,
     branch: invocationContext.branch,
-    content: Content(role: functionResponseEvent.content?.role, parts: parts),
+    content: Content(role: 'model', parts: parts),
     longRunningToolIds: longRunningIds,
   );
 }
@@ -449,7 +463,8 @@ bool _isPlainResult(Event event) {
       actions.endOfAgent != null ||
       actions.agentState != null ||
       actions.rewindBeforeInvocationId != null ||
-      actions.route != null) {
+      actions.route != null ||
+      actions.setModelResponse != null) {
     return false;
   }
   return !event.getFunctionResponses().any(
@@ -503,42 +518,27 @@ Future<Event?> _executeSingleFunctionCallAsync(
   );
 
   BaseTool tool;
-  try {
-    if (functionCall.name == 'stop_streaming' &&
-        !toolsDict.containsKey('stop_streaming') &&
-        functionArgs.containsKey('function_name')) {
-      tool = _StopStreamingTool();
-    } else {
+  Exception? toolLookupError;
+  if (functionCall.name == 'stop_streaming' &&
+      !toolsDict.containsKey('stop_streaming') &&
+      functionArgs.containsKey('function_name')) {
+    tool = _StopStreamingTool();
+  } else {
+    try {
       tool = _getTool(functionCall, toolsDict);
+    } catch (error) {
+      tool = _MissingTool(
+        functionCall.name.isEmpty ? '<unnamed>' : functionCall.name,
+      );
+      toolLookupError = error is Exception
+          ? error
+          : Exception(error.toString());
     }
-  } catch (error) {
-    final Exception exception = error is Exception
-        ? error
-        : Exception(error.toString());
-    final BaseTool missing = _MissingTool(functionCall.name);
-
-    final Map<String, dynamic>? callbackResponse =
-        await _runOnToolErrorCallbacks(
-          invocationContext: invocationContext,
-          agent: agent,
-          tool: missing,
-          toolArgs: functionArgs,
-          toolContext: toolContext,
-          error: exception,
-        );
-
-    final Map<String, dynamic> onError =
-        callbackResponse ?? _buildToolNotFoundResponse(missing.name, toolsDict);
-
-    return _buildResponseEvent(
-      tool: missing,
-      functionResult: onError,
-      toolContext: toolContext,
-      invocationContext: invocationContext,
-    );
   }
 
-  if (invocationContext.liveRequestQueue != null && _isNonBlockingTool(tool)) {
+  if (toolLookupError == null &&
+      invocationContext.liveRequestQueue != null &&
+      _isNonBlockingTool(tool)) {
     final String callId = functionCall.id ?? generateClientFunctionCallId();
     final String taskKey = '${tool.name}_$callId';
     invocationContext.activeNonBlockingToolTasks ??= <String, Future<void>>{};
@@ -593,6 +593,8 @@ Future<Event?> _executeSingleFunctionCallAsync(
     toolContext: toolContext,
     agent: agent,
     callState: callState,
+    toolsDict: toolsDict,
+    toolLookupError: toolLookupError,
   );
 }
 
@@ -695,6 +697,8 @@ Future<Event?> _runToolExecutionPipeline({
   required ToolContext toolContext,
   required LlmAgent agent,
   _ParallelToolCallState? callState,
+  Map<String, BaseTool> toolsDict = const <String, BaseTool>{},
+  Exception? toolLookupError,
 }) async {
   Map<String, dynamic>? functionResponse = await invocationContext.pluginManager
       .runBeforeToolCallback(
@@ -732,6 +736,29 @@ Future<Event?> _runToolExecutionPipeline({
         break;
       }
     }
+  }
+
+  if (functionResponse == null && toolLookupError != null) {
+    final Map<String, dynamic>? callbackResponse =
+        await _runOnToolErrorCallbacks(
+          invocationContext: invocationContext,
+          agent: agent,
+          tool: tool,
+          toolArgs: functionArgs,
+          toolContext: toolContext,
+          error: toolLookupError,
+        );
+    if (invocationContext.isAborted || (callState?.cancelled ?? false)) {
+      return null;
+    }
+    final Map<String, dynamic> onError =
+        callbackResponse ?? _buildToolNotFoundResponse(tool.name, toolsDict);
+    return _buildResponseEvent(
+      tool: tool,
+      functionResult: onError,
+      toolContext: toolContext,
+      invocationContext: invocationContext,
+    );
   }
 
   if (functionResponse == null) {
@@ -841,6 +868,9 @@ Future<Event?> _runToolExecutionPipeline({
           );
           rawResult = pendingStatus;
           functionResponse = pendingStatus;
+        } else if (result is FunctionResponse) {
+          rawResult = result;
+          functionResponse = _normalizeFunctionResult(result.response);
         } else {
           rawResult = result;
           functionResponse =
@@ -929,6 +959,7 @@ Future<Event?> _runToolExecutionPipeline({
 
   if (altered != null) {
     functionResponse = altered;
+    rawResult = altered;
   }
 
   if ((tool.isLongRunning || tool.defersResponse) && functionResponse.isEmpty) {
@@ -1084,43 +1115,118 @@ Map<String, String> _buildToolNotFoundResponse(
   };
 }
 
-(Object?, List<Part>?) _extractMultimodalParts(Object? functionResult) {
-  if (functionResult is Part) {
-    if (functionResult.inlineData != null) {
-      return (<String, dynamic>{}, <Part>[functionResult]);
-    }
+const int _maxMediaContainerDepth = 1;
+
+Part? _asFunctionResponsePart(Object? value) {
+  if (value is! Part) {
+    return null;
+  }
+  final InlineData? blob = value.inlineData;
+  if (blob != null && blob.mimeType.isNotEmpty) {
+    return Part.fromInlineData(
+      mimeType: blob.mimeType,
+      data: blob.data,
+      displayName: blob.displayName,
+      partMetadata: value.partMetadata,
+    );
+  }
+  final FileData? file = value.fileData;
+  if (file != null &&
+      file.fileUri.isNotEmpty &&
+      file.mimeType != null &&
+      file.mimeType!.isNotEmpty) {
+    return Part.fromFileData(
+      fileUri: file.fileUri,
+      mimeType: file.mimeType,
+      displayName: file.displayName,
+      partMetadata: value.partMetadata,
+    );
+  }
+  return null;
+}
+
+bool _isNonEmptyMediaContainer(Object? value) {
+  if (value is Map) {
+    return value.isNotEmpty;
+  }
+  if (value is List) {
+    return value.isNotEmpty;
+  }
+  return value != null;
+}
+
+(bool, Object?) _extractMediaFromEntry(
+  Object? value,
+  List<Part> parts,
+  int depth,
+) {
+  final Part? part = _asFunctionResponsePart(value);
+  if (part != null) {
+    parts.add(part);
+    return (false, null);
+  }
+  if (depth >= _maxMediaContainerDepth || (value is! Map && value is! List)) {
+    return (true, value);
+  }
+  final (Object? remaining, List<Part>? nestedParts) = _extractMultimodalParts(
+    value,
+    depth: depth + 1,
+  );
+  if (nestedParts == null || nestedParts.isEmpty) {
+    return (true, value);
+  }
+  parts.addAll(nestedParts);
+  return (_isNonEmptyMediaContainer(remaining), remaining);
+}
+
+(Object?, List<Part>?) _extractMultimodalParts(
+  Object? functionResult, {
+  int depth = 0,
+}) {
+  final Part? singlePart = _asFunctionResponsePart(functionResult);
+  if (singlePart != null) {
+    return (<String, dynamic>{}, <Part>[singlePart]);
   }
 
+  final List<Part> parts = <Part>[];
+  final Object remaining;
   if (functionResult is Map) {
     final Map<String, dynamic> keptItems = <String, dynamic>{};
-    final List<Part> parts = <Part>[];
     for (final MapEntry<Object?, Object?> entry in functionResult.entries) {
-      final Object? value = entry.value;
-      if (value is Part && value.inlineData != null) {
-        parts.add(value);
-      } else {
-        keptItems['${entry.key}'] = value;
+      final (bool keep, Object? kept) = _extractMediaFromEntry(
+        entry.value,
+        parts,
+        depth,
+      );
+      if (keep) {
+        keptItems['${entry.key}'] = kept;
       }
     }
-    if (parts.isNotEmpty) {
-      return (keptItems, parts);
-    }
+    remaining = keptItems;
   } else if (functionResult is List) {
     final List<Object?> keptValues = <Object?>[];
-    final List<Part> parts = <Part>[];
     for (final Object? value in functionResult) {
-      if (value is Part && value.inlineData != null) {
-        parts.add(value);
-      } else {
-        keptValues.add(value);
+      final (bool keep, Object? kept) = _extractMediaFromEntry(
+        value,
+        parts,
+        depth,
+      );
+      if (keep) {
+        keptValues.add(kept);
       }
     }
-    if (parts.isNotEmpty) {
-      return (keptValues, parts);
-    }
+    remaining = keptValues;
+  } else {
+    return (functionResult, null);
   }
 
-  return (functionResult, null);
+  if (parts.isEmpty) {
+    return (functionResult, null);
+  }
+  return (
+    _isNonEmptyMediaContainer(remaining) ? remaining : <String, dynamic>{},
+    parts,
+  );
 }
 
 /// Builds a user-role function response event from tool execution output.
@@ -1131,36 +1237,60 @@ Event _buildResponseEvent({
   required InvocationContext invocationContext,
   Object? rawResult,
 }) {
+  Object? effectiveRawResult = rawResult ?? functionResult;
+  FunctionResponseScheduling? schedulingOverride;
+  if (effectiveRawResult is FunctionResponse) {
+    schedulingOverride = effectiveRawResult.scheduling;
+    effectiveRawResult = effectiveRawResult.response;
+  }
+
+  final Object displayResult = rawResult is FunctionResponse
+      ? rawResult.response
+      : (rawResult ?? functionResult);
+
   final (Object? remainingResult, List<Part>? extractedParts) =
-      _extractMultimodalParts(rawResult ?? functionResult);
+      _extractMultimodalParts(effectiveRawResult);
   final Map<String, dynamic> normalizedResult = _normalizeFunctionResult(
     remainingResult,
   );
 
-  final Object displayResult = rawResult ?? normalizedResult;
+  List<Part>? responseParts = extractedParts;
+  if (responseParts == null && tool is ComputerUseTool) {
+    final Part? imagePart = _decodeComputerUseImagePart(tool, normalizedResult);
+    if (imagePart != null) {
+      responseParts = <Part>[imagePart];
+    }
+  }
+
   final Part functionResponsePart = Part.fromFunctionResponse(
     name: tool.name,
     response: normalizedResult,
     id: toolContext.functionCallId,
-    parts: extractedParts,
+    parts: responseParts,
   );
-  final Part? imagePart = _decodeComputerUseImagePart(tool, normalizedResult);
-  final List<Part> parts = <Part>[functionResponsePart, ?imagePart];
+  final FunctionResponseScheduling? effectiveScheduling =
+      schedulingOverride ?? tool.responseScheduling;
+  if (effectiveScheduling != null &&
+      functionResponsePart.functionResponse != null) {
+    functionResponsePart.functionResponse!.scheduling = effectiveScheduling;
+  }
 
-  // When summarization is skipped, ensure a displayable text part is added so
-  // the tool's output is not lost in UIs that don't render function responses.
-  // Control-flow tools (e.g. exit_loop) set skipSummarization but return no
-  // meaningful output; their null result is normalized to {'result': null}, so
-  // skip those to avoid emitting a noisy "null" text part.
+  final List<Part> parts = <Part>[functionResponsePart];
+
+  // When summarization is skipped, ensure a displayable text part is added for
+  // AgentTool and NodeTool so their output is not lost in UIs that don't
+  // render function responses.
   final bool hasDisplayableResult =
+      displayResult != '' &&
       !(displayResult is Map &&
           displayResult.length == 1 &&
           displayResult.containsKey('result') &&
           displayResult['result'] == null);
 
   if (toolContext.actions.skipSummarization == true &&
-      !functionResult.containsKey('error') &&
-      hasDisplayableResult) {
+      !normalizedResult.containsKey('error') &&
+      hasDisplayableResult &&
+      (tool is AgentTool || tool is NodeTool)) {
     String resultText;
     if (displayResult is String) {
       resultText = displayResult;
@@ -1289,6 +1419,9 @@ Event mergeParallelFunctionResponseEvents(
     if (event.actions.transferToAgent != null) {
       mergedActions.transferToAgent = event.actions.transferToAgent;
     }
+    if (event.actions.transferReason != null) {
+      mergedActions.transferReason = event.actions.transferReason;
+    }
     if (event.actions.escalate != null) {
       mergedActions.escalate = event.actions.escalate;
     }
@@ -1310,6 +1443,12 @@ Event mergeParallelFunctionResponseEvents(
       mergedActions.rewindBeforeInvocationId =
           event.actions.rewindBeforeInvocationId;
     }
+    if (event.actions.route != null) {
+      mergedActions.route = event.actions.route;
+    }
+    if (event.actions.setModelResponse != null) {
+      mergedActions.setModelResponse = event.actions.setModelResponse;
+    }
   }
 
   final Event merged = Event(
@@ -1318,6 +1457,7 @@ Event mergeParallelFunctionResponseEvents(
     branch: base.branch,
     content: Content(role: 'user', parts: mergedParts),
     actions: mergedActions,
+    liveSessionId: base.liveSessionId,
   );
 
   _applyLatestStateWrites(merged, functionResponseEvents, sessionState);
@@ -1405,10 +1545,6 @@ void _deepMergeStateDelta(
         ),
       );
       target[key] = nested;
-      return;
-    }
-    if (existing is List && value is List) {
-      target[key] = <Object?>[...existing, ...value];
       return;
     }
     target[key] = value;
@@ -1601,15 +1737,24 @@ Map<String, dynamic> _startLiveStreamingResult({
       if (item is Event) {
         return;
       }
+      final FunctionResponseScheduling? schedulingOverride =
+          item is FunctionResponse ? item.scheduling : null;
+      final Object? itemPayload = item is FunctionResponse
+          ? item.response
+          : item;
+      final Part part = Part.fromFunctionResponse(
+        name: tool.name,
+        id: callId,
+        response: _normalizeFunctionResult(itemPayload),
+      );
+      final FunctionResponseScheduling? effectiveScheduling =
+          schedulingOverride ?? tool.responseScheduling;
+      if (effectiveScheduling != null && part.functionResponse != null) {
+        part.functionResponse!.scheduling = effectiveScheduling;
+      }
       final Content content = Content(
         role: 'user',
-        parts: <Part>[
-          Part.fromFunctionResponse(
-            name: tool.name,
-            id: callId,
-            response: _normalizeFunctionResult(item),
-          ),
-        ],
+        parts: <Part>[part],
       );
       invocationContext.liveRequestQueue!.sendContent(content, partial: true);
     },
@@ -2036,13 +2181,20 @@ Future<void> _pumpLiveStreamResult({
         }
         return;
       }
+      final FunctionResponseScheduling? schedulingOverride =
+          item is FunctionResponse ? item.scheduling : null;
+      final Object? itemPayload = item is FunctionResponse
+          ? item.response
+          : item;
       final Part part = Part.fromFunctionResponse(
         name: tool.name,
         id: callId,
-        response: _normalizeFunctionResult(item),
+        response: _normalizeFunctionResult(itemPayload),
       );
-      if (tool.responseScheduling != null && part.functionResponse != null) {
-        part.functionResponse!.scheduling = tool.responseScheduling;
+      final FunctionResponseScheduling? effectiveScheduling =
+          schedulingOverride ?? tool.responseScheduling;
+      if (effectiveScheduling != null && part.functionResponse != null) {
+        part.functionResponse!.scheduling = effectiveScheduling;
       }
       final Content content = Content(role: 'user', parts: <Part>[part]);
       invocationContext.liveRequestQueue!.sendContent(content, partial: true);

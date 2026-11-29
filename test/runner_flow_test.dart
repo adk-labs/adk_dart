@@ -1176,27 +1176,37 @@ void main() {
       expect(events.last, same(err));
     });
 
-    test('tool skipSummarization string output is appended as text', () async {
+    test('AgentTool skipSummarization output is appended as text while regular tool is not', () async {
       final LlmResponse turn1 = LlmResponse(
         content: Content(
           role: 'model',
           parts: <Part>[
             Part.fromFunctionCall(
-              name: 'skip_sum_tool',
-              args: <String, dynamic>{},
+              name: 'child_agent',
+              args: <String, dynamic>{'request': 'hi'},
             ),
           ],
         ),
         finishReason: 'STOP',
       );
-      final LlmResponse turn2 = LlmResponse(content: Content.modelText('done'));
 
-      final MockModel model = MockModel(responses: <LlmResponse>[turn1, turn2]);
+      final Agent childAgent = Agent(
+        name: 'child_agent',
+        description: 'Child helper',
+        model: MockModel(
+          responses: <LlmResponse>[
+            LlmResponse(content: Content.modelText('tool_response_text')),
+          ],
+        ),
+        disallowTransferToParent: true,
+        disallowTransferToPeers: true,
+      );
+      final MockModel model = MockModel(responses: <LlmResponse>[turn1]);
       final Agent agent = Agent(
         name: 'root_agent',
         model: model,
         tools: <Object>[
-          _SkipSummarizationTool(result: 'tool_response_text'),
+          AgentTool(agent: childAgent, skipSummarization: true),
         ],
       );
 
@@ -1215,7 +1225,7 @@ void main() {
         ),
       );
 
-      // Verify that the tool response event has both function response and text part.
+      // Verify that the AgentTool response event has both function response and text part.
       final List<Event> responseEvents =
           events.where((Event e) => e.getFunctionResponses().isNotEmpty).toList();
       expect(responseEvents, hasLength(1));
@@ -1227,7 +1237,7 @@ void main() {
       expect(textParts.first.text, 'tool_response_text');
     });
 
-    test('tool skipSummarization structured output is JSON-encoded as text', () async {
+    test('non-AgentTool skipSummarization output is not appended as text', () async {
       final LlmResponse turn1 = LlmResponse(
         content: Content(
           role: 'model',
@@ -1273,8 +1283,7 @@ void main() {
 
       final List<Part> textParts =
           responseEvent.content?.parts.where((Part p) => p.text != null).toList() ?? <Part>[];
-      expect(textParts, hasLength(1));
-      expect(textParts.first.text, '{"value":123}');
+      expect(textParts, isEmpty);
     });
 
     test('tool skipSummarization null output is not appended as text', () async {

@@ -9,6 +9,7 @@ import 'agent_state.dart';
 import 'base_agent.dart';
 import 'invocation_context.dart';
 import 'llm_agent.dart';
+import 'readonly_context.dart';
 
 const String _taskCompletedToolName = 'task_completed';
 const String _taskCompletedInstruction =
@@ -181,10 +182,16 @@ class SequentialAgent extends BaseAgent {
       }
 
       final Object currentInstruction = subAgent.instruction;
-      if (currentInstruction is! String) {
-        continue;
+      if (currentInstruction is String) {
+        subAgent.instruction = '$currentInstruction$_taskCompletedInstruction';
+      } else if (currentInstruction is InstructionProvider) {
+        subAgent.instruction = (ReadonlyContext readonlyContext) async {
+          final String resolved = await Future<String>.value(
+            currentInstruction(readonlyContext),
+          );
+          return '$resolved$_taskCompletedInstruction';
+        };
       }
-      subAgent.instruction = '$currentInstruction$_taskCompletedInstruction';
     }
   }
 

@@ -380,7 +380,7 @@ void main() {
     });
 
     test(
-      'pauses immediately without draining remaining sub-agent streams',
+      'continues draining remaining sub-agent streams on pause without finalizing',
       () async {
         final _PauseOnceAgent pauser = _PauseOnceAgent(
           name: 'pauser',
@@ -388,8 +388,8 @@ void main() {
         );
         final _DelayedMultiEventAgent trailing = _DelayedMultiEventAgent(
           name: 'trailing',
-          firstDelay: const Duration(milliseconds: 200),
-          secondDelay: const Duration(milliseconds: 200),
+          firstDelay: const Duration(milliseconds: 50),
+          secondDelay: const Duration(milliseconds: 50),
         );
         final ParallelAgent root = ParallelAgent(
           name: 'root',
@@ -406,6 +406,8 @@ void main() {
         expect(events.map((Event event) => event.author), <String>[
           'root',
           'pauser',
+          'trailing',
+          'trailing',
         ]);
         expect(
           events.where(
@@ -414,8 +416,7 @@ void main() {
           ),
           isEmpty,
         );
-        expect(trailing.emittedEvents, lessThan(2));
-        expect(trailing.streamClosed, isTrue);
+        expect(trailing.emittedEvents, 2);
       },
     );
 
@@ -581,23 +582,48 @@ void main() {
       ]);
     });
 
-    test('treats maxIterations=0 as no iteration limit', () async {
-      final _EmitAgent worker = _EmitAgent(name: 'worker');
-      final _EmitAgent escalator = _EmitAgent(
-        name: 'escalator',
-        escalate: true,
-      );
-      final LoopAgent loop = LoopAgent(
-        name: 'loop',
-        subAgents: <BaseAgent>[worker, escalator],
+    test('treats maxIterations<=0 as zero iterations and null as unlimited', () async {
+      final LoopAgent zeroLoop = LoopAgent(
+        name: 'zero_loop',
+        subAgents: <BaseAgent>[
+          _EmitAgent(name: 'worker'),
+          _EmitAgent(name: 'escalator', escalate: true),
+        ],
         maxIterations: 0,
       );
-      final InvocationContext context = await _newContext(
-        agent: loop,
-        resumable: false,
+      final LoopAgent negativeLoop = LoopAgent(
+        name: 'negative_loop',
+        subAgents: <BaseAgent>[
+          _EmitAgent(name: 'worker'),
+          _EmitAgent(name: 'escalator', escalate: true),
+        ],
+        maxIterations: -2,
+      );
+      final LoopAgent unlimitedLoop = LoopAgent(
+        name: 'unlimited_loop',
+        subAgents: <BaseAgent>[
+          _EmitAgent(name: 'worker'),
+          _EmitAgent(name: 'escalator', escalate: true),
+        ],
+        maxIterations: null,
       );
 
-      final List<Event> events = await loop.runAsync(context).toList();
+      expect(
+        await zeroLoop
+            .runAsync(await _newContext(agent: zeroLoop, resumable: false))
+            .toList(),
+        isEmpty,
+      );
+      expect(
+        await negativeLoop
+            .runAsync(await _newContext(agent: negativeLoop, resumable: false))
+            .toList(),
+        isEmpty,
+      );
+
+      final List<Event> events = await unlimitedLoop
+          .runAsync(await _newContext(agent: unlimitedLoop, resumable: false))
+          .toList();
       expect(events.map((Event event) => event.author), <String>[
         'worker',
         'escalator',

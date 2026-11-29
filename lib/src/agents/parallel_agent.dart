@@ -145,7 +145,6 @@ class ParallelAgent extends BaseAgent {
         yield event;
         if (context.shouldPauseInvocation(event)) {
           pauseInvocation = true;
-          break;
         }
         if (event.actions.escalate == true &&
             subAgentNames.contains(event.author)) {
