@@ -8,11 +8,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../errors/already_exists_error.dart';
+import '../errors/session_not_found_error.dart';
+import '../errors/stale_session_error.dart';
 import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../events/ui_widget.dart';
 import '../platform/time.dart';
-import '../errors/stale_session_error.dart';
 import '../types/content.dart';
 import '../types/id.dart';
 import 'base_session_service.dart';
@@ -177,6 +178,9 @@ class SqliteSessionService extends BaseSessionService {
           ? sessionId.trim()
           : newAdkId(prefix: 'session_');
       final SessionStateDelta deltas = extractStateDelta(state);
+      final Map<String, Object?> sanitizedSessionState = makeJsonSafeState(
+        deltas.session,
+      );
       final double now = getTime();
 
       return _withDatabase<Session>((_SqliteDatabase db) {
@@ -209,18 +213,27 @@ class SqliteSessionService extends BaseSessionService {
             );
           }
 
-          db.execute(
-            'INSERT INTO sessions (app_name, user_id, id, state, create_time, update_time) '
-            'VALUES (?, ?, ?, ?, ?, ?)',
-            <Object?>[
-              appName,
-              userId,
-              resolvedSessionId,
-              jsonEncode(coerceBytesForJson(deltas.session)),
-              now,
-              now,
-            ],
-          );
+          try {
+            db.execute(
+              'INSERT INTO sessions (app_name, user_id, id, state, create_time, update_time) '
+              'VALUES (?, ?, ?, ?, ?, ?)',
+              <Object?>[
+                appName,
+                userId,
+                resolvedSessionId,
+                jsonEncode(sanitizedSessionState),
+                now,
+                now,
+              ],
+            );
+          } on FileSystemException catch (e) {
+            if (_isUniqueConstraintError(e)) {
+              throw AlreadyExistsError(
+                'Session with id $resolvedSessionId already exists.',
+              );
+            }
+            rethrow;
+          }
         });
 
         final Map<String, Object?> appState = _getAppState(db, appName);
@@ -237,7 +250,7 @@ class SqliteSessionService extends BaseSessionService {
           state: _mergeState(
             appState: appState,
             userState: userState,
-            sessionState: deltas.session,
+            sessionState: sanitizedSessionState,
           ),
           events: <Event>[],
           lastUpdateTime: now,
@@ -257,9 +270,15 @@ class SqliteSessionService extends BaseSessionService {
   }) {
     return _withLock<Session?>(() async {
       return _withDatabase<Session?>((_SqliteDatabase db) {
+        final String resolvedSessionId = _resolveSessionId(
+          db,
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+        );
         final List<Map<String, Object?>> rows = db.query(
           'SELECT state, update_time FROM sessions WHERE app_name=? AND user_id=? AND id=?',
-          <Object?>[appName, userId, sessionId],
+          <Object?>[appName, userId, resolvedSessionId],
         );
         if (rows.isEmpty) {
           return null;
@@ -273,26 +292,33 @@ class SqliteSessionService extends BaseSessionService {
           rows.first['update_time'],
         );
 
-        final List<Object?> eventParams = <Object?>[appName, userId, sessionId];
-        final StringBuffer eventQuery = StringBuffer(
-          'SELECT event_data FROM events '
-          'WHERE app_name=? AND user_id=? AND session_id=?',
-        );
-        if (config?.afterTimestamp != null) {
-          eventQuery.write(' AND timestamp >= ?');
-          eventParams.add(config!.afterTimestamp);
-        }
-        eventQuery.write(' ORDER BY timestamp DESC');
         final int? recentLimit = config?.numRecentEvents;
-        if (recentLimit != null && recentLimit >= 0) {
-          eventQuery.write(' LIMIT ?');
-          eventParams.add(recentLimit);
-        }
+        final List<Map<String, Object?>> eventRows;
+        if (recentLimit != null && recentLimit == 0) {
+          eventRows = const <Map<String, Object?>>[];
+        } else {
+          final List<Object?> eventParams = <Object?>[
+            appName,
+            userId,
+            resolvedSessionId,
+          ];
+          final StringBuffer eventQuery = StringBuffer(
+            'SELECT event_data FROM events '
+            'WHERE app_name=? AND user_id=? AND session_id=?',
+          );
+          if (config?.afterTimestamp != null) {
+            eventQuery.write(' AND timestamp >= ?');
+            eventParams.add(config!.afterTimestamp);
+          }
+          // Break timestamp ties on rowid so tied events reload in append order.
+          eventQuery.write(' ORDER BY timestamp DESC, rowid DESC');
+          if (recentLimit != null && recentLimit > 0) {
+            eventQuery.write(' LIMIT ?');
+            eventParams.add(recentLimit);
+          }
 
-        final List<Map<String, Object?>> eventRows = db.query(
-          eventQuery.toString(),
-          eventParams,
-        );
+          eventRows = db.query(eventQuery.toString(), eventParams);
+        }
 
         final List<Event> events = eventRows.reversed
             .map(
@@ -309,7 +335,7 @@ class SqliteSessionService extends BaseSessionService {
         );
 
         return Session(
-          id: sessionId,
+          id: resolvedSessionId,
           appName: appName,
           userId: userId,
           state: _mergeState(
@@ -398,14 +424,20 @@ class SqliteSessionService extends BaseSessionService {
   }) {
     return _withLock<void>(() async {
       _withDatabase<void>((_SqliteDatabase db) {
+        final String resolvedSessionId = _resolveSessionId(
+          db,
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+        );
         _runTransaction(db, () {
           db.execute(
             'DELETE FROM events WHERE app_name=? AND user_id=? AND session_id=?',
-            <Object?>[appName, userId, sessionId],
+            <Object?>[appName, userId, resolvedSessionId],
           );
           db.execute(
             'DELETE FROM sessions WHERE app_name=? AND user_id=? AND id=?',
-            <Object?>[appName, userId, sessionId],
+            <Object?>[appName, userId, resolvedSessionId],
           );
           if (cascadeDelete) {
             final List<Map<String, Object?>> remainingUserSessions = db.query(
@@ -466,7 +498,7 @@ class SqliteSessionService extends BaseSessionService {
             <Object?>[session.appName, session.userId, session.id],
           );
           if (rows.isEmpty) {
-            throw StateError('Session ${session.id} not found.');
+            throw SessionNotFoundError('Session ${session.id} not found.');
           }
 
           final double storedLastUpdateTime = _asDouble(
@@ -509,7 +541,7 @@ class SqliteSessionService extends BaseSessionService {
 
           if (delta.session.isNotEmpty) {
             final String deltaJson = jsonEncode(
-              coerceBytesForJson(delta.session),
+              makeJsonSafeState(delta.session),
             );
             db.execute(
               'UPDATE sessions '
@@ -550,7 +582,7 @@ class SqliteSessionService extends BaseSessionService {
               session.id,
               event.invocationId,
               event.timestamp,
-              jsonEncode(coerceBytesForJson(_eventToJson(persistedEvent))),
+              jsonEncode(makeJsonSafeValue(_eventToJson(persistedEvent))),
             ],
           );
         });
@@ -564,6 +596,41 @@ class SqliteSessionService extends BaseSessionService {
       );
       return appended;
     });
+  }
+
+  /// Closes any persistent SQLite resources held by this service.
+  Future<void> close() {
+    return _withLock<void>(() async {
+      _memoryDatabase?.dispose();
+      _memoryDatabase = null;
+    });
+  }
+
+  String _resolveSessionId(
+    _SqliteDatabase db, {
+    required String appName,
+    required String userId,
+    required String sessionId,
+  }) {
+    final String trimmed = sessionId.trim();
+    if (sessionId.isEmpty || sessionId == trimmed) {
+      return sessionId;
+    }
+    final List<Map<String, Object?>> existing = db.query(
+      'SELECT 1 FROM sessions WHERE app_name=? AND user_id=? AND id=? LIMIT 1',
+      <Object?>[appName, userId, sessionId],
+    );
+    if (existing.isNotEmpty) {
+      return sessionId;
+    }
+    return trimmed;
+  }
+
+  bool _isUniqueConstraintError(FileSystemException error) {
+    final String upper = error.message.toUpperCase();
+    return error.message.contains('(19)') ||
+        upper.contains('UNIQUE CONSTRAINT') ||
+        upper.contains('PRIMARY KEY');
   }
 
   Future<T> _withLock<T>(Future<T> Function() action) async {
@@ -712,7 +779,7 @@ class SqliteSessionService extends BaseSessionService {
       'ON CONFLICT(app_name) DO UPDATE '
       'SET state=${_mergeStateSql(stateExpr: 'state', deltaExpr: 'excluded.state')}, '
       'update_time=excluded.update_time',
-      <Object?>[appName, jsonEncode(coerceBytesForJson(delta)), updateTime],
+      <Object?>[appName, jsonEncode(makeJsonSafeState(delta)), updateTime],
     );
   }
 
@@ -732,7 +799,7 @@ class SqliteSessionService extends BaseSessionService {
       <Object?>[
         appName,
         userId,
-        jsonEncode(coerceBytesForJson(delta)),
+        jsonEncode(makeJsonSafeState(delta)),
         updateTime,
       ],
     );

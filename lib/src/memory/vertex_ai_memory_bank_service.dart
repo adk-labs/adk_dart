@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -64,13 +65,33 @@ Set<String> _getCreateMemoryConfigKeys() {
 /// One memory row returned by Vertex AI retrieval APIs.
 class VertexAiRetrievedMemory {
   /// Creates a retrieved memory value.
-  VertexAiRetrievedMemory({required this.fact, required this.updateTime});
+  VertexAiRetrievedMemory({
+    required this.fact,
+    DateTime? updateTime,
+    Map<String, Object?>? customMetadata,
+  }) : _updateTime = updateTime,
+       hasTimestamp = updateTime != null,
+       customMetadata = Map<String, Object?>.unmodifiable(
+         customMetadata ?? const <String, Object?>{},
+       );
 
   /// Memory fact text.
   final String fact;
 
-  /// Update timestamp of this memory.
-  final DateTime updateTime;
+  final DateTime? _updateTime;
+
+  /// Whether the backend provided an explicit update or creation timestamp.
+  final bool hasTimestamp;
+
+  /// Update timestamp of this memory (defaults to Unix epoch if omitted).
+  DateTime get updateTime =>
+      _updateTime ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+  /// Nullable update timestamp when preserving omitted backend timestamps.
+  DateTime? get nullableUpdateTime => _updateTime;
+
+  /// Custom metadata decoded from the retrieved memory payload.
+  final Map<String, Object?> customMetadata;
 }
 
 /// Contract for Memory Bank API client implementations.
@@ -213,7 +234,7 @@ class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
       payload: <String, Object?>{
         'scope': <String, Object?>{'app_name': appName, 'user_id': userId},
         'direct_contents_source': <String, Object?>{'events': normalizedEvents},
-        'config': Map<String, Object?>.from(config),
+        ..._unpackRestConfig(config),
       },
     );
   }
@@ -232,7 +253,7 @@ class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
       payload: <String, Object?>{
         'scope': <String, Object?>{'app_name': appName, 'user_id': userId},
         'fact': fact,
-        'config': Map<String, Object?>.from(config),
+        ..._unpackRestConfig(config),
       },
     );
   }
@@ -261,7 +282,7 @@ class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
         'direct_memories_source': <String, Object?>{
           'direct_memories': normalizedDirectMemories,
         },
-        'config': Map<String, Object?>.from(config),
+        ..._unpackRestConfig(config),
       },
     );
   }
@@ -291,15 +312,20 @@ class VertexAiMemoryBankHttpApiClient implements VertexAiMemoryBankApiClient {
       if (fact == null || fact.trim().isEmpty) {
         continue;
       }
-      final DateTime updateTime =
-          _readDateTimeByKeys(memoryJson, const <String>[
-            'update_time',
-            'updateTime',
-            'create_time',
-            'createTime',
-          ]) ??
-          DateTime.now().toUtc();
-      yield VertexAiRetrievedMemory(fact: fact, updateTime: updateTime);
+      final DateTime? updateTime = _readDateTimeByKeys(
+        memoryJson,
+        const <String>[
+          'update_time',
+          'updateTime',
+          'create_time',
+          'createTime',
+        ],
+      );
+      yield VertexAiRetrievedMemory(
+        fact: fact,
+        updateTime: updateTime,
+        customMetadata: _fromVertexMetadata(memoryJson['metadata']),
+      );
     }
   }
 
@@ -627,6 +653,7 @@ class InMemoryVertexAiMemoryBankApiClient
       yield VertexAiRetrievedMemory(
         fact: stored.fact,
         updateTime: stored.updateTime,
+        customMetadata: _fromVertexMetadata(stored.metadata['metadata']),
       );
     }
   }
@@ -886,22 +913,36 @@ class VertexAiMemoryBankService extends BaseMemoryService {
     final VertexAiMemoryBankApiClient apiClient = _getApiClient();
     final List<MemoryEntry> memoryEvents = <MemoryEntry>[];
 
-    await for (final VertexAiRetrievedMemory retrievedMemory
-        in apiClient.retrieve(
-          agentEngineId: _agentEngineId,
-          appName: appName,
-          userId: userId,
-          query: query,
-        )) {
-      memoryEvents.add(
-        MemoryEntry(
-          author: 'user',
-          content: Content(
-            role: 'user',
-            parts: <Part>[Part.text(retrievedMemory.fact)],
+    try {
+      await for (final VertexAiRetrievedMemory retrievedMemory
+          in apiClient.retrieve(
+            agentEngineId: _agentEngineId,
+            appName: appName,
+            userId: userId,
+            query: query,
+          )) {
+        memoryEvents.add(
+          MemoryEntry(
+            author: 'user',
+            content: Content(
+              role: 'user',
+              parts: <Part>[Part.text(retrievedMemory.fact)],
+            ),
+            customMetadata: Map<String, Object?>.from(
+              retrievedMemory.customMetadata,
+            ),
+            timestamp: retrievedMemory.hasTimestamp
+                ? retrievedMemory.updateTime.toIso8601String()
+                : null,
           ),
-          timestamp: retrievedMemory.updateTime.toIso8601String(),
-        ),
+        );
+      }
+    } catch (error, stackTrace) {
+      developer.log(
+        'Error occurred while iterating over retrieved memories.',
+        name: 'adk_dart.memory.vertex_ai_memory_bank_service',
+        error: error,
+        stackTrace: stackTrace,
       );
     }
 
@@ -937,7 +978,11 @@ bool _isEmptyContent(Content? content) {
     }
     if ((part.text != null && part.text!.isNotEmpty) ||
         part.inlineData != null ||
-        part.fileData != null) {
+        part.fileData != null ||
+        part.functionCall != null ||
+        part.functionResponse != null ||
+        part.executableCode != null ||
+        part.codeExecutionResult != null) {
       return false;
     }
   }
@@ -1228,6 +1273,60 @@ List<List<String>> _iterMemoryBatches(List<String> memories) {
     );
   }
   return memoryBatches;
+}
+
+Map<String, Object?> _unpackRestConfig(Map<String, Object?> config) {
+  final Map<String, Object?> unpacked = <String, Object?>{};
+  config.forEach((String key, Object? value) {
+    if (key == 'http_options' || key == 'wait_for_completion') {
+      return;
+    }
+    unpacked[key] = value;
+  });
+  return unpacked;
+}
+
+Map<String, Object?> _fromVertexMetadata(Object? rawMetadata) {
+  if (rawMetadata is! Map) {
+    return <String, Object?>{};
+  }
+  final Map<String, Object?> customMetadata = <String, Object?>{};
+  rawMetadata.forEach((Object? rawKey, Object? rawValue) {
+    final String key = '$rawKey';
+    if (rawValue is Map) {
+      final Map<String, Object?> entry = rawValue.map(
+        (Object? k, Object? v) => MapEntry('$k', v),
+      );
+      if (entry.containsKey('bool_value')) {
+        customMetadata[key] = entry['bool_value'];
+        return;
+      }
+      if (entry.containsKey('double_value')) {
+        customMetadata[key] = entry['double_value'];
+        return;
+      }
+      if (entry.containsKey('string_value')) {
+        customMetadata[key] = entry['string_value'];
+        return;
+      }
+      if (entry.containsKey('timestamp_value')) {
+        final Object? tsValue = entry['timestamp_value'];
+        if (tsValue is DateTime) {
+          customMetadata[key] = tsValue.toUtc().toIso8601String();
+        } else if (tsValue is String) {
+          customMetadata[key] =
+              DateTime.tryParse(tsValue)?.toUtc().toIso8601String() ?? tsValue;
+        } else {
+          customMetadata[key] = tsValue;
+        }
+        return;
+      }
+    }
+    if (rawValue != null) {
+      customMetadata[key] = rawValue;
+    }
+  });
+  return customMetadata;
 }
 
 Map<String, Object?> _buildVertexMetadata(Map<String, Object?> metadataByKey) {

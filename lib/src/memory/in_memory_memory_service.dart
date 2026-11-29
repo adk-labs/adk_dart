@@ -77,13 +77,12 @@ class InMemoryMemoryService extends BaseMemoryService {
         <String?, List<Event>>{};
 
     if (replaceSessionEvents) {
-      final Set<String> seenIds = <String>{};
       final List<Event> replaced = <Event>[];
       for (final Event event in events) {
         if (event.content == null || event.content!.parts.isEmpty) {
           continue;
         }
-        if (deletedIds.contains(event.id) || !seenIds.add(event.id)) {
+        if (deletedIds.contains(event.id)) {
           continue;
         }
         replaced.add(event.copyWith());
@@ -120,8 +119,12 @@ class InMemoryMemoryService extends BaseMemoryService {
 
     final Set<String> wholeWordsInQuery = _extractWordsLower(query);
     final Set<String> wordsInQuery = _extractSearchableWords(query);
-    final bool matchAll = query.trim().isEmpty;
-    final List<(int, MemoryEntry)> scoredMemories = <(int, MemoryEntry)>[];
+    if (wordsInQuery.isEmpty) {
+      return SearchMemoryResponse(memories: const <MemoryEntry>[]);
+    }
+    final List<(int, int, MemoryEntry)> scoredMemories =
+        <(int, int, MemoryEntry)>[];
+    int insertionIndex = 0;
 
     for (final List<Event> events in sessions.values) {
       for (final Event event in events) {
@@ -144,28 +147,25 @@ class InMemoryMemoryService extends BaseMemoryService {
         final Set<String> wordsInEvent = _extractSearchableWords(
           normalizedEventText,
         );
-        if (wordsInEvent.isEmpty && _isAscii(normalizedEventText)) {
+        if (wordsInEvent.isEmpty) {
           continue;
         }
         int matchedWords = 0;
-        if (matchAll) {
-          matchedWords = 1;
-        } else {
-          for (final String queryWord in wordsInQuery) {
-            if (wordsInEvent.contains(queryWord) ||
-                // A script run split out of a query word, such as `と` from
-                // `Pythonと`, would match nearly any Japanese text as a
-                // substring; restrict substring matching to whole query words.
-                (wholeWordsInQuery.contains(queryWord) &&
-                    !_isAscii(queryWord) &&
-                    textLower.contains(queryWord))) {
-              matchedWords += 1;
-            }
+        for (final String queryWord in wordsInQuery) {
+          if (wordsInEvent.contains(queryWord) ||
+              // A script run split out of a query word, such as `と` from
+              // `Pythonと`, would match nearly any Japanese text as a
+              // substring; restrict substring matching to whole query words.
+              (wholeWordsInQuery.contains(queryWord) &&
+                  !_isAscii(queryWord) &&
+                  textLower.contains(queryWord))) {
+            matchedWords += 1;
           }
         }
         if (matchedWords > 0) {
           scoredMemories.add((
             matchedWords,
+            insertionIndex++,
             MemoryEntry(
               id: event.id,
               content: content.copyWith(
@@ -179,13 +179,17 @@ class InMemoryMemoryService extends BaseMemoryService {
       }
     }
 
-    scoredMemories.sort(
-      ((int, MemoryEntry) a, (int, MemoryEntry) b) => b.$1.compareTo(a.$1),
-    );
+    scoredMemories.sort(((int, int, MemoryEntry) a, (int, int, MemoryEntry) b) {
+      final int scoreCompare = b.$1.compareTo(a.$1);
+      if (scoreCompare != 0) {
+        return scoreCompare;
+      }
+      return a.$2.compareTo(b.$2);
+    });
 
     final List<MemoryEntry> topMemories = scoredMemories
         .take(_maxSearchResults)
-        .map(((int, MemoryEntry) item) => item.$2)
+        .map(((int, int, MemoryEntry) item) => item.$3)
         .toList();
 
     return SearchMemoryResponse(memories: topMemories);

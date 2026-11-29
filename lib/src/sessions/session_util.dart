@@ -52,7 +52,7 @@ class SessionStateDelta {
 
 /// Decodes [data] into a model using [fromJson].
 ///
-/// Returns `null` when [data] is `null`.
+/// Returns `null` when [data] is `null` or not a JSON object map.
 T? decodeModel<T>(
   Object? data,
   T Function(Map<String, Object?> json) fromJson,
@@ -69,7 +69,7 @@ T? decodeModel<T>(
     );
     return fromJson(normalized);
   }
-  throw ArgumentError('Expected JSON map, got ${data.runtimeType}.');
+  return null;
 }
 
 /// Splits a mixed [state] map into app, user, and session deltas.
@@ -109,7 +109,13 @@ Map<String, Object?> trimTempState(Map<String, Object?>? state) {
 /// Objects that expose `toJson()` or `toMap()` are converted via those methods
 /// before nested values are normalized.
 Object? makeJsonSafeValue(Object? value) {
-  if (value == null || value is bool || value is num || value is String) {
+  if (value == null || value is bool || value is int || value is String) {
+    return value;
+  }
+  if (value is double) {
+    if (value.isNaN || value.isInfinite) {
+      return null;
+    }
     return value;
   }
   if (value is Uint8List) {

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import '../errors/session_not_found_error.dart';
@@ -272,11 +273,74 @@ bool _shouldRetry(RetryConfig retry, Object failure, int failedAttempts) {
   }
   final String runtimeName = failure.runtimeType.toString();
   for (final Object entry in allowed) {
-    if (entry is Type && failure.runtimeType == entry) {
-      return true;
-    }
-    if (entry is String && entry == runtimeName) {
-      return true;
+    if (entry is Type) {
+      if (failure.runtimeType == entry) {
+        return true;
+      }
+      if (entry == Exception && failure is Exception) {
+        return true;
+      }
+      if (entry == Error && failure is Error) {
+        return true;
+      }
+      if (entry == IOException && failure is IOException) {
+        return true;
+      }
+      if (entry == SocketException && failure is SocketException) {
+        return true;
+      }
+      if (entry == HttpException && failure is HttpException) {
+        return true;
+      }
+      if (entry == TimeoutException && failure is TimeoutException) {
+        return true;
+      }
+      if (entry == StateError && failure is StateError) {
+        return true;
+      }
+      if (entry == ArgumentError && failure is ArgumentError) {
+        return true;
+      }
+      if (entry == FormatException && failure is FormatException) {
+        return true;
+      }
+      if (entry == FileSystemException && failure is FileSystemException) {
+        return true;
+      }
+    } else if (entry is String) {
+      if (entry == runtimeName) {
+        return true;
+      }
+      if (entry == 'Exception' && failure is Exception) {
+        return true;
+      }
+      if (entry == 'Error' && failure is Error) {
+        return true;
+      }
+      if (entry == 'IOException' && failure is IOException) {
+        return true;
+      }
+      if (entry == 'SocketException' && failure is SocketException) {
+        return true;
+      }
+      if (entry == 'HttpException' && failure is HttpException) {
+        return true;
+      }
+      if (entry == 'TimeoutException' && failure is TimeoutException) {
+        return true;
+      }
+      if (entry == 'StateError' && failure is StateError) {
+        return true;
+      }
+      if (entry == 'ArgumentError' && failure is ArgumentError) {
+        return true;
+      }
+      if (entry == 'FormatException' && failure is FormatException) {
+        return true;
+      }
+      if (entry == 'FileSystemException' && failure is FileSystemException) {
+        return true;
+      }
     }
   }
   return false;

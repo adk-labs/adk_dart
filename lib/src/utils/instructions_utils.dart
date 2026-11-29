@@ -8,7 +8,10 @@ import '../tools/load_artifacts_tool.dart';
 import '../types/content.dart';
 
 final RegExp _templatePattern = RegExp(r'(?<![\$\{\\]){+[^{}]*}+');
-final RegExp _identifierPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+final RegExp _identifierPattern = RegExp(
+  r'^[\p{L}_][\p{L}\p{N}_]*$',
+  unicode: true,
+);
 
 /// The [template] string with session-state placeholders resolved.
 ///
@@ -46,7 +49,10 @@ Future<String> _replaceTemplateMatch(
   String rawToken,
   InvocationContext invocationContext,
 ) async {
-  String varName = rawToken.substring(1, rawToken.length - 1).trim();
+  String varName = rawToken
+      .replaceFirst(RegExp(r'^\{+'), '')
+      .replaceFirst(RegExp(r'\}+$'), '')
+      .trim();
   bool optional = false;
   if (varName.endsWith('?')) {
     optional = true;
@@ -66,7 +72,9 @@ Future<String> _replaceTemplateMatch(
       if (optional) {
         return '';
       }
-      throw StateError('Artifact $filename not found.');
+      throw StateError(
+        "Artifact '$filename' not found in agent '${invocationContext.agent.name}'.",
+      );
     }
     return _artifactToText(artifact, filename);
   }
@@ -83,7 +91,9 @@ Future<String> _replaceTemplateMatch(
   if (optional) {
     return '';
   }
-  throw StateError('Context variable not found: `$varName`.');
+  throw StateError(
+    "Context variable not found: `$varName` in agent '${invocationContext.agent.name}'.",
+  );
 }
 
 String _artifactToText(Part artifact, String artifactName) {

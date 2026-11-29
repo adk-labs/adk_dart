@@ -1,6 +1,8 @@
 /// Core session model used across runners and session services.
 library;
 
+import 'dart:typed_data';
+
 import '../events/event.dart';
 
 /// A conversational session containing state and event history.
@@ -52,7 +54,7 @@ class Session {
       id: id ?? this.id,
       appName: appName ?? this.appName,
       userId: userId ?? this.userId,
-      state: state ?? Map<String, Object?>.from(this.state),
+      state: state ?? _deepCopyStateMap(this.state),
       events: events ?? this.events.map((event) => event.copyWith()).toList(),
       lastUpdateTime: lastUpdateTime ?? this.lastUpdateTime,
       storageUpdateMarker: identical(storageUpdateMarker, _sessionSentinel)
@@ -60,6 +62,36 @@ class Session {
           : storageUpdateMarker as String?,
     );
   }
+}
+
+Map<String, Object?> _deepCopyStateMap(Map<String, Object?> source) {
+  return <String, Object?>{
+    for (final MapEntry<String, Object?> entry in source.entries)
+      entry.key: _deepCopyStateValue(entry.value),
+  };
+}
+
+Object? _deepCopyStateValue(Object? value) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
+  if (value is Map) {
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> entry in value.entries)
+        '${entry.key}': _deepCopyStateValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return <Object?>[
+      for (final Object? item in value) _deepCopyStateValue(item),
+    ];
+  }
+  if (value is Set) {
+    return <Object?>{
+      for (final Object? item in value) _deepCopyStateValue(item),
+    };
+  }
+  return value;
 }
 
 const Object _sessionSentinel = Object();

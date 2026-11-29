@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:developer' as developer;
+import 'dart:typed_data';
 
 import '../errors/session_persistence_error.dart';
 import '../errors/stale_session_error.dart';
@@ -813,6 +814,9 @@ class SessionWriteBuffer {
 }
 
 Object? _deepCopyValue(Object? value) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
   if (value is Map) {
     return <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in value.entries)

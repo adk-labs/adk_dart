@@ -18,7 +18,10 @@ class _FakeVertexAiSessionApiClient implements VertexAiSessionApiClient {
     required String userId,
     required Map<String, Object?> config,
   }) async {
-    final String id = 'session_${_sessionCounter++}';
+    final String? requestedId = config['session_id'] as String?;
+    final String id = requestedId != null && requestedId.trim().isNotEmpty
+        ? requestedId.trim()
+        : 'session_${_sessionCounter++}';
     final String now = DateTime.now().toUtc().toIso8601String();
     final Map<String, Object?> session = <String, Object?>{
       'name': 'reasoningEngines/$reasoningEngineId/sessions/$id',
@@ -141,6 +144,7 @@ class _FakeVertexAiSessionApiClient implements VertexAiSessionApiClient {
       if (config['error_code'] != null) 'error_code': config['error_code'],
       if (config['error_message'] != null)
         'error_message': config['error_message'],
+      if (config['raw_event'] != null) 'raw_event': config['raw_event'],
     };
     _eventsBySessionId
         .putIfAbsent(sessionId, () => <Map<String, Object?>>[])
@@ -1969,7 +1973,7 @@ CREATE TABLE events (
       );
     });
 
-    test('rejects user-provided session id', () async {
+    test('accepts user-provided session id', () async {
       final _FakeVertexAiSessionApiClient fakeClient =
           _FakeVertexAiSessionApiClient();
       final VertexAiSessionService service = VertexAiSessionService(
@@ -1977,14 +1981,12 @@ CREATE TABLE events (
           return fakeClient;
         },
       );
-      await expectLater(
-        service.createSession(
-          appName: 'projects/p/locations/us-central1/reasoningEngines/123',
-          userId: 'u1',
-          sessionId: 'manual',
-        ),
-        throwsArgumentError,
+      final Session created = await service.createSession(
+        appName: 'projects/p/locations/us-central1/reasoningEngines/123',
+        userId: 'u1',
+        sessionId: 'manual',
       );
+      expect(created.id, 'manual');
     });
 
     test('throws when session belongs to another user', () async {

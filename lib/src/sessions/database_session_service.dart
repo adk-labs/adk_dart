@@ -216,6 +216,35 @@ class DatabaseSessionService extends BaseSessionService {
   }
 
   @override
+  Future<List<Event>> appendEvents({
+    required Session session,
+    required List<Event> events,
+  }) {
+    return _delegate.appendEvents(session: session, events: events);
+  }
+
+  @override
+  bool get supportsBatchAppendEvents => _delegate.supportsBatchAppendEvents;
+
+  @override
+  Future<void> flush() {
+    return _delegate.flush();
+  }
+
+  @override
+  Future<void> flushSession({
+    required String appName,
+    required String userId,
+    required String sessionId,
+  }) {
+    return _delegate.flushSession(
+      appName: appName,
+      userId: userId,
+      sessionId: sessionId,
+    );
+  }
+
+  @override
   Future<void> prepareTables() {
     return _delegate.prepareTables();
   }

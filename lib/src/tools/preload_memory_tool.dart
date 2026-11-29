@@ -53,7 +53,7 @@ class PreloadMemoryTool extends BaseTool {
     final SearchMemoryResponse response;
     try {
       response = await toolContext.searchMemory(query);
-    } on Exception catch (error, stackTrace) {
+    } catch (error, stackTrace) {
       developer.log(
         'Failed to preload memory (query length: ${query.length})',
         name: 'adk_dart.tools.preload_memory_tool',
@@ -99,3 +99,6 @@ $fullMemoryText
     ]);
   }
 }
+
+/// Default global [PreloadMemoryTool] singleton instance.
+final PreloadMemoryTool preloadMemoryTool = PreloadMemoryTool();

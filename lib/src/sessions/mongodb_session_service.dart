@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../errors/already_exists_error.dart';
+import '../errors/session_not_found_error.dart';
 import '../errors/stale_session_error.dart';
 import '../events/event.dart';
 import '../features/_feature_registry.dart';
@@ -884,7 +885,7 @@ class MongoDbSessionService extends BaseSessionService {
 
     final List<Map<String, Object?>> sessionDocs = await _sessions.find(
       filter,
-      sort: const <(String, int)>[('update_time', -1)],
+      sort: const <(String, int)>[('update_time', 1), ('user_id', 1), ('id', 1)],
     );
     if (sessionDocs.isEmpty) {
       return ListSessionsResponse(sessions: <Session>[]);
@@ -941,6 +942,18 @@ class MongoDbSessionService extends BaseSessionService {
       );
     }
 
+    sessions.sort((Session a, Session b) {
+      final int timeCmp = a.lastUpdateTime.compareTo(b.lastUpdateTime);
+      if (timeCmp != 0) {
+        return timeCmp;
+      }
+      final int userCmp = a.userId.compareTo(b.userId);
+      if (userCmp != 0) {
+        return userCmp;
+      }
+      return a.id.compareTo(b.id);
+    });
+
     return ListSessionsResponse(sessions: sessions);
   }
 
@@ -985,7 +998,7 @@ class MongoDbSessionService extends BaseSessionService {
       projection: const <String, Object?>{'update_time': 1, 'revision_id': 1},
     );
     if (storedSession == null) {
-      throw StateError(
+      throw SessionNotFoundError(
         'Session ${session.id} not found in MongoDB; cannot append event.',
       );
     }

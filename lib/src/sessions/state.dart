@@ -3,6 +3,7 @@ library;
 
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// Map-like state container with change tracking.
 class State extends MapBase<String, Object?> {
@@ -10,8 +11,10 @@ class State extends MapBase<String, Object?> {
   State({
     required Map<String, Object?> value,
     required Map<String, Object?> delta,
+    Object? schema,
   }) : _value = value,
-       _delta = delta;
+       _delta = delta,
+       _schema = schema;
 
   /// Prefix used for app-scoped state keys.
   static const String appPrefix = 'app:';
@@ -24,13 +27,18 @@ class State extends MapBase<String, Object?> {
 
   final Map<String, Object?> _value;
   final Map<String, Object?> _delta;
+  final Object? _schema;
   final Map<String, (Object?, Object?)> _snapshots =
       <String, (Object?, Object?)>{};
   final Set<String> _recordedNestedKeys = <String>{};
+  final Set<String> _removedKeys = <String>{};
+
+  /// Optional schema used to validate unprefixed state mutations.
+  Object? get schema => _schema;
 
   @override
   Object? operator [](Object? key) {
-    if (key is! String) {
+    if (key is! String || _removedKeys.contains(key)) {
       return null;
     }
     final Object? value = _delta.containsKey(key) ? _delta[key] : _value[key];
@@ -42,10 +50,20 @@ class State extends MapBase<String, Object?> {
 
   @override
   void operator []=(String key, Object? value) {
+    _validateStateEntry(_schema, key, value);
+    _removedKeys.remove(key);
     _value[key] = value;
     _delta[key] = value;
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
+  }
+
+  @override
+  bool containsKey(Object? key) {
+    if (key is! String || _removedKeys.contains(key)) {
+      return false;
+    }
+    return _value.containsKey(key) || _delta.containsKey(key);
   }
 
   void _takeSnapshot(String key, Object? value) {
@@ -125,19 +143,28 @@ class State extends MapBase<String, Object?> {
   }
 
   @override
-  Iterable<String> get keys => <String>{..._value.keys, ..._delta.keys};
+  Iterable<String> get keys => <String>{
+    ..._value.keys,
+    ..._delta.keys,
+  }.where((String key) => !_removedKeys.contains(key));
 
   @override
   Object? remove(Object? key) {
-    if (key is! String) {
+    if (key is! String || !containsKey(key)) {
       return null;
     }
-    final Object? old = this[key];
+    final Object? old = _delta.containsKey(key) ? _delta[key] : _value[key];
     _value.remove(key);
     _delta[key] = null;
+    _removedKeys.add(key);
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
     return old;
+  }
+
+  @override
+  void addAll(Map<String, Object?> other) {
+    updateFromDelta(other);
   }
 
   /// Whether any state changes are currently recorded in delta.
@@ -161,21 +188,305 @@ class State extends MapBase<String, Object?> {
 
   /// Applies [delta] updates to this state.
   void updateFromDelta(Map<String, Object?> delta) {
-    addAll(delta);
+    if (_schema != null) {
+      for (final MapEntry<String, Object?> entry in delta.entries) {
+        _validateStateEntry(_schema, entry.key, entry.value);
+      }
+    }
+    _value.addAll(delta);
+    _delta.addAll(delta);
     for (final String key in delta.keys) {
+      _removedKeys.remove(key);
       _snapshots.remove(key);
       _recordedNestedKeys.remove(key);
     }
   }
 
-  /// Returns a merged map of base values and current delta.
+  /// Returns a merged map of base values and current delta without side effects.
   Map<String, Object?> toMap() {
-    recordNestedWrites();
-    return <String, Object?>{..._value, ..._delta};
+    final Map<String, Object?> result = <String, Object?>{
+      ..._value,
+      ..._delta,
+    };
+    for (final String key in _removedKeys) {
+      result.remove(key);
+    }
+    return result;
   }
 
   /// Alias of [toMap] for compatibility with Python naming.
   Map<String, Object?> toDict() => toMap();
+}
+
+void _validateStateEntry(Object? schema, String key, Object? value) {
+  if (schema == null || key.contains(':')) {
+    return;
+  }
+
+  if (schema is Function) {
+    try {
+      final Object? result = Function.apply(schema, <Object?>[key, value]);
+      if (result == false) {
+        throw StateSchemaError(
+          "Value for '$key' does not satisfy state schema.",
+        );
+      }
+    } on StateSchemaError {
+      rethrow;
+    } catch (error) {
+      throw StateSchemaError(
+        "Value for '$key' does not satisfy state schema: $error",
+      );
+    }
+    return;
+  }
+
+  if (schema is Map) {
+    final Map<Object?, Object?> fields =
+        schema['properties'] is Map ? schema['properties'] as Map : schema;
+    if (!fields.containsKey(key)) {
+      final List<String> declared = fields.keys
+          .map((Object? k) => '$k')
+          .toList()
+        ..sort();
+      throw StateSchemaError(
+        "Key '$key' is not declared in state schema. Declared fields: $declared",
+      );
+    }
+    _validateValueAgainstSpec(key, value, fields[key]);
+    return;
+  }
+
+  throw StateSchemaError(
+    'Unsupported state schema type: ${schema.runtimeType}.',
+  );
+}
+
+void _validateValueAgainstSpec(String key, Object? value, Object? spec) {
+  if (spec == null) {
+    return;
+  }
+  if (spec is Type) {
+    if (!_matchesDartType(value, spec)) {
+      throw StateSchemaError(
+        "Value for '$key' does not match expected type $spec "
+        '(got ${value.runtimeType}).',
+      );
+    }
+    return;
+  }
+  if (spec is Function) {
+    try {
+      final Object? result = Function.apply(spec, <Object?>[value]);
+      if (result == false) {
+        throw StateSchemaError("Value for '$key' failed schema validation.");
+      }
+    } on StateSchemaError {
+      rethrow;
+    } catch (error) {
+      throw StateSchemaError(
+        "Value for '$key' failed schema validation: $error",
+      );
+    }
+    return;
+  }
+  if (spec is Map) {
+    final bool allowNull = spec['nullable'] == true;
+    if (value == null) {
+      if (allowNull ||
+          spec['type'] == 'null' ||
+          (spec['type'] is List && (spec['type'] as List).contains('null'))) {
+        return;
+      }
+      if (spec.containsKey('type')) {
+        throw StateSchemaError(
+          "Value for '$key' cannot be null (expected ${spec['type']}).",
+        );
+      }
+      return;
+    }
+
+    final Object? expectedType = spec['type'];
+    if (expectedType != null) {
+      final bool typeOk;
+      if (expectedType is String) {
+        typeOk = _matchesJsonSchemaType(value, expectedType);
+      } else if (expectedType is List) {
+        typeOk = expectedType.any(
+          (Object? t) => t is String && _matchesJsonSchemaType(value, t),
+        );
+      } else if (expectedType is Type) {
+        typeOk = _matchesDartType(value, expectedType);
+      } else {
+        typeOk = true;
+      }
+      if (!typeOk) {
+        throw StateSchemaError(
+          "Value for '$key' does not satisfy type '$expectedType' "
+          '(got ${value.runtimeType}).',
+        );
+      }
+    }
+
+    final Object? enumValues = spec['enum'];
+    if (enumValues is List && !enumValues.contains(value)) {
+      throw StateSchemaError(
+        "Value for '$key' must be one of $enumValues (got $value).",
+      );
+    }
+
+    if (value is num) {
+      final Object? minimum = spec['minimum'];
+      if (minimum is num && value < minimum) {
+        throw StateSchemaError(
+          "Value for '$key' ($value) is less than minimum $minimum.",
+        );
+      }
+      final Object? exclusiveMin = spec['exclusiveMinimum'];
+      if (exclusiveMin is num && value <= exclusiveMin) {
+        throw StateSchemaError(
+          "Value for '$key' ($value) must be > $exclusiveMin.",
+        );
+      }
+      final Object? maximum = spec['maximum'];
+      if (maximum is num && value > maximum) {
+        throw StateSchemaError(
+          "Value for '$key' ($value) exceeds maximum $maximum.",
+        );
+      }
+      final Object? exclusiveMax = spec['exclusiveMaximum'];
+      if (exclusiveMax is num && value >= exclusiveMax) {
+        throw StateSchemaError(
+          "Value for '$key' ($value) must be < $exclusiveMax.",
+        );
+      }
+    }
+
+    if (value is String) {
+      final Object? minLength = spec['minLength'];
+      if (minLength is int && value.length < minLength) {
+        throw StateSchemaError(
+          "Value for '$key' length ${value.length} is less than minLength $minLength.",
+        );
+      }
+      final Object? maxLength = spec['maxLength'];
+      if (maxLength is int && value.length > maxLength) {
+        throw StateSchemaError(
+          "Value for '$key' length ${value.length} exceeds maxLength $maxLength.",
+        );
+      }
+      final Object? pattern = spec['pattern'];
+      if (pattern is String && !RegExp(pattern).hasMatch(value)) {
+        throw StateSchemaError(
+          "Value for '$key' does not match pattern '$pattern'.",
+        );
+      }
+    }
+
+    if (value is List) {
+      final Object? minItems = spec['minItems'];
+      if (minItems is int && value.length < minItems) {
+        throw StateSchemaError(
+          "Value for '$key' has ${value.length} items (minItems: $minItems).",
+        );
+      }
+      final Object? maxItems = spec['maxItems'];
+      if (maxItems is int && value.length > maxItems) {
+        throw StateSchemaError(
+          "Value for '$key' has ${value.length} items (maxItems: $maxItems).",
+        );
+      }
+      final Object? itemSpec = spec['items'];
+      if (itemSpec != null) {
+        for (int i = 0; i < value.length; i += 1) {
+          _validateValueAgainstSpec('$key[$i]', value[i], itemSpec);
+        }
+      }
+    }
+
+    if (value is Map) {
+      final Object? requiredKeys = spec['required'];
+      if (requiredKeys is List) {
+        for (final Object? reqKey in requiredKeys) {
+          if (!value.containsKey(reqKey)) {
+            throw StateSchemaError(
+              "Value for '$key' is missing required key '$reqKey'.",
+            );
+          }
+        }
+      }
+      final Object? nestedProps = spec['properties'];
+      if (nestedProps is Map) {
+        final Object? additionalProperties = spec['additionalProperties'];
+        for (final MapEntry<Object?, Object?> entry in value.entries) {
+          final String childKey = '${entry.key}';
+          if (nestedProps.containsKey(childKey)) {
+            _validateValueAgainstSpec(
+              '$key.$childKey',
+              entry.value,
+              nestedProps[childKey],
+            );
+          } else if (additionalProperties == false) {
+            throw StateSchemaError(
+              "Key '$childKey' is not allowed in '$key'.",
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+bool _matchesDartType(Object? value, Type expected) {
+  if (expected == Object || expected == dynamic) {
+    return value != null;
+  }
+  if (expected == int) {
+    return value is int;
+  }
+  if (expected == double) {
+    return value is double;
+  }
+  if (expected == num) {
+    return value is num;
+  }
+  if (expected == String) {
+    return value is String;
+  }
+  if (expected == bool) {
+    return value is bool;
+  }
+  if (expected == List) {
+    return value is List;
+  }
+  if (expected == Map) {
+    return value is Map;
+  }
+  if (expected == Set) {
+    return value is Set;
+  }
+  return value.runtimeType == expected;
+}
+
+bool _matchesJsonSchemaType(Object? value, String expectedType) {
+  switch (expectedType) {
+    case 'string':
+      return value is String;
+    case 'integer':
+      return value is int;
+    case 'number':
+      return value is num;
+    case 'boolean':
+      return value is bool;
+    case 'array':
+      return value is List;
+    case 'object':
+      return value is Map;
+    case 'null':
+      return value == null;
+    default:
+      return true;
+  }
 }
 
 bool _equalsItsJsonForm(Object? value) {
@@ -232,6 +543,14 @@ bool _isStrictJsonValue(Object? value, Set<Object> activeContainers) {
 }
 
 Object? _deepCopyContainer(Object? value, Map<Object, Object?> seen) {
+  if (value is Uint8List) {
+    if (seen.containsKey(value)) {
+      return seen[value];
+    }
+    final Uint8List copy = Uint8List.fromList(value);
+    seen[value] = copy;
+    return copy;
+  }
   if (value is Map) {
     if (seen.containsKey(value)) {
       return seen[value];
@@ -248,6 +567,17 @@ Object? _deepCopyContainer(Object? value, Map<Object, Object?> seen) {
       return seen[value];
     }
     final List<Object?> copy = <Object?>[];
+    seen[value] = copy;
+    for (final Object? item in value) {
+      copy.add(_deepCopyContainer(item, seen));
+    }
+    return copy;
+  }
+  if (value is Set) {
+    if (seen.containsKey(value)) {
+      return seen[value];
+    }
+    final Set<Object?> copy = <Object?>{};
     seen[value] = copy;
     for (final Object? item in value) {
       copy.add(_deepCopyContainer(item, seen));
@@ -271,6 +601,24 @@ bool _deepEquals(Object? a, Object? b, Set<Object> activePairs) {
     try {
       for (int i = 0; i < a.length; i += 1) {
         if (!_deepEquals(a[i], b[i], activePairs)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      activePairs.remove(a);
+    }
+  }
+  if (a is Set && b is Set) {
+    if (a.length != b.length) {
+      return false;
+    }
+    if (!activePairs.add(a)) {
+      return true;
+    }
+    try {
+      for (final Object? item in a) {
+        if (!b.any((Object? other) => _deepEquals(item, other, activePairs))) {
           return false;
         }
       }

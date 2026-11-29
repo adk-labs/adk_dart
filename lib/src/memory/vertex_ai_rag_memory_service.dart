@@ -338,6 +338,11 @@ class VertexAiRagMemoryService extends BaseMemoryService {
     required String userId,
     required String query,
   }) async {
+    final List<VertexRagStoreRagResource>? resources =
+        _vertexRagStore.ragResources;
+    if (resources == null || resources.isEmpty) {
+      throw ArgumentError('Rag resources must be set.');
+    }
     final VertexAiRagClient client = _getApiClient();
     final VertexAiRagRetrievalResponse response = await client.retrievalQuery(
       text: query,
@@ -420,7 +425,10 @@ String _buildSourceDisplayName({
 
 _SourceDisplayName? _parseSourceDisplayName(String displayName) {
   final List<String> segments = displayName.split('.');
-  if (segments.length == 4 && segments.first == _memoryDisplayNamePrefix) {
+  if (segments.isNotEmpty && segments.first == _memoryDisplayNamePrefix) {
+    if (segments.length != 4) {
+      return null;
+    }
     try {
       return _SourceDisplayName(
         appName: _decodeDisplayNameSegment(segments[1]),
@@ -511,12 +519,11 @@ List<List<Event>> _mergeEventLists(List<List<Event>> eventLists) {
             .map((Event event) => event.timestamp)
             .toSet();
         if (currentTs.intersection(otherTs).isNotEmpty) {
-          for (final Event event in other) {
-            if (!currentTs.contains(event.timestamp)) {
-              current.add(event);
-              currentTs.add(event.timestamp);
-            }
-          }
+          final List<Event> newEvents = other
+              .where((Event event) => !currentTs.contains(event.timestamp))
+              .toList(growable: false);
+          current.addAll(newEvents);
+          currentTs.addAll(newEvents.map((Event event) => event.timestamp));
           mergeFound = true;
         } else {
           remaining.add(other);

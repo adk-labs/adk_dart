@@ -1,8 +1,11 @@
 /// Tool that retrieves persisted memories for the active user.
 library;
 
+import 'dart:convert';
+
 import '../memory/memory_entry.dart';
 import '../models/llm_request.dart';
+import '../types/content.dart';
 import 'base_tool.dart';
 import 'tool_context.dart';
 
@@ -37,14 +40,7 @@ class LoadMemoryTool extends BaseTool {
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
-    final String query = '${args['query'] ?? ''}'.trim();
-    if (query.isEmpty) {
-      return <String, Object?>{
-        'memories': <Map<String, Object?>>[],
-        'error': 'query is required',
-      };
-    }
-
+    final String query = '${args['query'] ?? ''}';
     final response = await toolContext.searchMemory(query);
     return <String, Object?>{
       'memories': response.memories
@@ -73,18 +69,74 @@ you to look up the memory, you should call load_memory function with a query.
 }
 
 Map<String, Object?> _memoryToJson(MemoryEntry memory) {
-  final String text = memory.content.parts
-      .where((part) => part.text != null && part.text!.trim().isNotEmpty)
-      .map((part) => part.text!.trim())
+  final List<Part> visibleParts = memory.content.parts
+      .where((Part part) => !part.thought)
+      .toList(growable: false);
+  final String text = visibleParts
+      .where((Part part) => part.text != null && part.text!.trim().isNotEmpty)
+      .map((Part part) => part.text!.trim())
       .join('\n');
+
+  final Map<String, Object?> contentJson = <String, Object?>{
+    if (memory.content.role != null) 'role': memory.content.role!,
+    'parts': visibleParts.map(_partToJson).toList(growable: false),
+  };
 
   return <String, Object?>{
     'id': memory.id,
     'author': memory.author,
     'timestamp': memory.timestamp,
+    'content': contentJson,
     'text': text,
     'custom_metadata': Map<String, Object?>.from(memory.customMetadata),
   };
+}
+
+Map<String, Object?> _partToJson(Part part) {
+  final Map<String, Object?> payload = <String, Object?>{};
+  if (part.text != null) {
+    payload['text'] = part.text!;
+  }
+  if (part.functionCall != null) {
+    payload['function_call'] = <String, Object?>{
+      'name': part.functionCall!.name,
+      if (part.functionCall!.args.isNotEmpty)
+        'args': Map<String, dynamic>.from(part.functionCall!.args),
+      if (part.functionCall!.id != null) 'id': part.functionCall!.id!,
+    };
+  }
+  if (part.functionResponse != null) {
+    payload['function_response'] = <String, Object?>{
+      'name': part.functionResponse!.name,
+      if (part.functionResponse!.response.isNotEmpty)
+        'response': Map<String, dynamic>.from(part.functionResponse!.response),
+      if (part.functionResponse!.id != null) 'id': part.functionResponse!.id!,
+    };
+  }
+  if (part.inlineData != null) {
+    payload['inline_data'] = <String, Object?>{
+      'mime_type': part.inlineData!.mimeType,
+      'data': base64Encode(part.inlineData!.data),
+      if (part.inlineData!.displayName != null)
+        'display_name': part.inlineData!.displayName!,
+    };
+  }
+  if (part.fileData != null) {
+    payload['file_data'] = <String, Object?>{
+      'file_uri': part.fileData!.fileUri,
+      if (part.fileData!.mimeType != null)
+        'mime_type': part.fileData!.mimeType!,
+      if (part.fileData!.displayName != null)
+        'display_name': part.fileData!.displayName!,
+    };
+  }
+  if (part.executableCode != null) {
+    payload['executable_code'] = part.executableCode;
+  }
+  if (part.codeExecutionResult != null) {
+    payload['code_execution_result'] = part.codeExecutionResult;
+  }
+  return payload;
 }
 
 /// Structured response returned by [LoadMemoryTool].
@@ -105,3 +157,6 @@ class LoadMemoryResponse {
     };
   }
 }
+
+/// Default global [LoadMemoryTool] singleton instance.
+final LoadMemoryTool loadMemoryTool = LoadMemoryTool();

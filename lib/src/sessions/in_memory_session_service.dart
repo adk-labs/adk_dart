@@ -1,10 +1,15 @@
 /// In-memory implementation of the session service contract.
 library;
 
+import 'dart:typed_data';
+
 import '../errors/already_exists_error.dart';
 import '../errors/session_not_found_error.dart';
 import '../events/event.dart';
+import '../events/event_actions.dart';
+import '../events/ui_widget.dart';
 import '../platform/time.dart';
+import '../types/content.dart';
 import '../types/id.dart';
 import 'base_session_service.dart';
 import 'session.dart';
@@ -106,7 +111,8 @@ class InMemorySessionService extends BaseSessionService {
     required String sessionId,
     GetSessionConfig? config,
   }) async {
-    final Session? session = _sessions[appName]?[userId]?[sessionId];
+    final String trimmedSessionId = sessionId.trim();
+    final Session? session = _sessions[appName]?[userId]?[trimmedSessionId];
     if (session == null) {
       return null;
     }
@@ -181,6 +187,18 @@ class InMemorySessionService extends BaseSessionService {
       }
     }
 
+    sessions.sort((Session a, Session b) {
+      final int timeCmp = a.lastUpdateTime.compareTo(b.lastUpdateTime);
+      if (timeCmp != 0) {
+        return timeCmp;
+      }
+      final int userCmp = a.userId.compareTo(b.userId);
+      if (userCmp != 0) {
+        return userCmp;
+      }
+      return a.id.compareTo(b.id);
+    });
+
     return ListSessionsResponse(sessions: sessions);
   }
 
@@ -190,15 +208,16 @@ class InMemorySessionService extends BaseSessionService {
     required String userId,
     required String sessionId,
   }) async {
+    final String trimmedSessionId = sessionId.trim();
     final Map<String, Map<String, Session>>? appSessions = _sessions[appName];
     if (appSessions == null) {
       return;
     }
     final Map<String, Session>? userSessions = appSessions[userId];
-    if (userSessions == null || !userSessions.containsKey(sessionId)) {
+    if (userSessions == null || !userSessions.containsKey(trimmedSessionId)) {
       return;
     }
-    userSessions.remove(sessionId);
+    userSessions.remove(trimmedSessionId);
     if (userSessions.isEmpty) {
       appSessions.remove(userId);
     }
@@ -232,26 +251,29 @@ class InMemorySessionService extends BaseSessionService {
       throw SessionNotFoundError('Session with id ${session.id} not found.');
     }
 
+    for (final Event existing in stored.events) {
+      if (existing.id == event.id && _eventsEqual(existing, event)) {
+        return event;
+      }
+    }
+
     final Event appended = await super.appendEvent(
       session: session,
       event: event,
     );
     session.lastUpdateTime = appended.timestamp;
 
-    final int existingIndex = stored.events.indexWhere(
-      (Event existing) => existing.id == appended.id,
-    );
     final Event storedCopy = appended.copyWith(
       actions: appended.actions.copyWith(
         stateDelta: _deepCopyStateMap(appended.actions.stateDelta),
       ),
     );
-    if (existingIndex != -1) {
-      stored.events[existingIndex] = storedCopy;
+    if (identical(stored, session)) {
+      stored.events[stored.events.length - 1] = storedCopy;
     } else {
       stored.events.add(storedCopy);
+      stored.lastUpdateTime = appended.timestamp;
     }
-    stored.lastUpdateTime = appended.timestamp;
 
     if (appended.actions.stateDelta.isNotEmpty) {
       final SessionStateDelta delta = extractStateDelta(
@@ -314,6 +336,9 @@ Map<String, Object?> _deepCopyStateMap(Map<String, Object?> source) {
 }
 
 Object? _deepCopyStateValue(Object? value) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
   if (value is Map) {
     return <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in value.entries)
@@ -331,4 +356,239 @@ Object? _deepCopyStateValue(Object? value) {
     };
   }
   return value;
+}
+
+bool _eventsEqual(Event a, Event b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  return a.id == b.id &&
+      a.invocationId == b.invocationId &&
+      a.author == b.author &&
+      a.timestamp == b.timestamp &&
+      a.branch == b.branch &&
+      a.isolationScope == b.isolationScope &&
+      a.modelVersion == b.modelVersion &&
+      a.partial == b.partial &&
+      a.turnComplete == b.turnComplete &&
+      a.finishReason == b.finishReason &&
+      a.errorCode == b.errorCode &&
+      a.errorMessage == b.errorMessage &&
+      a.interrupted == b.interrupted &&
+      a.avgLogprobs == b.avgLogprobs &&
+      a.interactionId == b.interactionId &&
+      a.environmentId == b.environmentId &&
+      a.liveSessionId == b.liveSessionId &&
+      a.cacheCreationTokenCount == b.cacheCreationTokenCount &&
+      a.hasOutput == b.hasOutput &&
+      (!a.hasOutput || _dynamicEquals(a.output, b.output)) &&
+      _setEquals(a.longRunningToolIds, b.longRunningToolIds) &&
+      _nodeInfoEquals(a.nodeInfo, b.nodeInfo) &&
+      _contentEquals(a.content, b.content) &&
+      _actionsEquals(a.actions, b.actions) &&
+      _dynamicEquals(a.customMetadata, b.customMetadata) &&
+      _dynamicEquals(a.usageMetadata, b.usageMetadata) &&
+      _dynamicEquals(a.inputTranscription, b.inputTranscription) &&
+      _dynamicEquals(a.outputTranscription, b.outputTranscription) &&
+      _dynamicEquals(a.logprobsResult, b.logprobsResult) &&
+      _dynamicEquals(a.cacheMetadata, b.cacheMetadata) &&
+      _dynamicEquals(a.citationMetadata, b.citationMetadata) &&
+      _dynamicEquals(a.groundingMetadata, b.groundingMetadata) &&
+      _dynamicEquals(
+        a.liveSessionResumptionUpdate,
+        b.liveSessionResumptionUpdate,
+      ) &&
+      _dynamicEquals(a.goAway, b.goAway) &&
+      _dynamicEquals(a.voiceActivity, b.voiceActivity) &&
+      _dynamicEquals(a.customFields, b.customFields);
+}
+
+bool _nodeInfoEquals(NodeInfo a, NodeInfo b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  return a.path == b.path &&
+      a.messageAsOutput == b.messageAsOutput &&
+      _dynamicEquals(a.outputFor, b.outputFor);
+}
+
+bool _setEquals(Set<String>? a, Set<String>? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null || a.length != b.length) {
+    return false;
+  }
+  return a.containsAll(b);
+}
+
+bool _contentEquals(Content? a, Content? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  if (a.role != b.role || a.parts.length != b.parts.length) {
+    return false;
+  }
+  for (int i = 0; i < a.parts.length; i += 1) {
+    if (!_partEquals(a.parts[i], b.parts[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _partEquals(Part a, Part b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  return a.text == b.text &&
+      a.thought == b.thought &&
+      _dynamicEquals(a.thoughtSignature, b.thoughtSignature) &&
+      _functionCallEquals(a.functionCall, b.functionCall) &&
+      _functionResponseEquals(a.functionResponse, b.functionResponse) &&
+      _inlineDataEquals(a.inlineData, b.inlineData) &&
+      _fileDataEquals(a.fileData, b.fileData) &&
+      _dynamicEquals(a.executableCode, b.executableCode) &&
+      _dynamicEquals(a.codeExecutionResult, b.codeExecutionResult);
+}
+
+bool _functionCallEquals(FunctionCall? a, FunctionCall? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return a.name == b.name &&
+      a.id == b.id &&
+      a.willContinue == b.willContinue &&
+      _dynamicEquals(a.args, b.args) &&
+      _dynamicEquals(a.partialArgs, b.partialArgs);
+}
+
+bool _functionResponseEquals(FunctionResponse? a, FunctionResponse? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return a.name == b.name &&
+      a.id == b.id &&
+      _dynamicEquals(a.response, b.response);
+}
+
+bool _inlineDataEquals(InlineData? a, InlineData? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return a.mimeType == b.mimeType &&
+      a.displayName == b.displayName &&
+      _dynamicEquals(a.data, b.data);
+}
+
+bool _fileDataEquals(FileData? a, FileData? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return a.fileUri == b.fileUri &&
+      a.mimeType == b.mimeType &&
+      a.displayName == b.displayName;
+}
+
+bool _actionsEquals(EventActions a, EventActions b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a.skipSummarization != b.skipSummarization ||
+      a.transferToAgent != b.transferToAgent ||
+      a.escalate != b.escalate ||
+      a.endOfAgent != b.endOfAgent ||
+      a.rewindBeforeInvocationId != b.rewindBeforeInvocationId ||
+      !_dynamicEquals(a.stateDelta, b.stateDelta) ||
+      !_dynamicEquals(a.artifactDelta, b.artifactDelta) ||
+      !_dynamicEquals(a.requestedAuthConfigs, b.requestedAuthConfigs) ||
+      !_dynamicEquals(
+        a.requestedToolConfirmations,
+        b.requestedToolConfirmations,
+      ) ||
+      !_dynamicEquals(a.agentState, b.agentState) ||
+      !_dynamicEquals(a.route, b.route)) {
+    return false;
+  }
+  if (a.renderUiWidgets.length != b.renderUiWidgets.length) {
+    return false;
+  }
+  for (int i = 0; i < a.renderUiWidgets.length; i += 1) {
+    final UiWidget wa = a.renderUiWidgets[i];
+    final UiWidget wb = b.renderUiWidgets[i];
+    if (wa.id != wb.id ||
+        wa.provider != wb.provider ||
+        !_dynamicEquals(wa.payload, wb.payload)) {
+      return false;
+    }
+  }
+  final EventCompaction? ca = a.compaction;
+  final EventCompaction? cb = b.compaction;
+  if (!identical(ca, cb)) {
+    if (ca == null || cb == null) {
+      return false;
+    }
+    if (ca.startTimestamp != cb.startTimestamp ||
+        ca.endTimestamp != cb.endTimestamp ||
+        !_contentEquals(ca.compactedContent, cb.compactedContent)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _dynamicEquals(Object? a, Object? b) {
+  if (identical(a, b)) {
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (int i = 0; i < a.length; i += 1) {
+      if (!_dynamicEquals(a[i], b[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (final MapEntry<Object?, Object?> entry in a.entries) {
+      if (!b.containsKey(entry.key) ||
+          !_dynamicEquals(entry.value, b[entry.key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is Set && b is Set) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (final Object? item in a) {
+      if (!b.any((Object? other) => _dynamicEquals(item, other))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return a == b;
 }

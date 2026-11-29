@@ -16,8 +16,10 @@ import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../utils/vertex_ai_utils.dart';
 import 'base_session_service.dart';
+import 'schemas/v1.dart' show decodeEventData, encodeEventData;
 import 'session.dart';
 import 'session_util.dart';
+import 'state.dart';
 
 /// API client interface for Vertex AI session operations.
 abstract class VertexAiSessionApiClient {
@@ -101,6 +103,56 @@ void _validateSessionId(String sessionId) {
   }
 }
 
+String _extractShortSessionId(
+  String sessionId, {
+  String? expectedEngineId,
+}) {
+  if (sessionId.contains('/')) {
+    final List<String> parts = sessionId.split('/');
+    if (parts.length >= 2 && parts[parts.length - 2] == 'sessions') {
+      if (parts.length >= 4 &&
+          parts[parts.length - 4] == 'reasoningEngines' &&
+          expectedEngineId != null &&
+          expectedEngineId.isNotEmpty) {
+        final String passedEngineId = parts[parts.length - 3];
+        if (passedEngineId != expectedEngineId) {
+          throw ArgumentError(
+            'Session resource name mismatch: session belongs to '
+            'reasoningEngine "$passedEngineId", but service is configured for '
+            '"$expectedEngineId".',
+          );
+        }
+      }
+      return parts.last;
+    }
+  }
+  return sessionId;
+}
+
+String _quoteFilterLiteral(String value) {
+  final String escaped = value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  return '"$escaped"';
+}
+
+void _dropVertexUnsupportedPartFields(Map<String, Object?> contentMap) {
+  final Object? partsRaw = contentMap['parts'];
+  if (partsRaw is! List) {
+    return;
+  }
+  for (final Object? part in partsRaw) {
+    if (part is Map) {
+      part.remove('part_metadata');
+      part.remove('partMetadata');
+    }
+  }
+}
+
+class _VertexAiHttpException extends HttpException {
+  _VertexAiHttpException(super.message, {required this.statusCode});
+
+  final int statusCode;
+}
+
 void _setInternalCustomMetadata({
   required Map<String, Object?> metadata,
   required String key,
@@ -145,6 +197,7 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
     VertexAiSessionAccessTokenProvider? accessTokenProvider,
     VertexAiSessionUriBuilder? uriBuilder,
   }) : _apiVersion = apiVersion,
+       _ownsHttpClient = httpClient == null,
        _httpClient = httpClient ?? http.Client(),
        _accessTokenProvider =
            accessTokenProvider ?? _defaultVertexAiAccessTokenProvider,
@@ -159,9 +212,17 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
   /// Optional express mode API key.
   final String? apiKey;
   final String _apiVersion;
+  final bool _ownsHttpClient;
   final http.Client _httpClient;
   final VertexAiSessionAccessTokenProvider _accessTokenProvider;
   final VertexAiSessionUriBuilder _uriBuilder;
+
+  /// Closes the underlying HTTP client if owned by this API client.
+  void close() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   @override
   Future<Map<String, Object?>?> createSession({
@@ -204,7 +265,8 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
     String? pageToken;
     while (true) {
       final Map<String, String> query = <String, String>{
-        if (userId != null && userId.isNotEmpty) 'filter': 'user_id="$userId"',
+        if (userId != null && userId.isNotEmpty)
+          'filter': 'user_id=${_quoteFilterLiteral(userId)}',
         if (pageToken != null && pageToken.isNotEmpty) 'pageToken': pageToken,
       };
       final Map<String, Object?> page = await _requestJson(
@@ -364,8 +426,9 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
       return null;
     }
     if (streamed.statusCode >= 400) {
-      throw HttpException(
+      throw _VertexAiHttpException(
         'Vertex Session API call failed (${streamed.statusCode}): $body',
+        statusCode: streamed.statusCode,
       );
     }
 
@@ -484,11 +547,8 @@ Uri _defaultVertexAiSessionUriBuilder({
 Duration? vertexAiAppendRetryDelayForTest;
 
 bool _is429Error(Object error) {
-  if (error is HttpException) {
-    final String msg = error.message;
-    if (msg.contains('(429)') || msg.contains('429')) {
-      return true;
-    }
+  if (error is _VertexAiHttpException) {
+    return error.statusCode == 429;
   }
   try {
     final dynamic dyn = error;
@@ -505,6 +565,16 @@ bool _is429Error(Object error) {
       return true;
     }
   } catch (_) {}
+  if (error is HttpException) {
+    final String msg = error.message;
+    final Match? apiPrefixMatch = RegExp(
+      r'^\s*Vertex Session API call failed \((\d+)\):',
+    ).firstMatch(msg);
+    if (apiPrefixMatch != null) {
+      return apiPrefixMatch.group(1) == '429';
+    }
+    return RegExp(r'\(429\)|\bHTTP\s*429\b|\b429\b').hasMatch(msg);
+  }
   return false;
 }
 
@@ -544,6 +614,10 @@ class VertexAiSessionService extends BaseSessionService {
   final String? _agentEngineId;
   late final String? _expressModeApiKey;
   final VertexAiSessionApiClientFactory _clientFactory;
+  final Expando<VertexAiSessionApiClient> _apiClientPerZone =
+      Expando<VertexAiSessionApiClient>('VertexAiSessionService._apiClientPerZone');
+  final List<(WeakReference<Zone>, VertexAiSessionApiClient)> _ownedApiClients =
+      <(WeakReference<Zone>, VertexAiSessionApiClient)>[];
 
   /// Project used by this service, when configured.
   String? get project => _project;
@@ -555,11 +629,37 @@ class VertexAiSessionService extends BaseSessionService {
   String? get expressModeApiKey => _expressModeApiKey;
 
   VertexAiSessionApiClient _getApiClient() {
-    return _clientFactory(
-      project: _project,
-      location: _location,
-      apiKey: _expressModeApiKey,
-    );
+    final Zone currentZone = Zone.current;
+    VertexAiSessionApiClient? client = _apiClientPerZone[currentZone];
+    if (client == null) {
+      client = _clientFactory(
+        project: _project,
+        location: _location,
+        apiKey: _expressModeApiKey,
+      );
+      _apiClientPerZone[currentZone] = client;
+      _ownedApiClients.add((WeakReference<Zone>(currentZone), client));
+    }
+    return client;
+  }
+
+  /// Closes any cached API/HTTP clients created by this service.
+  Future<void> close() async {
+    for (final (WeakReference<Zone> zoneRef, VertexAiSessionApiClient client)
+        in _ownedApiClients) {
+      final Zone? zone = zoneRef.target;
+      if (zone != null) {
+        _apiClientPerZone[zone] = null;
+      }
+      if (client is VertexAiSessionHttpApiClient) {
+        client.close();
+      } else {
+        try {
+          await Future<void>.value((client as dynamic).close());
+        } catch (_) {}
+      }
+    }
+    _ownedApiClients.clear();
   }
 
   static const Set<String> _allowedCreateSessionConfigKeys = <String>{
@@ -583,11 +683,6 @@ class VertexAiSessionService extends BaseSessionService {
     Map<String, String>? labels,
     Map<String, Object?>? config,
   }) async {
-    if (sessionId != null && sessionId.isNotEmpty) {
-      throw ArgumentError(
-        'User-provided Session id is not supported for VertexAiSessionService.',
-      );
-    }
     if (config != null) {
       final List<String> unsupportedKeys = config.keys
           .where(
@@ -613,12 +708,22 @@ class VertexAiSessionService extends BaseSessionService {
     }
 
     final String reasoningEngineId = _getReasoningEngineId(appName);
+    String? requestedSessionId;
+    if (sessionId != null && sessionId.isNotEmpty) {
+      requestedSessionId = _extractShortSessionId(
+        sessionId,
+        expectedEngineId: reasoningEngineId,
+      );
+      _validateSessionId(requestedSessionId);
+    }
+
     final VertexAiSessionApiClient apiClient = _getApiClient();
     final Map<String, Object?> filteredState = makeJsonSafeState(
       trimTempState(state),
     );
     final Map<String, Object?> apiConfig = <String, Object?>{
       if (filteredState.isNotEmpty) 'session_state': filteredState,
+      'session_id': ?requestedSessionId,
       'display_name': ?resolvedDisplayName,
       'ttl': ?resolvedTtl,
       if (resolvedExpireTime != null)
@@ -639,7 +744,9 @@ class VertexAiSessionService extends BaseSessionService {
 
     final String name =
         _readStringByKeys(created, const <String>['name']) ?? '';
-    final String resolvedId = name.isEmpty ? '' : name.split('/').last;
+    final String resolvedId = name.isEmpty
+        ? (requestedSessionId ?? '')
+        : name.split('/').last;
     final Map<String, Object?> sessionState = trimTempState(
       _asStringMap(created['session_state']),
     );
@@ -665,33 +772,50 @@ class VertexAiSessionService extends BaseSessionService {
     required String sessionId,
     GetSessionConfig? config,
   }) async {
-    _validateSessionId(sessionId);
     final String reasoningEngineId = _getReasoningEngineId(appName);
+    final String shortSessionId = _extractShortSessionId(
+      sessionId,
+      expectedEngineId: reasoningEngineId,
+    );
+    _validateSessionId(shortSessionId);
     final VertexAiSessionApiClient apiClient = _getApiClient();
 
-    final Future<Map<String, Object?>?> sessionFuture = apiClient.getSession(
-      reasoningEngineId: reasoningEngineId,
-      sessionId: sessionId,
-    );
-    final Future<List<Map<String, Object?>>> eventsFuture = () async {
-      final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
-      final double? afterTimestamp = config?.afterTimestamp;
-      await for (final Map<String, Object?> row in apiClient.listEvents(
+    final Map<String, Object?>? sessionJson;
+    final List<Map<String, Object?>> eventRows;
+    if (config?.numRecentEvents == 0) {
+      sessionJson = await apiClient.getSession(
         reasoningEngineId: reasoningEngineId,
-        sessionId: sessionId,
-        afterTimestamp: afterTimestamp,
-      )) {
-        rows.add(row);
-      }
-      return rows;
-    }();
+        sessionId: shortSessionId,
+      );
+      eventRows = const <Map<String, Object?>>[];
+    } else {
+      final Future<Map<String, Object?>?> sessionFuture = apiClient.getSession(
+        reasoningEngineId: reasoningEngineId,
+        sessionId: shortSessionId,
+      );
+      final Future<List<Map<String, Object?>>> eventsFuture = () async {
+        final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
+        final double? afterTimestamp = config?.afterTimestamp;
+        await for (final Map<String, Object?> row in apiClient.listEvents(
+          reasoningEngineId: reasoningEngineId,
+          sessionId: shortSessionId,
+          afterTimestamp: afterTimestamp,
+        )) {
+          rows.add(row);
+        }
+        return rows;
+      }();
 
-    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-      sessionFuture,
-      eventsFuture,
-    ]);
-    final Map<String, Object?>? sessionJson =
-        results[0] as Map<String, Object?>?;
+      final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
+        sessionFuture,
+        eventsFuture,
+      ]);
+      sessionJson = results[0] as Map<String, Object?>?;
+      eventRows = (results[1] as List<Map<String, Object?>>).toList(
+        growable: false,
+      );
+    }
+
     if (sessionJson == null) {
       return null;
     }
@@ -699,14 +823,12 @@ class VertexAiSessionService extends BaseSessionService {
     final String ownerUserId =
         _readStringByKeys(sessionJson, const <String>['user_id', 'userId']) ??
         '';
-    if (ownerUserId.isNotEmpty && ownerUserId != userId) {
+    if (ownerUserId != userId) {
       throw ArgumentError(
-        'Session $sessionId does not belong to user $userId.',
+        'Session $shortSessionId does not belong to user $userId.',
       );
     }
 
-    final List<Map<String, Object?>> eventRows =
-        (results[1] as List<Map<String, Object?>>).toList(growable: false);
     final List<Event> events = eventRows
         .map(_eventFromApiJson)
         .where((Event? event) => event != null)
@@ -731,7 +853,7 @@ class VertexAiSessionService extends BaseSessionService {
         0;
 
     return Session(
-      id: sessionId,
+      id: shortSessionId,
       appName: appName,
       userId: userId,
       state: _asStringMap(sessionJson['session_state']),
@@ -772,6 +894,18 @@ class VertexAiSessionService extends BaseSessionService {
       );
     }
 
+    sessions.sort((Session a, Session b) {
+      final int timeCmp = a.lastUpdateTime.compareTo(b.lastUpdateTime);
+      if (timeCmp != 0) {
+        return timeCmp;
+      }
+      final int userCmp = a.userId.compareTo(b.userId);
+      if (userCmp != 0) {
+        return userCmp;
+      }
+      return a.id.compareTo(b.id);
+    });
+
     return ListSessionsResponse(sessions: sessions);
   }
 
@@ -782,12 +916,16 @@ class VertexAiSessionService extends BaseSessionService {
     required String userId,
     required String sessionId,
   }) async {
-    _validateSessionId(sessionId);
     final String reasoningEngineId = _getReasoningEngineId(appName);
+    final String shortSessionId = _extractShortSessionId(
+      sessionId,
+      expectedEngineId: reasoningEngineId,
+    );
+    _validateSessionId(shortSessionId);
     final VertexAiSessionApiClient apiClient = _getApiClient();
     final Map<String, Object?>? existing = await apiClient.getSession(
       reasoningEngineId: reasoningEngineId,
-      sessionId: sessionId,
+      sessionId: shortSessionId,
     );
     if (existing == null) {
       return;
@@ -796,12 +934,12 @@ class VertexAiSessionService extends BaseSessionService {
         _readStringByKeys(existing, const <String>['user_id', 'userId']) ?? '';
     if (ownerUserId != userId) {
       throw ArgumentError(
-        'Session $sessionId does not belong to user $userId.',
+        'Session $shortSessionId does not belong to user $userId.',
       );
     }
     await apiClient.deleteSession(
       reasoningEngineId: reasoningEngineId,
-      sessionId: sessionId,
+      sessionId: shortSessionId,
     );
   }
 
@@ -827,81 +965,87 @@ class VertexAiSessionService extends BaseSessionService {
     if (event.partial == true) {
       return event;
     }
-    _validateSessionId(session.id);
-    final Event persistedEvent = eventForPersistence(event);
-    await super.appendEvent(session: session, event: event);
-
     final String reasoningEngineId = _getReasoningEngineId(session.appName);
+    final String shortSessionId = _extractShortSessionId(
+      session.id,
+      expectedEngineId: reasoningEngineId,
+    );
+    _validateSessionId(shortSessionId);
+
+    // Apply temp-scoped state to the in-memory session and strip it from the
+    // event before the remote append succeeds. Normal state and the event
+    // itself are only committed once the remote append succeeds.
+    _applyTempStateToSession(session, event);
+    final Event persistedEvent = eventForPersistence(event);
+
     final VertexAiSessionApiClient apiClient = _getApiClient();
 
     final Map<String, Object?> config = <String, Object?>{};
-    if (event.content != null) {
-      config['content'] = _contentToApiJson(event.content!);
+    if (persistedEvent.content != null) {
+      final Map<String, Object?> contentJson = _contentToApiJson(
+        persistedEvent.content!,
+      );
+      _dropVertexUnsupportedPartFields(contentJson);
+      config['content'] = contentJson;
     }
     final Map<String, Object?> actions = <String, Object?>{
-      'skip_summarization': event.actions.skipSummarization,
+      'skip_summarization': persistedEvent.actions.skipSummarization,
       'state_delta': makeJsonSafeState(persistedEvent.actions.stateDelta),
-      'artifact_delta': Map<String, int>.from(event.actions.artifactDelta),
-      'transfer_agent': event.actions.transferToAgent,
-      'escalate': event.actions.escalate,
-      'requested_auth_configs': Map<String, Object>.from(
-        event.actions.requestedAuthConfigs,
+      'artifact_delta': Map<String, int>.from(
+        persistedEvent.actions.artifactDelta,
       ),
-      'requested_tool_confirmations': Map<String, Object>.from(
-        event.actions.requestedToolConfirmations,
+      'transfer_agent': persistedEvent.actions.transferToAgent,
+      'escalate': persistedEvent.actions.escalate,
+      'requested_auth_configs': makeJsonSafeState(
+        persistedEvent.actions.requestedAuthConfigs.map(
+          (String key, Object value) => MapEntry<String, Object?>(key, value),
+        ),
       ),
-      'route': event.actions.route,
-      'render_ui_widgets': event.actions.renderUiWidgets
-          .map((UiWidget widget) => widget.toJson())
-          .toList(growable: false),
     };
     actions.removeWhere((String _, Object? value) => value == null);
     config['actions'] = actions;
-    if (event.errorCode != null) {
-      config['error_code'] = event.errorCode!;
+    if (persistedEvent.errorCode != null) {
+      config['error_code'] = persistedEvent.errorCode!;
     }
-    if (event.errorMessage != null) {
-      config['error_message'] = event.errorMessage!;
+    if (persistedEvent.errorMessage != null) {
+      config['error_message'] = persistedEvent.errorMessage!;
     }
 
     final Map<String, Object?> metadata = <String, Object?>{
-      'partial': event.partial,
-      'turn_complete': event.turnComplete,
-      'interrupted': event.interrupted,
-      'branch': event.branch,
-      'isolation_scope': event.isolationScope,
-      'custom_metadata': event.customMetadata,
-      'long_running_tool_ids': event.longRunningToolIds?.toList(
+      'partial': persistedEvent.partial,
+      'turn_complete': persistedEvent.turnComplete,
+      'interrupted': persistedEvent.interrupted,
+      'branch': persistedEvent.branch,
+      'custom_metadata': persistedEvent.customMetadata,
+      'long_running_tool_ids': persistedEvent.longRunningToolIds?.toList(
         growable: false,
       ),
-      'grounding_metadata': event.groundingMetadata,
-      if (!event.nodeInfo.isEmpty)
-        'node_info': eventNodeInfoToJson(event.nodeInfo, snakeCase: true),
+      'grounding_metadata': persistedEvent.groundingMetadata,
     };
-    if (event.actions.compaction != null) {
+    if (persistedEvent.actions.compaction != null) {
       _setInternalCustomMetadata(
         metadata: metadata,
         key: _compactionCustomMetadataKey,
         value: <String, Object?>{
-          'start_timestamp': event.actions.compaction!.startTimestamp,
-          'end_timestamp': event.actions.compaction!.endTimestamp,
+          'start_timestamp': persistedEvent.actions.compaction!.startTimestamp,
+          'end_timestamp': persistedEvent.actions.compaction!.endTimestamp,
           'compacted_content': _contentToApiJson(
-            event.actions.compaction!.compactedContent,
+            persistedEvent.actions.compaction!.compactedContent,
           ),
         },
       );
     }
-    if (event.usageMetadata is Map<String, Object?>) {
+    if (persistedEvent.usageMetadata is Map<String, Object?>) {
       _setInternalCustomMetadata(
         metadata: metadata,
         key: _usageMetadataCustomMetadataKey,
-        value: Map<String, Object?>.from(event.usageMetadata! as Map),
+        value: Map<String, Object?>.from(persistedEvent.usageMetadata! as Map),
       );
-    } else if (event.usageMetadata is Map) {
+    } else if (persistedEvent.usageMetadata is Map) {
       _setInternalCustomMetadata(
         metadata: metadata,
         key: _usageMetadataCustomMetadataKey,
-        value: (event.usageMetadata! as Map).map(
+        value: (persistedEvent.usageMetadata! as Map).map(
           (Object? key, Object? value) => MapEntry('$key', value),
         ),
       );
@@ -909,17 +1053,43 @@ class VertexAiSessionService extends BaseSessionService {
     metadata.removeWhere((String _, Object? value) => value == null);
     config['event_metadata'] = metadata;
 
+    final Map<String, Object?> rawEvent = _asStringMap(
+      makeJsonSafeValue(encodeEventData(persistedEvent)),
+    );
+    if (rawEvent['content'] is Map) {
+      final Map<String, Object?> rawContent = _asStringMap(rawEvent['content']);
+      _dropVertexUnsupportedPartFields(rawContent);
+      rawEvent['content'] = rawContent;
+    }
+    if (persistedEvent.actions.renderUiWidgets.isNotEmpty) {
+      final Map<String, Object?> rawActions = _asStringMap(
+        rawEvent['actions'],
+      );
+      rawActions['render_ui_widgets'] = persistedEvent.actions.renderUiWidgets
+          .map(
+            (UiWidget widget) => <String, Object?>{
+              'id': widget.id,
+              'provider': widget.provider,
+              'payload': makeJsonSafeValue(widget.payload),
+            },
+          )
+          .toList(growable: false);
+      rawEvent['actions'] = rawActions;
+    }
+    config['raw_event'] = rawEvent;
+
     for (int attempt = 0; attempt < 2; attempt++) {
       try {
         await apiClient.appendEvent(
           reasoningEngineId: reasoningEngineId,
-          sessionId: session.id,
+          sessionId: shortSessionId,
           author: persistedEvent.author,
           invocationId: persistedEvent.invocationId,
           timestamp: persistedEvent.timestamp,
           config: config,
         );
-        return persistedEvent;
+        session.lastUpdateTime = persistedEvent.timestamp;
+        return commitEventToSession(session: session, event: persistedEvent);
       } catch (e) {
         if (attempt == 0 && _is429Error(e)) {
           final Duration delay =
@@ -934,6 +1104,17 @@ class VertexAiSessionService extends BaseSessionService {
       }
     }
     return persistedEvent;
+  }
+
+  void _applyTempStateToSession(Session session, Event event) {
+    if (event.actions.stateDelta.isEmpty) {
+      return;
+    }
+    event.actions.stateDelta.forEach((String key, Object? value) {
+      if (key.startsWith(State.tempPrefix)) {
+        session.state[key] = value;
+      }
+    });
   }
 
   String _getReasoningEngineId(String appName) {
@@ -1026,7 +1207,71 @@ Map<String, Object?> _partToApiJson(Part part) {
   return payload;
 }
 
+Map<String, Object?>? _getRawEvent(Map<String, Object?> apiEvent) {
+  final Object? raw = apiEvent['raw_event'] ?? apiEvent['rawEvent'];
+  if (raw is Map) {
+    final Map<String, Object?> mapped = _asStringMap(raw);
+    return mapped.isEmpty ? null : mapped;
+  }
+  return null;
+}
+
 Event? _eventFromApiJson(Map<String, Object?> apiEvent) {
+  final Map<String, Object?>? rawEvent = _getRawEvent(apiEvent);
+  if (rawEvent != null) {
+    final String? apiInvocationId = _readStringByKeys(apiEvent, const <String>[
+      'invocation_id',
+      'invocationId',
+    ]);
+    final String? apiAuthor = _readStringByKeys(apiEvent, const <String>[
+      'author',
+    ]);
+    final String? rawId = _readStringByKeys(rawEvent, const <String>['id']);
+    final String resolvedId =
+        (rawId != null && rawId.isNotEmpty)
+        ? rawId
+        : (_extractEventId(apiEvent) ?? Event.newId());
+    final double? apiTimestamp = _parseTimestamp(apiEvent['timestamp']);
+    final Event decoded = decodeEventData(
+      rawEvent,
+      id: resolvedId,
+      invocationId: apiInvocationId,
+      timestamp: apiTimestamp,
+    );
+    final Map<String, Object?> rawActions = _asStringMap(rawEvent['actions']);
+    final Object? rawWidgets =
+        rawActions['render_ui_widgets'] ?? rawActions['renderUiWidgets'];
+    if (rawWidgets is List && decoded.actions.renderUiWidgets.isEmpty) {
+      final List<UiWidget> restoredWidgets = <UiWidget>[];
+      for (final Object? item in rawWidgets) {
+        if (item is Map) {
+          final Map<String, Object?> widgetMap = _asStringMap(item);
+          restoredWidgets.add(
+            UiWidget(
+              id: '${widgetMap['id'] ?? ''}',
+              provider: '${widgetMap['provider'] ?? ''}',
+              payload: _asStringMap(widgetMap['payload']),
+            ),
+          );
+        }
+      }
+      if (restoredWidgets.isNotEmpty) {
+        decoded.actions = decoded.actions.copyWith(
+          renderUiWidgets: restoredWidgets,
+        );
+      }
+    }
+    if (apiAuthor != null && apiAuthor.isNotEmpty) {
+      decoded.author = apiAuthor;
+    }
+    if (!rawEvent.containsKey('long_running_tool_ids_json') &&
+        !rawEvent.containsKey('longRunningToolIds') &&
+        !rawEvent.containsKey('long_running_tool_ids')) {
+      decoded.longRunningToolIds = null;
+    }
+    return decoded;
+  }
+
   final String invocationId =
       _readStringByKeys(apiEvent, const <String>[
         'invocation_id',

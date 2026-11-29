@@ -1,6 +1,8 @@
 /// Base abstractions for session storage services.
 library;
 
+import 'dart:typed_data';
+
 import '../events/event.dart';
 import 'session.dart';
 import 'state.dart';
@@ -94,14 +96,7 @@ abstract class BaseSessionService {
   Event commitEventToSession({required Session session, required Event event}) {
     _updateSessionState(session: session, event: event);
     final Event persisted = eventForPersistence(event);
-    final int existingIndex = session.events.indexWhere(
-      (Event existing) => existing.id == persisted.id,
-    );
-    if (existingIndex != -1) {
-      session.events[existingIndex] = persisted;
-    } else {
-      session.events.add(persisted);
-    }
+    session.events.add(persisted);
     return persisted;
   }
 
@@ -197,6 +192,9 @@ abstract class BaseSessionService {
 }
 
 Object? _deepCopySessionValue(Object? value) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
   if (value is Map) {
     return <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in value.entries)

@@ -9,10 +9,11 @@ import 'package:mysql_client_plus/mysql_client_plus.dart' as mysql;
 import 'package:postgres/postgres.dart' as pg;
 
 import '../errors/already_exists_error.dart';
+import '../errors/session_not_found_error.dart';
+import '../errors/stale_session_error.dart';
 import '../events/event.dart';
 import '../platform/time.dart';
 import '../types/id.dart';
-import '../errors/stale_session_error.dart';
 import 'base_session_service.dart';
 import 'schemas/v1.dart' show decodeEventData, encodeEventData;
 import 'session.dart';
@@ -136,11 +137,11 @@ class NetworkDatabaseSessionService extends BaseSessionService {
   /// or application.
   NetworkDatabaseSessionService(String dbUrl, {this.cascadeDelete = false})
     : _dbUrl = dbUrl.trim(),
-      _normalizedDbUrl = _normalizeDbUrl(dbUrl.trim()),
-      _driver = _parseDriver(_normalizeDbUrl(dbUrl.trim())) {
+      _normalizedDbUrl = _normalizeDbUrl(dbUrl.trim()) {
     if (_dbUrl.isEmpty) {
       throw ArgumentError('Database url must not be empty.');
     }
+    _driver = _parseDriver(_normalizedDbUrl);
   }
 
   /// Whether deleting a session also deletes orphaned user and app states.
@@ -148,7 +149,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
 
   final String _dbUrl;
   final String _normalizedDbUrl;
-  final _NetworkDriver _driver;
+  late final _NetworkDriver _driver;
 
   pg.Connection? _postgresConnection;
   mysql.MySQLConnection? _mysqlConnection;
@@ -235,7 +236,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
             appName,
             userId,
             resolvedSessionId,
-            jsonEncode(coerceBytesForJson(deltas.session)),
+            jsonEncode(makeJsonSafeState(deltas.session)),
             now,
             now,
           ],
@@ -287,34 +288,42 @@ class NetworkDatabaseSessionService extends BaseSessionService {
         final bool hasAfterTimestamp = config?.afterTimestamp != null;
         final int? recentLimit = config?.numRecentEvents;
         final bool hasLimit = recentLimit != null && recentLimit >= 0;
-        final List<Object?> parameters = <Object?>[appName, userId, sessionId];
-        final StringBuffer eventQuery = StringBuffer(
-          'SELECT id, invocation_id, timestamp, event_data '
-          'FROM events '
-          'WHERE app_name=? AND user_id=? AND session_id=?',
-        );
-        if (hasAfterTimestamp) {
-          eventQuery.write(' AND timestamp >= ?');
-          parameters.add(config!.afterTimestamp);
-        }
-        eventQuery.write(
-          hasLimit ? ' ORDER BY timestamp DESC' : ' ORDER BY timestamp ASC',
-        );
-        if (hasLimit) {
-          eventQuery.write(' LIMIT $recentLimit');
-        }
-
-        final List<Map<String, Object?>> eventRows = await db.query(
-          eventQuery.toString(),
-          parameters,
-        );
-        if (hasLimit) {
-          eventRows.sort(
-            (Map<String, Object?> a, Map<String, Object?> b) =>
-                _asDouble(a['timestamp']).compareTo(_asDouble(b['timestamp'])),
+        final List<Map<String, Object?>> orderedRows;
+        if (recentLimit == 0) {
+          orderedRows = const <Map<String, Object?>>[];
+        } else {
+          final List<Object?> parameters = <Object?>[
+            appName,
+            userId,
+            sessionId,
+          ];
+          final StringBuffer eventQuery = StringBuffer(
+            'SELECT id, invocation_id, timestamp, event_data '
+            'FROM events '
+            'WHERE app_name=? AND user_id=? AND session_id=?',
           );
+          if (hasAfterTimestamp) {
+            eventQuery.write(' AND timestamp >= ?');
+            parameters.add(config!.afterTimestamp);
+          }
+          eventQuery.write(
+            hasLimit
+                ? ' ORDER BY timestamp DESC, id DESC'
+                : ' ORDER BY timestamp ASC, id ASC',
+          );
+          if (hasLimit) {
+            eventQuery.write(' LIMIT $recentLimit');
+          }
+
+          final List<Map<String, Object?>> eventRows = await db.query(
+            eventQuery.toString(),
+            parameters,
+          );
+          orderedRows = hasLimit
+              ? eventRows.reversed.toList(growable: false)
+              : eventRows;
         }
-        final List<Event> events = eventRows
+        final List<Event> events = orderedRows
             .map(
               (Map<String, Object?> row) => decodeEventData(
                 _decodeJsonMap(row['event_data']),
@@ -374,7 +383,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           sessionQuery.write(' AND user_id=?');
           parameters.add(userId);
         }
-        sessionQuery.write(' ORDER BY update_time DESC');
+        sessionQuery.write(' ORDER BY update_time ASC, user_id ASC, id ASC');
 
         final List<Map<String, Object?>> sessionRows = await db.query(
           sessionQuery.toString(),
@@ -518,7 +527,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           <Object?>[session.appName, session.userId, session.id],
         );
         if (rows.isEmpty) {
-          throw StateError('Session ${session.id} not found.');
+          throw SessionNotFoundError('Session ${session.id} not found.');
         }
 
         final double storedLastUpdateTime = _asDouble(
@@ -579,7 +588,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           'SET state=?, update_time=? '
           'WHERE app_name=? AND user_id=? AND id=?',
           <Object?>[
-            jsonEncode(coerceBytesForJson(sessionState)),
+            jsonEncode(makeJsonSafeState(sessionState)),
             event.timestamp,
             session.appName,
             session.userId,
@@ -598,7 +607,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
             session.id,
             event.invocationId,
             event.timestamp,
-            jsonEncode(coerceBytesForJson(encodeEventData(persistedEvent))),
+            jsonEncode(makeJsonSafeValue(encodeEventData(persistedEvent))),
           ],
         );
       });
@@ -606,6 +615,17 @@ class NetworkDatabaseSessionService extends BaseSessionService {
       session.lastUpdateTime = event.timestamp;
       session.storageUpdateMarker = _storageUpdateMarker(event.timestamp);
       return super.appendEvent(session: session, event: event);
+    });
+  }
+
+  /// Closes any open database connections held by this service.
+  Future<void> close() {
+    return _withLock<void>(() async {
+      await _postgresConnection?.close();
+      _postgresConnection = null;
+      await _mysqlConnection?.close();
+      _mysqlConnection = null;
+      _initialization = null;
     });
   }
 
@@ -816,7 +836,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
     required Map<String, Object?> state,
     required double updateTime,
   }) async {
-    final Object? encodedState = coerceBytesForJson(state);
+    final Map<String, Object?> encodedState = makeJsonSafeState(state);
     if (_driver == _NetworkDriver.postgres) {
       await db.execute(
         'INSERT INTO app_states (app_name, state, update_time) '
@@ -844,7 +864,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
     required Map<String, Object?> state,
     required double updateTime,
   }) async {
-    final Object? encodedState = coerceBytesForJson(state);
+    final Map<String, Object?> encodedState = makeJsonSafeState(state);
     if (_driver == _NetworkDriver.postgres) {
       await db.execute(
         'INSERT INTO user_states (app_name, user_id, state, update_time) '
@@ -861,7 +881,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
       'VALUES (?, ?, ?, ?) '
       'ON DUPLICATE KEY UPDATE '
       'state=VALUES(state), update_time=VALUES(update_time)',
-      <Object?>[appName, userId, jsonEncode(state), updateTime],
+      <Object?>[appName, userId, jsonEncode(encodedState), updateTime],
     );
   }
 }

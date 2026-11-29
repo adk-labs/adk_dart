@@ -65,6 +65,12 @@ class Context extends ReadonlyContext {
   @override
   State get state => _state;
 
+  /// Mutable custom metadata dictionary scoped to this invocation.
+  @override
+  Map<String, Object?> get customMetadata {
+    return resolveInvocationCustomMetadata(invocationContext);
+  }
+
   /// The branch path of the current invocation context.
   String? get branch => invocationContext.branch;
 
@@ -103,10 +109,7 @@ class Context extends ReadonlyContext {
       artifact: artifact,
       customMetadata: customMetadata,
     );
-    final int? existingVersion = _eventActions.artifactDelta[filename];
-    if (existingVersion == null || version > existingVersion) {
-      _eventActions.artifactDelta[filename] = version;
-    }
+    _eventActions.artifactDelta[filename] = version;
     return version;
   }
 
