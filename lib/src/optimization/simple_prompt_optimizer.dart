@@ -4,6 +4,7 @@ library;
 import 'dart:math';
 
 import '../agents/llm_agent.dart';
+import '../evaluation/_retry_options_utils.dart';
 import '../models/base_llm.dart';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -108,6 +109,7 @@ class SimplePromptOptimizer
         Content(role: 'user', parts: <Part>[Part.text(promptForOptimizer)]),
       ],
     );
+    addDefaultRetryOptionsIfNotPresent(request);
 
     final StringBuffer response = StringBuffer();
     await for (final LlmResponse llmResponse in _llm.generateContent(request)) {
@@ -165,36 +167,6 @@ class SimplePromptOptimizer
     return total / evalResults.scores.length;
   }
 
-  Agent _cloneAgentWithInstruction(Agent source, String instruction) {
-    return LlmAgent(
-      name: source.name,
-      description: source.description,
-      subAgents: source.subAgents,
-      beforeAgentCallback: source.beforeAgentCallback,
-      afterAgentCallback: source.afterAgentCallback,
-      model: source.model,
-      instruction: instruction,
-      globalInstruction: source.globalInstruction,
-      staticInstruction: source.staticInstruction,
-      tools: List<Object>.from(source.tools),
-      generateContentConfig: source.generateContentConfig?.copyWith(),
-      disallowTransferToParent: source.disallowTransferToParent,
-      disallowTransferToPeers: source.disallowTransferToPeers,
-      includeContents: source.includeContents,
-      inputSchema: source.inputSchema,
-      outputSchema: source.outputSchema,
-      outputKey: source.outputKey,
-      planner: source.planner,
-      codeExecutor: source.codeExecutor,
-      beforeModelCallback: source.beforeModelCallback,
-      afterModelCallback: source.afterModelCallback,
-      onModelErrorCallback: source.onModelErrorCallback,
-      beforeToolCallback: source.beforeToolCallback,
-      afterToolCallback: source.afterToolCallback,
-      onToolErrorCallback: source.onToolErrorCallback,
-    );
-  }
-
   Future<(Agent, double)> _runOptimizationIterations(
     Agent initialAgent,
     Sampler<UnstructuredSamplingResult> sampler,
@@ -218,9 +190,8 @@ class SimplePromptOptimizer
         continue;
       }
 
-      final Agent candidateAgent = _cloneAgentWithInstruction(
-        bestAgent,
-        newPrompt,
+      final Agent candidateAgent = bestAgent.clone(
+        update: <String, Object?>{'instruction': newPrompt},
       );
       final double candidateScore = await _scoreAgentOnBatch(
         candidateAgent,

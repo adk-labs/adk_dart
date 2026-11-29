@@ -74,7 +74,7 @@ class CodeExecutionResult {
     this.stdout = '',
     this.stderr = '',
     List<CodeExecutionFile>? outputFiles,
-    this.exitCode = 0,
+    this.exitCode,
     this.timedOut = false,
   }) : outputFiles = outputFiles ?? <CodeExecutionFile>[];
 
@@ -87,14 +87,15 @@ class CodeExecutionResult {
   /// Produced output files.
   List<CodeExecutionFile> outputFiles;
 
-  /// Process exit code.
-  int exitCode;
+  /// Process exit code, or `null` when the executor could not report one.
+  int? exitCode;
 
   /// Whether execution timed out.
   bool timedOut;
 
   /// Whether execution succeeded without timeout or stderr.
-  bool get isSuccess => exitCode == 0 && !timedOut && stderr.isEmpty;
+  bool get isSuccess =>
+      (exitCode == null || exitCode == 0) && !timedOut && stderr.isEmpty;
 }
 
 /// Helpers for extracting and converting code-execution content parts.
@@ -154,7 +155,6 @@ class CodeExecutionUtils {
     int? bestStart;
     int? bestEnd;
     String? bestCode;
-    (String, String)? bestDelimiter;
 
     for (final (String leading, String trailing) in codeBlockDelimiters) {
       final int start = responseText.indexOf(leading);
@@ -166,22 +166,17 @@ class CodeExecutionUtils {
       if (end < 0) {
         continue;
       }
-      final String candidateCode = responseText.substring(codeStart, end);
-      if (candidateCode.trim().isEmpty) {
-        continue;
-      }
       if (bestStart == null || start < bestStart) {
         bestStart = start;
         bestEnd = end;
-        bestCode = candidateCode;
-        bestDelimiter = (leading, trailing);
+        bestCode = responseText.substring(codeStart, end);
       }
     }
 
     if (bestStart == null ||
         bestEnd == null ||
         bestCode == null ||
-        bestDelimiter == null) {
+        bestCode.isEmpty) {
       return null;
     }
 
@@ -278,10 +273,15 @@ class CodeExecutionUtils {
       final Map<String, Object?> result = _toObjectMap(
         trailing.codeExecutionResult,
       );
-      final String output = '${result['output'] ?? ''}';
-      content.parts[0] = Part.text(
-        '${executionResultDelimiters.$1}$output${executionResultDelimiters.$2}',
-      );
+      final Object? rawOutput = result['output'];
+      if (rawOutput != null) {
+        final String output = '$rawOutput';
+        content.parts[0] = Part.text(
+          '${executionResultDelimiters.$1}$output${executionResultDelimiters.$2}',
+        );
+      } else {
+        content.parts[0] = Part.text('');
+      }
       content.role = 'user';
     }
   }

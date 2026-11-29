@@ -1,8 +1,6 @@
 /// Session-state helpers for code-executor bookkeeping.
 library;
 
-import 'dart:convert';
-
 import 'code_execution_utils.dart';
 
 const String _contextKey = '_code_execution_context';
@@ -110,8 +108,12 @@ class CodeExecutorContext {
 
   /// Clears tracked input files and processed file names.
   void clearInputFiles() {
-    _sessionState[_inputFileKey] = <Map<String, Object?>>[];
-    _context[_processedFileNamesKey] = <String>[];
+    if (_sessionState.containsKey(_inputFileKey)) {
+      _sessionState[_inputFileKey] = <Map<String, Object?>>[];
+    }
+    if (_context.containsKey(_processedFileNamesKey)) {
+      _context[_processedFileNamesKey] = <String>[];
+    }
   }
 
   /// Returns error count for [invocationId].
@@ -213,18 +215,27 @@ class CodeExecutorContext {
   }
 }
 
-Map<String, Object?> _deepCopyMap(Map<String, Object?> value) {
-  final String encoded = jsonEncode(value);
-  final Object? decoded = jsonDecode(encoded);
-  if (decoded is Map<String, Object?>) {
-    return decoded;
-  }
-  if (decoded is Map) {
-    return decoded.map(
-      (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+Object? _deepCopyValue(Object? value) {
+  if (value is Map) {
+    return value.map<String, Object?>(
+      (Object? key, Object? item) =>
+          MapEntry<String, Object?>('$key', _deepCopyValue(item)),
     );
   }
-  return <String, Object?>{};
+  if (value is List) {
+    return value.map<Object?>(_deepCopyValue).toList();
+  }
+  if (value is Set) {
+    return value.map<Object?>(_deepCopyValue).toSet();
+  }
+  return value;
+}
+
+Map<String, Object?> _deepCopyMap(Map<String, Object?> value) {
+  return value.map<String, Object?>(
+    (String key, Object? item) =>
+        MapEntry<String, Object?>(key, _deepCopyValue(item)),
+  );
 }
 
 Map<String, Object?> _getOrCreateMap(Map<String, Object?> map, String key) {

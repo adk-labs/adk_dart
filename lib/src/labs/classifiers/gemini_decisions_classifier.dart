@@ -3,8 +3,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import '../../types/content.dart';
 import '../../utils/google_client_headers.dart';
@@ -13,6 +15,8 @@ import 'base_classifier.dart';
 import 'types.dart';
 
 const String _defaultBaseUrl = 'https://generativelanguage.googleapis.com';
+const String _defaultMtlsBaseUrl =
+    'https://generativelanguage.mtls.googleapis.com';
 const List<String> _apiKeyEnvs = <String>['GOOGLE_API_KEY', 'GEMINI_API_KEY'];
 const String _decisionsPath = '/v1beta/decisions';
 // A classifier usually runs in the path of a turn, so it gives up sooner than
@@ -407,6 +411,9 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Default Gemini Developer API base URL.
   static const String defaultBaseUrl = _defaultBaseUrl;
 
+  /// Default mTLS Gemini Developer API base URL.
+  static const String defaultMtlsBaseUrl = _defaultMtlsBaseUrl;
+
   /// Decisions API endpoint path.
   static const String decisionsPath = _decisionsPath;
 
@@ -432,6 +439,10 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     this.apiKey,
     this.baseUrl,
     this.timeout,
+    this.securityContext,
+    this.clientCertificatePath,
+    this.clientKeyPath,
+    this.useMtlsEndpoint,
     http.Client? httpClient,
     http.Client Function()? httpClientFactory,
     Map<String, String>? environment,
@@ -457,6 +468,18 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Seconds to wait for each request. Defaults to [defaultTimeoutSeconds].
   final double? timeout;
 
+  /// Optional [SecurityContext] for mTLS connections.
+  final SecurityContext? securityContext;
+
+  /// Optional PEM client certificate path for mTLS connections.
+  final String? clientCertificatePath;
+
+  /// Optional PEM client private key path for mTLS connections.
+  final String? clientKeyPath;
+
+  /// Optional explicit toggle to use [defaultMtlsBaseUrl] when [baseUrl] is unset.
+  final bool? useMtlsEndpoint;
+
   final http.Client? _httpClient;
   final http.Client Function()? _httpClientFactory;
   final Map<String, String>? _environment;
@@ -465,15 +488,63 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   @override
   String get clientLabelKind => 'gemini';
 
+  SecurityContext? _resolveSecurityContext() {
+    if (securityContext != null) {
+      return securityContext;
+    }
+    if (clientCertificatePath != null &&
+        clientCertificatePath!.isNotEmpty &&
+        clientKeyPath != null &&
+        clientKeyPath!.isNotEmpty) {
+      final SecurityContext ctx = SecurityContext(withTrustedRoots: true);
+      ctx.useCertificateChain(clientCertificatePath!);
+      ctx.usePrivateKey(clientKeyPath!);
+      return ctx;
+    }
+    return null;
+  }
+
+  bool _shouldUseMtlsEndpoint(Map<String, String> env) {
+    if (useMtlsEndpoint != null) {
+      return useMtlsEndpoint!;
+    }
+    final String endpointMode =
+        (env['GOOGLE_API_USE_MTLS_ENDPOINT'] ?? 'auto').toLowerCase();
+    if (endpointMode == 'never') {
+      return false;
+    }
+    final bool hasCert = _resolveSecurityContext() != null;
+    if (endpointMode == 'always') {
+      return true;
+    }
+    final bool clientCertFlag =
+        (env['GOOGLE_API_USE_CLIENT_CERTIFICATE'] ?? 'false').toLowerCase() ==
+        'true';
+    return clientCertFlag && hasCert;
+  }
+
   http.Client _getClient() {
     if (_httpClient != null) {
       return _httpClient;
     }
-    return _defaultHttpClient ??= (_httpClientFactory ?? http.Client.new)();
+    if (_defaultHttpClient != null) {
+      return _defaultHttpClient!;
+    }
+    if (_httpClientFactory != null) {
+      return _defaultHttpClient ??= _httpClientFactory();
+    }
+    final SecurityContext? ctx = _resolveSecurityContext();
+    if (ctx != null) {
+      return _defaultHttpClient ??= IOClient(HttpClient(context: ctx));
+    }
+    return _defaultHttpClient ??= http.Client();
   }
 
   Uri _buildUrl() {
-    final String rawBase = baseUrl ?? _defaultBaseUrl;
+    final Map<String, String> env = _environment ?? readSystemEnvironment();
+    final String rawBase =
+        baseUrl ??
+        (_shouldUseMtlsEndpoint(env) ? _defaultMtlsBaseUrl : _defaultBaseUrl);
     final String trimmed = rawBase.endsWith('/')
         ? rawBase.replaceFirst(RegExp(r'/+$'), '')
         : rawBase;

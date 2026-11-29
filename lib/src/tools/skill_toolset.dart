@@ -908,7 +908,7 @@ class _SkillScriptCodeExecutor {
 
       String stdout = result.stdout;
       String stderr = result.stderr;
-      int returnCode = result.exitCode;
+      int returnCode = result.exitCode ?? (stderr.isNotEmpty ? 1 : 0);
       List<CodeExecutionFile> generatedFiles = List<CodeExecutionFile>.from(
         result.outputFiles,
       );

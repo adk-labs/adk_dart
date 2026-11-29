@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../agents/invocation_context.dart';
 import 'base_code_executor.dart';
@@ -11,6 +12,56 @@ import 'code_execution_utils.dart';
 
 /// Default image tag used by [ContainerCodeExecutor].
 const String defaultContainerImageTag = 'adk-code-executor:latest';
+
+/// Exit code reported by the container-side timeout supervisor.
+const int _timeoutExitCode = 124;
+
+/// Container-side process-group timeout supervisor script.
+const String _timeoutWrapper = '''
+import os, signal, sys
+
+_timeout = int(sys.argv[1])
+_source = sys.argv[2]
+del sys.argv[1:]
+
+_pid = os.fork()
+if _pid == 0:
+  try:
+    os.setpgid(0, 0)
+  except OSError:
+    pass
+  exec(compile(_source, '<adk_code>', 'exec'), {'__name__': '__main__'})
+else:
+
+  def _sweep_group():
+    try:
+      os.killpg(_pid, signal.SIGKILL)
+    except OSError:
+      pass
+
+  def _expire(_signum, _frame):
+    _sweep_group()
+    try:
+      os.kill(_pid, signal.SIGKILL)
+    except OSError:
+      pass
+    os._exit($_timeoutExitCode)
+
+  try:
+    os.setpgid(_pid, _pid)
+  except OSError:
+    pass
+  signal.signal(signal.SIGALRM, _expire)
+  signal.alarm(_timeout)
+  _status = os.waitpid(_pid, 0)[1]
+  signal.alarm(0)
+  _sweep_group()
+  os._exit(
+      128 + os.WTERMSIG(_status)
+      if os.WIFSIGNALED(_status)
+      else os.WEXITSTATUS(_status)
+  )
+''';
 
 /// Result of executing a command inside a container runtime.
 class DockerExecResult {
@@ -40,7 +91,10 @@ abstract class ContainerRuntimeClient {
   });
 
   /// Starts a container and returns its container ID.
-  Future<String> startContainer({required String imageTag});
+  Future<String> startContainer({
+    required String imageTag,
+    bool networkEnabled = false,
+  });
 
   /// Executes [command] inside [containerId].
   Future<DockerExecResult> exec({
@@ -49,6 +103,7 @@ abstract class ContainerRuntimeClient {
     String? workingDirectory,
     Map<String, String>? environment,
     Duration? timeout,
+    List<int>? stdinBytes,
   });
 
   /// Stops [containerId].
@@ -69,7 +124,8 @@ class ProcessContainerRuntimeClient implements ContainerRuntimeClient {
     this.dockerBinary = 'docker',
     this.host,
     DockerProcessRunner? processRunner,
-  }) : _processRunner =
+  }) : _customProcessRunner = processRunner,
+       _processRunner =
            processRunner ??
            ((String executable, List<String> arguments) {
              return Process.run(executable, arguments);
@@ -80,6 +136,7 @@ class ProcessContainerRuntimeClient implements ContainerRuntimeClient {
 
   /// Optional Docker host passed as `-H`.
   final String? host;
+  final DockerProcessRunner? _customProcessRunner;
   final DockerProcessRunner _processRunner;
 
   List<String> _withHost(List<String> args) {
@@ -113,12 +170,18 @@ class ProcessContainerRuntimeClient implements ContainerRuntimeClient {
   }
 
   @override
-  Future<String> startContainer({required String imageTag}) async {
+  Future<String> startContainer({
+    required String imageTag,
+    bool networkEnabled = false,
+  }) async {
     final List<String> args = _withHost(<String>[
       'run',
       '-d',
       '--rm',
       '-t',
+      if (!networkEnabled) '--network=none',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
       imageTag,
       'tail',
       '-f',
@@ -148,8 +211,12 @@ class ProcessContainerRuntimeClient implements ContainerRuntimeClient {
     String? workingDirectory,
     Map<String, String>? environment,
     Duration? timeout,
+    List<int>? stdinBytes,
   }) async {
-    final List<String> args = _withHost(<String>['exec']);
+    final List<String> args = _withHost(<String>[
+      'exec',
+      if (stdinBytes != null) '-i',
+    ]);
     if (workingDirectory != null && workingDirectory.isNotEmpty) {
       args
         ..add('-w')
@@ -165,6 +232,26 @@ class ProcessContainerRuntimeClient implements ContainerRuntimeClient {
     args
       ..add(containerId)
       ..addAll(command);
+
+    if (stdinBytes != null && _customProcessRunner == null) {
+      final Process process = await Process.start(dockerBinary, args);
+      process.stdin.add(stdinBytes);
+      await process.stdin.close();
+      final Future<String> stdoutFuture = process.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      final Future<String> stderrFuture = process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      final int exitCode = timeout == null
+          ? await process.exitCode
+          : await process.exitCode.timeout(timeout);
+      return DockerExecResult(
+        exitCode: exitCode,
+        stdout: await stdoutFuture,
+        stderr: await stderrFuture,
+      );
+    }
 
     final Future<ProcessResult> runFuture = _processRunner(dockerBinary, args);
     final ProcessResult result = timeout == null
@@ -216,20 +303,35 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
     this.baseUrl,
     String? image,
     this.dockerPath,
+    this.networkEnabled = false,
     this.inputDir = defaultContainerInputDir,
     this.outputDir = defaultContainerOutputDir,
+    int timeoutSeconds = 300,
     bool stateful = false,
     bool optimizeDataFile = false,
     super.errorRetryAttempts = 2,
+    super.codeBlockDelimiters,
+    super.executionResultDelimiters,
     ContainerRuntimeClient? runtimeClient,
   }) : image = image ?? defaultContainerImageTag,
        _runtimeClient =
            runtimeClient ?? ProcessContainerRuntimeClient(host: baseUrl),
-       super(stateful: stateful, optimizeDataFile: optimizeDataFile) {
+       super(
+         stateful: stateful,
+         optimizeDataFile: optimizeDataFile,
+         timeoutSeconds: timeoutSeconds,
+       ) {
     if ((image == null || image.trim().isEmpty) &&
         (dockerPath == null || dockerPath!.trim().isEmpty)) {
       throw ArgumentError(
         'Either image or dockerPath must be set for ContainerCodeExecutor.',
+      );
+    }
+    if (timeoutSeconds <= 0) {
+      throw ArgumentError.value(
+        timeoutSeconds,
+        'timeoutSeconds',
+        'Must be greater than 0.',
       );
     }
     if (stateful) {
@@ -260,6 +362,9 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
   /// Optional Docker build context path for custom images.
   final String? dockerPath;
 
+  /// Whether to start the container with networking enabled.
+  final bool networkEnabled;
+
   /// Container directory where input files are staged before execution.
   final String inputDir;
 
@@ -269,6 +374,18 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
 
   String? _containerId;
   bool _imageBuilt = false;
+  Future<void> _executionLock = Future<void>.value();
+
+  Future<T> _withExecutionLock<T>(Future<T> Function() action) {
+    final Completer<void> next = Completer<void>();
+    final Future<void> prev = _executionLock;
+    _executionLock = next.future;
+    return prev.then((_) => action()).whenComplete(() {
+      if (!next.isCompleted) {
+        next.complete();
+      }
+    });
+  }
 
   Future<void> _ensureContainerReady() async {
     if (_containerId != null && _containerId!.isNotEmpty) {
@@ -297,7 +414,10 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
       _imageBuilt = true;
     }
 
-    _containerId = await _runtimeClient.startContainer(imageTag: image);
+    _containerId = await _runtimeClient.startContainer(
+      imageTag: image,
+      networkEnabled: networkEnabled,
+    );
     final DockerExecResult verify = await _runtimeClient.exec(
       containerId: _containerId!,
       command: const <String>['which', 'python3'],
@@ -322,20 +442,40 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
   /// Executes a raw command inside the container runtime.
   @override
   Future<CodeExecutionResult> execute(CodeExecutionRequest request) async {
+    final int boundSeconds =
+        request.timeout?.inSeconds ?? timeoutSeconds ?? 300;
+    final Duration hostTimeout =
+        (request.timeout ?? Duration(seconds: boundSeconds)) +
+        const Duration(seconds: 10);
     try {
       await _ensureContainerReady();
       final DockerExecResult result = await _runtimeClient.exec(
         containerId: _containerId!,
-        command: <String>['python3', '-c', request.command],
+        command: <String>[
+          'python3',
+          '-c',
+          _timeoutWrapper,
+          '$boundSeconds',
+          request.command,
+        ],
         workingDirectory: request.workingDirectory,
         environment: request.environment,
-        timeout: request.timeout ?? const Duration(minutes: 2),
+        timeout: hostTimeout,
       );
+
+      String stderr = result.stderr;
+      final bool timedOut = result.exitCode == _timeoutExitCode;
+      if (timedOut) {
+        final String note =
+            'Code execution timed out after $boundSeconds seconds.';
+        stderr = stderr.isNotEmpty ? '$stderr\n$note' : note;
+      }
 
       return CodeExecutionResult(
         exitCode: result.exitCode,
         stdout: result.stdout,
-        stderr: result.stderr,
+        stderr: stderr,
+        timedOut: timedOut,
       );
     } on TimeoutException {
       return CodeExecutionResult(
@@ -360,39 +500,38 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
   Future<CodeExecutionResult> executeCode(
     InvocationContext invocationContext,
     CodeExecutionInput codeExecutionInput,
-  ) async {
-    final List<({String name, List<int> bytes})> stagedFiles;
-    try {
-      stagedFiles = _validateAndDecodeInputFiles(codeExecutionInput.inputFiles);
-    } on ArgumentError catch (error) {
-      return CodeExecutionResult(exitCode: -1, stderr: '$error');
-    }
+  ) {
+    return _withExecutionLock(() async {
+      final List<({String name, List<int> bytes})> stagedFiles;
+      try {
+        stagedFiles = _validateAndDecodeInputFiles(
+          codeExecutionInput.inputFiles,
+        );
+      } on ArgumentError catch (error) {
+        return CodeExecutionResult(exitCode: -1, stderr: '$error');
+      }
 
-    await _ensureContainerReady();
-    final String containerId = _containerId!;
-    final String normInputDir = _normalizePosixPath(inputDir);
-    final String normOutputDir = _normalizePosixPath(outputDir);
+      await _ensureContainerReady();
+      final String containerId = _containerId!;
+      final String normInputDir = _normalizePosixPath(inputDir);
+      final String normOutputDir = _normalizePosixPath(outputDir);
 
-    await _prepareDirectories(containerId, normInputDir, normOutputDir);
-    await _stageInputFiles(containerId, normInputDir, stagedFiles);
+      await _prepareDirectories(containerId, normInputDir, normOutputDir);
+      await _stageInputFiles(containerId, normInputDir, stagedFiles);
 
-    final CodeExecutionResult execResult = await execute(
-      CodeExecutionRequest(
-        command: codeExecutionInput.code,
-        workingDirectory: normOutputDir,
-      ),
-    );
-    final List<CodeExecutionFile> collectedOutputs = await _collectOutputFiles(
-      containerId,
-      normOutputDir,
-    );
-    return CodeExecutionResult(
-      exitCode: execResult.exitCode,
-      stdout: execResult.stdout,
-      stderr: execResult.stderr,
-      timedOut: execResult.timedOut,
-      outputFiles: collectedOutputs,
-    );
+      final CodeExecutionResult execResult = await execute(
+        CodeExecutionRequest(command: codeExecutionInput.code),
+      );
+      final List<CodeExecutionFile> collectedOutputs =
+          await _collectOutputFiles(containerId, normOutputDir);
+      return CodeExecutionResult(
+        exitCode: execResult.exitCode,
+        stdout: execResult.stdout,
+        stderr: execResult.stderr,
+        timedOut: execResult.timedOut,
+        outputFiles: collectedOutputs,
+      );
+    });
   }
 
   Future<void> _prepareDirectories(
@@ -425,22 +564,23 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
     if (stagedFiles.isEmpty) {
       return;
     }
-    for (final ({String name, List<int> bytes}) file in stagedFiles) {
-      final String encoded = base64Encode(file.bytes);
-      final String targetPath = _shellQuote('$normInputDir/${file.name}');
-      final DockerExecResult result = await _runtimeClient.exec(
-        containerId: containerId,
-        command: <String>[
-          'sh',
-          '-c',
-          "printf '%s' '$encoded' | base64 -d > $targetPath",
-        ],
+    final List<int> tarBytes = _buildTarArchive(stagedFiles);
+    final DockerExecResult result = await _runtimeClient.exec(
+      containerId: containerId,
+      command: <String>[
+        'python3',
+        '-c',
+        'import io, sys, tarfile; '
+            'tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read()), mode="r:*")'
+            '.extractall(sys.argv[1])',
+        normInputDir,
+      ],
+      stdinBytes: tarBytes,
+    );
+    if (result.exitCode != 0) {
+      throw StateError(
+        'Failed to stage input files into $normInputDir: ${result.stderr}',
       );
-      if (result.exitCode != 0) {
-        throw StateError(
-          'Failed to stage input file "${file.name}" into $normInputDir: ${result.stderr}',
-        );
-      }
     }
   }
 
@@ -534,6 +674,54 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
       );
     }
     return files;
+  }
+}
+
+List<int> _buildTarArchive(List<({String name, List<int> bytes})> files) {
+  final BytesBuilder builder = BytesBuilder(copy: false);
+  for (final ({String name, List<int> bytes}) file in files) {
+    final List<int> nameBytes = utf8.encode(file.name);
+    if (nameBytes.length > 100) {
+      throw ArgumentError('Input file name exceeds 100 bytes: "${file.name}".');
+    }
+    final Uint8List header = Uint8List(512);
+    header.setRange(0, nameBytes.length, nameBytes);
+    _writeOctalField(header, 100, 8, 0x1a4); // 0644
+    _writeOctalField(header, 108, 8, 0);
+    _writeOctalField(header, 116, 8, 0);
+    _writeOctalField(header, 124, 12, file.bytes.length);
+    _writeOctalField(header, 136, 12, 0);
+    for (int i = 148; i < 156; i++) {
+      header[i] = 0x20;
+    }
+    header[156] = 0x30; // '0' regular file
+    final List<int> ustar = utf8.encode('ustar\u0000');
+    header.setRange(257, 257 + ustar.length, ustar);
+    header[263] = 0x30;
+    header[264] = 0x30;
+
+    int checksum = 0;
+    for (final int b in header) {
+      checksum += b;
+    }
+    _writeOctalField(header, 148, 8, checksum);
+    builder.add(header);
+    builder.add(file.bytes);
+    final int remainder = file.bytes.length % 512;
+    if (remainder != 0) {
+      builder.add(Uint8List(512 - remainder));
+    }
+  }
+  builder.add(Uint8List(1024)); // End-of-archive two 512-byte zero blocks.
+  return builder.takeBytes();
+}
+
+void _writeOctalField(Uint8List header, int offset, int length, int value) {
+  final String octal = value.toRadixString(8).padLeft(length - 1, '0');
+  final List<int> bytes = utf8.encode(octal);
+  final int start = offset + (length - 1) - bytes.length;
+  for (int i = 0; i < bytes.length && start + i < offset + length - 1; i++) {
+    header[start + i] = bytes[i];
   }
 }
 

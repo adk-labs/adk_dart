@@ -1,6 +1,8 @@
 /// Telemetry configuration, exporters, and tracing helpers.
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 /// Environment key for the base OTLP endpoint.
@@ -22,6 +24,34 @@ const String otelServiceName = 'OTEL_SERVICE_NAME';
 
 /// Environment key for comma-separated OpenTelemetry resource attributes.
 const String otelResourceAttributes = 'OTEL_RESOURCE_ATTRIBUTES';
+
+/// HTTP POST callback used by OTLP/HTTP exporters.
+typedef OtlpHttpPost =
+    Future<void> Function(
+      Uri uri,
+      Map<String, String> headers,
+      List<int> body,
+    );
+
+Future<void> _defaultOtlpHttpPost(
+  Uri uri,
+  Map<String, String> headers,
+  List<int> body,
+) async {
+  final HttpClient client = HttpClient();
+  try {
+    final HttpClientRequest request = await client.postUrl(uri);
+    headers.forEach(request.headers.set);
+    request.headers.contentType = ContentType.json;
+    request.add(body);
+    final HttpClientResponse response = await request.close();
+    await response.drain<void>();
+  } catch (_) {
+    // Telemetry export is best-effort and must not fail agent execution.
+  } finally {
+    client.close(force: false);
+  }
+}
 
 /// OpenTelemetry resource attributes used by telemetry providers.
 class OTelResource {
@@ -80,6 +110,14 @@ class BatchSpanProcessor implements SpanProcessor {
 
   @override
   String get kind => 'batch_span_processor';
+
+  /// Exports a finished span payload via [exporter] when configured.
+  void onEndPayload(Map<String, Object?> spanPayload) {
+    final Object exp = exporter;
+    if (exp is OtlpSpanExporter) {
+      unawaited(exp.exportPayload(spanPayload));
+    }
+  }
 }
 
 /// Metric reader that periodically exports telemetry.
@@ -110,30 +148,133 @@ class BatchLogRecordProcessor implements LogRecordProcessor {
 
   @override
   String get kind => 'batch_log_record_processor';
+
+  /// Exports a log record payload via [exporter] when configured.
+  void onEmitPayload(Map<String, Object?> logPayload) {
+    final Object exp = exporter;
+    if (exp is OtlpLogExporter) {
+      unawaited(exp.exportPayload(logPayload));
+    }
+  }
 }
 
-/// OTLP span exporter configuration.
+/// OTLP/HTTP span exporter.
 class OtlpSpanExporter {
   /// Creates an OTLP span exporter.
-  OtlpSpanExporter({this.endpoint, this.session});
+  OtlpSpanExporter({
+    this.endpoint,
+    this.session,
+    this.headers,
+    OtlpHttpPost? httpPost,
+  }) : _httpPost = httpPost ?? _defaultOtlpHttpPost;
 
   /// Optional endpoint override.
   final String? endpoint;
 
   /// Optional HTTP session or transport handle.
   final Object? session;
+
+  /// Optional extra HTTP headers.
+  final Map<String, String>? headers;
+
+  final OtlpHttpPost _httpPost;
+
+  /// Exports one OTLP JSON span [payload] to [endpoint], if configured.
+  Future<void> exportPayload(Map<String, Object?> payload) async {
+    final String? target = endpoint;
+    if (target == null || target.isEmpty) {
+      return;
+    }
+    final Uri? uri = Uri.tryParse(target);
+    if (uri == null || !uri.hasScheme) {
+      return;
+    }
+    final Map<String, String> mergedHeaders = <String, String>{
+      'content-type': 'application/json',
+      ...?headers,
+    };
+    final List<int> body = utf8.encode(
+      jsonEncode(<String, Object?>{
+        'resourceSpans': <Object?>[
+          <String, Object?>{
+            'scopeSpans': <Object?>[
+              <String, Object?>{
+                'spans': <Object?>[payload],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await _httpPost(uri, mergedHeaders, body);
+  }
 }
 
-/// OTLP metric exporter placeholder type.
+/// OTLP/HTTP metric exporter.
 class OtlpMetricExporter {
   /// Creates an OTLP metric exporter.
-  const OtlpMetricExporter();
+  const OtlpMetricExporter({this.endpoint, this.session, this.headers});
+
+  /// Optional endpoint override.
+  final String? endpoint;
+
+  /// Optional HTTP session or transport handle.
+  final Object? session;
+
+  /// Optional extra HTTP headers.
+  final Map<String, String>? headers;
 }
 
-/// OTLP log exporter placeholder type.
+/// OTLP/HTTP log exporter.
 class OtlpLogExporter {
   /// Creates an OTLP log exporter.
-  const OtlpLogExporter();
+  const OtlpLogExporter({
+    this.endpoint,
+    this.session,
+    this.headers,
+    OtlpHttpPost? httpPost,
+  }) : _httpPost = httpPost;
+
+  /// Optional endpoint override.
+  final String? endpoint;
+
+  /// Optional HTTP session or transport handle.
+  final Object? session;
+
+  /// Optional extra HTTP headers.
+  final Map<String, String>? headers;
+
+  final OtlpHttpPost? _httpPost;
+
+  /// Exports one OTLP JSON log [payload] to [endpoint], if configured.
+  Future<void> exportPayload(Map<String, Object?> payload) async {
+    final String? target = endpoint;
+    if (target == null || target.isEmpty) {
+      return;
+    }
+    final Uri? uri = Uri.tryParse(target);
+    if (uri == null || !uri.hasScheme) {
+      return;
+    }
+    final Map<String, String> mergedHeaders = <String, String>{
+      'content-type': 'application/json',
+      ...?headers,
+    };
+    final List<int> body = utf8.encode(
+      jsonEncode(<String, Object?>{
+        'resourceLogs': <Object?>[
+          <String, Object?>{
+            'scopeLogs': <Object?>[
+              <String, Object?>{
+                'logRecords': <Object?>[payload],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await (_httpPost ?? _defaultOtlpHttpPost)(uri, mergedHeaders, body);
+  }
 }
 
 /// Collection of telemetry hooks to register on providers.
@@ -341,13 +482,13 @@ OTelHooks getOtelExporters({Map<String, String>? environment}) {
       _hasValue(env, otelExporterOtlpLogsEndpoint);
 
   final List<SpanProcessor> spanProcessors = hasTraceExporter
-      ? <SpanProcessor>[getOtelSpanExporter()]
+      ? <SpanProcessor>[getOtelSpanExporter(environment: env)]
       : <SpanProcessor>[];
   final List<MetricReader> metricReaders = hasMetricExporter
-      ? <MetricReader>[getOtelMetricsExporter()]
+      ? <MetricReader>[getOtelMetricsExporter(environment: env)]
       : <MetricReader>[];
   final List<LogRecordProcessor> logRecordProcessors = hasLogExporter
-      ? <LogRecordProcessor>[getOtelLogsExporter()]
+      ? <LogRecordProcessor>[getOtelLogsExporter(environment: env)]
       : <LogRecordProcessor>[];
 
   return OTelHooks(
@@ -357,19 +498,65 @@ OTelHooks getOtelExporters({Map<String, String>? environment}) {
   );
 }
 
+String? _resolveSignalEndpoint(
+  Map<String, String> env,
+  String signalKey,
+  String signalPath,
+) {
+  final String? specific = env[signalKey];
+  if (specific != null && specific.isNotEmpty) {
+    return specific;
+  }
+  final String? base = env[otelExporterOtlpEndpoint];
+  if (base != null && base.isNotEmpty) {
+    final String normalized = base.endsWith('/')
+        ? base.substring(0, base.length - 1)
+        : base;
+    return '$normalized$signalPath';
+  }
+  return null;
+}
+
 /// Default OTLP span exporter hook.
-SpanProcessor getOtelSpanExporter() {
-  return BatchSpanProcessor(OtlpSpanExporter());
+SpanProcessor getOtelSpanExporter({Map<String, String>? environment}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  return BatchSpanProcessor(
+    OtlpSpanExporter(
+      endpoint: _resolveSignalEndpoint(
+        env,
+        otelExporterOtlpTracesEndpoint,
+        '/v1/traces',
+      ),
+    ),
+  );
 }
 
 /// Default OTLP metric exporter hook.
-MetricReader getOtelMetricsExporter() {
-  return PeriodicExportingMetricReader(const OtlpMetricExporter());
+MetricReader getOtelMetricsExporter({Map<String, String>? environment}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  return PeriodicExportingMetricReader(
+    OtlpMetricExporter(
+      endpoint: _resolveSignalEndpoint(
+        env,
+        otelExporterOtlpMetricsEndpoint,
+        '/v1/metrics',
+      ),
+    ),
+  );
 }
 
 /// Default OTLP log exporter hook.
-LogRecordProcessor getOtelLogsExporter() {
-  return BatchLogRecordProcessor(const OtlpLogExporter());
+LogRecordProcessor getOtelLogsExporter({Map<String, String>? environment}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  return BatchLogRecordProcessor(
+    OtlpLogExporter(
+      endpoint: _resolveSignalEndpoint(
+        env,
+        otelExporterOtlpLogsEndpoint,
+        '/v1/logs',
+      ),
+    ),
+  );
 }
 
 bool _hasValue(Map<String, String> environment, String key) {

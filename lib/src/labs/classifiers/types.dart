@@ -10,7 +10,7 @@ sealed class ClassifierQuestion {
   String get type;
 
   /// Optional instructions describing what to decide or rate.
-  final String? instructions;
+  final Object? instructions;
 
   /// Serializes this question to a JSON-compatible map.
   Map<String, Object?> toJson();
@@ -65,7 +65,7 @@ final class Choice extends ClassifierQuestion {
       );
     }
     return Choice(
-      instructions: json['instructions'] as String?,
+      instructions: json['instructions'],
       criteria: <String, Object?>{
         for (final MapEntry<Object?, Object?> entry in rawCriteria.entries)
           '${entry.key}': entry.value,
@@ -110,7 +110,7 @@ final class Binary extends ClassifierQuestion {
   /// Deserializes a [Binary] question from [json].
   factory Binary.fromJson(Map<String, Object?> json) {
     return Binary(
-      instructions: json['instructions'] as String?,
+      instructions: json['instructions'],
       criteria: json['criteria'],
     );
   }
@@ -171,7 +171,7 @@ final class Score extends ClassifierQuestion {
       );
     }
     return Score(
-      instructions: json['instructions'] as String?,
+      instructions: json['instructions'],
       criteria: List<Object?>.from(rawCriteria),
     );
   }

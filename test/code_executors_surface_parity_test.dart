@@ -51,20 +51,23 @@ void main() {
     );
 
     test(
-      'BuiltInCodeExecutor aliases UnsafeLocalCodeExecutor behavior',
+      'BuiltInCodeExecutor extends BaseCodeExecutor and processes Gemini requests',
       () async {
         final BuiltInCodeExecutor executor = BuiltInCodeExecutor(
-          defaultTimeout: const Duration(seconds: 2),
+          timeoutSeconds: 2,
         );
 
-        expect(executor, isA<UnsafeLocalCodeExecutor>());
+        expect(executor, isA<BaseCodeExecutor>());
+
+        final LlmRequest request = LlmRequest(model: 'gemini-2.5-flash');
+        executor.processLlmRequest(request);
+        expect(request.config.tools, isNotNull);
+        expect(request.config.tools!.single.codeExecution, isNotNull);
 
         final CodeExecutionResult result = await executor.execute(
           CodeExecutionRequest(command: 'echo built_in_executor_parity'),
         );
-
-        expect(result.exitCode, 0);
-        expect(result.stdout, contains('built_in_executor_parity'));
+        expect(result.stdout, isEmpty);
       },
     );
 

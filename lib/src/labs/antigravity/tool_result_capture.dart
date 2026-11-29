@@ -337,10 +337,6 @@ class ToolResultBuffer {
   /// Set of sub-agent invocation tool call IDs already queued in this turn.
   Set<String> get seenSubagentCalls => _seenSubagentCalls;
 
-  static String _keyFor(String callId, int stepId) {
-    return callId.isNotEmpty ? callId : 'step_$stepId';
-  }
-
   /// Records an `invoke_subagent` or `start_subagent` [call] for sub-agent
   /// trajectory attribution.
   void recordSubagent(AntigravityToolCall call) {
@@ -360,15 +356,32 @@ class ToolResultBuffer {
   }
 
   /// Stores a successful or errored [result] in the buffer.
+  ///
+  /// Results without an [AntigravityToolResult.id] and without a positive
+  /// [AntigravityToolResult.stepId] cannot be correlated and are dropped.
+  /// Results with both are dual-indexed.
   void record(AntigravityToolResult result) {
-    final String key = _keyFor(result.id, result.stepId);
-    _byKey[key] = result;
+    final bool hasId = result.id.isNotEmpty;
+    final bool hasStep = result.stepId > 0;
+    if (!hasId && !hasStep) {
+      return;
+    }
+    if (hasId) {
+      _byKey[result.id] = result;
+    }
+    if (hasStep) {
+      _byKey['step_${result.stepId}'] = result;
+    }
   }
 
   /// Stores a tool failure [error] as a synthetic [AntigravityToolResult].
   void recordError(AntigravityToolError error) {
-    final String key = _keyFor(error.callId, error.stepId);
-    _byKey[key] = AntigravityToolResult(
+    final bool hasId = error.callId.isNotEmpty;
+    final bool hasStep = error.stepId > 0;
+    if (!hasId && !hasStep) {
+      return;
+    }
+    final AntigravityToolResult synthetic = AntigravityToolResult(
       name: error.toolName,
       id: error.callId,
       stepId: error.stepId,
@@ -377,6 +390,12 @@ class ToolResultBuffer {
           ? error.message
           : 'Tool execution failed',
     );
+    if (hasId) {
+      _byKey[error.callId] = synthetic;
+    }
+    if (hasStep) {
+      _byKey['step_${error.stepId}'] = synthetic;
+    }
   }
 
   /// Pops and returns buffered results matching [callIds] in order.
@@ -385,6 +404,12 @@ class ToolResultBuffer {
     for (final String callId in callIds) {
       final AntigravityToolResult? removed = _byKey.remove(callId);
       if (removed != null) {
+        if (removed.id.isNotEmpty) {
+          _byKey.remove(removed.id);
+        }
+        if (removed.stepId > 0) {
+          _byKey.remove('step_${removed.stepId}');
+        }
         out.add(removed);
       }
     }

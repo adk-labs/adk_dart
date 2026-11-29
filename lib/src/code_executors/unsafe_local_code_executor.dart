@@ -9,11 +9,14 @@ import '../agents/invocation_context.dart';
 import 'base_code_executor.dart';
 import 'code_execution_utils.dart';
 
+const Duration _killDrainGracePeriod = Duration(seconds: 5);
+
 /// Executes code locally via shell, Python, Dart, or Node processes.
 class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
   /// Creates an unsafe local code executor.
   UnsafeLocalCodeExecutor({
-    this.defaultTimeout = const Duration(seconds: 300),
+    this.defaultTimeout,
+    super.timeoutSeconds = 300,
     this.executable = 'python3',
     this.dartCommandPath,
     this.pythonCommandPath = 'python3',
@@ -37,8 +40,18 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
     }
   }
 
-  /// Default execution timeout.
-  final Duration defaultTimeout;
+  /// Optional explicit execution timeout override.
+  final Duration? defaultTimeout;
+
+  Duration? get _effectiveTimeout {
+    if (defaultTimeout != null) {
+      return defaultTimeout;
+    }
+    if (timeoutSeconds != null) {
+      return Duration(seconds: timeoutSeconds!);
+    }
+    return null;
+  }
 
   /// Program or runtime executable to run (e.g. `'python3'`, `'dart'`, `'node'`).
   final String executable;
@@ -68,26 +81,38 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
     );
 
     final Future<String> stdoutFuture = process.stdout
-        .transform(SystemEncoding().decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .join();
     final Future<String> stderrFuture = process.stderr
-        .transform(SystemEncoding().decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .join();
 
-    final Duration timeout = request.timeout ?? defaultTimeout;
+    final Duration? timeout = request.timeout ?? _effectiveTimeout;
     bool timedOut = false;
 
     late int exitCode;
     try {
-      exitCode = await process.exitCode.timeout(timeout);
+      exitCode = timeout == null
+          ? await process.exitCode
+          : await process.exitCode.timeout(timeout);
     } on TimeoutException {
       timedOut = true;
       process.kill(ProcessSignal.sigkill);
       exitCode = -1;
     }
 
-    final String out = await stdoutFuture;
-    final String err = await stderrFuture;
+    final String out = await _drainStream(stdoutFuture, timedOut: timedOut);
+    String err = await _drainStream(stderrFuture, timedOut: timedOut);
+
+    if (timedOut) {
+      final int secs = timeout?.inSeconds ?? 0;
+      final String note = 'Code execution timed out after $secs seconds.';
+      err = err.isNotEmpty ? '$err\n$note' : note;
+    } else if (exitCode == 0) {
+      err = '';
+    } else if (err.isEmpty) {
+      err = 'Code execution exited with status $exitCode.';
+    }
 
     return CodeExecutionResult(
       exitCode: exitCode,
@@ -103,15 +128,28 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
     InvocationContext invocationContext,
     CodeExecutionInput codeExecutionInput,
   ) async {
+    final List<({String relativePath, List<int> bytes})> stagedFiles =
+        <({String relativePath, List<int> bytes})>[];
+    for (final CodeExecutionFile file in codeExecutionInput.inputFiles) {
+      final String sanitized = _sanitizeRelativeFilePath(file.name);
+      stagedFiles.add((
+        relativePath: sanitized,
+        bytes: _fileContentToBytes(file.content),
+      ));
+    }
+
     final Directory tempDirectory = await Directory.systemTemp.createTemp(
       'adk_code_exec_',
     );
 
     try {
-      for (final CodeExecutionFile file in codeExecutionInput.inputFiles) {
-        final File output = File('${tempDirectory.path}/${file.name}');
+      for (final ({String relativePath, List<int> bytes}) file in stagedFiles) {
+        final File output = File(
+          '${tempDirectory.path}${Platform.pathSeparator}'
+          '${file.relativePath.replaceAll('/', Platform.pathSeparator)}',
+        );
         await output.parent.create(recursive: true);
-        await output.writeAsBytes(_fileContentToBytes(file.content));
+        await output.writeAsBytes(file.bytes);
       }
 
       final Process process;
@@ -143,30 +181,43 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
       }
 
       final Future<String> stdoutFuture = process.stdout
-          .transform(SystemEncoding().decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .join();
       final Future<String> stderrFuture = process.stderr
-          .transform(SystemEncoding().decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .join();
 
-      final int exitCode;
+      final Duration? timeout = _effectiveTimeout;
+      bool timedOut = false;
+      late int exitCode;
       try {
-        exitCode = await process.exitCode.timeout(defaultTimeout);
+        exitCode = timeout == null
+            ? await process.exitCode
+            : await process.exitCode.timeout(timeout);
       } on TimeoutException {
+        timedOut = true;
         process.kill(ProcessSignal.sigkill);
-        rethrow;
+        exitCode = -1;
+      }
+
+      final String out = await _drainStream(stdoutFuture, timedOut: timedOut);
+      String err = await _drainStream(stderrFuture, timedOut: timedOut);
+
+      if (timedOut) {
+        final int secs = timeout?.inSeconds ?? 0;
+        final String note = 'Code execution timed out after $secs seconds.';
+        err = err.isNotEmpty ? '$err\n$note' : note;
+      } else if (exitCode == 0) {
+        err = '';
+      } else if (err.isEmpty) {
+        err = 'Code execution exited with status $exitCode.';
       }
 
       return CodeExecutionResult(
         exitCode: exitCode,
-        stdout: await stdoutFuture,
-        stderr: await stderrFuture,
-      );
-    } on TimeoutException {
-      return CodeExecutionResult(
-        exitCode: -1,
-        stderr: 'Code execution timed out after ${defaultTimeout.inSeconds}s.',
-        timedOut: true,
+        stdout: out,
+        stderr: err,
+        timedOut: timedOut,
       );
     } catch (error) {
       return CodeExecutionResult(exitCode: -1, stderr: '$error');
@@ -174,6 +225,37 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
       await tempDirectory.delete(recursive: true);
     }
   }
+}
+
+Future<String> _drainStream(
+  Future<String> future, {
+  required bool timedOut,
+}) async {
+  if (!timedOut) {
+    return future;
+  }
+  try {
+    return await future.timeout(_killDrainGracePeriod);
+  } on TimeoutException {
+    return '';
+  }
+}
+
+String _sanitizeRelativeFilePath(String rawName) {
+  final String normalized = rawName.replaceAll('\\', '/').trim();
+  if (normalized.isEmpty ||
+      normalized.contains('\u0000') ||
+      normalized.startsWith('/') ||
+      RegExp(r'^[a-zA-Z]:([/\\]|$)').hasMatch(normalized)) {
+    throw ArgumentError('Invalid input file name: "$rawName".');
+  }
+  final List<String> segments = normalized.split('/');
+  for (final String segment in segments) {
+    if (segment.isEmpty || segment == '.' || segment == '..') {
+      throw ArgumentError('Invalid input file name: "$rawName".');
+    }
+  }
+  return segments.join('/');
 }
 
 String _shellProgram() => Platform.isWindows ? 'cmd.exe' : '/bin/sh';

@@ -143,7 +143,7 @@ class DaytonaEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
     await initialize(ctx: ctx);
@@ -152,7 +152,7 @@ class DaytonaEnvironment extends BaseEnvironment {
     try {
       final Map<String, dynamic> payload = <String, dynamic>{
         'command': command,
-        'timeout': timeout.inSeconds,
+        'timeout': (timeout ?? const Duration(seconds: 30)).inSeconds,
       };
 
       final http.Response response = await client.post(

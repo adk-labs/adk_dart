@@ -80,7 +80,9 @@ Map<String, Object?> _questionToJson(
   String name,
   ClassifierQuestion question,
 ) {
-  if (question.instructions == null || question.instructions!.trim().isEmpty) {
+  final Object? rawInstructions = question.instructions;
+  if (rawInstructions == null ||
+      (rawInstructions is String && rawInstructions.trim().isEmpty)) {
     throw ArgumentError(
       "TypesafeClassifier needs instructions for question '$name'.",
     );

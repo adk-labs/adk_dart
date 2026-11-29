@@ -23,7 +23,7 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
   CloudRunSandboxCodeExecutor({
     this.sandboxBin = '/usr/local/gcp/bin/sandbox',
     this.allowEgress = false,
-    this.timeoutSeconds,
+    super.timeoutSeconds,
     bool stateful = false,
     bool optimizeDataFile = false,
     super.errorRetryAttempts = 2,
@@ -48,9 +48,6 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
 
   /// Whether to allow egress for the sandbox.
   final bool allowEgress;
-
-  /// The fallback timeout in seconds for the code execution.
-  final int? timeoutSeconds;
 
   /// Executes a raw command request directly via the sandbox binary.
   @override

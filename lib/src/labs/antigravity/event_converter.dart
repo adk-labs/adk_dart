@@ -1,6 +1,7 @@
 /// Converts Antigravity SDK steps and captured tool results into ADK [Event]s.
 library;
 
+import 'dart:convert';
 import 'dart:developer' as developer;
 
 import '../../agents/run_config.dart';
@@ -10,57 +11,118 @@ import 'tool_result_capture.dart';
 
 const Map<String, String> _builtinOutputKeys = <String, String>{
   'run_command': 'combinedOutput',
+  'find_by_name': 'result',
   'find_file': 'result',
   'list_dir': 'directoryRelativePaths',
+  'grep_search': 'result',
   'search_dir': 'result',
   'search_web': 'summary',
   'read_url_content': 'resolvedContent',
   'generate_image': 'generatedMediaPath',
+  'replace_file_content': 'diff',
+  'multi_replace_file_content': 'diff',
   'edit_file': 'diff',
+  'view_file': 'content',
+  'write_to_file': 'diff',
 };
 
+Object? _unwrapJsonOutput(Object? value) {
+  if (value is String) {
+    final String trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+        (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        return jsonDecode(trimmed);
+      } catch (_) {
+        return value;
+      }
+    }
+  }
+  return value;
+}
+
 Object? _extractToolOutput(String toolName, Object? result) {
-  if (result == null || result is String) {
-    return result;
+  if (result == null) {
+    return null;
+  }
+  if (result is String) {
+    return _unwrapJsonOutput(result);
   }
   if (result is Map) {
     final String? key = _builtinOutputKeys[toolName];
     if (key != null && result.containsKey(key)) {
-      return result[key];
+      return _unwrapJsonOutput(result[key]);
     }
     return result;
   }
   return result;
 }
 
-Event _makeToolResponseEvent({
+Map<String, dynamic> _buildToolResponsePayload(AntigravityToolResult tr) {
+  if (tr.error.isNotEmpty) {
+    return <String, dynamic>{'error': tr.error};
+  }
+  final Object? extracted = _extractToolOutput(tr.name, tr.result);
+  if (extracted is Map) {
+    return extracted.map<String, dynamic>(
+      (Object? key, Object? value) => MapEntry<String, dynamic>('$key', value),
+    );
+  }
+  return <String, dynamic>{'result': extracted};
+}
+
+/// Drains buffered tool results matching [pendingFunctionCalls] and returns one
+/// synthetic tool-response [Event] per tool result, authored by the tool name.
+List<Event> drainToolResultEvents({
   required String invocationId,
   required String author,
-  required String? branch,
-  required List<AntigravityToolResult> results,
-  required Map<String, String> idMap,
+  String? branch,
+  required List<FunctionCall> pendingFunctionCalls,
+  required ToolResultBuffer resultBuffer,
+  Set<String>? seenToolResults,
+  Map<String, Object?>? customMetadata,
 }) {
-  final List<Part> parts = <Part>[];
+  if (pendingFunctionCalls.isEmpty) {
+    return const <Event>[];
+  }
+  final List<String> callIds = <String>[
+    for (final FunctionCall fc in pendingFunctionCalls)
+      if (fc.id != null && fc.id!.isNotEmpty) fc.id!,
+  ];
+  final List<AntigravityToolResult> results = resultBuffer.take(callIds);
+  pendingFunctionCalls.clear();
+  if (results.isEmpty) {
+    return const <Event>[];
+  }
+
+  final List<Event> events = <Event>[];
   for (final AntigravityToolResult tr in results) {
     final String key = tr.id.isNotEmpty ? tr.id : 'step_${tr.stepId}';
-    final String adkId = idMap[key] ?? key;
-    final Map<String, dynamic> responsePayload = tr.error.isNotEmpty
-        ? <String, dynamic>{'error': tr.error}
-        : <String, dynamic>{'result': _extractToolOutput(tr.name, tr.result)};
-    parts.add(
-      Part.fromFunctionResponse(
-        id: adkId,
-        name: tr.name,
-        response: responsePayload,
+    if (seenToolResults != null && !seenToolResults.add(key)) {
+      continue;
+    }
+    events.add(
+      Event(
+        invocationId: invocationId,
+        author: tr.name.isNotEmpty ? tr.name : author,
+        branch: branch,
+        customMetadata: customMetadata == null
+            ? null
+            : Map<String, dynamic>.from(customMetadata),
+        content: Content(
+          role: 'user',
+          parts: <Part>[
+            Part.fromFunctionResponse(
+              id: key,
+              name: tr.name,
+              response: _buildToolResponsePayload(tr),
+            ),
+          ],
+        ),
       ),
     );
   }
-  return Event(
-    invocationId: invocationId,
-    author: author,
-    branch: branch,
-    content: Content(role: 'user', parts: parts),
-  );
+  return events;
 }
 
 /// Drains buffered tool results matching [pendingFunctionCalls] and returns a
@@ -71,30 +133,37 @@ Event? drainToolResults({
   String? branch,
   required List<FunctionCall> pendingFunctionCalls,
   required ToolResultBuffer resultBuffer,
+  Set<String>? seenToolResults,
+  Map<String, Object?>? customMetadata,
 }) {
-  if (pendingFunctionCalls.isEmpty) {
-    return null;
-  }
-  final List<String> callIds = <String>[
-    for (final FunctionCall fc in pendingFunctionCalls)
-      if (fc.id != null && fc.id!.isNotEmpty) fc.id!,
-  ];
-  final List<AntigravityToolResult> results = resultBuffer.take(callIds);
-  pendingFunctionCalls.clear();
-  if (results.isEmpty) {
-    return null;
-  }
-  final Map<String, String> idMap = <String, String>{
-    for (final AntigravityToolResult tr in results)
-      (tr.id.isNotEmpty ? tr.id : 'step_${tr.stepId}'):
-          (tr.id.isNotEmpty ? tr.id : 'step_${tr.stepId}'),
-  };
-  return _makeToolResponseEvent(
+  final List<Event> events = drainToolResultEvents(
     invocationId: invocationId,
     author: author,
     branch: branch,
-    results: results,
-    idMap: idMap,
+    pendingFunctionCalls: pendingFunctionCalls,
+    resultBuffer: resultBuffer,
+    seenToolResults: seenToolResults,
+    customMetadata: customMetadata,
+  );
+  if (events.isEmpty) {
+    return null;
+  }
+  if (events.length == 1) {
+    return events.first;
+  }
+  return Event(
+    invocationId: invocationId,
+    author: author,
+    branch: branch,
+    customMetadata: customMetadata == null
+        ? null
+        : Map<String, dynamic>.from(customMetadata),
+    content: Content(
+      role: 'user',
+      parts: <Part>[
+        for (final Event e in events) ...?e.content?.parts,
+      ],
+    ),
   );
 }
 
@@ -108,44 +177,63 @@ List<Event> convertStepToEvents(
   required List<Part> pendingThoughts,
   required ToolResultBuffer resultBuffer,
   StreamingMode streamingMode = StreamingMode.none,
+  Set<String>? seenToolCalls,
+  Set<String>? seenToolResults,
+  Map<String, Object?>? customMetadata,
 }) {
   if (step.source != StepSource.model) {
     return const <Event>[];
   }
 
   final List<Event> events = <Event>[];
+  final Map<String, dynamic>? metadataCopy = customMetadata == null
+      ? null
+      : Map<String, dynamic>.from(customMetadata);
 
   // Partial streaming step.
   if (step.status == StepStatus.active && !step.isCompleteResponse) {
     if (streamingMode != StreamingMode.sse) {
       return const <Event>[];
     }
-    final Event? toolResp = drainToolResults(
-      invocationId: invocationId,
-      author: author,
-      branch: branch,
-      pendingFunctionCalls: pendingFunctionCalls,
-      resultBuffer: resultBuffer,
+    events.addAll(
+      drainToolResultEvents(
+        invocationId: invocationId,
+        author: author,
+        branch: branch,
+        pendingFunctionCalls: pendingFunctionCalls,
+        resultBuffer: resultBuffer,
+        seenToolResults: seenToolResults,
+        customMetadata: customMetadata,
+      ),
     );
-    if (toolResp != null) {
-      events.add(toolResp);
-    }
 
-    final List<Part> parts = <Part>[];
     if (step.thinkingDelta.isNotEmpty) {
-      parts.add(Part.text(step.thinkingDelta, thought: true));
-    }
-    if (step.contentDelta.isNotEmpty) {
-      parts.add(Part.text(step.contentDelta));
-    }
-    if (parts.isNotEmpty) {
       events.add(
         Event(
           invocationId: invocationId,
           author: author,
           branch: branch,
           partial: true,
-          content: Content(role: 'model', parts: parts),
+          customMetadata: metadataCopy,
+          content: Content(
+            role: 'model',
+            parts: <Part>[Part.text(step.thinkingDelta, thought: true)],
+          ),
+        ),
+      );
+    }
+    if (step.contentDelta.isNotEmpty) {
+      events.add(
+        Event(
+          invocationId: invocationId,
+          author: author,
+          branch: branch,
+          partial: true,
+          customMetadata: metadataCopy,
+          content: Content(
+            role: 'model',
+            parts: <Part>[Part.text(step.contentDelta)],
+          ),
         ),
       );
     }
@@ -154,22 +242,24 @@ List<Event> convertStepToEvents(
 
   // Error step.
   if (step.status == StepStatus.error) {
-    final Event? toolResp = drainToolResults(
-      invocationId: invocationId,
-      author: author,
-      branch: branch,
-      pendingFunctionCalls: pendingFunctionCalls,
-      resultBuffer: resultBuffer,
+    events.addAll(
+      drainToolResultEvents(
+        invocationId: invocationId,
+        author: author,
+        branch: branch,
+        pendingFunctionCalls: pendingFunctionCalls,
+        resultBuffer: resultBuffer,
+        seenToolResults: seenToolResults,
+        customMetadata: customMetadata,
+      ),
     );
-    if (toolResp != null) {
-      events.add(toolResp);
-    }
     if (pendingThoughts.isNotEmpty && step.content.isEmpty) {
       events.add(
         Event(
           invocationId: invocationId,
           author: author,
           branch: branch,
+          customMetadata: metadataCopy,
           content: Content(
             role: 'model',
             parts: List<Part>.from(pendingThoughts),
@@ -192,6 +282,7 @@ List<Event> convertStepToEvents(
         invocationId: invocationId,
         author: author,
         branch: branch,
+        customMetadata: metadataCopy,
         errorCode: 'ANTIGRAVITY_STEP_ERROR',
         errorMessage: step.error.isNotEmpty
             ? step.error
@@ -204,16 +295,17 @@ List<Event> convertStepToEvents(
 
   // Tool call step.
   if (step.type == StepType.toolCall) {
-    final Event? toolResp = drainToolResults(
-      invocationId: invocationId,
-      author: author,
-      branch: branch,
-      pendingFunctionCalls: pendingFunctionCalls,
-      resultBuffer: resultBuffer,
+    events.addAll(
+      drainToolResultEvents(
+        invocationId: invocationId,
+        author: author,
+        branch: branch,
+        pendingFunctionCalls: pendingFunctionCalls,
+        resultBuffer: resultBuffer,
+        seenToolResults: seenToolResults,
+        customMetadata: customMetadata,
+      ),
     );
-    if (toolResp != null) {
-      events.add(toolResp);
-    }
 
     final List<Part> parts = <Part>[...pendingThoughts];
     pendingThoughts.clear();
@@ -224,8 +316,14 @@ List<Event> convertStepToEvents(
       parts.add(Part.text(step.content));
     }
 
-    for (final AntigravityToolCall tc in step.toolCalls) {
-      final String adkId = tc.id.isNotEmpty ? tc.id : 'step_${step.stepIndex}';
+    for (int i = 0; i < step.toolCalls.length; i += 1) {
+      final AntigravityToolCall tc = step.toolCalls[i];
+      final String adkId = tc.id.isNotEmpty
+          ? tc.id
+          : 'step_${step.stepIndex}_$i';
+      if (seenToolCalls != null && !seenToolCalls.add(adkId)) {
+        continue;
+      }
       final FunctionCall fc = FunctionCall(
         name: tc.name,
         args: Map<String, dynamic>.from(tc.args),
@@ -241,6 +339,7 @@ List<Event> convertStepToEvents(
           invocationId: invocationId,
           author: author,
           branch: branch,
+          customMetadata: metadataCopy,
           content: Content(role: 'model', parts: parts),
         ),
       );
@@ -250,6 +349,9 @@ List<Event> convertStepToEvents(
 
   // Text response step.
   if (step.type == StepType.textResponse) {
+    if (!step.isCompleteResponse) {
+      return events;
+    }
     if (pendingFunctionCalls.isNotEmpty) {
       if (step.thinking.isNotEmpty) {
         pendingThoughts.add(Part.text(step.thinking, thought: true));
@@ -271,6 +373,7 @@ List<Event> convertStepToEvents(
           invocationId: invocationId,
           author: author,
           branch: branch,
+          customMetadata: metadataCopy,
           content: Content(role: 'model', parts: parts),
         ),
       );
@@ -299,10 +402,14 @@ List<Event> convertEventsToAdk(
   List<Part>? pendingThoughts,
   ToolResultBuffer? resultBuffer,
   StreamingMode streamingMode = StreamingMode.none,
+  Set<String>? seenToolCalls,
+  Set<String>? seenToolResults,
 }) {
   final List<FunctionCall> fcs = pendingFunctionCalls ?? <FunctionCall>[];
   final List<Part> thoughts = pendingThoughts ?? <Part>[];
   final ToolResultBuffer buffer = resultBuffer ?? ToolResultBuffer();
+  final Set<String> callDedupe = seenToolCalls ?? <String>{};
+  final Set<String> resultDedupe = seenToolResults ?? <String>{};
   final List<Event> events = <Event>[];
 
   for (final AntigravityStep step in steps) {
@@ -316,20 +423,22 @@ List<Event> convertEventsToAdk(
         pendingThoughts: thoughts,
         resultBuffer: buffer,
         streamingMode: streamingMode,
+        seenToolCalls: callDedupe,
+        seenToolResults: resultDedupe,
       ),
     );
   }
 
-  final Event? trailingToolResp = drainToolResults(
-    invocationId: invocationId,
-    author: author,
-    branch: branch,
-    pendingFunctionCalls: fcs,
-    resultBuffer: buffer,
+  events.addAll(
+    drainToolResultEvents(
+      invocationId: invocationId,
+      author: author,
+      branch: branch,
+      pendingFunctionCalls: fcs,
+      resultBuffer: buffer,
+      seenToolResults: resultDedupe,
+    ),
   );
-  if (trailingToolResp != null) {
-    events.add(trailingToolResp);
-  }
   if (thoughts.isNotEmpty) {
     events.add(
       Event(
@@ -351,6 +460,7 @@ String? finalModelText(Iterable<AntigravityStep> steps) {
     final AntigravityStep step = list[i];
     if (step.source == StepSource.model &&
         step.type == StepType.textResponse &&
+        step.isCompleteResponse &&
         step.content.isNotEmpty) {
       return step.content;
     }

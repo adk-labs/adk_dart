@@ -450,7 +450,7 @@ class E2BEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
     final E2BSandboxClient sbx = await _ensureSandbox();
@@ -458,7 +458,7 @@ class E2BEnvironment extends BaseEnvironment {
       return await sbx.execute(
         command,
         cwd: _sandboxWorkingDirPath,
-        timeout: timeout,
+        timeout: timeout ?? const Duration(seconds: 30),
       );
     } on E2BCommandExitException catch (error) {
       return EnvironmentExecutionResult(

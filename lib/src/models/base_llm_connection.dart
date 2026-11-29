@@ -54,6 +54,9 @@ abstract class BaseLlmConnection {
   /// Signals the end of user speech activity when manual VAD is enabled.
   Future<void> sendActivityEnd() async {}
 
+  /// Signals the end of the audio stream to flush cached audio.
+  Future<void> sendAudioStreamEnd() async {}
+
   /// Replaces the instruction or tools on the open connection.
   ///
   /// Pass [systemInstruction] to replace the current instruction, or `null` to

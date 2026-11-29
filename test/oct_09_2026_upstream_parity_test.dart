@@ -179,7 +179,7 @@ class _SlowEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async => const EnvironmentExecutionResult(exitCode: 0);
 
@@ -242,8 +242,8 @@ void main() {
       await connection.sendActivityEnd();
 
       await turnDone.future.timeout(const Duration(seconds: 5));
-      await connection.close();
       await sub.cancel();
+      await connection.close();
 
       expect(stt.receivedAudio, hasLength(1));
       expect(tts.receivedText.join(), equals('Hello from CascadeLive!'));

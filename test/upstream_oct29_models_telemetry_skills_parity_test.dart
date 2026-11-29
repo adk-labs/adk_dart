@@ -112,8 +112,10 @@ class _FakeContainerRuntimeClient implements ContainerRuntimeClient {
   }) async {}
 
   @override
-  Future<String> startContainer({required String imageTag}) async =>
-      'container-123';
+  Future<String> startContainer({
+    required String imageTag,
+    bool networkEnabled = false,
+  }) async => 'container-123';
 
   @override
   Future<DockerExecResult> exec({
@@ -122,6 +124,7 @@ class _FakeContainerRuntimeClient implements ContainerRuntimeClient {
     String? workingDirectory,
     Map<String, String>? environment,
     Duration? timeout,
+    List<int>? stdinBytes,
   }) async {
     recordedCommands.add(List<String>.from(command));
     if (onExec != null) {

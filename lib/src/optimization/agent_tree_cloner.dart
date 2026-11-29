@@ -366,9 +366,14 @@ String _formatSortedNames(Iterable<String> names) {
   final List<Object?> rawTools = rawToolsObj is List
       ? rawToolsObj
       : const <Object?>[];
+  final Set<Object> constructedModeToolIds = agent is LlmAgent
+      ? (Set<Object>.identity()..addAll(agent.constructedModeTools))
+      : Set<Object>.identity();
   final Map<String, BaseAgent> toolChildren = <String, BaseAgent>{};
   for (final Object? tool in rawTools) {
-    if (tool is AgentTool && !subIds.contains(tool.agent)) {
+    if (tool is AgentTool &&
+        !subIds.contains(tool.agent) &&
+        !constructedModeToolIds.contains(tool)) {
       toolChildren[tool.agent.name] = tool.agent;
     }
   }

@@ -31,19 +31,25 @@ class TraceFlags {
 /// Span context identifier fields.
 class SpanContext {
   /// Creates a span context.
+  ///
+  /// [traceId] and [spanId] may be an `int`, a `BigInt`, or a hex `String`.
   const SpanContext({
-    required this.traceId,
-    required this.spanId,
+    required Object traceId,
+    required Object spanId,
     required this.isRemote,
     required this.traceFlags,
     required this.traceState,
-  });
+  }) : _traceId = traceId,
+       _spanId = spanId;
 
-  /// Trace id as integer.
-  final int traceId;
+  final Object _traceId;
+  final Object _spanId;
 
-  /// Span id as integer.
-  final int spanId;
+  /// Trace id as an unsigned [BigInt] (supports 128-bit trace IDs).
+  BigInt get traceId => _toBigInt(_traceId, bitWidth: 128);
+
+  /// Span id as an unsigned [BigInt] (supports unsigned 64-bit span IDs).
+  BigInt get spanId => _toBigInt(_spanId, bitWidth: 64);
 
   /// Whether this context is remote.
   final bool isRemote;
@@ -55,10 +61,49 @@ class SpanContext {
   final TraceState traceState;
 
   /// 32-character hexadecimal trace id.
-  String get traceIdHex => traceId.toRadixString(16).padLeft(32, '0');
+  String get traceIdHex => _toNormalizedHex(_traceId, width: 32);
 
   /// 16-character hexadecimal span id.
-  String get spanIdHex => spanId.toRadixString(16).padLeft(16, '0');
+  String get spanIdHex => _toNormalizedHex(_spanId, width: 16);
+
+  static BigInt _toBigInt(Object raw, {required int bitWidth}) {
+    if (raw is BigInt) {
+      return raw.toUnsigned(bitWidth);
+    }
+    if (raw is int) {
+      return BigInt.from(raw).toUnsigned(bitWidth);
+    }
+    if (raw is String) {
+      final String cleaned = _stripHexPrefix(raw);
+      if (cleaned.isEmpty) {
+        return BigInt.zero;
+      }
+      return BigInt.parse(cleaned, radix: 16).toUnsigned(bitWidth);
+    }
+    return BigInt.parse('$raw', radix: 16).toUnsigned(bitWidth);
+  }
+
+  static String _toNormalizedHex(Object raw, {required int width}) {
+    if (raw is String) {
+      final String cleaned = _stripHexPrefix(raw).toLowerCase();
+      if (cleaned.length >= width) {
+        return cleaned;
+      }
+      return cleaned.padLeft(width, '0');
+    }
+    return _toBigInt(
+      raw,
+      bitWidth: width * 4,
+    ).toRadixString(16).padLeft(width, '0');
+  }
+
+  static String _stripHexPrefix(String value) {
+    final String trimmed = value.trim();
+    if (trimmed.startsWith('0x') || trimmed.startsWith('0X')) {
+      return trimmed.substring(2);
+    }
+    return trimmed;
+  }
 }
 
 /// OpenTelemetry span kind classification.
@@ -244,6 +289,7 @@ class SqliteSpanExporter implements SpanExporter {
   final String dbPath;
   final File _storeFile;
   late final sqlite.Database _database = sqlite.sqlite3.open(dbPath);
+  bool _closed = false;
 
   void _ensureSchema() {
     final Directory parent = _storeFile.parent;
@@ -275,33 +321,50 @@ class SqliteSpanExporter implements SpanExporter {
         ? 0
         : (versionRows.first.values.first as int? ?? 0);
     if (userVersion < 2) {
-      final sqlite.ResultSet columns = _database.select(
-        'PRAGMA table_info(spans);',
-      );
-      final Set<String> existingColumns = columns
-          .map((sqlite.Row row) => '${row['name'] ?? ''}')
-          .toSet();
-      if (!existingColumns.contains('kind')) {
-        _database.execute(
-          "ALTER TABLE spans ADD COLUMN kind TEXT NOT NULL DEFAULT 'INTERNAL'",
+      _database.execute('BEGIN IMMEDIATE');
+      try {
+        final sqlite.ResultSet lockedVersionRows = _database.select(
+          'PRAGMA user_version;',
         );
+        final int lockedVersion = lockedVersionRows.isEmpty
+            ? 0
+            : (lockedVersionRows.first.values.first as int? ?? 0);
+        if (lockedVersion < 2) {
+          final sqlite.ResultSet columns = _database.select(
+            'PRAGMA table_info(spans);',
+          );
+          final Set<String> existingColumns = columns
+              .map((sqlite.Row row) => '${row['name'] ?? ''}')
+              .toSet();
+          if (!existingColumns.contains('kind')) {
+            _database.execute(
+              "ALTER TABLE spans ADD COLUMN kind TEXT NOT NULL DEFAULT 'INTERNAL'",
+            );
+          }
+          if (!existingColumns.contains('status_code')) {
+            _database.execute(
+              "ALTER TABLE spans ADD COLUMN status_code TEXT NOT NULL DEFAULT 'UNSET'",
+            );
+          }
+          if (!existingColumns.contains('status_description')) {
+            _database.execute(
+              'ALTER TABLE spans ADD COLUMN status_description TEXT',
+            );
+          }
+          if (!existingColumns.contains('events_json')) {
+            _database.execute(
+              "ALTER TABLE spans ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
+            );
+          }
+          _database.execute('PRAGMA user_version = 2');
+        }
+        _database.execute('COMMIT');
+      } catch (_) {
+        try {
+          _database.execute('ROLLBACK');
+        } catch (_) {}
+        rethrow;
       }
-      if (!existingColumns.contains('status_code')) {
-        _database.execute(
-          "ALTER TABLE spans ADD COLUMN status_code TEXT NOT NULL DEFAULT 'UNSET'",
-        );
-      }
-      if (!existingColumns.contains('status_description')) {
-        _database.execute(
-          'ALTER TABLE spans ADD COLUMN status_description TEXT',
-        );
-      }
-      if (!existingColumns.contains('events_json')) {
-        _database.execute(
-          "ALTER TABLE spans ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
-        );
-      }
-      _database.execute('PRAGMA user_version = 2');
     }
     _database.execute(
       'CREATE INDEX IF NOT EXISTS idx_spans_session_id ON spans(session_id)',
@@ -409,68 +472,83 @@ class SqliteSpanExporter implements SpanExporter {
 
   @override
   SpanExportResult export(List<ReadableSpan> spans) {
+    if (_closed) {
+      return SpanExportResult.failure;
+    }
     try {
-      final sqlite.PreparedStatement statement = _database.prepare('''
-        INSERT INTO spans (
-          span_id,
-          trace_id,
-          parent_span_id,
-          name,
-          start_time_unix_nano,
-          end_time_unix_nano,
-          session_id,
-          invocation_id,
-          event_id,
-          attributes_json,
-          kind,
-          status_code,
-          status_description,
-          events_json
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(span_id) DO UPDATE SET
-          trace_id = excluded.trace_id,
-          parent_span_id = excluded.parent_span_id,
-          name = excluded.name,
-          start_time_unix_nano = excluded.start_time_unix_nano,
-          end_time_unix_nano = excluded.end_time_unix_nano,
-          session_id = excluded.session_id,
-          invocation_id = excluded.invocation_id,
-          event_id = excluded.event_id,
-          attributes_json = excluded.attributes_json,
-          kind = excluded.kind,
-          status_code = excluded.status_code,
-          status_description = excluded.status_description,
-          events_json = excluded.events_json
-      ''');
-      for (final ReadableSpan span in spans) {
-        final Map<String, Object?> attributes = Map<String, Object?>.from(
-          span.attributes,
-        );
-        final Object? sessionId =
-            attributes['gcp.vertex.agent.session_id'] ??
-            attributes['gen_ai.conversation.id'];
-        final Object? invocationId =
-            attributes['gcp.vertex.agent.invocation_id'];
-        final Object? eventId = attributes['gcp.vertex.agent.event_id'];
-        statement.execute(<Object?>[
-          span.context.spanIdHex,
-          span.context.traceIdHex,
-          span.parent?.spanIdHex,
-          span.name,
-          span.startTimeUnixNano,
-          span.endTimeUnixNano,
-          sessionId == null ? null : '$sessionId',
-          invocationId == null ? null : '$invocationId',
-          eventId == null ? null : '$eventId',
-          _serializeAttributes(attributes),
-          span.kind.wireName,
-          span.status.statusCode.wireName,
-          span.status.description,
-          _serializeEvents(span.events),
-        ]);
+      _database.execute('BEGIN');
+      try {
+        final sqlite.PreparedStatement statement = _database.prepare('''
+          INSERT INTO spans (
+            span_id,
+            trace_id,
+            parent_span_id,
+            name,
+            start_time_unix_nano,
+            end_time_unix_nano,
+            session_id,
+            invocation_id,
+            event_id,
+            attributes_json,
+            kind,
+            status_code,
+            status_description,
+            events_json
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(span_id) DO UPDATE SET
+            trace_id = excluded.trace_id,
+            parent_span_id = excluded.parent_span_id,
+            name = excluded.name,
+            start_time_unix_nano = excluded.start_time_unix_nano,
+            end_time_unix_nano = excluded.end_time_unix_nano,
+            session_id = excluded.session_id,
+            invocation_id = excluded.invocation_id,
+            event_id = excluded.event_id,
+            attributes_json = excluded.attributes_json,
+            kind = excluded.kind,
+            status_code = excluded.status_code,
+            status_description = excluded.status_description,
+            events_json = excluded.events_json
+        ''');
+        try {
+          for (final ReadableSpan span in spans) {
+            final Map<String, Object?> attributes = Map<String, Object?>.from(
+              span.attributes,
+            );
+            final Object? sessionId =
+                attributes['gcp.vertex.agent.session_id'] ??
+                attributes['gen_ai.conversation.id'];
+            final Object? invocationId =
+                attributes['gcp.vertex.agent.invocation_id'];
+            final Object? eventId = attributes['gcp.vertex.agent.event_id'];
+            statement.execute(<Object?>[
+              span.context.spanIdHex,
+              span.context.traceIdHex,
+              span.parent?.spanIdHex,
+              span.name,
+              span.startTimeUnixNano,
+              span.endTimeUnixNano,
+              sessionId == null ? null : '$sessionId',
+              invocationId == null ? null : '$invocationId',
+              eventId == null ? null : '$eventId',
+              _serializeAttributes(attributes),
+              span.kind.wireName,
+              span.status.statusCode.wireName,
+              span.status.description,
+              _serializeEvents(span.events),
+            ]);
+          }
+        } finally {
+          statement.close();
+        }
+        _database.execute('COMMIT');
+      } catch (_) {
+        try {
+          _database.execute('ROLLBACK');
+        } catch (_) {}
+        rethrow;
       }
-      statement.close();
       return SpanExportResult.success;
     } catch (_) {
       return SpanExportResult.failure;
@@ -479,6 +557,10 @@ class SqliteSpanExporter implements SpanExporter {
 
   @override
   void shutdown() {
+    if (_closed) {
+      return;
+    }
+    _closed = true;
     _database.close();
   }
 
@@ -488,8 +570,10 @@ class SqliteSpanExporter implements SpanExporter {
   }
 
   ReadableSpan _rowToReadableSpan(sqlite.Row row) {
-    final int traceId = int.parse('${row['trace_id']}', radix: 16);
-    final int spanId = int.parse('${row['span_id']}', radix: 16);
+    final String traceIdHex = '${row['trace_id'] ?? '0'}';
+    final String spanIdHex = '${row['span_id'] ?? '0'}';
+    final BigInt traceId = BigInt.parse(traceIdHex, radix: 16).toUnsigned(128);
+    final BigInt spanId = BigInt.parse(spanIdHex, radix: 16).toUnsigned(64);
 
     final SpanContext context = SpanContext(
       traceId: traceId,
@@ -504,7 +588,7 @@ class SqliteSpanExporter implements SpanExporter {
     if (parentSpanIdHex != null && '$parentSpanIdHex'.isNotEmpty) {
       parent = SpanContext(
         traceId: traceId,
-        spanId: int.parse('$parentSpanIdHex', radix: 16),
+        spanId: BigInt.parse('$parentSpanIdHex', radix: 16).toUnsigned(64),
         isRemote: false,
         traceFlags: TraceFlags.sampled,
         traceState: const TraceState(),

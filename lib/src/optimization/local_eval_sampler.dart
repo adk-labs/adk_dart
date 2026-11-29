@@ -221,17 +221,19 @@ class LocalEvalSampler extends Sampler<UnstructuredSamplingResult> {
   }) : _config = config,
        _trainEvalSet = trainEvalSet,
        _validationEvalSet = validationEvalSet,
-       _metricRegistry = metricRegistry ?? defaultMetricEvaluatorRegistry,
+       _metricRegistry = registerCustomMetricsFromConfig(
+         config.evalConfig,
+         metricRegistry ?? defaultMetricEvaluatorRegistry,
+       ),
        _evalMetrics = getEvalMetricsFromConfig(config.evalConfig),
-       _trainEvalCaseIds = _resolveEvalCaseIds(
+       _trainEvalCaseIds = _resolveTrainEvalCaseIds(
          trainEvalSet,
          config.trainEvalCaseIds,
-         label: 'train_eval_case_ids',
        ),
-       _validationEvalCaseIds = _resolveEvalCaseIds(
-         validationEvalSet,
-         config.validationEvalCaseIds,
-         label: 'validation_eval_case_ids',
+       _validationEvalCaseIds = _resolveValidationEvalCaseIds(
+         trainEvalSet: trainEvalSet,
+         validationEvalSet: validationEvalSet,
+         config: config,
        );
 
   final LocalEvalSamplerConfig _config;
@@ -335,7 +337,7 @@ class LocalEvalSampler extends Sampler<UnstructuredSamplingResult> {
                   'score': double.parse(
                     perInvocation.score!.toStringAsFixed(2),
                   ),
-                'eval_status': perInvocation.evalStatus.name,
+                'eval_status': perInvocation.evalStatus.name.toUpperCase(),
               });
         }
       }
@@ -355,6 +357,37 @@ class LocalEvalSampler extends Sampler<UnstructuredSamplingResult> {
   }
 }
 
+List<String> _resolveTrainEvalCaseIds(
+  EvalSet trainEvalSet,
+  List<String>? configuredIds,
+) {
+  final List<String> resolved = _resolveEvalCaseIds(
+    trainEvalSet,
+    configuredIds,
+    label: 'train_eval_case_ids',
+  );
+  if (resolved.isEmpty) {
+    throw ArgumentError('train_eval_case_ids must not be empty.');
+  }
+  return resolved;
+}
+
+List<String> _resolveValidationEvalCaseIds({
+  required EvalSet trainEvalSet,
+  required EvalSet validationEvalSet,
+  required LocalEvalSamplerConfig config,
+}) {
+  if (config.validationEvalSet == null &&
+      config.validationEvalCaseIds == null) {
+    return _resolveTrainEvalCaseIds(trainEvalSet, config.trainEvalCaseIds);
+  }
+  return _resolveEvalCaseIds(
+    validationEvalSet,
+    config.validationEvalCaseIds,
+    label: 'validation_eval_case_ids',
+  );
+}
+
 List<String> _resolveEvalCaseIds(
   EvalSet evalSet,
   List<String>? configuredIds, {
@@ -363,7 +396,7 @@ List<String> _resolveEvalCaseIds(
   final List<String> availableIds = evalSet.evalCases
       .map((EvalCase evalCase) => evalCase.evalId)
       .toList(growable: false);
-  if (configuredIds == null || configuredIds.isEmpty) {
+  if (configuredIds == null) {
     return availableIds;
   }
   final Set<String> available = availableIds.toSet();
@@ -484,7 +517,7 @@ String _contentText(Map<String, Object?>? content) {
   return rawParts
       .whereType<Map>()
       .where((Map<Object?, Object?> part) => part['thought'] != true)
-      .map((Map<Object?, Object?> part) => '${part['text'] ?? ''}'.trim())
+      .map((Map<Object?, Object?> part) => '${part['text'] ?? ''}')
       .where((String text) => text.isNotEmpty)
       .join();
 }
@@ -500,11 +533,10 @@ List<String>? _asStringList(Object? value) {
   if (value is! List) {
     return null;
   }
-  final List<String> result = value
+  return value
       .map((Object? item) => '$item'.trim())
       .where((String item) => item.isNotEmpty)
       .toList(growable: false);
-  return result.isEmpty ? null : result;
 }
 
 String? _emptyToNull(String? value) {

@@ -360,9 +360,7 @@ class AntigravityAgent extends BaseAgent {
     this.mode,
     SdkAgentFactory? sdkAgentFactory,
   }) : config = config ?? LocalAgentConfig(),
-       _sdkAgentFactory =
-           sdkAgentFactory ??
-           ((AgentConfig cfg) => InMemorySdkAgent(config: cfg)) {
+       _sdkAgentFactory = sdkAgentFactory {
     _validateConfiguration();
   }
 
@@ -372,7 +370,7 @@ class AntigravityAgent extends BaseAgent {
   /// Optional execution mode (`'single_turn'` disables multi-turn session tracking).
   final String? mode;
 
-  final SdkAgentFactory _sdkAgentFactory;
+  final SdkAgentFactory? _sdkAgentFactory;
 
   late final Map<String, Set<String>> _subagentNamesByTool;
   late final Set<String> _configuredSubagentNames;
@@ -404,6 +402,10 @@ class AntigravityAgent extends BaseAgent {
       for (final AntigravitySubagentConfig sub in config.subagents) sub.name,
     };
 
+    _validateSubAgents();
+  }
+
+  void _validateSubAgents() {
     final Set<String> existingToolNames = <String>{
       for (final Object t in config.tools) _toolIdentifier(t),
     };
@@ -482,6 +484,13 @@ class AntigravityAgent extends BaseAgent {
   }
 
   Future<_ActiveTurnSession> _openTurnSession(String? storedId) async {
+    final SdkAgentFactory? factory = _sdkAgentFactory;
+    if (factory == null) {
+      throw UnsupportedError(
+        "AntigravityAgent '$name' requires an sdkAgentFactory or Antigravity "
+        'SDK transport.',
+      );
+    }
     final ToolResultCapture resultCapture = ToolResultCapture();
     final ToolErrorCapture errorCapture = ToolErrorCapture(resultCapture);
     final SubagentCallCapture subagentCapture = SubagentCallCapture(
@@ -493,7 +502,7 @@ class AntigravityAgent extends BaseAgent {
       subagentCapture: subagentCapture,
       storedId: storedId,
     );
-    final SdkAgent sdkAgent = _sdkAgentFactory(effective);
+    final SdkAgent sdkAgent = factory(effective);
     await sdkAgent.enter();
     return _ActiveTurnSession(
       agent: sdkAgent,
@@ -678,12 +687,6 @@ class AntigravityAgent extends BaseAgent {
       }
     }
 
-    final String shortId = trajKey.length >= 8
-        ? trajKey.substring(0, 8)
-        : trajKey;
-    final String subBranch = context.branch != null && context.branch!.isNotEmpty
-        ? '${context.branch}.$name.${subAuthor}_$shortId'
-        : '$name.${subAuthor}_$shortId';
     final List<FunctionCall> pFcs = subPendingFcs.putIfAbsent(
       trajKey,
       () => <FunctionCall>[],
@@ -692,13 +695,29 @@ class AntigravityAgent extends BaseAgent {
       trajKey,
       () => <Part>[],
     );
-    return (subAuthor, subBranch, pFcs, pThoughts);
+    return (subAuthor, context.branch, pFcs, pThoughts);
+  }
+
+  Map<String, Object?>? _trajectoryMetadata(AntigravityStep step) {
+    if (step.trajectoryId.isEmpty &&
+        step.parentTrajectoryId.isEmpty &&
+        step.depth == 0) {
+      return null;
+    }
+    return <String, Object?>{
+      if (step.trajectoryId.isNotEmpty)
+        'antigravity.trajectory_id': step.trajectoryId,
+      if (step.parentTrajectoryId.isNotEmpty)
+        'antigravity.parent_trajectory_id': step.parentTrajectoryId,
+      'antigravity.depth': step.depth,
+    };
   }
 
   Stream<Event> _executeTurn(
     InvocationContext context,
     String prompt,
   ) async* {
+    _validateSubAgents();
     final bool trackSession = mode != 'single_turn';
     final String stateKey = _stateConversationKey;
     final String? storedId = trackSession
@@ -707,45 +726,33 @@ class AntigravityAgent extends BaseAgent {
 
     final List<FunctionCall> pendingFunctionCalls = <FunctionCall>[];
     final List<Part> pendingThoughts = <Part>[];
+    final Set<String> seenToolCalls = <String>{};
+    final Set<String> seenToolResults = <String>{};
     final StreamingMode streamingMode =
         context.runConfig?.streamingMode ?? StreamingMode.none;
 
     final _ActiveTurnSession active = await _openTurnSession(storedId);
     try {
-      if (trackSession) {
-        if (config is BaseLocalAgentConfig &&
-            storedId != null &&
-            active.agent.conversation.history.isEmpty) {
-          yield Event(
-            invocationId: context.invocationId,
-            author: name,
-            branch: context.branch,
-            actions: EventActions(
-              stateDelta: <String, Object?>{stateKey: null},
-            ),
-          );
-          throw StateError(
-            "AntigravityAgent '$name' failed to resume conversation "
-            "'$storedId': the server returned an empty history, indicating "
-            'the saved state was not found '
-            '(save_dir=${(config as BaseLocalAgentConfig).saveDir}) and the '
-            'server silently started a fresh conversation. Clearing stored '
-            'conversation ID from session state.',
-          );
-        }
-
-        final String? convId = active.agent.conversation.conversationId;
-        if (convId != null && convId.isNotEmpty && convId != storedId) {
-          context.session.state[stateKey] = convId;
-          yield Event(
-            invocationId: context.invocationId,
-            author: name,
-            branch: context.branch,
-            actions: EventActions(
-              stateDelta: <String, Object?>{stateKey: convId},
-            ),
-          );
-        }
+      if (trackSession &&
+          config is BaseLocalAgentConfig &&
+          storedId != null &&
+          active.agent.conversation.history.isEmpty) {
+        yield Event(
+          invocationId: context.invocationId,
+          author: name,
+          branch: context.branch,
+          actions: EventActions(
+            stateDelta: <String, Object?>{stateKey: null},
+          ),
+        );
+        throw StateError(
+          "AntigravityAgent '$name' failed to resume conversation "
+          "'$storedId': the server returned an empty history, indicating "
+          'the saved state was not found '
+          '(save_dir=${(config as BaseLocalAgentConfig).saveDir}) and the '
+          'server silently started a fresh conversation. Clearing stored '
+          'conversation ID from session state.',
+        );
       }
 
       String mainTrajId = '';
@@ -793,6 +800,9 @@ class AntigravityAgent extends BaseAgent {
           pendingThoughts: pThoughts,
           resultBuffer: active.resultBuffer,
           streamingMode: streamingMode,
+          seenToolCalls: seenToolCalls,
+          seenToolResults: seenToolResults,
+          customMetadata: _trajectoryMetadata(step),
         )) {
           hasEmittedEvents = true;
           yield event;
@@ -806,21 +816,17 @@ class AntigravityAgent extends BaseAgent {
         final List<FunctionCall> pFcs = entry.value;
         final String subAuthor =
             trajToAuthor[trajKey] ?? _fallbackSubagentAuthor();
-        final String shortId = trajKey.length >= 8
-            ? trajKey.substring(0, 8)
-            : trajKey;
-        final String subBranch =
-            context.branch != null && context.branch!.isNotEmpty
-            ? '${context.branch}.$name.${subAuthor}_$shortId'
-            : '$name.${subAuthor}_$shortId';
-        final Event? subToolResp = drainToolResults(
+        for (final Event subToolResp in drainToolResultEvents(
           invocationId: context.invocationId,
           author: subAuthor,
-          branch: subBranch,
+          branch: context.branch,
           pendingFunctionCalls: pFcs,
           resultBuffer: active.resultBuffer,
-        );
-        if (subToolResp != null) {
+          seenToolResults: seenToolResults,
+          customMetadata: <String, Object?>{
+            'antigravity.trajectory_id': trajKey,
+          },
+        )) {
           hasEmittedEvents = true;
           yield subToolResp;
         }
@@ -834,18 +840,14 @@ class AntigravityAgent extends BaseAgent {
         if (pThoughts.isNotEmpty) {
           final String subAuthor =
               trajToAuthor[trajKey] ?? _fallbackSubagentAuthor();
-          final String shortId = trajKey.length >= 8
-              ? trajKey.substring(0, 8)
-              : trajKey;
-          final String subBranch =
-              context.branch != null && context.branch!.isNotEmpty
-              ? '${context.branch}.$name.${subAuthor}_$shortId'
-              : '$name.${subAuthor}_$shortId';
           hasEmittedEvents = true;
           yield Event(
             invocationId: context.invocationId,
             author: subAuthor,
-            branch: subBranch,
+            branch: context.branch,
+            customMetadata: <String, Object?>{
+              'antigravity.trajectory_id': trajKey,
+            },
             content: Content(
               role: 'model',
               parts: List<Part>.from(pThoughts),
@@ -855,14 +857,14 @@ class AntigravityAgent extends BaseAgent {
         }
       }
 
-      final Event? toolResp = drainToolResults(
+      for (final Event toolResp in drainToolResultEvents(
         invocationId: context.invocationId,
         author: name,
         branch: context.branch,
         pendingFunctionCalls: pendingFunctionCalls,
         resultBuffer: active.resultBuffer,
-      );
-      if (toolResp != null) {
+        seenToolResults: seenToolResults,
+      )) {
         hasEmittedEvents = true;
         yield toolResp;
       }
@@ -879,6 +881,21 @@ class AntigravityAgent extends BaseAgent {
           ),
         );
         pendingThoughts.clear();
+      }
+
+      if (trackSession) {
+        final String? convId = active.agent.conversation.conversationId;
+        if (convId != null && convId.isNotEmpty && convId != storedId) {
+          context.session.state[stateKey] = convId;
+          yield Event(
+            invocationId: context.invocationId,
+            author: name,
+            branch: context.branch,
+            actions: EventActions(
+              stateDelta: <String, Object?>{stateKey: convId},
+            ),
+          );
+        }
       }
 
       final AntigravityTurnUsage? usage =

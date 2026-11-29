@@ -23,6 +23,7 @@ import '../utils/function_call_names.dart';
 import '../utils/model_name_utils.dart';
 import 'base_telemetry_service.dart';
 import 'metrics.dart';
+import 'setup.dart';
 import 'sqlite_span_exporter.dart';
 import '_experimental_semconv.dart' as experimental_semconv;
 import '_genai_instrumentor.dart';
@@ -89,7 +90,27 @@ String resolveErrorType(Object error) {
       error.errorType!.isNotEmpty) {
     return error.errorType!;
   }
+  final int? httpStatus = _extractHttpStatusCode(error);
+  if (httpStatus != null) {
+    return '$httpStatus';
+  }
   return error.runtimeType.toString();
+}
+
+int? _extractHttpStatusCode(Object error) {
+  try {
+    final Object? statusCode = (error as dynamic).statusCode;
+    if (statusCode is int && statusCode >= 100 && statusCode <= 599) {
+      return statusCode;
+    }
+  } catch (_) {}
+  try {
+    final Object? code = (error as dynamic).code;
+    if (code is int && code >= 100 && code <= 599) {
+      return code;
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// In-memory representation of a trace span and its attributes.
@@ -99,6 +120,7 @@ class TraceSpanRecord implements experimental_semconv.SpanAttributeWriter {
     this.name, {
     Map<String, Object?>? attributes,
     this.kind = SpanKind.internal,
+    this.status = SpanStatus.unset,
     this.startTimeUnixNano,
     this.endTimeUnixNano,
   }) : attributes = attributes ?? <String, Object?>{};
@@ -112,6 +134,9 @@ class TraceSpanRecord implements experimental_semconv.SpanAttributeWriter {
   /// OpenTelemetry span kind.
   final SpanKind kind;
 
+  /// OpenTelemetry span status.
+  SpanStatus status;
+
   /// Optional recorded span start timestamp in Unix nanoseconds.
   int? startTimeUnixNano;
 
@@ -121,6 +146,11 @@ class TraceSpanRecord implements experimental_semconv.SpanAttributeWriter {
   /// Updates the span [name] to [newName].
   void updateName(String newName) {
     name = newName;
+  }
+
+  /// Sets the span [status].
+  void setStatus(SpanStatus newStatus) {
+    status = newStatus;
   }
 
   @override
@@ -237,9 +267,23 @@ class OTelLogRecord {
 class AdkOtelLogger implements experimental_semconv.CompletionDetailsLogger {
   final List<OTelLogRecord> _records = <OTelLogRecord>[];
 
-  /// Stores a [record] in memory.
+  /// Stores a [record] in memory and forwards it to configured OTel log processors.
   void emit(OTelLogRecord record) {
     _records.add(record);
+    final LoggerProvider? loggerProvider = globalOtelProviders.loggerProvider;
+    if (loggerProvider != null && loggerProvider.logRecordProcessors.isNotEmpty) {
+      final Map<String, Object?> payload = <String, Object?>{
+        'eventName': record.eventName,
+        'body': record.body,
+        'attributes': record.attributes,
+      };
+      for (final LogRecordProcessor processor
+          in loggerProvider.logRecordProcessors) {
+        if (processor is BatchLogRecordProcessor) {
+          processor.onEmitPayload(payload);
+        }
+      }
+    }
   }
 
   @override
@@ -264,6 +308,8 @@ class AdkOtelLogger implements experimental_semconv.CompletionDetailsLogger {
   }
 }
 
+const Object _activeSpanZoneKey = Object();
+
 /// In-memory tracer used by ADK telemetry utilities.
 class AdkTracer {
   final List<TraceSpanRecord> _spanStack = <TraceSpanRecord>[];
@@ -286,6 +332,10 @@ class AdkTracer {
 
   /// The current active span, if present.
   TraceSpanRecord? get currentSpan {
+    final Object? zonedSpan = Zone.current[_activeSpanZoneKey];
+    if (zonedSpan is TraceSpanRecord) {
+      return zonedSpan;
+    }
     if (_spanStack.isEmpty) {
       return null;
     }
@@ -297,7 +347,7 @@ class AdkTracer {
     if (_spanStack.isEmpty) {
       return;
     }
-    _finishedSpans.add(_spanStack.removeLast());
+    _finishSpan(_spanStack.removeLast());
   }
 
   /// Ends [span] and any spans that were started after it.
@@ -311,9 +361,33 @@ class AdkTracer {
       return false;
     }
     while (_spanStack.length > index) {
-      _finishedSpans.add(_spanStack.removeLast());
+      _finishSpan(_spanStack.removeLast());
     }
     return true;
+  }
+
+  void _finishSpan(TraceSpanRecord span) {
+    _finishedSpans.add(span);
+    final TracerProvider? tracerProvider = globalOtelProviders.tracerProvider;
+    if (tracerProvider != null && tracerProvider.spanProcessors.isNotEmpty) {
+      final Map<String, Object?> payload = <String, Object?>{
+        'name': span.name,
+        'kind': span.kind.wireName,
+        'startTimeUnixNano': span.startTimeUnixNano,
+        'endTimeUnixNano': span.endTimeUnixNano,
+        'attributes': span.attributes,
+        'status': <String, Object?>{
+          'code': span.status.statusCode.wireName,
+          if (span.status.description != null)
+            'message': span.status.description,
+        },
+      };
+      for (final SpanProcessor processor in tracerProvider.spanProcessors) {
+        if (processor is BatchSpanProcessor) {
+          processor.onEndPayload(payload);
+        }
+      }
+    }
   }
 
   /// Completed spans in completion order.
@@ -321,7 +395,7 @@ class AdkTracer {
     return List<TraceSpanRecord>.unmodifiable(_finishedSpans);
   }
 
-  /// Runs [body] inside a temporary span.
+  /// Runs [body] inside a temporary span scoped to the current [Zone].
   T inSpan<T>(
     String name,
     T Function(TraceSpanRecord span) body, {
@@ -334,16 +408,24 @@ class AdkTracer {
       kind: kind,
     );
     try {
-      return body(span);
+      return runZoned(
+        () => body(span),
+        zoneValues: <Object, Object?>{_activeSpanZoneKey: span},
+      );
     } catch (error) {
-      span.setAttribute('error.type', resolveErrorType(error));
+      final String errorType = resolveErrorType(error);
+      span.setAttribute('error.type', errorType);
+      span.setStatus(
+        SpanStatus(statusCode: StatusCode.error, description: errorType),
+      );
       rethrow;
     } finally {
-      endCurrentSpan();
+      _finishSpan(span);
+      _spanStack.remove(span);
     }
   }
 
-  /// Runs async [body] inside a temporary span.
+  /// Runs async [body] inside a temporary span scoped to the current [Zone].
   Future<T> inSpanAsync<T>(
     String name,
     Future<T> Function(TraceSpanRecord span) body, {
@@ -356,12 +438,20 @@ class AdkTracer {
       kind: kind,
     );
     try {
-      return await body(span);
+      return await runZoned(
+        () => body(span),
+        zoneValues: <Object, Object?>{_activeSpanZoneKey: span},
+      );
     } catch (error) {
-      span.setAttribute('error.type', resolveErrorType(error));
+      final String errorType = resolveErrorType(error);
+      span.setAttribute('error.type', errorType);
+      span.setStatus(
+        SpanStatus(statusCode: StatusCode.error, description: errorType),
+      );
       rethrow;
     } finally {
-      endCurrentSpan();
+      _finishSpan(span);
+      _spanStack.remove(span);
     }
   }
 
@@ -421,6 +511,8 @@ void traceAgentInvocation(
     ..setAttribute('gen_ai.conversation.id', ctx.session.id);
 }
 
+const String _gcpMcpServerDestinationId = 'gcp.mcp.server.destination.id';
+
 /// Records span attributes for a single tool call.
 void traceToolCall(
   BaseTool tool,
@@ -440,14 +532,15 @@ void traceToolCall(
   final bool captureLegacyContent =
       telemetryConfig.captureMessageContent &&
       _shouldAddRequestResponseToSpans(environment: environment);
+  final bool legacy =
+      resolveTelemetrySchemaVersion(environment: environment) <
+      schemaVersionSemconvAligned;
 
   targetSpan
     ..setAttribute('gen_ai.operation.name', 'execute_tool')
     ..setAttribute('gen_ai.tool.description', tool.description)
     ..setAttribute('gen_ai.tool.name', tool.name)
-    ..setAttribute('gen_ai.tool.type', tool.runtimeType.toString())
-    ..setAttribute('gcp.vertex.agent.llm_request', '{}')
-    ..setAttribute('gcp.vertex.agent.llm_response', '{}');
+    ..setAttribute('gen_ai.tool.type', tool.runtimeType.toString());
 
   if (invocationContext != null) {
     targetSpan.setAttribute(
@@ -456,23 +549,40 @@ void traceToolCall(
     );
   }
 
+  String? failureType;
   if (error != null) {
-    final String resolvedErrorType =
-        error is ToolExecutionError && error.errorType != null
-        ? error.errorType!
-        : error.runtimeType.toString();
-    targetSpan.setAttribute('error.type', resolvedErrorType);
+    failureType = resolveErrorType(error);
   } else if (errorType != null && errorType.isNotEmpty) {
-    targetSpan.setAttribute('error.type', errorType);
+    failureType = errorType;
+  }
+  if (failureType != null) {
+    targetSpan.setAttribute('error.type', failureType);
+    targetSpan.setStatus(
+      SpanStatus(statusCode: StatusCode.error, description: failureType),
+    );
   }
 
-  if (captureLegacyContent) {
+  final Map<String, dynamic>? customMetadata = tool.customMetadata;
+  if (customMetadata != null &&
+      customMetadata.containsKey(_gcpMcpServerDestinationId)) {
     targetSpan.setAttribute(
-      'gcp.vertex.agent.tool_call_args',
-      _safeJsonSerialize(args),
+      _gcpMcpServerDestinationId,
+      customMetadata[_gcpMcpServerDestinationId],
     );
-  } else {
-    targetSpan.setAttribute('gcp.vertex.agent.tool_call_args', '{}');
+  }
+
+  if (legacy) {
+    targetSpan
+      ..setAttribute('gcp.vertex.agent.llm_request', '{}')
+      ..setAttribute('gcp.vertex.agent.llm_response', '{}');
+    if (captureLegacyContent) {
+      targetSpan.setAttribute(
+        'gcp.vertex.agent.tool_call_args',
+        _safeJsonSerialize(args),
+      );
+    } else {
+      targetSpan.setAttribute('gcp.vertex.agent.tool_call_args', '{}');
+    }
   }
 
   String toolCallId = '<not specified>';
@@ -499,18 +609,19 @@ void traceToolCall(
   if (toolResponse is! Map) {
     toolResponse = <String, Object?>{'result': toolResponse};
   }
-  final String serializedToolResponse = _safeJsonSerialize(toolResponse);
-  if (captureLegacyContent) {
-    targetSpan.setAttribute(
-      'gcp.vertex.agent.tool_response',
-      serializedToolResponse,
-    );
-  } else {
-    targetSpan.setAttribute('gcp.vertex.agent.tool_response', '{}');
-  }
-  if (resolveTelemetrySchemaVersion(environment: environment) >=
-          schemaVersionSemconvAligned &&
-      telemetryConfig.captureMessageContent &&
+  final String serializedToolResponse = _safeJsonSerialize(
+    _redactToolResponseSecrets(toolResponse),
+  );
+  if (legacy) {
+    if (captureLegacyContent) {
+      targetSpan.setAttribute(
+        'gcp.vertex.agent.tool_response',
+        serializedToolResponse,
+      );
+    } else {
+      targetSpan.setAttribute('gcp.vertex.agent.tool_response', '{}');
+    }
+  } else if (telemetryConfig.captureMessageContent &&
       _shouldAddContentToExperimentalSpans(environment: environment)) {
     targetSpan.setAttribute(
       'gen_ai.tool.call.arguments',
@@ -523,6 +634,28 @@ void traceToolCall(
       );
     }
   }
+}
+
+Object? _redactToolResponseSecrets(Object? value) {
+  if (isCredentialType(value)) {
+    return redacted;
+  }
+  if (value is Map) {
+    final Map<String, Object?> result = <String, Object?>{};
+    value.forEach((Object? key, Object? item) {
+      final String keyStr = '$key';
+      if (isCredentialArgName(keyStr)) {
+        result[keyStr] = redacted;
+      } else {
+        result[keyStr] = _redactToolResponseSecrets(item);
+      }
+    });
+    return result;
+  }
+  if (value is Iterable) {
+    return value.map(_redactToolResponseSecrets).toList();
+  }
+  return value;
 }
 
 /// Records span attributes for merged tool call responses.
@@ -580,6 +713,8 @@ void traceMergedToolCalls(
 }
 
 /// Records span attributes for an LLM request and response pair.
+///
+/// A no-op when schema version >= [schemaVersionSemconvAligned].
 void traceCallLlm(
   InvocationContext invocationContext,
   String eventId,
@@ -588,8 +723,19 @@ void traceCallLlm(
   TraceSpanRecord? span,
   Map<String, String>? environment,
 }) {
+  if (resolveTelemetrySchemaVersion(environment: environment) >=
+      schemaVersionSemconvAligned) {
+    return;
+  }
   final TraceSpanRecord targetSpan =
       span ?? tracer.currentSpan ?? tracer.startAsCurrentSpan('call_llm');
+  final TelemetryConfig telemetryConfig = telemetryConfigFromInvocationContext(
+    invocationContext,
+  );
+  final bool captureContent =
+      telemetryConfig.captureMessageContent &&
+      _shouldAddRequestResponseToSpans(environment: environment);
+
   targetSpan
     ..setAttribute('gen_ai.system', 'gcp.vertex.agent')
     ..setAttribute('gen_ai.request.model', llmRequest.model)
@@ -600,7 +746,7 @@ void traceCallLlm(
     ..setAttribute('gcp.vertex.agent.session_id', invocationContext.session.id)
     ..setAttribute('gcp.vertex.agent.event_id', eventId);
 
-  if (_shouldAddRequestResponseToSpans(environment: environment)) {
+  if (captureContent) {
     targetSpan.setAttribute(
       'gcp.vertex.agent.llm_request',
       _safeJsonSerialize(_buildLlmRequestForTrace(llmRequest)),
@@ -642,7 +788,7 @@ void traceCallLlm(
   _setGroundingAttributes(
     targetSpan,
     llmResponse.groundingMetadata,
-    captureContent: _shouldAddRequestResponseToSpans(environment: environment),
+    captureContent: captureContent,
     environment: environment,
   );
   final String? responseModel = _responseModel(

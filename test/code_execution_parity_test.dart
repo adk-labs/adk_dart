@@ -33,7 +33,10 @@ class _FakeContainerRuntimeClient implements ContainerRuntimeClient {
   }
 
   @override
-  Future<String> startContainer({required String imageTag}) async {
+  Future<String> startContainer({
+    required String imageTag,
+    bool networkEnabled = false,
+  }) async {
     startCalls += 1;
     return 'container-$startCalls';
   }
@@ -45,6 +48,7 @@ class _FakeContainerRuntimeClient implements ContainerRuntimeClient {
     String? workingDirectory,
     Map<String, String>? environment,
     Duration? timeout,
+    List<int>? stdinBytes,
   }) async {
     execCommands.add(command);
     if (command.length == 2 &&
@@ -559,7 +563,9 @@ void main() {
         expect(
           runtime.execCommands.where(
             (List<String> command) =>
-                command.length == 3 && command.first == 'python3',
+                command.length == 5 &&
+                command.first == 'python3' &&
+                command.last == 'print(1)',
           ),
           hasLength(1),
         );

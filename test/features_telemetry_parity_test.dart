@@ -269,6 +269,15 @@ void main() {
             'GOOGLE_API_USE_MTLS_ENDPOINT': 'always',
           },
         ),
+        defaultTelemetryTracesEndpoint,
+      );
+      expect(
+        resolveTelemetryTracesEndpoint(
+          environment: <String, String>{
+            'GOOGLE_API_USE_MTLS_ENDPOINT': 'always',
+          },
+          useClientCertificate: true,
+        ),
         defaultMtlsTelemetryTracesEndpoint,
       );
       expect(
@@ -413,7 +422,16 @@ void main() {
         },
       );
 
-      traceCallLlm(context, 'evt-1', request, response, span: span);
+      traceCallLlm(
+        context,
+        'evt-1',
+        request,
+        response,
+        span: span,
+        environment: const <String, String>{
+          'ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN': '1',
+        },
+      );
       expect(span.attributes['gcp.vertex.agent.event_id'], 'evt-1');
       expect(span.attributes['gen_ai.response.finish_reasons'], <String>[
         'stop',

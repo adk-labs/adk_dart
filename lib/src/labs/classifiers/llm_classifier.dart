@@ -430,7 +430,7 @@ class LlmClassifier extends BaseClassifier {
 
       return ClassifierResponse(
         answers: answers,
-        modelVersion: lastResponse.modelVersion ?? resolvedLlm.model,
+        modelVersion: lastResponse.modelVersion,
       );
     });
   }

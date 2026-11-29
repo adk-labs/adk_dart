@@ -27,7 +27,7 @@ class _NoWorkingDirEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
     return const EnvironmentExecutionResult(exitCode: 0);
@@ -79,7 +79,7 @@ class _FakeEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
     contexts.add(('execute', ctx));

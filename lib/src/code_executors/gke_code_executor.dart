@@ -72,7 +72,7 @@ class GkeCodeExecutor extends BaseCodeExecutor {
   GkeCodeExecutor({
     this.namespace = 'default',
     this.image = 'python:3.11-slim',
-    this.timeoutSeconds = 300,
+    int timeoutSeconds = 300,
     this.cpuRequested = '200m',
     this.memRequested = '256Mi',
     this.cpuLimit = '500m',
@@ -80,7 +80,8 @@ class GkeCodeExecutor extends BaseCodeExecutor {
     this.kubeconfigPath,
     this.kubeconfigContext,
     GkeApiClient? apiClient,
-  }) : _apiClient = apiClient;
+  }) : _apiClient = apiClient,
+       super(timeoutSeconds: timeoutSeconds);
 
   /// Kubernetes namespace where jobs are created.
   final String namespace;
@@ -89,7 +90,8 @@ class GkeCodeExecutor extends BaseCodeExecutor {
   final String image;
 
   /// Timeout in seconds applied to job execution.
-  final int timeoutSeconds;
+  @override
+  int get timeoutSeconds => super.timeoutSeconds ?? 300;
 
   /// Requested CPU resources for the job container.
   final String cpuRequested;

@@ -159,6 +159,31 @@ class Gemini extends BaseLlm {
   GeminiRestTransport get _resolvedRestTransport =>
       restTransport ?? _defaultRestTransport;
 
+  /// Returns a shallow clone of this [Gemini] adapter.
+  Gemini clone() {
+    return Gemini(
+      model: model,
+      useInteractionsApi: useInteractionsApi,
+      retryOptions: retryOptions,
+      baseUrl: baseUrl,
+      apiVersion: apiVersion,
+      speechConfig: speechConfig,
+      client: client,
+      clientKwargs: clientKwargs == null
+          ? null
+          : Map<String, Object?>.from(clientKwargs!),
+      cacheManager: cacheManager,
+      environment: environment == null
+          ? null
+          : Map<String, String>.from(environment!),
+      apiBackendOverride: apiBackendOverride,
+      interactionsInvoker: interactionsInvoker,
+      liveSessionFactory: liveSessionFactory,
+      restTransport: restTransport,
+      generateHook: _generateHook,
+    );
+  }
+
   /// Resolved backend variant used for requests.
   GoogleLLMVariant get apiBackend =>
       apiBackendOverride ?? getGoogleLlmVariant(environment: environment);

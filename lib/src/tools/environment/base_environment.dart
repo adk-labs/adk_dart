@@ -123,7 +123,7 @@ abstract class BaseEnvironment {
   /// Executes [command] within [workingDirectory], optionally using [ctx].
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout,
     Context? ctx,
   });
 

@@ -1,16 +1,21 @@
 /// Telemetry configuration, exporters, and tracing helpers.
 library;
 
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'setup.dart';
 
 /// Environment key for overriding default Cloud Logging log name.
-const String gcpLogNameEnvVariableName = 'GOOGLE_CLOUD_DEFAULT_LOG_NAME';
+const String gcpLogNameEnvVariableName = 'GCP_DEFAULT_LOG_NAME';
 
 /// Default Cloud Logging log name used by ADK telemetry.
 const String defaultGcpLogName = 'adk-otel';
+
+/// Default Cloud Logging log name used on Agent Engine runtimes.
+const String defaultAgentEngineLogName =
+    'aiplatform.googleapis.com/reasoning_engine_stdout';
 
 /// Default Cloud Trace OTLP endpoint.
 const String defaultTelemetryTracesEndpoint =
@@ -40,7 +45,57 @@ typedef GoogleAuthResolver = GoogleAuthResult Function();
 GoogleAuthResolver _googleAuthResolver = _defaultGoogleAuthResolver;
 
 GoogleAuthResult _defaultGoogleAuthResolver() {
-  return const GoogleAuthResult(credentials: Object(), projectId: null);
+  final Map<String, String> env = Platform.environment;
+  String? projectId =
+      _firstNonEmpty(<String?>[
+        env['GOOGLE_CLOUD_PROJECT'],
+        env['GCLOUD_PROJECT'],
+        env['GCP_PROJECT'],
+      ]);
+
+  Object credentials = Object();
+  final String? adcPath = _resolveAdcFilePath(env);
+  if (adcPath != null) {
+    try {
+      final File adcFile = File(adcPath);
+      if (adcFile.existsSync()) {
+        final Object? decoded = jsonDecode(adcFile.readAsStringSync());
+        if (decoded is Map<String, Object?>) {
+          credentials = decoded;
+          projectId ??= _firstNonEmpty(<String?>[
+            decoded['project_id'] as String?,
+            decoded['quota_project_id'] as String?,
+          ]);
+        }
+      }
+    } catch (_) {
+      // Ignore malformed ADC file; leave projectId/credentials as resolved.
+    }
+  }
+
+  return GoogleAuthResult(credentials: credentials, projectId: projectId);
+}
+
+String? _firstNonEmpty(List<String?> candidates) {
+  for (final String? candidate in candidates) {
+    if (candidate != null && candidate.trim().isNotEmpty) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+String? _resolveAdcFilePath(Map<String, String> env) {
+  final String? explicit = env['GOOGLE_APPLICATION_CREDENTIALS'];
+  if (explicit != null && explicit.trim().isNotEmpty) {
+    return explicit.trim();
+  }
+  final String? home = env['HOME'] ?? env['USERPROFILE'];
+  if (home == null || home.trim().isEmpty) {
+    return null;
+  }
+  return '$home${Platform.pathSeparator}.config${Platform.pathSeparator}'
+      'gcloud${Platform.pathSeparator}application_default_credentials.json';
 }
 
 /// Overrides the Google auth resolver.
@@ -129,16 +184,18 @@ String resolveTelemetryTracesEndpoint({
   bool? useClientCertificate,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
+  final bool clientCertEnabled =
+      useClientCertificate ?? _useClientCertificateEffective(env);
+  if (!clientCertEnabled) {
+    return defaultTelemetryTracesEndpoint;
+  }
+
   final String rawEndpoint = (env['GOOGLE_API_USE_MTLS_ENDPOINT'] ?? 'auto')
       .toLowerCase();
   final _MtlsEndpoint endpointMode = _parseMtlsEndpoint(rawEndpoint);
-  final bool clientCertEnabled =
-      useClientCertificate ?? _useClientCertificateEffective(env);
 
   if (endpointMode == _MtlsEndpoint.always ||
-      (endpointMode == _MtlsEndpoint.auto &&
-          clientCertEnabled &&
-          hasDefaultClientCertificate)) {
+      (endpointMode == _MtlsEndpoint.auto && hasDefaultClientCertificate)) {
     return defaultMtlsTelemetryTracesEndpoint;
   }
   return defaultTelemetryTracesEndpoint;
@@ -180,7 +237,7 @@ bool _useClientCertificateEffective(Map<String, String> environment) {
 MetricReader getGcpMetricsExporter(String projectId) {
   return PeriodicExportingMetricReader(
     CloudMonitoringMetricsExporter(projectId: projectId),
-    exportIntervalMillis: 5000,
+    exportIntervalMillis: 60000,
   );
 }
 
@@ -190,7 +247,14 @@ LogRecordProcessor getGcpLogsExporter(
   Map<String, String>? environment,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
-  final String logName = env[gcpLogNameEnvVariableName] ?? defaultGcpLogName;
+  final String fallbackLogName =
+      (env['GOOGLE_CLOUD_AGENT_ENGINE_ID'] ?? '').isNotEmpty
+      ? defaultAgentEngineLogName
+      : defaultGcpLogName;
+  final String logName =
+      env[gcpLogNameEnvVariableName] ??
+      env['GOOGLE_CLOUD_DEFAULT_LOG_NAME'] ??
+      fallbackLogName;
   return BatchLogRecordProcessor(
     CloudLoggingExporter(projectId: projectId, defaultLogName: logName),
   );

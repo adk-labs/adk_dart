@@ -10,6 +10,7 @@ import '../../agents/context.dart';
 import 'base_environment.dart';
 
 const int _streamChunkSize = 64 * 1024;
+const Duration _killDrainGracePeriod = Duration(seconds: 5);
 
 /// Local environment that executes commands and accesses files on disk.
 ///
@@ -69,7 +70,7 @@ class LocalEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout,
     Context? ctx,
   }) async {
     final Directory dir = _requireWorkingDir();
@@ -77,21 +78,28 @@ class LocalEnvironment extends BaseEnvironment {
       await dir.create(recursive: true);
     }
 
+    final String shell = Platform.isWindows ? 'cmd' : '/bin/sh';
+    final List<String> shellArgs = Platform.isWindows
+        ? <String>['/C', command]
+        : <String>['-c', command];
+
     final Process process = await Process.start(
-      '/bin/bash',
-      <String>['-lc', command],
+      shell,
+      shellArgs,
       workingDirectory: dir.path,
       environment: envVars,
     );
     final Future<String> stdoutFuture = process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .join();
     final Future<String> stderrFuture = process.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .join();
 
     try {
-      final int exitCode = await process.exitCode.timeout(timeout);
+      final int exitCode = timeout == null
+          ? await process.exitCode
+          : await process.exitCode.timeout(timeout);
       return EnvironmentExecutionResult(
         exitCode: exitCode,
         stdout: await stdoutFuture,
@@ -99,10 +107,18 @@ class LocalEnvironment extends BaseEnvironment {
       );
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
+      final String out = await stdoutFuture.timeout(
+        _killDrainGracePeriod,
+        onTimeout: () => '',
+      );
+      final String err = await stderrFuture.timeout(
+        _killDrainGracePeriod,
+        onTimeout: () => '',
+      );
       return EnvironmentExecutionResult(
         exitCode: -1,
-        stdout: await stdoutFuture,
-        stderr: await stderrFuture,
+        stdout: out,
+        stderr: err,
         timedOut: true,
       );
     }
@@ -154,24 +170,79 @@ class LocalEnvironment extends BaseEnvironment {
       throw ArgumentError('Path is required.');
     }
 
-    final Uri baseUri = dir.absolute.uri;
+    final String rootRealPath = dir.existsSync()
+        ? dir.resolveSymbolicLinksSync()
+        : dir.absolute.path;
+    final Uri rootUri = Directory(rootRealPath).uri;
     final String normalizedInput = input.replaceAll('\\', '/');
-    final Uri resolvedUri = _looksLikeAbsolutePath(input)
+    final Uri candidateUri = _looksLikeAbsolutePath(input)
         ? Uri.file(input)
-        : baseUri.resolve(normalizedInput);
-    final String resolvedPath = File.fromUri(resolvedUri).absolute.path;
-    final String rootPath = dir.absolute.path;
-    final String rootPrefix = rootPath.endsWith(Platform.pathSeparator)
-        ? rootPath
-        : '$rootPath${Platform.pathSeparator}';
-    if (resolvedPath != rootPath && !resolvedPath.startsWith(rootPrefix)) {
+        : rootUri.resolve(normalizedInput);
+    final String candidatePath = File.fromUri(candidateUri).absolute.path;
+    final String resolvedPath = _resolveRealPath(candidatePath);
+
+    final String rootPrefix = rootRealPath.endsWith(Platform.pathSeparator)
+        ? rootRealPath
+        : '$rootRealPath${Platform.pathSeparator}';
+    if (resolvedPath != rootRealPath && !resolvedPath.startsWith(rootPrefix)) {
       throw FileSystemException(
-        'Path is outside the working directory.',
+        'Path escapes working directory.',
         input,
       );
     }
 
     return File(resolvedPath);
+  }
+
+  String _resolveRealPath(String path) {
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      path,
+      followLinks: false,
+    );
+    if (type != FileSystemEntityType.notFound) {
+      return File(path).resolveSymbolicLinksSync();
+    }
+
+    final List<String> trailing = <String>[];
+    final String leaf = _baseName(path);
+    if (leaf.isNotEmpty) {
+      trailing.add(leaf);
+    }
+    Directory current = File(path).parent;
+    while (true) {
+      final String currentPath = current.path;
+      if (current.existsSync()) {
+        final String resolvedBase = current.resolveSymbolicLinksSync();
+        if (trailing.isEmpty) {
+          return resolvedBase;
+        }
+        return <String>[
+          resolvedBase,
+          ...trailing.reversed,
+        ].join(Platform.pathSeparator);
+      }
+      final Directory parent = current.parent;
+      if (parent.path == currentPath) {
+        return path;
+      }
+      final String segment = _baseName(currentPath);
+      if (segment.isNotEmpty) {
+        trailing.add(segment);
+      }
+      current = parent;
+    }
+  }
+
+  String _baseName(String path) {
+    final String sep = Platform.pathSeparator;
+    final String trimmed = path.endsWith(sep) && path.length > 1
+        ? path.substring(0, path.length - 1)
+        : path;
+    final int idx = trimmed.lastIndexOf(sep);
+    if (idx < 0) {
+      return trimmed;
+    }
+    return trimmed.substring(idx + 1);
   }
 
   bool _looksLikeAbsolutePath(String path) {

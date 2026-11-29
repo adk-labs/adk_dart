@@ -148,7 +148,7 @@ class _FakeEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     Context? ctx,
   }) async {
     executedCommands.add(command);

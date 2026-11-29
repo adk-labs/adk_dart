@@ -422,20 +422,32 @@ class GeminiTTS extends LiveEgress {
   }
 
   LlmRequest _buildRequest(BaseLlm llm, String segmentText) {
+    final Object? configuredSpeech = speechConfig;
+    final Object effectiveSpeechConfig;
+    if (configuredSpeech is String) {
+      effectiveSpeechConfig = <String, Object?>{
+        'voiceConfig': <String, Object?>{
+          'prebuiltVoiceConfig': <String, Object?>{
+            'voiceName': configuredSpeech,
+          },
+        },
+      };
+    } else if (configuredSpeech != null) {
+      effectiveSpeechConfig = configuredSpeech;
+    } else {
+      effectiveSpeechConfig = <String, Object?>{
+        'voiceConfig': <String, Object?>{
+          'prebuiltVoiceConfig': <String, Object?>{'voiceName': voiceName},
+        },
+      };
+    }
+
     return LlmRequest(
       model: llm.model,
       contents: <Content>[Content.userText(segmentText.trim())],
       config: GenerateContentConfig(
         responseModalities: <String>['AUDIO'],
-        speechConfig:
-            speechConfig ??
-            <String, Object?>{
-              'voiceConfig': <String, Object?>{
-                'prebuiltVoiceConfig': <String, Object?>{
-                  'voiceName': voiceName,
-                },
-              },
-            },
+        speechConfig: effectiveSpeechConfig,
       ),
     );
   }

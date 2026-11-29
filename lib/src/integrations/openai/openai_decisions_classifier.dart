@@ -239,7 +239,10 @@ Map<String, Object?> _toDecisionQuestion(String name, ClassifierQuestion q) {
       'OpenAIDecisionsClassifier needs instructions for question "$name".',
     );
   }
-  final String baseInstructions = q.instructions!;
+  final Object rawInstructions = q.instructions!;
+  final String baseInstructions = rawInstructions is String
+      ? rawInstructions
+      : jsonEncode(rawInstructions);
   if (q is Binary) {
     String instructions = baseInstructions;
     if (q.criteria != null) {

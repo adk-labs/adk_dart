@@ -26,8 +26,10 @@ class LiveRequest {
     this.blob,
     this.activityStart,
     this.activityEnd,
-    this.partial,
+    this.audioStreamEnd = false,
+    this.partial = false,
     this.close = false,
+    this.stateDelta,
   });
 
   /// Structured content payload.
@@ -42,12 +44,18 @@ class LiveRequest {
   /// Activity-end marker payload.
   LiveActivityEnd? activityEnd;
 
+  /// Whether to signal the end of the audio stream to flush cached audio.
+  bool audioStreamEnd;
+
   /// Whether [content] is an intermediate streamed chunk (`true`) or terminal
   /// single-value payload (`false`).
-  bool? partial;
+  bool partial;
 
   /// Whether this request closes the queue.
   bool close;
+
+  /// Optional session state delta applied regardless of other fields.
+  Map<String, Object?>? stateDelta;
 }
 
 /// In-memory FIFO queue for live requests.
@@ -56,7 +64,7 @@ class LiveRequestQueue {
   LiveRequestQueue();
 
   final Queue<LiveRequest> _queue = Queue<LiveRequest>();
-  Completer<LiveRequest>? _pending;
+  final Queue<Completer<LiveRequest>> _waiters = Queue<Completer<LiveRequest>>();
   bool _closed = false;
 
   /// Whether the client has closed this queue.
@@ -72,7 +80,7 @@ class LiveRequestQueue {
   }
 
   /// Enqueues [content] as a live request.
-  void sendContent(Content content, {bool? partial}) {
+  void sendContent(Content content, {bool partial = false}) {
     if (_closed) {
       return;
     }
@@ -103,6 +111,14 @@ class LiveRequestQueue {
     _enqueue(LiveRequest(activityEnd: const LiveActivityEnd()));
   }
 
+  /// Enqueues an audio-stream-end signal to force flush cached audio.
+  void sendAudioStreamEnd() {
+    if (_closed) {
+      return;
+    }
+    _enqueue(LiveRequest(audioStreamEnd: true));
+  }
+
   /// Enqueues [request] unless the queue is closed.
   void send(LiveRequest request) {
     if (request.close) {
@@ -121,16 +137,18 @@ class LiveRequestQueue {
       return Future<LiveRequest>.value(_queue.removeFirst());
     }
 
-    _pending ??= Completer<LiveRequest>();
-    return _pending!.future;
+    final Completer<LiveRequest> waiter = Completer<LiveRequest>();
+    _waiters.addLast(waiter);
+    return waiter.future;
   }
 
   void _enqueue(LiveRequest request) {
-    final Completer<LiveRequest>? pending = _pending;
-    if (pending != null && !pending.isCompleted) {
-      _pending = null;
-      pending.complete(request);
-      return;
+    while (_waiters.isNotEmpty) {
+      final Completer<LiveRequest> waiter = _waiters.removeFirst();
+      if (!waiter.isCompleted) {
+        waiter.complete(request);
+        return;
+      }
     }
 
     _queue.addLast(request);

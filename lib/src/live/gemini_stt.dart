@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../features/_feature_registry.dart';
@@ -24,6 +25,8 @@ const double _defaultSessionRotationSeconds = 480.0;
 const int _defaultMaxReconnects = 2;
 const double _defaultStableSessionSeconds = 30.0;
 const int _flushSilenceMarginMs = 200;
+const int _defaultReplayTailMaxMs = 500;
+const Duration _flushQuietDuration = Duration(milliseconds: 500);
 
 const Set<int> _transientCloseCodes = <int>{
   1000,
@@ -192,6 +195,7 @@ class _TranscriptionSessionState {
   bool resumedMidUtterance = false;
   bool goAway = false;
   bool activityEnded = false;
+  int messageSeq = 0;
 
   bool get pending => speaking || transcriptAccumulator.isNotEmpty;
 
@@ -205,6 +209,7 @@ class _TranscriptionSessionState {
   }
 
   void onResponse(LlmResponse resp) {
+    messageSeq += 1;
     if (resp.goAway != null) {
       goAway = true;
     }
@@ -323,7 +328,7 @@ class GeminiSTT extends LiveIngress {
     this.model = _defaultSttModel,
     this.silenceDurationMs = _defaultSilenceDurationMs,
     this.maxReplayMs = _defaultMaxReplayMs,
-    this.replayTailMs = 0,
+    int? replayTailMs,
     this.sessionRotationSeconds = _defaultSessionRotationSeconds,
     this.languageCodes,
     this.audioTranscriptionConfig,
@@ -331,8 +336,9 @@ class GeminiSTT extends LiveIngress {
     this.maxReconnects = _defaultMaxReconnects,
     this.reconnectBaseDelay = const Duration(milliseconds: 50),
     this.stableSessionSeconds = _defaultStableSessionSeconds,
-    this.flushTimeout = const Duration(milliseconds: 200),
-  }) {
+    this.flushTimeout = const Duration(seconds: 5),
+  }) : replayTailMs =
+           replayTailMs ?? math.min(_defaultReplayTailMaxMs, silenceDurationMs) {
     isFeatureEnabled(FeatureName.cascadeLive);
     if (maxReplayMs < 0) {
       throw ArgumentError.value(
@@ -341,9 +347,9 @@ class GeminiSTT extends LiveIngress {
         'Must not be negative.',
       );
     }
-    if (replayTailMs < 0) {
+    if (this.replayTailMs < 0) {
       throw ArgumentError.value(
-        replayTailMs,
+        this.replayTailMs,
         'replayTailMs',
         'Must not be negative.',
       );
@@ -468,7 +474,6 @@ class GeminiSTT extends LiveIngress {
     );
 
     LlmRequest buildConnectRequest() {
-      final bool clientVad = _isClientVad;
       final Object effectiveDetection =
           activityDetection ??
           <String, Object?>{'silenceDurationMs': silenceDurationMs};
@@ -484,10 +489,6 @@ class GeminiSTT extends LiveIngress {
           realtimeInputConfig: <String, Object?>{
             'automaticActivityDetection': effectiveDetection,
           },
-          speechConfig: <String, Object?>{
-            if (!clientVad) 'silenceDurationMs': silenceDurationMs,
-            if (languageCodes != null) 'languageCodes': languageCodes,
-          },
         ),
       );
     }
@@ -501,6 +502,7 @@ class GeminiSTT extends LiveIngress {
       state.startSession();
 
       bool rotationRequested = false;
+      bool rotationTimerFired = false;
       Object? sessionError;
       StackTrace? sessionStack;
       bool remoteClosed = false;
@@ -510,8 +512,11 @@ class GeminiSTT extends LiveIngress {
         activeRotationTimer = Timer(
           Duration(microseconds: micros < 1 ? 1 : micros),
           () {
-            rotationRequested = true;
-            wakeUp.notify();
+            rotationTimerFired = true;
+            if (!_isClientVad && !state.pending) {
+              rotationRequested = true;
+              wakeUp.notify();
+            }
           },
         );
       }
@@ -519,8 +524,11 @@ class GeminiSTT extends LiveIngress {
       activeReceiveSub = conn.receive().listen(
         (LlmResponse resp) {
           state.onResponse(resp);
-          if (state.goAway) {
+          if (state.goAway ||
+              (rotationTimerFired && !_isClientVad && !state.pending)) {
             rotationRequested = true;
+            wakeUp.notify();
+          } else if (state.activityEnded) {
             wakeUp.notify();
           }
         },
@@ -571,7 +579,8 @@ class GeminiSTT extends LiveIngress {
             if (sessionError != null) {
               Error.throwWithStackTrace(sessionError!, sessionStack!);
             }
-            if (state.goAway) {
+            if (state.goAway ||
+                (rotationTimerFired && !_isClientVad && !state.pending)) {
               rotationRequested = true;
             }
           }
@@ -595,21 +604,8 @@ class GeminiSTT extends LiveIngress {
 
             if (_isClientVad) {
               await conn.sendActivityEnd();
-              await Future<void>.delayed(Duration.zero);
-            } else if (state.pending && !remoteClosed) {
-              final int silenceBytes = replayBuffer.bytesFor(
-                silenceDurationMs + _flushSilenceMarginMs,
-              );
-              if (silenceBytes > 0) {
-                await conn.sendRealtime(
-                  RealtimeBlob(
-                    mimeType: replayBuffer.mimeType,
-                    data: Uint8List(silenceBytes),
-                  ),
-                );
-              }
               final Stopwatch flushWatch = Stopwatch()..start();
-              while (state.pending &&
+              while (!state.activityEnded &&
                   !cancelled &&
                   !remoteClosed &&
                   sessionError == null &&
@@ -622,6 +618,40 @@ class GeminiSTT extends LiveIngress {
                   wakeUp.wait(),
                   Future<void>.delayed(remaining),
                 ]);
+              }
+            } else if (!remoteClosed) {
+              await conn.sendAudioStreamEnd();
+              final int silenceBytes = replayBuffer.bytesFor(
+                silenceDurationMs + _flushSilenceMarginMs,
+              );
+              if (silenceBytes > 0) {
+                await conn.sendRealtime(
+                  RealtimeBlob(
+                    mimeType: replayBuffer.mimeType,
+                    data: Uint8List(silenceBytes),
+                  ),
+                );
+              }
+              final Stopwatch flushWatch = Stopwatch()..start();
+              while (!cancelled &&
+                  !remoteClosed &&
+                  sessionError == null &&
+                  flushWatch.elapsed < flushTimeout) {
+                final Duration remaining = flushTimeout - flushWatch.elapsed;
+                if (remaining <= Duration.zero) {
+                  break;
+                }
+                final int seqBefore = state.messageSeq;
+                final Duration waitStep = remaining < _flushQuietDuration
+                    ? remaining
+                    : _flushQuietDuration;
+                await Future.any(<Future<void>>[
+                  wakeUp.wait(),
+                  Future<void>.delayed(waitStep),
+                ]);
+                if (state.messageSeq == seqBefore && !state.pending) {
+                  break;
+                }
               }
               if (sessionError != null) {
                 Error.throwWithStackTrace(sessionError!, sessionStack!);

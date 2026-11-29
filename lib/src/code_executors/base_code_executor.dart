@@ -36,6 +36,7 @@ abstract class BaseCodeExecutor {
     this.errorRetryAttempts = 2,
     List<(String, String)>? codeBlockDelimiters,
     (String, String)? executionResultDelimiters,
+    this.timeoutSeconds,
   }) : codeBlockDelimiters =
            codeBlockDelimiters ??
            const <(String, String)>[
@@ -59,6 +60,9 @@ abstract class BaseCodeExecutor {
 
   /// Delimiters used when serializing execution results.
   final (String, String) executionResultDelimiters;
+
+  /// Fallback timeout in seconds for code execution, or `null` for no limit.
+  final int? timeoutSeconds;
 
   /// Executes a command request directly.
   Future<CodeExecutionResult> execute(CodeExecutionRequest request);

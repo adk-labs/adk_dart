@@ -3,7 +3,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import '../agents/invocation_context.dart';
 import 'base_code_executor.dart';
@@ -53,7 +52,7 @@ abstract class VertexCodeInterpreterClient {
   });
 }
 
-/// Code executor that uses Vertex code interpreter or local fallback.
+/// Code executor that uses Vertex code interpreter.
 @Deprecated(
   'VertexAiCodeExecutor is deprecated because Vertex AI Code Interpreter '
   'extension is being deprecated. Please use AgentEngineSandboxCodeExecutor '
@@ -61,8 +60,16 @@ abstract class VertexCodeInterpreterClient {
 )
 class VertexAiCodeExecutor extends BaseCodeExecutor {
   /// Creates a Vertex AI code executor.
-  VertexAiCodeExecutor({this.resourceName, VertexCodeInterpreterClient? client})
-    : _client = client;
+  VertexAiCodeExecutor({
+    this.resourceName,
+    VertexCodeInterpreterClient? client,
+    super.optimizeDataFile = false,
+    super.stateful = false,
+    super.errorRetryAttempts = 2,
+    super.codeBlockDelimiters,
+    super.executionResultDelimiters,
+    super.timeoutSeconds,
+  }) : _client = client;
 
   /// Optional Vertex resource name.
   final String? resourceName;
@@ -71,25 +78,10 @@ class VertexAiCodeExecutor extends BaseCodeExecutor {
   /// Executes a raw command.
   @override
   Future<CodeExecutionResult> execute(CodeExecutionRequest request) async {
-    if (_client != null) {
-      final Map<String, Object?> response = await _executeCodeInterpreter(
-        _getCodeWithImports(request.command),
-      );
-      return _parseInterpreterResponse(response);
-    }
-
-    final ProcessResult result = await Process.run(
-      _pythonBinary(),
-      <String>['-c', _getCodeWithImports(request.command)],
-      workingDirectory: request.workingDirectory,
-      environment: request.environment,
+    final Map<String, Object?> response = await _executeCodeInterpreter(
+      _getCodeWithImports(request.command),
     );
-
-    return CodeExecutionResult(
-      exitCode: result.exitCode,
-      stdout: '${result.stdout}',
-      stderr: '${result.stderr}',
-    );
+    return _parseInterpreterResponse(response);
   }
 
   /// Executes code with optional input files and execution session.
@@ -98,65 +90,16 @@ class VertexAiCodeExecutor extends BaseCodeExecutor {
     InvocationContext invocationContext,
     CodeExecutionInput codeExecutionInput,
   ) async {
-    if (_client != null) {
-      final Map<String, Object?> response = await _executeCodeInterpreter(
-        _getCodeWithImports(codeExecutionInput.code),
-        codeExecutionInput.inputFiles,
-        codeExecutionInput.executionId,
-      );
-      return _parseInterpreterResponse(response);
+    for (final CodeExecutionFile inputFile in codeExecutionInput.inputFiles) {
+      _validateRelativeFileName(inputFile.name);
     }
 
-    final Directory tempDirectory = await Directory.systemTemp.createTemp(
-      'adk_vertex_exec_',
+    final Map<String, Object?> response = await _executeCodeInterpreter(
+      _getCodeWithImports(codeExecutionInput.code),
+      codeExecutionInput.inputFiles,
+      codeExecutionInput.executionId,
     );
-
-    final Set<String> inputNames = <String>{};
-    try {
-      for (final CodeExecutionFile inputFile in codeExecutionInput.inputFiles) {
-        inputNames.add(inputFile.name);
-        final File output = File('${tempDirectory.path}/${inputFile.name}');
-        await output.parent.create(recursive: true);
-        await output.writeAsBytes(_contentToBytes(inputFile.content));
-      }
-
-      final ProcessResult result = await Process.run(_pythonBinary(), <String>[
-        '-c',
-        _getCodeWithImports(codeExecutionInput.code),
-      ], workingDirectory: tempDirectory.path);
-
-      final List<CodeExecutionFile> outputFiles = <CodeExecutionFile>[];
-      await for (final FileSystemEntity entity in tempDirectory.list(
-        recursive: true,
-      )) {
-        if (entity is! File) {
-          continue;
-        }
-        final String relativeName = entity.path.substring(
-          tempDirectory.path.length + 1,
-        );
-        if (inputNames.contains(relativeName)) {
-          continue;
-        }
-        final List<int> bytes = await entity.readAsBytes();
-        outputFiles.add(
-          CodeExecutionFile(
-            name: relativeName,
-            content: bytes,
-            mimeType: _detectMimeType(relativeName),
-          ),
-        );
-      }
-
-      return CodeExecutionResult(
-        exitCode: result.exitCode,
-        stdout: '${result.stdout}',
-        stderr: '${result.stderr}',
-        outputFiles: outputFiles,
-      );
-    } finally {
-      await tempDirectory.delete(recursive: true);
-    }
+    return _parseInterpreterResponse(response);
   }
 
   Future<Map<String, Object?>> _executeCodeInterpreter(
@@ -230,21 +173,20 @@ class VertexAiCodeExecutor extends BaseCodeExecutor {
     }
     return 'application/octet-stream';
   }
+}
 
-  String _pythonBinary() {
-    for (final String candidate in <String>['python3', 'python']) {
-      try {
-        final ProcessResult probe = Process.runSync(candidate, <String>[
-          '--version',
-        ]);
-        if (probe.exitCode == 0) {
-          return candidate;
-        }
-      } catch (_) {
-        // Try next candidate.
-      }
+void _validateRelativeFileName(String rawName) {
+  final String normalized = rawName.replaceAll('\\', '/').trim();
+  if (normalized.isEmpty ||
+      normalized.contains('\u0000') ||
+      normalized.startsWith('/') ||
+      RegExp(r'^[a-zA-Z]:([/\\]|$)').hasMatch(normalized)) {
+    throw ArgumentError('Invalid input file name: "$rawName".');
+  }
+  for (final String segment in normalized.split('/')) {
+    if (segment.isEmpty || segment == '.' || segment == '..') {
+      throw ArgumentError('Invalid input file name: "$rawName".');
     }
-    return 'python3';
   }
 }
 
@@ -262,8 +204,11 @@ String _asString(Object? value) {
 }
 
 List<Object?> _asObjectList(Object? value) {
+  if (value is List<Object?>) {
+    return value;
+  }
   if (value is List) {
-    return List<Object?>.from(value);
+    return value.cast<Object?>();
   }
   return const <Object?>[];
 }
@@ -279,18 +224,4 @@ Map<String, Object?> _asMap(Object? value) {
     );
   }
   return <String, Object?>{};
-}
-
-List<int> _contentToBytes(Object content) {
-  if (content is List<int>) {
-    return content;
-  }
-  if (content is String) {
-    try {
-      return base64Decode(content);
-    } catch (_) {
-      return utf8.encode(content);
-    }
-  }
-  return utf8.encode('$content');
 }

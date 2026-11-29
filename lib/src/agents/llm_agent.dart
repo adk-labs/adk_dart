@@ -174,6 +174,10 @@ class LlmAgent extends BaseAgent {
   /// rebuild them for the cloned agent and its own sub-agents.
   List<BaseTool> _constructedModeTools = <BaseTool>[];
 
+  /// Mode-derived tools auto-built for this agent.
+  List<BaseTool> get constructedModeTools =>
+      List<BaseTool>.unmodifiable(_constructedModeTools);
+
   /// Subclass custom fields resolved via `modelFields` and validation aliases.
   final Map<String, Object?> customFields = <String, Object?>{};
 

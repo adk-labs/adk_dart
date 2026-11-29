@@ -296,7 +296,7 @@ class OpenSandboxEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     String? workingDir,
     Map<String, String>? envVars,
     Context? ctx,

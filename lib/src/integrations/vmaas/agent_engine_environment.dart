@@ -579,15 +579,16 @@ class AgentEngineEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration timeout = const Duration(seconds: 30),
+    Duration? timeout = const Duration(seconds: 30),
     String? workingDir,
     Map<String, String>? envVars,
     Context? ctx,
   }) async {
     await initialize(ctx: ctx);
-    final Duration effectiveTimeout = timeout > maxExecutionTimeout
+    final Duration resolvedTimeout = timeout ?? const Duration(seconds: 30);
+    final Duration effectiveTimeout = resolvedTimeout > maxExecutionTimeout
         ? maxExecutionTimeout
-        : timeout;
+        : resolvedTimeout;
     final String effectiveWorkingDir = workingDir ?? this.workingDir.path;
     final String wrappedCommand = _wrapCommandWithEnvAndWorkingDir(
       command: command,

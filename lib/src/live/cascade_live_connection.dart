@@ -475,6 +475,9 @@ class CascadeLiveConnection extends BaseLlmConnection {
             _errorStackTrace ?? StackTrace.current,
           );
         }
+        if (_closed) {
+          throw CascadeConnectionClosedException();
+        }
         return;
       }
       yield item;
@@ -550,12 +553,18 @@ class CascadeLiveConnection extends BaseLlmConnection {
             .call(_drainAudio(first))
             .listen(
               (IngressEvent ingressEvent) {
-                chain = chain.then((_) async {
-                  if (_closed) {
-                    return;
-                  }
-                  await _onIngressEvent(ingressEvent);
-                });
+                chain = chain
+                    .then((_) async {
+                      if (_closed) {
+                        return;
+                      }
+                      await _onIngressEvent(ingressEvent);
+                    })
+                    .catchError((Object error, StackTrace stackTrace) {
+                      if (!segmentDone.isCompleted) {
+                        segmentDone.completeError(error, stackTrace);
+                      }
+                    });
               },
               onError: (Object error, StackTrace stackTrace) {
                 chain = chain.then((_) {
