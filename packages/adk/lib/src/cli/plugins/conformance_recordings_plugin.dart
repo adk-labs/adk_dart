@@ -1,6 +1,8 @@
 /// Runtime plugin that records conformance LLM and tool interactions.
 library;
 
+import 'dart:io';
+
 import 'package:adk_dart/src/agents/callback_context.dart';
 import 'package:adk_dart/src/agents/invocation_context.dart';
 import 'package:adk_dart/src/agents/readonly_context.dart';
@@ -9,6 +11,7 @@ import 'package:adk_dart/src/models/llm_response.dart';
 import 'package:adk_dart/src/plugins/base_plugin.dart';
 import 'package:adk_dart/src/tools/base_tool.dart';
 import 'package:adk_dart/src/tools/tool_context.dart';
+import 'package:adk_dart/src/types/content.dart';
 import 'package:adk_dart/src/utils/yaml_utils.dart';
 import 'conformance_recordings_schema.dart';
 
@@ -39,6 +42,17 @@ class ConformanceRecordingsPlugin extends BasePlugin {
       <String, _InvocationRecordingState>{};
 
   @override
+  Future<Content?> beforeRunCallback({
+    required InvocationContext invocationContext,
+  }) async {
+    final CallbackContext context = CallbackContext(invocationContext);
+    if (_isRecordModeOn(context)) {
+      _createInvocationState(context);
+    }
+    return null;
+  }
+
+  @override
   Future<void> afterRunCallback({
     required InvocationContext invocationContext,
   }) async {
@@ -62,8 +76,11 @@ class ConformanceRecordingsPlugin extends BasePlugin {
         }
       }
 
-      dumpPydanticToYaml(
+      final ConformanceJson payload = _stripHttpOptionsFromRecordings(
         state.recordings.toJson(),
+      );
+      dumpPydanticToYaml(
+        payload,
         '${state.testCasePath}/${_recordingsFileName(context)}',
         sortKeys: false,
       );
@@ -186,6 +203,25 @@ class ConformanceRecordingsPlugin extends BasePlugin {
     return null;
   }
 
+  @override
+  Future<Map<String, dynamic>?> onToolErrorCallback({
+    required BaseTool tool,
+    required Map<String, dynamic> toolArgs,
+    required ToolContext toolContext,
+    required Exception error,
+  }) async {
+    if (!_isRecordModeOn(toolContext)) {
+      return null;
+    }
+    final _InvocationRecordingState? state = _getInvocationState(toolContext);
+    if (state == null) {
+      throw StateError(
+        'Recording state not initialized. Ensure beforeRunCallback created it.',
+      );
+    }
+    return null;
+  }
+
   bool _isRecordModeOn(ReadonlyContext callbackContext) {
     final Object? rawConfig = callbackContext.state['_adk_recordings_config'];
     if (rawConfig is! Map) {
@@ -213,15 +249,17 @@ class ConformanceRecordingsPlugin extends BasePlugin {
     final String recordingsPath =
         '$testCasePath/${_recordingsFileName(context)}';
     ConformanceRecordings recordings = ConformanceRecordings();
-    try {
-      final Object? decoded = loadYamlFile(recordingsPath);
-      if (decoded is Map) {
-        recordings = ConformanceRecordings.fromJson(
-          asConformanceObjectMap(decoded),
-        );
+    if (File(recordingsPath).existsSync()) {
+      try {
+        final Object? decoded = loadYamlFile(recordingsPath);
+        if (decoded is Map) {
+          recordings = ConformanceRecordings.fromJson(
+            asConformanceObjectMap(decoded),
+          );
+        }
+      } on Exception {
+        recordings = ConformanceRecordings();
       }
-    } on Exception {
-      recordings = ConformanceRecordings();
     }
 
     final _InvocationRecordingState state = _InvocationRecordingState(
@@ -237,8 +275,42 @@ class ConformanceRecordingsPlugin extends BasePlugin {
     final ConformanceJson config = asConformanceObjectMap(
       context.state['_adk_recordings_config'],
     );
-    return '${config['streaming_mode'] ?? 'none'}' == 'sse'
-        ? 'generated-recordings-sse.yaml'
-        : 'generated-recordings.yaml';
+    final String streamingMode = '${config['streaming_mode'] ?? 'none'}';
+    if (streamingMode == 'sse') {
+      return 'generated-recordings-sse.yaml';
+    }
+    if (streamingMode == 'none') {
+      return 'generated-recordings.yaml';
+    }
+    throw ArgumentError.value(
+      streamingMode,
+      'streaming_mode',
+      'Unsupported streaming mode',
+    );
+  }
+
+  ConformanceJson _stripHttpOptionsFromRecordings(ConformanceJson payload) {
+    final Object? rawRecordings = payload['recordings'];
+    if (rawRecordings is! List) {
+      return payload;
+    }
+    for (final Object? entry in rawRecordings) {
+      if (entry is! Map) {
+        continue;
+      }
+      final Object? llmRecording = entry['llm_recording'];
+      if (llmRecording is! Map) {
+        continue;
+      }
+      final Object? llmRequest = llmRecording['llm_request'];
+      if (llmRequest is! Map) {
+        continue;
+      }
+      final Object? reqConfig = llmRequest['config'];
+      if (reqConfig is Map) {
+        reqConfig.remove('http_options');
+      }
+    }
+    return payload;
   }
 }

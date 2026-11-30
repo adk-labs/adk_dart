@@ -492,7 +492,7 @@ Object? _authCredentialToPrimitive(AuthCredential credential) {
                 'authUri': serviceAccount.serviceAccountCredential!.authUri,
                 'tokenUri': serviceAccount.serviceAccountCredential!.tokenUri,
               },
-        'scopes': List<String>.from(serviceAccount.scopes),
+        'scopes': List<String>.from(serviceAccount.scopes ?? const <String>[]),
         'useDefaultCredential': serviceAccount.useDefaultCredential,
         'useIdToken': serviceAccount.useIdToken,
         'audience': serviceAccount.audience,

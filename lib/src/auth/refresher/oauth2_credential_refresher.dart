@@ -126,7 +126,8 @@ class OAuth2CredentialRefresher extends BaseCredentialRefresher {
       tokenEndpoint: tokenEndpoint,
       clientId: clientId,
       clientSecret: oauth2.clientSecret,
-      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
+      tokenEndpointAuthMethod:
+          oauth2.tokenEndpointAuthMethod ?? 'client_secret_basic',
       formParams: <String, String>{
         'grant_type': 'refresh_token',
         'refresh_token': refreshToken,

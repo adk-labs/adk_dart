@@ -1,11 +1,14 @@
 /// Runtime plugin that replays recorded conformance tool interactions.
 library;
 
+import 'dart:io';
+
 import 'package:adk_dart/src/agents/callback_context.dart';
 import 'package:adk_dart/src/agents/context.dart';
 import 'package:adk_dart/src/agents/invocation_context.dart';
 import 'package:adk_dart/src/agents/readonly_context.dart';
 import 'package:adk_dart/src/plugins/base_plugin.dart';
+import 'package:adk_dart/src/tools/agent_tool.dart';
 import 'package:adk_dart/src/tools/base_tool.dart';
 import 'package:adk_dart/src/tools/tool_context.dart';
 import 'package:adk_dart/src/types/content.dart';
@@ -78,14 +81,6 @@ class ConformanceReplayPlugin extends BasePlugin {
       return null;
     }
 
-    if (tool.name == 'exit_loop') {
-      final Object? result = await tool.run(
-        args: toolArgs,
-        toolContext: toolContext,
-      );
-      return result is Map<String, dynamic> ? result : <String, dynamic>{};
-    }
-
     final _InvocationReplayState state =
         _getInvocationState(toolContext) ?? _loadInvocationState(toolContext);
     final ConformanceToolRecording recording =
@@ -95,6 +90,9 @@ class ConformanceReplayPlugin extends BasePlugin {
           tool.name,
           toolArgs,
         );
+    if (tool is! AgentTool) {
+      await tool.run(args: toolArgs, toolContext: toolContext);
+    }
     final ConformanceJson? toolResponse = recording.toolResponse;
     if (toolResponse == null) {
       throw ReplayVerificationError(
@@ -152,6 +150,9 @@ class ConformanceReplayPlugin extends BasePlugin {
     }
 
     final String recordingsPath = '$caseDir/${_recordingsFileName(config)}';
+    if (!File(recordingsPath).existsSync()) {
+      throw ReplayConfigError('Recordings file not found: $recordingsPath');
+    }
     final Object? decoded = loadYamlFile(recordingsPath);
     if (decoded is! Map) {
       throw ReplayConfigError(
@@ -224,8 +225,13 @@ class ConformanceReplayPlugin extends BasePlugin {
   }
 
   String _recordingsFileName(ConformanceJson config) {
-    return '${config['streaming_mode'] ?? 'none'}' == 'sse'
-        ? 'generated-recordings-sse.yaml'
-        : 'generated-recordings.yaml';
+    final String streamingMode = '${config['streaming_mode'] ?? 'none'}';
+    if (streamingMode == 'sse') {
+      return 'generated-recordings-sse.yaml';
+    }
+    if (streamingMode == 'none') {
+      return 'generated-recordings.yaml';
+    }
+    throw ReplayConfigError('Unsupported streaming mode: $streamingMode');
   }
 }

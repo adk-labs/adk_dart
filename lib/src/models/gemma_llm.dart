@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
-import 'base_llm.dart';
 import 'google_llm.dart';
 import 'lite_llm.dart';
 import 'llm_request.dart';
@@ -13,30 +12,176 @@ import 'llm_response.dart';
 import '../types/content.dart';
 import '../utils/variant_utils.dart';
 
-/// Gemma model adapter implemented on top of Gemini transport behavior.
+/// Parsed inline Gemma function call payload.
+class GemmaFunctionCallModel {
+  /// Creates a parsed Gemma function call model.
+  GemmaFunctionCallModel({required this.name, required this.parameters});
+
+  /// Function name to invoke.
+  final String name;
+
+  /// Function argument map.
+  final Map<String, dynamic> parameters;
+
+  /// Parses a [GemmaFunctionCallModel] from a decoded JSON [json] map.
+  ///
+  /// Accepts both `name`/`function` and `parameters`/`args` aliases.
+  factory GemmaFunctionCallModel.fromJson(Map<String, Object?> json) {
+    final String? name = _asNullableString(json['name'] ?? json['function']);
+    final Map<String, dynamic>? parameters = _asStringDynamicMap(
+      json['parameters'] ?? json['args'],
+    );
+    if (name == null || parameters == null) {
+      throw const FormatException(
+        'Invalid Gemma function call JSON: expected name/function and parameters/args.',
+      );
+    }
+    return GemmaFunctionCallModel(name: name, parameters: parameters);
+  }
+}
+
+/// Mixin providing function calling support for Gemma 3 models.
+///
+/// Gemma 3 models do not have native function calling support, so this mixin:
+/// 1. Converts function declarations into system instruction prompts.
+/// 2. Converts function call/response parts into text in conversation history.
+/// 3. Extracts function calls from model text responses.
+mixin GemmaFunctionCallingMixin {
+  /// Moves tool declarations into system instructions and converts function
+  /// call/response parts into text in [llmRequest].
+  void moveFunctionCallsIntoSystemInstruction(LlmRequest llmRequest) {
+    final List<Content> transformed = <Content>[];
+    for (final Content content in llmRequest.contents) {
+      final _ConvertedGemmaContent converted = _convertContentPartsForGemma(
+        content,
+      );
+      if (converted.hasFunctionResponsePart) {
+        if (converted.parts.isNotEmpty) {
+          transformed.add(Content(role: 'user', parts: converted.parts));
+        }
+      } else if (converted.hasFunctionCallPart) {
+        if (converted.parts.isNotEmpty) {
+          transformed.add(Content(role: 'model', parts: converted.parts));
+        }
+      } else {
+        transformed.add(content.copyWith());
+      }
+    }
+    llmRequest.contents = transformed;
+
+    final List<ToolDeclaration>? tools = llmRequest.config.tools;
+    if (tools == null || tools.isEmpty) {
+      return;
+    }
+
+    final List<FunctionDeclaration> declarations = <FunctionDeclaration>[];
+    for (final ToolDeclaration tool in tools) {
+      if (tool.functionDeclarations.isNotEmpty) {
+        declarations.addAll(tool.functionDeclarations);
+      }
+    }
+
+    final String instruction = _buildGemmaFunctionSystemInstruction(
+      declarations,
+    );
+    if (instruction.isNotEmpty) {
+      llmRequest.appendInstructions(<String>[instruction]);
+    }
+    llmRequest.config.tools = <ToolDeclaration>[];
+  }
+
+  /// Extracts inline JSON function calls from [llmResponse] text parts.
+  void extractFunctionCallsFromResponse(LlmResponse llmResponse) {
+    if (llmResponse.partial == true || llmResponse.turnComplete == true) {
+      return;
+    }
+
+    final Content? content = llmResponse.content;
+    if (content == null || content.parts.length != 1) {
+      return;
+    }
+    final String? responseText = content.parts.first.text;
+    if (responseText == null || responseText.isEmpty) {
+      return;
+    }
+
+    try {
+      String? jsonCandidate;
+      final RegExp markdownBlockPattern = RegExp(
+        r'```(?:(json|tool_code))?\s*(.*?)\s*```',
+        dotAll: true,
+      );
+      final RegExpMatch? blockMatch = markdownBlockPattern.firstMatch(
+        responseText,
+      );
+      if (blockMatch != null) {
+        jsonCandidate = (blockMatch.group(2) ?? '').trim();
+      } else {
+        jsonCandidate = _getLastValidJsonSubstring(responseText);
+      }
+
+      if (jsonCandidate == null || jsonCandidate.isEmpty) {
+        return;
+      }
+
+      final Object? decoded = jsonDecode(jsonCandidate);
+      if (decoded is! Map) {
+        return;
+      }
+
+      final GemmaFunctionCallModel parsed = GemmaFunctionCallModel.fromJson(
+        decoded.map((Object? key, Object? value) => MapEntry('$key', value)),
+      );
+      content.parts = <Part>[
+        Part.fromFunctionCall(name: parsed.name, args: parsed.parameters),
+      ];
+    } on FormatException catch (error, stackTrace) {
+      developer.log(
+        'Error attempting to parse JSON into function call. Leaving as text response.',
+        name: 'adk_dart.models.gemma_llm',
+        level: 500,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    } catch (error, stackTrace) {
+      developer.log(
+        'Error processing Gemma function call response.',
+        name: 'adk_dart.models.gemma_llm',
+        level: 900,
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+}
+
+/// Integration for Gemma 3 models exposed via the Gemini API.
 ///
 /// ```dart
-/// final model = GemmaLlm(model: 'gemma-3-27b-it');
+/// final model = Gemma(model: 'gemma-3-27b-it');
 /// final agent = LlmAgent(
 ///   name: 'gemma_agent',
 ///   model: model,
 ///   instruction: 'Help the user with coding questions.',
 /// );
 /// ```
-class GemmaLlm extends BaseLlm {
+class Gemma extends Gemini with GemmaFunctionCallingMixin {
   /// Creates a Gemma adapter for [model].
-  GemmaLlm({super.model = 'gemma-3-27b-it', GeminiGenerateHook? generateHook})
-    : _delegate = Gemini(
-        model: model,
-        apiBackendOverride: GoogleLLMVariant.geminiApi,
-        generateHook: generateHook,
-      );
+  Gemma({
+    super.model = 'gemma-3-27b-it',
+    super.speechConfig,
+    super.retryOptions,
+    super.environment,
+    super.generateHook,
+    super.useInteractionsApi,
+  }) : super(apiBackendOverride: GoogleLLMVariant.geminiApi);
 
-  final Gemini _delegate;
+  @override
+  GoogleLLMVariant get apiBackend => GoogleLLMVariant.geminiApi;
 
   /// Regex patterns supported by this adapter.
   static List<RegExp> supportedModels() {
-    return <RegExp>[RegExp(r'gemma-(3|4).*'), RegExp(r'gemma-.*')];
+    return <RegExp>[RegExp(r'gemma-.*')];
   }
 
   /// Generates responses from Gemma-compatible requests.
@@ -52,33 +197,36 @@ class GemmaLlm extends BaseLlm {
     final String? targetModel = prepared.model;
     if (targetModel == null || !targetModel.startsWith('gemma-')) {
       throw ArgumentError(
-        'Requesting a non-Gemma model ($targetModel) with GemmaLlm is not supported.',
+        'Requesting a non-Gemma model ($targetModel) with Gemma is not supported.',
       );
     }
 
     final bool isGemma4 = targetModel.startsWith('gemma-4');
     if (!isGemma4) {
-      _moveFunctionCallsIntoSystemInstruction(prepared);
+      moveFunctionCallsIntoSystemInstruction(prepared);
       _moveSystemInstructionToInitialUserMessage(prepared);
     }
 
-    await for (final LlmResponse response in _delegate.generateContent(
+    await for (final LlmResponse response in super.generateContent(
       prepared,
       stream: stream,
     )) {
       if (!isGemma4) {
-        _extractFunctionCallsFromResponse(response);
+        extractFunctionCallsFromResponse(response);
       }
       yield response;
     }
   }
 }
 
+/// Backwards-compatible alias for [Gemma].
+typedef GemmaLlm = Gemma;
+
 /// Integration for Gemma 3 models running locally via Ollama.
 ///
 /// This class is for Gemma 3 only. For Gemma 4 and later on Ollama, use
 /// [LiteLlm] directly (e.g., `LiteLlm(model: 'ollama_chat/gemma4:<size>')`).
-class Gemma3Ollama extends LiteLlm {
+class Gemma3Ollama extends LiteLlm with GemmaFunctionCallingMixin {
   /// Creates a Gemma 3 Ollama adapter for [model].
   Gemma3Ollama({
     super.model = 'ollama/gemma3:12b',
@@ -101,55 +249,16 @@ class Gemma3Ollama extends LiteLlm {
     bool stream = false,
   }) async* {
     final LlmRequest prepared = request.sanitizedForModelCall();
-    _moveFunctionCallsIntoSystemInstruction(prepared);
+    moveFunctionCallsIntoSystemInstruction(prepared);
 
     await for (final LlmResponse response in super.generateContent(
       prepared,
       stream: stream,
     )) {
-      _extractFunctionCallsFromResponse(response);
+      extractFunctionCallsFromResponse(response);
       yield response;
     }
   }
-}
-
-void _moveFunctionCallsIntoSystemInstruction(LlmRequest llmRequest) {
-  final List<Content> transformed = <Content>[];
-  for (final Content content in llmRequest.contents) {
-    final _ConvertedGemmaContent converted = _convertContentPartsForGemma(
-      content,
-    );
-    if (converted.hasFunctionResponsePart) {
-      if (converted.parts.isNotEmpty) {
-        transformed.add(Content(role: 'user', parts: converted.parts));
-      }
-    } else if (converted.hasFunctionCallPart) {
-      if (converted.parts.isNotEmpty) {
-        transformed.add(Content(role: 'model', parts: converted.parts));
-      }
-    } else {
-      transformed.add(content.copyWith());
-    }
-  }
-  llmRequest.contents = transformed;
-
-  final List<ToolDeclaration>? tools = llmRequest.config.tools;
-  if (tools == null || tools.isEmpty) {
-    return;
-  }
-
-  final List<FunctionDeclaration> declarations = <FunctionDeclaration>[];
-  for (final ToolDeclaration tool in tools) {
-    if (tool.functionDeclarations.isNotEmpty) {
-      declarations.addAll(tool.functionDeclarations);
-    }
-  }
-
-  final String instruction = _buildGemmaFunctionSystemInstruction(declarations);
-  if (instruction.isNotEmpty) {
-    llmRequest.appendInstructions(<String>[instruction]);
-  }
-  llmRequest.config.tools = <ToolDeclaration>[];
 }
 
 void _moveSystemInstructionToInitialUserMessage(LlmRequest llmRequest) {
@@ -255,7 +364,10 @@ _ConvertedGemmaContent _convertContentPartsForGemma(Content content) {
 }
 
 String _functionResponseToJson(Map<String, Object?>? response) {
-  final Object? normalized = _toJsonEncodable(response ?? const <String, Object?>{});
+  if (response == null) {
+    return 'null';
+  }
+  final Object? normalized = _toJsonEncodable(response);
   final String encoded = jsonEncode(normalized);
   return _escapeLoneSurrogates(encoded);
 }
@@ -350,6 +462,12 @@ String _buildGemmaFunctionSystemInstruction(
         if (declaration.parameters.isNotEmpty) {
           value['parameters'] = declaration.parameters;
         }
+        if (declaration.response != null && declaration.response!.isNotEmpty) {
+          value['response'] = declaration.response;
+        }
+        if (declaration.behavior != null) {
+          value['behavior'] = declaration.behavior!.name;
+        }
         return jsonEncode(value);
       })
       .toList(growable: false);
@@ -360,65 +478,6 @@ String _buildGemmaFunctionSystemInstruction(
       'When you call a function, you MUST respond in the format of: '
       '{"name": function name, "parameters": dictionary of argument name and its value}\n'
       'When you call a function, you MUST NOT include any other text in the response.\n';
-}
-
-void _extractFunctionCallsFromResponse(LlmResponse llmResponse) {
-  if (llmResponse.partial == true || llmResponse.turnComplete == true) {
-    return;
-  }
-
-  final Content? content = llmResponse.content;
-  if (content == null || content.parts.length != 1) {
-    return;
-  }
-  final String? responseText = content.parts.first.text;
-  if (responseText == null || responseText.isEmpty) {
-    return;
-  }
-
-  try {
-    String? jsonCandidate;
-    final RegExp markdownBlockPattern = RegExp(
-      r'```(?:(json|tool_code))?\s*(.*?)\s*```',
-      dotAll: true,
-    );
-    final RegExpMatch? blockMatch = markdownBlockPattern.firstMatch(
-      responseText,
-    );
-    if (blockMatch != null) {
-      jsonCandidate = (blockMatch.group(2) ?? '').trim();
-    } else {
-      jsonCandidate = _getLastValidJsonSubstring(responseText);
-    }
-
-    if (jsonCandidate == null || jsonCandidate.isEmpty) {
-      return;
-    }
-
-    final Object? decoded = jsonDecode(jsonCandidate);
-    if (decoded is! Map) {
-      return;
-    }
-
-    final String? name = _asNullableString(
-      decoded['name'] ?? decoded['function'],
-    );
-    final Map<String, dynamic>? parameters = _asStringDynamicMap(
-      decoded['parameters'] ?? decoded['args'],
-    );
-    if (name == null || parameters == null) {
-      return;
-    }
-
-    content.parts = <Part>[Part.fromFunctionCall(name: name, args: parameters)];
-  } catch (error, stackTrace) {
-    developer.log(
-      'Error processing Gemma function call response.',
-      name: 'adk_dart.models.gemma_llm',
-      error: error,
-      stackTrace: stackTrace,
-    );
-  }
 }
 
 String? _getLastValidJsonSubstring(String text) {
@@ -461,7 +520,6 @@ int? _findJsonObjectEndIndex(String text, int startIndex) {
     }
 
     if (charCode == 0x5c) {
-      // \
       if (inString) {
         escape = true;
       }
@@ -469,7 +527,6 @@ int? _findJsonObjectEndIndex(String text, int startIndex) {
     }
 
     if (charCode == 0x22) {
-      // "
       inString = !inString;
       continue;
     }
@@ -479,12 +536,10 @@ int? _findJsonObjectEndIndex(String text, int startIndex) {
     }
 
     if (charCode == 0x7b) {
-      // {
       depth += 1;
       continue;
     }
     if (charCode == 0x7d) {
-      // }
       depth -= 1;
       if (depth == 0) {
         return i;

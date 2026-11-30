@@ -7,6 +7,7 @@ import 'dart:developer' as developer;
 import '../tools/computer_use/computer_use_toolset.dart';
 import '../tools/load_artifacts_tool.dart';
 import '../types/content.dart';
+import '../utils/gcp_metadata.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../utils/streaming_utils.dart';
@@ -187,6 +188,15 @@ class Gemini extends BaseLlm {
   /// Resolved backend variant used for requests.
   GoogleLLMVariant get apiBackend =>
       apiBackendOverride ?? getGoogleLlmVariant(environment: environment);
+
+  /// Resolves GCP metadata client defaults (such as `project`) when running on
+  /// GCP with enterprise/Vertex AI mode enabled.
+  Future<Map<String, Object?>> resolveGcpClientDefaults() {
+    return getGcpClientDefaults(
+      clientKwargs: clientKwargs,
+      environment: environment,
+    );
+  }
 
   @override
   bool get supportsDynamicInstructionRouting => !useInteractionsApi;

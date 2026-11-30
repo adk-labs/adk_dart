@@ -4,10 +4,13 @@ library;
 import 'dart:convert';
 
 import '../agents/base_agent.dart';
+import '../agents/common_configs.dart';
+import '../agents/config_agent_utils.dart';
 import '../agents/context_cache_config.dart';
 import '../agents/invocation_context.dart';
 import '../agents/llm_agent.dart';
 import '../agents/remote_a2a_agent.dart';
+import '../agents/run_config.dart';
 import '../apps/app.dart';
 import '../apps/llm_event_summarizer.dart';
 import '../errors/input_validation_error.dart';
@@ -24,8 +27,10 @@ import '../runners/runner.dart';
 import '../sessions/in_memory_session_service.dart';
 import '../sessions/state.dart';
 import '../types/content.dart';
+import '../utils/variant_utils.dart';
 import '../workflow/workflow.dart';
 import 'base_tool.dart';
+import 'tool_configs.dart';
 import '_forwarding_artifact_service.dart';
 import 'tool_context.dart';
 
@@ -456,6 +461,69 @@ Map<String, dynamic> _defaultTaskInputSchema() {
   };
 }
 
+/// Configuration model for [AgentTool].
+class AgentToolConfig extends BaseToolConfig {
+  /// Creates an [AgentTool] configuration.
+  AgentToolConfig({
+    required this.agent,
+    this.skipSummarization = false,
+    this.includePlugins = true,
+    this.propagateGroundingMetadata = false,
+    super.extras,
+  });
+
+  /// Target agent reference (`AgentRefConfig`, path, code, or [BaseAgent]).
+  final Object agent;
+
+  /// Whether model-side summarization is skipped after tool execution.
+  final bool skipSummarization;
+
+  /// Whether parent runner plugins are inherited by the child runner.
+  final bool includePlugins;
+
+  /// Whether child grounding metadata is made available to the parent response.
+  final bool propagateGroundingMetadata;
+
+  /// Decodes an [AgentToolConfig] from JSON/YAML [json] map.
+  factory AgentToolConfig.fromJson(Map<String, Object?> json) {
+    final Object? rawAgent = json['agent'];
+    if (rawAgent == null) {
+      throw ArgumentError('AgentToolConfig requires an `agent` field.');
+    }
+    final Object agentRef = rawAgent is Map
+        ? AgentRefConfig.fromJson(
+            rawAgent.map((Object? k, Object? v) => MapEntry('$k', v)),
+          )
+        : rawAgent;
+    return AgentToolConfig(
+      agent: agentRef,
+      skipSummarization:
+          (json['skip_summarization'] ?? json['skipSummarization']) == true,
+      includePlugins:
+          (json['include_plugins'] ?? json['includePlugins']) as bool? ?? true,
+      propagateGroundingMetadata:
+          (json['propagate_grounding_metadata'] ??
+              json['propagateGroundingMetadata']) ==
+          true,
+    );
+  }
+
+  /// Encodes this config into a JSON-compatible map.
+  Map<String, Object?> toJson() {
+    final Object serializedAgent = switch (agent) {
+      AgentRefConfig ref => ref.toJson(),
+      BaseAgent baseAgent => baseAgent.name,
+      _ => agent,
+    };
+    return <String, Object?>{
+      'agent': serializedAgent,
+      'skip_summarization': skipSummarization,
+      'include_plugins': includePlugins,
+      'propagate_grounding_metadata': propagateGroundingMetadata,
+    };
+  }
+}
+
 /// Tool adapter that executes another agent as a tool call.
 ///
 /// ```dart
@@ -493,11 +561,75 @@ class AgentTool extends BaseTool {
   @override
   final bool propagateGroundingMetadata;
 
+  /// Builds an [AgentTool] from serialized [config] (`AgentToolConfig`,
+  /// `ToolArgsConfig`, or `Map<String, Object?>`).
+  static AgentTool fromConfig(
+    Object config, {
+    String configAbsPath = '',
+    AgentConfigResolvers? resolvers,
+  }) {
+    final AgentToolConfig parsed = switch (config) {
+      AgentToolConfig c => c,
+      ToolArgsConfig c => AgentToolConfig.fromJson(c.values),
+      Map m => AgentToolConfig.fromJson(
+        m.map((Object? k, Object? v) => MapEntry('$k', v)),
+      ),
+      _ => throw ArgumentError(
+        'Unsupported AgentTool config type: ${config.runtimeType}',
+      ),
+    };
+
+    final BaseAgent resolvedAgent;
+    if (parsed.agent is BaseAgent) {
+      resolvedAgent = parsed.agent as BaseAgent;
+    } else if (parsed.agent is AgentRefConfig) {
+      resolvedAgent = resolveAgentReference(
+        parsed.agent as AgentRefConfig,
+        configAbsPath,
+        resolvers: resolvers ?? AgentConfigResolvers(),
+      );
+    } else if (parsed.agent is String) {
+      final String refStr = (parsed.agent as String).trim();
+      final bool looksLikePath =
+          refStr.contains('/') ||
+          refStr.contains(r'\') ||
+          refStr.endsWith('.yaml') ||
+          refStr.endsWith('.yml');
+      final AgentRefConfig refConfig = looksLikePath
+          ? AgentRefConfig(configPath: refStr)
+          : AgentRefConfig(code: refStr);
+      resolvedAgent = resolveAgentReference(
+        refConfig,
+        configAbsPath,
+        resolvers: resolvers ?? AgentConfigResolvers(),
+      );
+    } else {
+      throw ArgumentError(
+        'Unsupported agent reference in AgentToolConfig: ${parsed.agent}',
+      );
+    }
+
+    return AgentTool(
+      agent: resolvedAgent,
+      skipSummarization: parsed.skipSummarization,
+      includePlugins: parsed.includePlugins,
+      propagateGroundingMetadata: parsed.propagateGroundingMetadata,
+    );
+  }
+
   @override
   FunctionDeclaration? getDeclaration() {
     final Map<String, dynamic>? inputSchema = _schemaAsJsonMap(
       _getInputSchema(agent),
     );
+    final Object? outputSchema = _getOutputSchema(agent);
+    final Map<String, dynamic>? responseSchema =
+        getGoogleLlmVariant() != GoogleLLMVariant.geminiApi
+        ? (_schemaAsJsonMap(outputSchema) ??
+              <String, dynamic>{
+                'type': outputSchema != null ? 'object' : 'string',
+              })
+        : null;
     return FunctionDeclaration(
       name: name,
       description: description,
@@ -510,6 +642,7 @@ class AgentTool extends BaseTool {
             },
             'required': <String>['request'],
           },
+      response: responseSchema,
     );
   }
 
@@ -650,18 +783,17 @@ class AgentTool extends BaseTool {
         sessionId: session.id,
         newMessage: Content.userText(requestText),
         stateDelta: tempState.isEmpty ? null : tempState,
-        runConfig: invocationContext.runConfig,
+        runConfig: invocationContext.runConfig?.copyWith(
+          supportCfc: false,
+          streamingMode: StreamingMode.none,
+        ),
         abortSignal: toolContext.abortSignal,
       )) {
         if (toolContext.abortSignal?.aborted == true) {
           break;
         }
         if (event.actions.stateDelta.isNotEmpty) {
-          event.actions.stateDelta.forEach((String key, Object? value) {
-            if (!key.startsWith(State.tempPrefix)) {
-              toolContext.state[key] = value;
-            }
-          });
+          toolContext.state.addAll(event.actions.stateDelta);
         }
         if (event.errorMessage != null && event.errorMessage!.isNotEmpty) {
           lastErrorMessage = event.errorMessage;
@@ -679,17 +811,11 @@ class AgentTool extends BaseTool {
             }
           }
           lastContent = event.content;
-        }
-        if (event.groundingMetadata != null) {
           lastGroundingMetadata = event.groundingMetadata;
         }
       }
     } finally {
       await runner.close();
-    }
-
-    if (propagateGroundingMetadata && lastGroundingMetadata != null) {
-      toolContext.state['temp:_adk_grounding_metadata'] = lastGroundingMetadata;
     }
 
     if (pendingToolIds.isNotEmpty) {
@@ -698,6 +824,10 @@ class AgentTool extends BaseTool {
       return 'Error: agent ${agent.name} stopped waiting on unresolved '
           'long-running tool call(s) (pending call ids: $sortedIds), '
           'which AgentTool cannot resume.';
+    }
+
+    if (propagateGroundingMetadata && lastGroundingMetadata != null) {
+      toolContext.state['temp:_adk_grounding_metadata'] = lastGroundingMetadata;
     }
 
     if (lastContent == null || lastContent.parts.isEmpty) {
@@ -709,8 +839,15 @@ class AgentTool extends BaseTool {
         .map(_partToText)
         .where((String text) => text.isNotEmpty)
         .join('\n');
-    if (outputSchema != null && mergedText.isNotEmpty) {
-      return jsonDecode(mergedText);
+    if (mergedText.isEmpty) {
+      return lastErrorMessage ?? '';
+    }
+    if (outputSchema != null) {
+      final Object? decoded = jsonDecode(mergedText);
+      return validateNodeData(
+        _normalizeInputSchemaForValidation(outputSchema),
+        decoded,
+      );
     }
     return mergedText;
   }
@@ -762,14 +899,21 @@ class SingleTurnAgentTool extends AgentTool {
         ? '$baseBranch.$segment'
         : segment;
 
-    final _InlineAgentRunResult result = await _runAgentInCurrentSession(
-      agent: agent,
-      args: args,
-      toolContext: toolContext,
-      branch: toolBranch,
-      appendUserContent: true,
-      includePlugins: includePlugins,
-    );
+    final _InlineAgentRunResult result;
+    try {
+      result = await _runAgentInCurrentSession(
+        agent: agent,
+        args: args,
+        toolContext: toolContext,
+        branch: toolBranch,
+        appendUserContent: true,
+        includePlugins: includePlugins,
+      );
+    } on Exception catch (error) {
+      return <String, dynamic>{
+        'error': 'Sub-agent ${agent.name} failed: $error',
+      };
+    }
     _propagateRunResult(
       result,
       toolContext,
@@ -1183,7 +1327,11 @@ Object? _resultFromLastContent(Content? content, {Object? outputSchema}) {
       .where((String text) => text.isNotEmpty)
       .join('\n');
   if (outputSchema != null && mergedText.isNotEmpty) {
-    return jsonDecode(mergedText);
+    final Object? decoded = jsonDecode(mergedText);
+    return validateNodeData(
+      _normalizeInputSchemaForValidation(outputSchema),
+      decoded,
+    );
   }
   return mergedText;
 }
@@ -1236,11 +1384,15 @@ Object? _deepJsonValue(Object? value) {
 }
 
 String _resolveRequestText(Map<String, dynamic> args) {
-  if (args['request'] != null) {
-    return '${args['request']}';
+  if (args.containsKey('request')) {
+    return '${args['request'] ?? ''}';
   }
   if (args.isEmpty) {
     return '';
   }
-  return jsonEncode(args);
+  final List<String> sortedKeys = args.keys.toList()..sort();
+  final Map<String, dynamic> sorted = <String, dynamic>{
+    for (final String key in sortedKeys) key: args[key],
+  };
+  return jsonEncode(sorted);
 }

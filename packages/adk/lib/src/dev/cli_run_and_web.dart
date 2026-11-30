@@ -1304,12 +1304,15 @@ Object? buildConformanceRunMessageForTesting(
   Map<String, String> functionCallNameToId, {
   String? text,
 }) {
+  final Map<String, List<String>> queueMap = functionCallNameToId.map(
+    (String key, String value) => MapEntry(key, <String>[value]),
+  );
   return _buildConformanceRunMessage(
     _ConformanceUserMessage(
       text: text,
       content: content,
     ),
-    functionCallNameToId,
+    queueMap,
   );
 }
 

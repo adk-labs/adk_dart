@@ -211,12 +211,20 @@ Future<int> _runConformanceCliCommand(
         command,
         out: out,
       );
+      final int totalTests = summaries.fold<int>(
+        0,
+        (int total, _ConformanceTestSummary summary) =>
+            total + summary.totalTests,
+      );
       final int failedTests = summaries.fold<int>(
         0,
         (int total, _ConformanceTestSummary summary) =>
             total + summary.failedTests,
       );
-      return failedTests == 0 ? 0 : 1;
+      final bool anyModeEmpty = summaries.any(
+        (_ConformanceTestSummary summary) => summary.totalTests == 0,
+      );
+      return (totalTests == 0 || anyModeEmpty || failedTests > 0) ? 1 : 0;
     default:
       throw CliUsageError('Unknown conformance subcommand: $subcommand');
   }
@@ -303,7 +311,8 @@ Future<void> _recordConformanceCase(
       _extractSessionIdFromCreateSession(session) ??
       (throw StateError('Failed to create session id for conformance record.'));
 
-  final Map<String, String> functionCallNameToId = <String, String>{};
+  final Map<String, List<String>> functionCallNameToId =
+      <String, List<String>>{};
   for (
     int userMessageIndex = 0;
     userMessageIndex < testCase.spec.userMessages.length;
@@ -342,6 +351,7 @@ Future<void> _recordConformanceCase(
   final Map<String, Object?> sanitizedSession = _sanitizeConformanceSessionMap(
     updatedSession,
     keepEvents: true,
+    stripReplayConfig: false,
   );
   dumpPydanticToYaml(
     sanitizedSession,
@@ -352,7 +362,7 @@ Future<void> _recordConformanceCase(
 
 Object? _buildConformanceRunMessage(
   _ConformanceUserMessage userMessage,
-  Map<String, String> functionCallNameToId,
+  Map<String, List<String>> functionCallNameToId,
 ) {
   if (userMessage.content != null) {
     final Object? clonedContent = _deepCloneJsonValue(userMessage.content);
@@ -366,31 +376,40 @@ Object? _buildConformanceRunMessage(
       return content;
     }
     final List<Object?> parts = List<Object?>.from(content['parts']! as List);
-    if (parts.isEmpty || parts.first is! Map) {
-      return content;
-    }
-    final Map<String, Object?> firstPart = (parts.first as Map).map(
-      (Object? key, Object? value) => MapEntry('$key', value),
-    );
-    final Map<String, Object?> functionResponse = _asObjectMap(
-      firstPart['function_response'] ?? firstPart['functionResponse'],
-    );
-    final String? functionName = _emptyToNull(
-      '${functionResponse['name'] ?? ''}',
-    );
-    if (functionName == null) {
-      return content;
-    }
-    final String? functionCallId = functionCallNameToId[functionName];
-    if (functionCallId == null) {
-      throw StateError(
-        'Function response for $functionName does not match any pending function call.',
+    for (int i = 0; i < parts.length; i += 1) {
+      final Object? rawPart = parts[i];
+      if (rawPart is! Map) {
+        continue;
+      }
+      final Map<String, Object?> part = rawPart.map(
+        (Object? key, Object? value) => MapEntry('$key', value),
       );
+      final Object? rawFunctionResponse =
+          part['function_response'] ?? part['functionResponse'];
+      if (rawFunctionResponse is! Map) {
+        continue;
+      }
+      final Map<String, Object?> functionResponse = _asObjectMap(
+        rawFunctionResponse,
+      );
+      final String? functionName = _emptyToNull(
+        '${functionResponse['name'] ?? ''}',
+      );
+      if (functionName == null) {
+        continue;
+      }
+      final List<String>? queue = functionCallNameToId[functionName];
+      if (queue == null || queue.isEmpty) {
+        throw StateError(
+          'Function response for $functionName does not match any pending function call.',
+        );
+      }
+      final String functionCallId = queue.removeAt(0);
+      functionResponse['id'] = functionCallId;
+      part['function_response'] = functionResponse;
+      part['functionResponse'] = functionResponse;
+      parts[i] = part;
     }
-    functionResponse['id'] = functionCallId;
-    firstPart['function_response'] = functionResponse;
-    firstPart['functionResponse'] = functionResponse;
-    parts[0] = firstPart;
     content['parts'] = parts;
     return content;
   }
@@ -529,7 +548,8 @@ Future<_ConformanceCaseResult> _runConformanceLiveCase(
     sessionId =
         _extractSessionIdFromCreateSession(session) ??
         (throw StateError('Failed to create session id for conformance test.'));
-    final Map<String, String> functionCallNameToId = <String, String>{};
+    final Map<String, List<String>> functionCallNameToId =
+        <String, List<String>>{};
     for (final _ConformanceUserMessage userMessage
         in testCase.spec.userMessages) {
       final Map<String, Object?> stateDelta = <String, Object?>{
@@ -607,7 +627,8 @@ Future<_ConformanceCaseResult> _runConformanceReplayCase(
     sessionId =
         _extractSessionIdFromCreateSession(session) ??
         (throw StateError('Failed to create session id for conformance test.'));
-    final Map<String, String> functionCallNameToId = <String, String>{};
+    final Map<String, List<String>> functionCallNameToId =
+        <String, List<String>>{};
     for (
       int userMessageIndex = 0;
       userMessageIndex < testCase.spec.userMessages.length;
@@ -788,7 +809,10 @@ Future<String> _writeConformanceMarkdownReport(
   ).absolute;
   await targetDir.create(recursive: true);
   final String serverVersion =
-      _emptyToNull('${versionData['server_version'] ?? ''}') ?? 'unknown';
+      _emptyToNull(
+        '${versionData['version'] ?? versionData['server_version'] ?? ''}',
+      ) ??
+      'unknown';
   final String reportName =
       'python_${serverVersion.replaceAll('.', '_')}_report.md';
   final String outputPath =
@@ -908,9 +932,12 @@ Object? _deepCloneJsonValue(Object? value) {
 
 void _updateConformanceFunctionCallNameToIdMap(
   Iterable<Map<String, Object?>> events,
-  Map<String, String> functionCallNameToId,
+  Map<String, List<String>> functionCallNameToId,
 ) {
   for (final Map<String, Object?> event in events) {
+    if (event['partial'] == true) {
+      continue;
+    }
     final Map<String, Object?> content = _asObjectMap(event['content']);
     final Object? rawParts = content['parts'];
     if (rawParts is! List) {
@@ -931,7 +958,7 @@ void _updateConformanceFunctionCallNameToIdMap(
       if (name == null || id == null) {
         continue;
       }
-      functionCallNameToId[name] = id;
+      functionCallNameToId.putIfAbsent(name, () => <String>[]).add(id);
     }
   }
 }
@@ -1087,7 +1114,10 @@ List<Map<String, Object?>> _readMapList(Object? value) {
       .toList(growable: false);
 }
 
-Map<String, Object?> _sanitizeConformanceEventMap(Map<String, Object?> event) {
+Map<String, Object?> _sanitizeConformanceEventMap(
+  Map<String, Object?> event, {
+  bool stripReplayConfig = true,
+}) {
   final Map<String, Object?> normalized = _deepCopyMap(event);
   final List<String> eventFieldsToRemove = <String>[
     'id',
@@ -1098,6 +1128,8 @@ Map<String, Object?> _sanitizeConformanceEventMap(Map<String, Object?> event) {
     'sessionId',
     'long_running_tool_ids',
     'longRunningToolIds',
+    'node_info',
+    'nodeInfo',
   ];
   for (final String key in eventFieldsToRemove) {
     normalized.remove(key);
@@ -1147,7 +1179,9 @@ Map<String, Object?> _sanitizeConformanceEventMap(Map<String, Object?> event) {
     actions['state_delta'] ?? actions['stateDelta'],
   );
   stateDelta.remove('_adk_recordings_config');
-  stateDelta.remove('_adk_replay_config');
+  if (stripReplayConfig) {
+    stateDelta.remove('_adk_replay_config');
+  }
   if (stateDelta.isNotEmpty) {
     actions['state_delta'] = stateDelta;
     actions['stateDelta'] = stateDelta;
@@ -1170,22 +1204,30 @@ Map<String, Object?> _sanitizeConformanceEventMap(Map<String, Object?> event) {
 Map<String, Object?> _sanitizeConformanceSessionMap(
   Map<String, Object?> session, {
   bool keepEvents = false,
+  bool stripReplayConfig = true,
 }) {
   final Map<String, Object?> normalized = _deepCopyMap(session);
   normalized.remove('id');
   normalized.remove('last_update_time');
   normalized.remove('lastUpdateTime');
   if (keepEvents) {
-    normalized['events'] = _readMapList(
-      normalized['events'],
-    ).map(_sanitizeConformanceEventMap).toList(growable: false);
+    normalized['events'] = _readMapList(normalized['events'])
+        .map(
+          (Map<String, Object?> event) => _sanitizeConformanceEventMap(
+            event,
+            stripReplayConfig: stripReplayConfig,
+          ),
+        )
+        .toList(growable: false);
   } else {
     normalized.remove('events');
   }
 
   final Map<String, Object?> state = _asObjectMap(normalized['state']);
   state.remove('_adk_recordings_config');
-  state.remove('_adk_replay_config');
+  if (stripReplayConfig) {
+    state.remove('_adk_replay_config');
+  }
   if (state.isEmpty) {
     normalized.remove('state');
   } else {

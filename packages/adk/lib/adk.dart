@@ -16,4 +16,4 @@
 library;
 
 export 'package:adk_dart/adk_dart.dart' hide adkPackageVersion;
-export 'cli.dart' hide validateAppName;
+export 'cli.dart' hide redactCredentialSecrets, validateAppName;

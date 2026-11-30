@@ -165,7 +165,8 @@ OAuth2SessionResult createOAuth2Session({
     return OAuth2SessionResult();
   }
 
-  String tokenEndpointAuthMethod = oauth2.tokenEndpointAuthMethod;
+  String tokenEndpointAuthMethod =
+      oauth2.tokenEndpointAuthMethod ?? 'client_secret_basic';
   final String? clientSecret = oauth2.clientSecret;
   if (clientSecret == null || clientSecret.isEmpty) {
     if (tokenEndpointAuthMethod == 'private_key_jwt') {

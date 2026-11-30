@@ -541,9 +541,11 @@ export 'src/utils/env_utils.dart';
 export 'src/utils/error_reporting.dart';
 export 'src/utils/feature_decorator.dart'
     hide FeatureDecorator, experimental, workingInProgress;
+export 'src/utils/gcp_metadata.dart';
 export 'src/utils/google_client_headers.dart';
 export 'src/utils/instructions_utils.dart';
 export 'src/utils/model_name_utils.dart';
+export 'src/utils/mtls_utils.dart' hide isGoogleApisUrl;
 export 'src/utils/output_schema_utils.dart';
 export 'src/utils/schema_utils.dart' hide enforceStrictOpenAiSchema;
 export 'src/utils/streaming_utils.dart';

@@ -104,7 +104,8 @@ class OAuth2CredentialExchanger extends BaseCredentialExchanger {
       tokenEndpoint: resolved.tokenEndpoint,
       clientId: clientId,
       clientSecret: oauth2.clientSecret,
-      tokenEndpointAuthMethod: oauth2.tokenEndpointAuthMethod,
+      tokenEndpointAuthMethod:
+          oauth2.tokenEndpointAuthMethod ?? 'client_secret_basic',
       formParams: formParams,
     );
   }

@@ -6,6 +6,7 @@ import 'dart:io';
 
 import '../models/base_llm.dart';
 import '../models/llm_request.dart';
+import '../tools/agent_tool.dart';
 import '../tools/base_tool.dart';
 import '../tools/base_toolset.dart';
 import '../tools/exit_loop_tool.dart';
@@ -741,6 +742,15 @@ Object _resolveTool(
   String configAbsPath,
   AgentConfigResolvers resolvers,
 ) {
+  if (toolConfig.name == 'AgentTool' ||
+      toolConfig.name == 'google.adk.tools.agent_tool.AgentTool' ||
+      toolConfig.name == 'adk_dart.AgentTool') {
+    return AgentTool.fromConfig(
+      toolConfig.args ?? ToolArgsConfig(),
+      configAbsPath: configAbsPath,
+      resolvers: resolvers,
+    );
+  }
   final Object obj = resolveFullyQualifiedName(
     toolConfig.name,
     resolvers: resolvers,

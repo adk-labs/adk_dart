@@ -58,9 +58,10 @@ class ServiceAccountCredentialExchanger extends BaseCredentialExchanger {
     if (!serviceAccount.useDefaultCredential) {
       return null;
     }
-    final List<String> scopes = serviceAccount.scopes.isEmpty
+    final List<String> scopes =
+        (serviceAccount.scopes == null || serviceAccount.scopes!.isEmpty)
         ? const <String>['https://www.googleapis.com/auth/cloud-platform']
-        : serviceAccount.scopes;
+        : serviceAccount.scopes!;
     final String token = await resolveDefaultGoogleAccessToken(scopes: scopes);
     if (token.isEmpty) {
       return null;
