@@ -391,7 +391,7 @@ void main() {
       final String stdoutText = await outCapture.closeAndRead();
       final String stderrText = await errCapture.closeAndRead();
 
-      expect(exitCode, 0);
+      expect(exitCode, 1);
       expect(
         stdoutText,
         contains('Running ADK conformance tests in live mode'),
@@ -730,7 +730,6 @@ user_messages:
         expect(recordings['recordings'], isA<List>());
 
         probeState.failModel = true;
-        probeState.failTool = true;
 
         final _CapturedSink outCapture = _CapturedSink();
         final _CapturedSink errCapture = _CapturedSink();

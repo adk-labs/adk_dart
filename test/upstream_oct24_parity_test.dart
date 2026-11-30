@@ -202,8 +202,8 @@ void main() {
 
         // Caller's mutable list is not modified by child's in-place edit.
         expect(callerList, <String>['a', 'b']);
-        // Child's temp: writes do not leak back into parent state, while non-temp writes do.
-        expect(toolContext.state['temp:child_only'], isNull);
+        // Child's state_delta entries (including temp:) are forwarded to parent state.
+        expect(toolContext.state['temp:child_only'], 'ephemeral');
         expect(toolContext.state['shared_key'], 'updated_by_child');
       },
     );

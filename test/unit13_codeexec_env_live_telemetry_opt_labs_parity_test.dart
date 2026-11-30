@@ -492,18 +492,16 @@ void main() {
       ]);
     });
 
-    test('google_cloud log name fallback, mTLS cert gate, and 60s metric interval', () {
-      final BatchLogRecordProcessor logProc =
+    test('google_cloud log name fallback, mTLS cert gate, and 5s metric interval', () {
+      final GCPBatchLogRecordProcessor logProc =
           getGcpLogsExporter(
                 'proj',
                 environment: const <String, String>{
                   'GOOGLE_CLOUD_AGENT_ENGINE_ID': 'ae-1',
                 },
               )
-              as BatchLogRecordProcessor;
-      final CloudLoggingExporter logExp =
-          logProc.exporter as CloudLoggingExporter;
-      expect(logExp.defaultLogName, defaultAgentEngineLogName);
+              as GCPBatchLogRecordProcessor;
+      expect(logProc.exporter, isA<OtlpLogExporter>());
 
       expect(
         resolveTelemetryTracesEndpoint(
@@ -516,7 +514,7 @@ void main() {
 
       final PeriodicExportingMetricReader reader =
           getGcpMetricsExporter('proj') as PeriodicExportingMetricReader;
-      expect(reader.exportIntervalMillis, 60000);
+      expect(reader.exportIntervalMillis, 5000);
     });
   });
 

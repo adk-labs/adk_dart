@@ -906,7 +906,7 @@ INVALID_LINE
           Edge(fromNode: START, toNode: 'tool_step'),
           Edge(fromNode: 'tool_step', toNode: 'join_step'),
           Edge(fromNode: 'join_step', toNode: 'custom_step'),
-          Edge(fromNode: 'custom_step', toNode: 'custom_step'),
+          Edge(fromNode: 'custom_step', toNode: 'custom_step', route: 'loop'),
         ],
       );
 
@@ -962,7 +962,7 @@ INVALID_LINE
           Edge(fromNode: 't_node', toNode: 'a_node'),
           Edge(fromNode: 'a_node', toNode: 'j_node'),
           Edge(fromNode: 'j_node', toNode: 'c_node'),
-          Edge(fromNode: 'c_node', toNode: 'c_node'),
+          Edge(fromNode: 'c_node', toNode: 'c_node', route: 'retry'),
         ],
       );
 

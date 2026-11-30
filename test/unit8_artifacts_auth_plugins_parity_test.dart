@@ -884,7 +884,10 @@ void main() {
       expect(eventTypes, contains('AGENT_TRANSFER'));
       expect(eventTypes, contains('TOOL_PAUSED'));
       expect(
-        sink.rows.every((Map<String, Object?> r) => r['insert_id'] != null),
+        sink.rows.every(
+          (Map<String, Object?> r) =>
+              r['event_id'] != null && !r.containsKey('insert_id'),
+        ),
         isTrue,
       );
 
