@@ -41,7 +41,7 @@ class _FakeLiveConnection extends BaseLlmConnection {
   }
 
   @override
-  Future<void> sendContent(Content content) async {
+  Future<void> sendContent(Content content, {bool partial = false}) async {
     contentsSent.add(content.copyWith());
     if (onSendContent != null) {
       await onSendContent!(content);

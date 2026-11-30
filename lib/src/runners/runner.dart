@@ -736,7 +736,9 @@ class Runner {
       final bool hasAudio =
           config.responseModalities == null ||
           config.responseModalities!.contains('AUDIO');
-      if (hasAudio && config.outputAudioTranscription == null) {
+      if (hasAudio &&
+          (config.outputAudioTranscription == null ||
+              config.inputAudioTranscription == null)) {
         developer.log(
           'Audio transcription is not configured for a multi-agent runLive '
           'session.',
@@ -773,9 +775,69 @@ class Runner {
     yield* _execWithPlugin(
       invocationContext: context,
       session: session,
-      execute: (InvocationContext ctx) => ctx.agent.runLive(ctx),
+      execute: (InvocationContext ctx) =>
+          _mergeLiveInvocationEvents(ctx, ctx.agent.runLive(ctx)),
       isLiveCall: true,
     );
+  }
+
+  Stream<Event> _mergeLiveInvocationEvents(
+    InvocationContext ctx,
+    Stream<Event> primary,
+  ) {
+    final StreamController<Event> merged = StreamController<Event>();
+    late final StreamSubscription<Event> primarySub;
+    StreamSubscription<Event>? bgSub;
+    bool primaryDone = false;
+
+    void maybeClose() {
+      if (primaryDone && bgSub == null && !merged.isClosed) {
+        merged.close();
+      }
+    }
+
+    bgSub = ctx.liveEventStream.listen(
+      (Event event) {
+        if (!merged.isClosed) {
+          merged.add(event);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!merged.isClosed) {
+          merged.addError(error, stackTrace);
+        }
+      },
+      onDone: () {
+        bgSub = null;
+        maybeClose();
+      },
+    );
+
+    primarySub = primary.listen(
+      (Event event) {
+        if (!merged.isClosed) {
+          merged.add(event);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!merged.isClosed) {
+          merged.addError(error, stackTrace);
+        }
+      },
+      onDone: () {
+        primaryDone = true;
+        ctx.closeLiveEventQueue();
+        maybeClose();
+      },
+    );
+
+    merged.onCancel = () async {
+      await primarySub.cancel();
+      await bgSub?.cancel();
+      bgSub = null;
+    };
+
+    return merged.stream;
   }
 
   /// Runs one or more debug user messages and returns collected events.

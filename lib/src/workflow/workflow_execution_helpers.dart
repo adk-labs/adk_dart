@@ -101,12 +101,29 @@ String _rewriteNestedWorkflowPath(
 }
 
 void _validateStaticGraphEdges(Iterable<BaseNode> nodes, Iterable<Edge> edges) {
+  final Map<String, int> nameCounts = <String, int>{};
+  for (final BaseNode node in nodes) {
+    nameCounts[node.name] = (nameCounts[node.name] ?? 0) + 1;
+  }
+  final List<String> duplicateNames = nameCounts.entries
+      .where((MapEntry<String, int> entry) => entry.value > 1)
+      .map((MapEntry<String, int> entry) => entry.key)
+      .toList(growable: false)
+    ..sort();
+  if (duplicateNames.isNotEmpty) {
+    throw GraphValidationError(
+      'Graph validation failed. Duplicate node names found: $duplicateNames.',
+    );
+  }
+
   final Map<String, BaseNode> byName = <String, BaseNode>{
     for (final BaseNode node in nodes) node.name: node,
   };
   _validateStartEdges(edges);
+  _validateNoIncomingToStart(edges);
   _validateNoDuplicateEdges(edges);
   _validateDefaultRoutes(edges);
+  _detectUnconditionalCycles(nodes, edges);
   for (final Edge edge in edges) {
     _validateChatModeEdge(edge, byName);
   }
@@ -121,7 +138,7 @@ void _validateStaticGraphEdges(Iterable<BaseNode> nodes, Iterable<Edge> edges) {
 void _validateStartEdges(Iterable<Edge> edges) {
   for (final Edge edge in edges) {
     if (edge.fromNode == START && edge.route != null) {
-      throw ArgumentError(
+      throw GraphValidationError(
         'Graph validation failed. Edges from START must not have routes '
         '(edge to ${edge.toNode} has route ${edge.route}).',
       );
@@ -129,15 +146,37 @@ void _validateStartEdges(Iterable<Edge> edges) {
   }
 }
 
-void _validateNoDuplicateEdges(Iterable<Edge> edges) {
-  final Set<String> seen = <String>{};
+void _validateNoIncomingToStart(Iterable<Edge> edges) {
   for (final Edge edge in edges) {
-    final String key = '${edge.fromNode}\u0000${edge.toNode}';
-    if (!seen.add(key)) {
-      throw ArgumentError(
-        'Graph validation failed. Duplicate edge found: '
-        'from=${edge.fromNode}, to=${edge.toNode}',
+    if (edge.toNode == START) {
+      throw GraphValidationError(
+        'Graph validation failed. START node must not have incoming edges.',
       );
+    }
+  }
+}
+
+void _validateNoDuplicateEdges(Iterable<Edge> edges) {
+  final Map<(String, String), Set<Object?>> seenRoutes =
+      <(String, String), Set<Object?>>{};
+  for (final Edge edge in edges) {
+    final (String, String) key = (edge.fromNode, edge.toNode);
+    final Set<Object?> newRoutes = _routeSet(edge.route);
+    final Set<Object?>? existingRoutes = seenRoutes[key];
+    if (existingRoutes != null) {
+      final bool hasOverlap =
+          existingRoutes.contains(null) ||
+          newRoutes.contains(null) ||
+          existingRoutes.any(newRoutes.contains);
+      if (hasOverlap) {
+        throw GraphValidationError(
+          'Graph validation failed. Duplicate edge found: '
+          'from=${edge.fromNode}, to=${edge.toNode}',
+        );
+      }
+      existingRoutes.addAll(newRoutes);
+    } else {
+      seenRoutes[key] = Set<Object?>.from(newRoutes);
     }
   }
 }
@@ -146,11 +185,65 @@ void _validateDefaultRoutes(Iterable<Edge> edges) {
   for (final Edge edge in edges) {
     if (edge.route is Iterable &&
         (edge.route as Iterable).contains(DEFAULT_ROUTE)) {
-      throw ArgumentError(
+      throw GraphValidationError(
         'Graph validation failed. DEFAULT_ROUTE cannot be combined with '
         'other routes in a list (edge from=${edge.fromNode}, to=${edge.toNode}). '
         'Use a separate edge for DEFAULT_ROUTE.',
       );
+    }
+  }
+}
+
+void _detectUnconditionalCycles(
+  Iterable<BaseNode> nodes,
+  Iterable<Edge> edges,
+) {
+  final Set<String> nodeNames = <String>{
+    START,
+    for (final BaseNode node in nodes) node.name,
+    for (final Edge edge in edges) ...<String>[edge.fromNode, edge.toNode],
+  };
+  final Map<String, List<String>> unconditionalAdj = <String, List<String>>{
+    for (final String name in nodeNames) name: <String>[],
+  };
+  for (final Edge edge in edges) {
+    if (edge.route == null) {
+      unconditionalAdj[edge.fromNode]?.add(edge.toNode);
+    }
+  }
+
+  final Set<String> inStack = <String>{};
+  final Set<String> done = <String>{};
+
+  void dfs(String node, List<String> path) {
+    inStack.add(node);
+    path.add(node);
+    for (final String neighbor
+        in unconditionalAdj[node] ?? const <String>[]) {
+      if (inStack.contains(neighbor)) {
+        final int cycleStart = path.indexOf(neighbor);
+        final List<String> cycle = <String>[
+          ...path.sublist(cycleStart),
+          neighbor,
+        ];
+        throw GraphValidationError(
+          'Graph validation failed. Unconditional cycle detected: '
+          '${cycle.join(' -> ')}. Cycles must include at least one '
+          'conditional (routed) edge to avoid infinite loops.',
+        );
+      }
+      if (!done.contains(neighbor)) {
+        dfs(neighbor, path);
+      }
+    }
+    path.removeLast();
+    inStack.remove(node);
+    done.add(node);
+  }
+
+  for (final String name in nodeNames) {
+    if (!done.contains(name)) {
+      dfs(name, <String>[]);
     }
   }
 }
@@ -167,7 +260,7 @@ void _validateChatModeEdge(Edge edge, Map<String, BaseNode> byName) {
   if (agent == null) {
     return;
   }
-  throw ArgumentError(
+  throw GraphValidationError(
     "The agent '${agent.name}' has been added to the workflow with "
     "mode='chat' following node '${edge.fromNode}'. This is not supported "
     'because chat-mode agents rely on conversational history and cannot '
@@ -1552,7 +1645,74 @@ String _nodeName(Object node) {
   return '$node';
 }
 
-Map<String, dynamic> _toolArgsFromInput(Object? nodeInput) {
+Event _createWorkflowAuthRequestEvent({
+  required InvocationContext invocationContext,
+  required AuthConfig authConfig,
+  required String interruptId,
+  required State state,
+  required String author,
+}) {
+  final AuthHandler authHandler = AuthHandler(authConfig: authConfig);
+  final AuthConfig authRequest = authHandler.generateAuthRequest();
+  final AuthCredential? generatedCredential =
+      authRequest.exchangedAuthCredential;
+  if (generatedCredential != null && generatedCredential.oauth2 != null) {
+    final OAuth2Auth oauth2 = generatedCredential.oauth2!;
+    if (oauth2.state != null && oauth2.state!.isNotEmpty) {
+      state[oauthStateKey(interruptId)] = oauth2.state!;
+    }
+    if (oauth2.codeVerifier != null && oauth2.codeVerifier!.isNotEmpty) {
+      state[oauthCredentialKey(interruptId)] = AuthCredential(
+        authType: generatedCredential.authType,
+        oauth2: OAuth2Auth(
+          codeVerifier: oauth2.codeVerifier,
+          codeChallengeMethod: oauth2.codeChallengeMethod,
+        ),
+      ).toJson();
+      oauth2.codeVerifier = null;
+    }
+  }
+
+  final Map<String, Object?> args = AuthToolArguments(
+    functionCallId: interruptId,
+    authConfig: authRequest,
+  ).toJson();
+  final AuthCredential? rawCred = authConfig.rawAuthCredential;
+  final String message;
+  if (rawCred == null) {
+    message = 'Please provide your authentication credentials.';
+  } else if (rawCred.authType == AuthCredentialType.apiKey) {
+    message = 'Please provide your API key.';
+  } else if (rawCred.authType == AuthCredentialType.oauth2 ||
+      rawCred.authType == AuthCredentialType.openIdConnect) {
+    message = 'Please complete the authentication flow.';
+  } else {
+    message = 'Please provide your authentication credentials.';
+  }
+  args['message'] = message;
+
+  return Event(
+    invocationId: invocationContext.invocationId,
+    author: author,
+    branch: invocationContext.branch,
+    content: Content(
+      role: 'model',
+      parts: <Part>[
+        Part.fromFunctionCall(
+          name: requestEucFunctionCallName,
+          id: interruptId,
+          args: args,
+        ),
+      ],
+    ),
+    longRunningToolIds: <String>{interruptId},
+  );
+}
+
+Map<String, dynamic> _toolArgsFromInput(
+  Object? nodeInput, {
+  FunctionDeclaration? declaration,
+}) {
   Object? args = nodeInput;
   if (args is Content) {
     args = _textFromContent(args);
@@ -1564,9 +1724,12 @@ Map<String, dynamic> _toolArgsFromInput(Object? nodeInput) {
       args = null;
     } else {
       try {
-        args = jsonDecode(trimmed);
+        final Object? decoded = jsonDecode(trimmed);
+        if (decoded is Map) {
+          args = decoded;
+        }
       } catch (_) {
-        // Leave as string to throw ArgumentError below.
+        // Leave as string so single-param tools can receive scalar strings.
       }
     }
   }
@@ -1580,6 +1743,34 @@ Map<String, dynamic> _toolArgsFromInput(Object? nodeInput) {
       for (final MapEntry<Object?, Object?> entry in args.entries)
         '${entry.key}': entry.value,
     };
+  }
+
+  final List<String> allParams = <String>[];
+  final List<String> requiredParams = <String>[];
+  if (declaration != null) {
+    final Object? props = declaration.parameters['properties'];
+    if (props is Map) {
+      for (final Object? key in props.keys) {
+        if (key is String) {
+          allParams.add(key);
+        }
+      }
+    }
+    final Object? req = declaration.parameters['required'];
+    if (req is List) {
+      for (final Object? key in req) {
+        if (key is String) {
+          requiredParams.add(key);
+        }
+      }
+    }
+  }
+
+  if (allParams.length == 1) {
+    return <String, dynamic>{allParams.first: args};
+  }
+  if (requiredParams.length == 1) {
+    return <String, dynamic>{requiredParams.first: args};
   }
 
   throw ArgumentError(

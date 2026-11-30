@@ -300,7 +300,7 @@ class GeminiLlmConnection extends BaseLlmConnection {
   }
 
   @override
-  Future<void> sendContent(Content content) async {
+  Future<void> sendContent(Content content, {bool partial = false}) async {
     if (_closed) {
       return;
     }

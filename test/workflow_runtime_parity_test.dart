@@ -1808,7 +1808,7 @@ void main() {
       });
     });
 
-    test('rejects duplicate workflow edges regardless of route', () {
+    test('allows disjoint routed edges and rejects overlapping or unconditional duplicates', () {
       final FunctionNode nodeA = node(
         (WorkflowContext _, Object? _) => 'a',
         name: 'NodeA',
@@ -1818,6 +1818,17 @@ void main() {
         name: 'NodeB',
       );
 
+      final Workflow disjoint = Workflow(
+        name: 'disjoint_edges',
+        nodes: <BaseNode>[nodeA, nodeB],
+        edges: <Edge>[
+          Edge(fromNode: START, toNode: nodeA),
+          Edge(fromNode: nodeA, toNode: nodeB, route: 'route_a'),
+          Edge(fromNode: nodeA, toNode: nodeB, route: 'route_b'),
+        ],
+      );
+      expect(disjoint.edges, hasLength(3));
+
       expect(
         () => Workflow(
           name: 'duplicate_edges',
@@ -1825,12 +1836,12 @@ void main() {
           edges: <Edge>[
             Edge(fromNode: START, toNode: nodeA),
             Edge(fromNode: nodeA, toNode: nodeB, route: 'route_a'),
-            Edge(fromNode: nodeA, toNode: nodeB, route: 'route_b'),
+            Edge(fromNode: nodeA, toNode: nodeB, route: 'route_a'),
           ],
         ),
         throwsA(
-          isA<ArgumentError>().having(
-            (ArgumentError error) => error.message,
+          isA<GraphValidationError>().having(
+            (GraphValidationError error) => error.message,
             'message',
             allOf(
               contains('Duplicate edge found'),

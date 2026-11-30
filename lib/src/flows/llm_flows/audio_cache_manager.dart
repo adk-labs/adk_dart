@@ -1,6 +1,7 @@
 /// LLM flow pipeline components and processors.
 library;
 
+import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import '../../agents/invocation_context.dart';
@@ -74,12 +75,15 @@ class RealtimeCacheManager {
   /// Active cache configuration.
   final RealtimeCacheConfig config;
 
+  bool _warnedUnsupportedVideoCache = false;
+
   /// Routes a realtime input [blob] to the appropriate audio or visual cache.
   ///
-  /// Audio blobs (`audio/*`) are added to the input audio cache. Visual blobs
-  /// (`image/*` or `video/*`) with non-empty data are added to
+  /// Audio blobs (`audio/*`) are added to the input audio cache. Image blobs
+  /// (`image/*`) with non-empty data are added to
   /// [InvocationContext.inputVisualCache], capped at
-  /// [RealtimeCacheConfig.maxVisualCacheFrames]. Other MIME types are ignored.
+  /// [RealtimeCacheConfig.maxVisualCacheFrames]. Video blobs (`video/*`) are
+  /// skipped with a one-time warning; other MIME types are ignored.
   void cacheRealtimeBlob(
     InvocationContext invocationContext,
     InlineData blob,
@@ -93,8 +97,18 @@ class RealtimeCacheManager {
       cacheAudio(invocationContext, blob, cacheType: 'input');
       return;
     }
-    if (normalizedMimeType.startsWith('image/') ||
-        normalizedMimeType.startsWith('video/')) {
+    if (normalizedMimeType.startsWith('video/')) {
+      if (!_warnedUnsupportedVideoCache) {
+        _warnedUnsupportedVideoCache = true;
+        developer.log(
+          'Skipping realtime video blob caching (${blob.mimeType}): '
+          'only image/* visual frames are supported.',
+          name: 'adk_dart.audio_cache_manager',
+        );
+      }
+      return;
+    }
+    if (normalizedMimeType.startsWith('image/')) {
       if (blob.data.isEmpty) {
         return;
       }
@@ -155,38 +169,53 @@ class RealtimeCacheManager {
   }) async {
     final List<Event> flushedEvents = <Event>[];
 
-    if (flushUserAudio && invocationContext.inputRealtimeCache != null) {
+    if (flushUserAudio &&
+        invocationContext.inputRealtimeCache != null &&
+        invocationContext.inputRealtimeCache!.isNotEmpty) {
+      final List<RealtimeCacheEntry> snapshot = _asRealtimeCacheEntries(
+        invocationContext.inputRealtimeCache,
+      );
+      invocationContext.inputRealtimeCache = <Object?>[];
       final Event? audioEvent = await _flushCacheToServices(
         invocationContext,
-        _asRealtimeCacheEntries(invocationContext.inputRealtimeCache),
+        snapshot,
         'input_audio',
       );
       if (audioEvent != null) {
         flushedEvents.add(audioEvent);
-        invocationContext.inputRealtimeCache = <Object?>[];
       }
     }
 
-    if (flushUserVisual && invocationContext.inputVisualCache != null) {
+    if (flushUserVisual &&
+        invocationContext.inputVisualCache != null &&
+        invocationContext.inputVisualCache!.isNotEmpty) {
+      final List<VisualFrame> snapshot = _asVisualFrames(
+        invocationContext.inputVisualCache,
+      );
+      invocationContext.inputVisualCache = <Object?>[];
       final Event? visualEvent = await _flushVisualCacheToServices(
         invocationContext,
-        _asVisualFrames(invocationContext.inputVisualCache),
+        snapshot,
       );
       if (visualEvent != null) {
         flushedEvents.add(visualEvent);
-        invocationContext.inputVisualCache = <Object?>[];
       }
     }
 
-    if (flushModelAudio && invocationContext.outputRealtimeCache != null) {
+    if (flushModelAudio &&
+        invocationContext.outputRealtimeCache != null &&
+        invocationContext.outputRealtimeCache!.isNotEmpty) {
+      final List<RealtimeCacheEntry> snapshot = _asRealtimeCacheEntries(
+        invocationContext.outputRealtimeCache,
+      );
+      invocationContext.outputRealtimeCache = <Object?>[];
       final Event? audioEvent = await _flushCacheToServices(
         invocationContext,
-        _asRealtimeCacheEntries(invocationContext.outputRealtimeCache),
+        snapshot,
         'output_audio',
       );
       if (audioEvent != null) {
         flushedEvents.add(audioEvent);
-        invocationContext.outputRealtimeCache = <Object?>[];
       }
     }
 
@@ -216,39 +245,51 @@ class RealtimeCacheManager {
       );
     }
 
-    final (Uint8List archiveBytes, Map<String, Object?> artifactMetadata) =
-        packVisualFrames(monotonicFrames);
-    final Object? startTimestampMs = artifactMetadata['start_timestamp_ms'];
-    final String filename =
-        'adk_live_visual_storage_input_visual_$startTimestampMs.zip';
+    try {
+      final (Uint8List archiveBytes, Map<String, Object?> artifactMetadata) =
+          packVisualFrames(monotonicFrames);
+      final Object startTimestampMs =
+          artifactMetadata['startTimestampMs'] ??
+          (monotonicFrames.first.timestamp * 1000).round();
+      final String filename =
+          'adk_live_visual_storage_input_visual_$startTimestampMs.zip';
 
-    final int revisionId = await invocationContext.saveArtifact(
-      filename: filename,
-      artifact: Part.fromInlineData(
-        mimeType: visualFramesZipMimeType,
-        data: archiveBytes,
-      ),
-      customMetadata: artifactMetadata,
-    );
+      final int revisionId = await invocationContext.saveArtifact(
+        filename: filename,
+        artifact: Part.fromInlineData(
+          mimeType: visualFramesZipMimeType,
+          data: archiveBytes,
+        ),
+        customMetadata: artifactMetadata,
+      );
 
-    final String artifactRef =
-        'artifact://${invocationContext.appName}/${invocationContext.userId}/${invocationContext.session.id}/_adk_live/$filename#$revisionId';
+      final String artifactRef =
+          'artifact://${invocationContext.appName}/${invocationContext.userId}/${invocationContext.session.id}/_adk_live/$filename#$revisionId';
 
-    return Event(
-      id: Event.newId(),
-      invocationId: invocationContext.invocationId,
-      author: 'user',
-      content: Content(
-        role: 'user',
-        parts: <Part>[
-          Part.fromFileData(
-            fileUri: artifactRef,
-            mimeType: visualFramesZipMimeType,
-          ),
-        ],
-      ),
-      timestamp: monotonicFrames.first.timestamp,
-    );
+      return Event(
+        id: Event.newId(),
+        invocationId: invocationContext.invocationId,
+        author: 'user',
+        content: Content(
+          role: 'user',
+          parts: <Part>[
+            Part.fromFileData(
+              fileUri: artifactRef,
+              mimeType: visualFramesZipMimeType,
+            ),
+          ],
+        ),
+        timestamp: monotonicFrames.first.timestamp,
+      );
+    } catch (error, stackTrace) {
+      developer.log(
+        'Failed to flush visual cache to artifact service: $error',
+        name: 'adk_dart.audio_cache_manager',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return null;
+    }
   }
 
   Future<Event?> _flushCacheToServices(
@@ -272,34 +313,44 @@ class RealtimeCacheManager {
     final String filename =
         'adk_live_audio_storage_${cacheType}_$timestamp.$extension';
 
-    final int revisionId = await invocationContext.saveArtifact(
-      filename: filename,
-      artifact: Part.fromInlineData(
-        mimeType: mimeType,
-        data: combinedAudioData,
-      ),
-    );
+    try {
+      final int revisionId = await invocationContext.saveArtifact(
+        filename: filename,
+        artifact: Part.fromInlineData(
+          mimeType: mimeType,
+          data: combinedAudioData,
+        ),
+      );
 
-    final String artifactRef =
-        'artifact://${invocationContext.appName}/${invocationContext.userId}/${invocationContext.session.id}/_adk_live/$filename#$revisionId';
+      final String artifactRef =
+          'artifact://${invocationContext.appName}/${invocationContext.userId}/${invocationContext.session.id}/_adk_live/$filename#$revisionId';
 
-    final RealtimeCacheEntry firstEntry = audioCache.first;
-    final String author = firstEntry.role == 'model'
-        ? invocationContext.agent.name
-        : firstEntry.role;
+      final RealtimeCacheEntry firstEntry = audioCache.first;
+      final String author = firstEntry.role == 'model'
+          ? invocationContext.agent.name
+          : firstEntry.role;
 
-    return Event(
-      id: Event.newId(),
-      invocationId: invocationContext.invocationId,
-      author: author,
-      content: Content(
-        role: firstEntry.role,
-        parts: <Part>[
-          Part.fromFileData(fileUri: artifactRef, mimeType: mimeType),
-        ],
-      ),
-      timestamp: firstEntry.timestamp,
-    );
+      return Event(
+        id: Event.newId(),
+        invocationId: invocationContext.invocationId,
+        author: author,
+        content: Content(
+          role: firstEntry.role,
+          parts: <Part>[
+            Part.fromFileData(fileUri: artifactRef, mimeType: mimeType),
+          ],
+        ),
+        timestamp: firstEntry.timestamp,
+      );
+    } catch (error, stackTrace) {
+      developer.log(
+        'Failed to flush audio cache to artifact service: $error',
+        name: 'adk_dart.audio_cache_manager',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return null;
+    }
   }
 
   /// Returns aggregate cache statistics for [invocationContext].

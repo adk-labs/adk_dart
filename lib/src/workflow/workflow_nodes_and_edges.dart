@@ -416,7 +416,7 @@ BaseNode buildNode(
       name: name,
       description: description,
       dependsOn: dependsOn,
-      rerunOnResume: rerunOnResume ?? false,
+      rerunOnResume: rerunOnResume ?? true,
       waitForOutput: waitForOutput ?? false,
       retryConfig: retryConfig,
       timeout: timeout,
@@ -529,7 +529,7 @@ class ParallelWorker extends BaseNode {
     }
     final int? resolvedLimit = maxParallelWorkers ?? maxConcurrency;
     if (resolvedLimit != null && resolvedLimit < 1) {
-      throw ArgumentError(
+      throw WorkflowConfigurationError(
         'maxParallelWorkers must be greater than or equal to 1.',
       );
     }
@@ -558,11 +558,23 @@ class ParallelWorker extends BaseNode {
 
   @override
   Future<List<Object?>> run(WorkflowContext context, Object? nodeInput) async {
-    final List<Object?> items = nodeInput is List<Object?>
-        ? nodeInput
-        : nodeInput is List
-        ? List<Object?>.from(nodeInput)
-        : <Object?>[nodeInput];
+    Object? effectiveInput = nodeInput;
+    if (effectiveInput is Content) {
+      final String text = _textFromContent(effectiveInput).trim();
+      if (text.isNotEmpty) {
+        try {
+          final Object? decoded = jsonDecode(text);
+          effectiveInput = decoded is List ? decoded : text;
+        } catch (_) {
+          effectiveInput = text;
+        }
+      }
+    }
+    final List<Object?> items = effectiveInput is List<Object?>
+        ? effectiveInput
+        : effectiveInput is List
+        ? List<Object?>.from(effectiveInput)
+        : <Object?>[effectiveInput];
     if (items.isEmpty) {
       return <Object?>[];
     }
@@ -632,9 +644,7 @@ class ParallelWorker extends BaseNode {
 
 BaseNode _buildParallelWorkerNode(Object node) {
   if (node == START) {
-    throw ArgumentError.value(
-      node,
-      'node',
+    throw WorkflowConfigurationError(
       'ParallelWorker cannot wrap a START node.',
     );
   }
@@ -747,27 +757,32 @@ class ToolNode extends BaseNode {
     String? name,
     super.description,
     super.dependsOn,
-    super.rerunOnResume,
+    bool? rerunOnResume,
     super.waitForOutput,
     super.retryConfig,
     super.timeout,
     super.outputSchema,
-  }) : super(name: name ?? tool.name);
+  }) : super(name: name ?? tool.name, rerunOnResume: rerunOnResume ?? true);
 
   /// Tool executed by this node.
   final BaseTool tool;
 
   @override
   Future<Object?> run(WorkflowContext context, Object? nodeInput) async {
-    final Map<String, dynamic> args = _toolArgsFromInput(nodeInput);
+    final FunctionDeclaration? decl = tool.getDeclaration();
+    final Map<String, dynamic> args = _toolArgsFromInput(
+      nodeInput,
+      declaration: decl,
+    );
     final InvocationContext invocationContext =
         context.invocationContext ?? _standaloneInvocationContext(name);
+    final String callId =
+        'workflow-$name-${DateTime.now().microsecondsSinceEpoch}';
     final Context toolContext = Context(
       invocationContext,
-      functionCallId: 'workflow-$name-${DateTime.now().microsecondsSinceEpoch}',
+      functionCallId: callId,
     );
 
-    final FunctionDeclaration? decl = tool.getDeclaration();
     if (decl != null) {
       final Object? req = decl.parameters['required'];
       if (req is List) {
@@ -783,7 +798,181 @@ class ToolNode extends BaseNode {
       }
     }
 
-    final Object? result = await tool.run(args: args, toolContext: toolContext);
+    // Apply confirmation and auth resume before any plugin callbacks run.
+    final String confInterruptId = confirmationInterruptId(context.nodePath);
+    final Object? confResponse = context.resumeInputs[confInterruptId];
+    if (confResponse != null) {
+      final ToolConfirmation parsed = _parseWorkflowToolConfirmation(
+        confResponse,
+      );
+      context.toolConfirmation = parsed;
+      toolContext.toolConfirmation = parsed;
+    } else if (context.toolConfirmation != null) {
+      toolContext.toolConfirmation = context.toolConfirmation;
+    }
+
+    final String authId = authInterruptId(context.nodePath);
+    if (context.resumeInputs.containsKey(authId)) {
+      final Object? authResponse = context.resumeInputs[authId];
+      if (authResponse != null) {
+        AuthConfig? authConfig = tool is BaseAuthenticatedTool
+            ? (tool as BaseAuthenticatedTool).authConfig
+            : null;
+        authConfig ??= findRequestedAuthConfigs(
+          invocationContext.session.events,
+          <String>{authId},
+        )[authId]?.authConfig;
+        if (authConfig == null) {
+          throw WorkflowDataError(
+            'Cannot resume auth for tool node ${context.nodePath}: '
+            'no AuthConfig found for interrupt $authId.',
+          );
+        }
+        final AuthConfig? stored = await storeAuthResponse(
+          requested: authConfig,
+          response: authResponse,
+          state: toolContext.state,
+          interruptId: authId,
+        );
+        if (stored == null) {
+          throw WorkflowDataError(
+            'The auth response is malformed or does not carry back the state '
+            'generated for this auth request.',
+          );
+        }
+      }
+    }
+
+    Object? result = await invocationContext.pluginManager
+        .runBeforeToolCallback(
+          tool: tool,
+          toolArgs: args,
+          toolContext: toolContext,
+        );
+
+    if (result == null) {
+      try {
+        final bool requiresConfirmation = await tool.checkRequireConfirmation(
+          args,
+          toolContext,
+        );
+        if (requiresConfirmation) {
+          final ToolConfirmation? confirmation = toolContext.toolConfirmation;
+          if (confirmation == null) {
+            toolContext.requestConfirmation(
+              hint:
+                  'Please approve or reject the tool call ${tool.name}() by '
+                  'responding with a FunctionResponse with an expected '
+                  'ToolConfirmation payload.',
+            );
+            toolContext.actions.skipSummarization = true;
+            result = <String, dynamic>{
+              'error':
+                  'This tool call requires confirmation, please approve or reject.',
+            };
+          } else if (confirmation.confirmed != true) {
+            result = <String, dynamic>{
+              'error': 'This tool call is rejected.',
+            };
+          }
+        }
+
+        result ??= await tool.run(args: args, toolContext: toolContext);
+
+        final Object? requestedConfirmation =
+            toolContext.actions.requestedToolConfirmations.remove(callId);
+        if (requestedConfirmation != null) {
+          final ToolConfirmation? conf =
+              requestedConfirmation is ToolConfirmation
+              ? requestedConfirmation
+              : null;
+          final Map<String, Object?> payload = <String, Object?>{
+            'tool_name': tool.name,
+            'args': args,
+            if (conf?.payload != null) 'confirmation_payload': conf!.payload,
+          };
+          _syncToolContextDeltas(context, toolContext, invocationContext);
+          return RequestInput(
+            interruptId: confInterruptId,
+            message:
+                (conf?.hint?.isNotEmpty == true ? conf!.hint : null) ??
+                'Please approve or reject the tool call ${tool.name}().',
+            payload: payload,
+            responseSchema: <String, Object?>{
+              'type': 'object',
+              'properties': <String, Object?>{
+                'hint': <String, Object?>{'type': 'string'},
+                'confirmed': <String, Object?>{'type': 'boolean'},
+                'payload': <String, Object?>{},
+              },
+            },
+          );
+        }
+
+        final Object? requestedAuth = toolContext.actions.requestedAuthConfigs
+            .remove(callId);
+        if (requestedAuth != null) {
+          final AuthConfig? authConfig = requestedAuth is AuthConfig
+              ? requestedAuth
+              : (requestedAuth is AuthHandler ? requestedAuth.authConfig : null);
+          if (authConfig != null) {
+            final Event authEvent = _createWorkflowAuthRequestEvent(
+              invocationContext: invocationContext,
+              authConfig: authConfig,
+              interruptId: authId,
+              state: toolContext.state,
+              author: name,
+            );
+            _syncToolContextDeltas(context, toolContext, invocationContext);
+            return authEvent;
+          }
+        }
+      } catch (error) {
+        toolContext.actions.requestedToolConfirmations.remove(callId);
+        toolContext.actions.requestedAuthConfigs.remove(callId);
+        final Exception exception = error is Exception
+            ? error
+            : Exception(error.toString());
+        final Map<String, dynamic>? handled = await invocationContext
+            .pluginManager
+            .runOnToolErrorCallback(
+              tool: tool,
+              toolArgs: args,
+              toolContext: toolContext,
+              error: exception,
+            );
+        if (handled == null) {
+          rethrow;
+        }
+        result = handled;
+      }
+    }
+
+    final Map<String, dynamic> callbackResult = result is Map<String, dynamic>
+        ? result
+        : result is Map
+        ? Map<String, dynamic>.from(result)
+        : <String, dynamic>{'result': result};
+    final Map<String, dynamic>? altered = await invocationContext.pluginManager
+        .runAfterToolCallback(
+          tool: tool,
+          toolArgs: args,
+          toolContext: toolContext,
+          result: callbackResult,
+        );
+    if (altered != null) {
+      result = altered;
+    }
+
+    _syncToolContextDeltas(context, toolContext, invocationContext);
+    return result;
+  }
+
+  void _syncToolContextDeltas(
+    WorkflowContext context,
+    Context toolContext,
+    InvocationContext invocationContext,
+  ) {
     if (toolContext.actions.stateDelta.isNotEmpty) {
       context.state.addAll(toolContext.actions.stateDelta);
       if (context.invocationContext == null) {
@@ -795,7 +984,6 @@ class ToolNode extends BaseNode {
         toolContext.actions.artifactDelta,
       );
     }
-    return result;
   }
 }
 

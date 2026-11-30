@@ -43,7 +43,7 @@ abstract class BaseLlmConnection {
   Future<void> sendHistory(List<Content> history);
 
   /// Sends one content message to the model connection.
-  Future<void> sendContent(Content content);
+  Future<void> sendContent(Content content, {bool partial = false});
 
   /// Sends realtime binary [blob] content to the model connection.
   Future<void> sendRealtime(RealtimeBlob blob);

@@ -985,6 +985,31 @@ class BaseLlmFlow {
       if (context.isAborted) {
         return;
       }
+
+      final Content? rawContent = liveRequest.content;
+      final bool hasNonPartialUserContent =
+          !liveRequest.close &&
+          !liveRequest.partial &&
+          rawContent != null &&
+          rawContent.parts.isNotEmpty &&
+          !rawContent.parts.every((Part part) => part.functionResponse != null);
+      if (liveRequest.stateDelta != null &&
+          liveRequest.stateDelta!.isNotEmpty &&
+          !hasNonPartialUserContent) {
+        await context.sessionService.appendEvent(
+          session: context.session,
+          event: Event(
+            invocationId: context.invocationId,
+            author: 'user',
+            branch: context.branch,
+            isolationScope: context.isolationScope,
+            actions: EventActions(
+              stateDelta: Map<String, Object?>.from(liveRequest.stateDelta!),
+            ),
+          ),
+        );
+      }
+
       if (liveRequest.close) {
         onTerminalClose?.call();
         await closeConnection();
@@ -1005,6 +1030,13 @@ class BaseLlmFlow {
             data: const <int>[],
           ),
         );
+      } else if (liveRequest.audioStreamEnd) {
+        await connection.sendRealtime(
+          RealtimeBlob(
+            mimeType: 'application/vnd.adk.audio_stream_end',
+            data: const <int>[],
+          ),
+        );
       } else if (liveRequest.blob != null) {
         final RealtimeBlob realtimeBlob = _coerceRealtimeBlob(
           liveRequest.blob!,
@@ -1016,15 +1048,6 @@ class BaseLlmFlow {
               mimeType: realtimeBlob.mimeType,
               data: List<int>.from(realtimeBlob.data),
             ),
-          );
-        } else if (realtimeBlob.mimeType.startsWith('audio/')) {
-          audioCacheManager.cacheAudio(
-            context,
-            InlineData(
-              mimeType: realtimeBlob.mimeType,
-              data: List<int>.from(realtimeBlob.data),
-            ),
-            cacheType: 'input',
           );
         }
         await connection.sendRealtime(realtimeBlob);
@@ -1043,7 +1066,13 @@ class BaseLlmFlow {
           content.parts.isNotEmpty &&
           content.parts.every((Part part) => part.functionResponse != null);
       content = _normalizeLiveContentRole(content);
-      content = await _appendLiveUserContent(context, content);
+      if (!liveRequest.partial) {
+        content = await _appendLiveUserContent(
+          context,
+          content,
+          stateDelta: liveRequest.stateDelta,
+        );
+      }
       if (!isOnlyFunctionResponses) {
         final Event? blockedEvent = await _screenLiveUserContent(
           context,
@@ -1055,7 +1084,10 @@ class BaseLlmFlow {
           continue;
         }
       }
-      await connection.sendContent(content.copyWith());
+      await connection.sendContent(
+        content.copyWith(),
+        partial: liveRequest.partial,
+      );
     }
   }
 
@@ -1421,6 +1453,8 @@ class BaseLlmFlow {
     );
     childContext.liveSessionResumptionHandle = null;
     childContext.activeBackgroundTools = <String, ActiveBackgroundTool>{};
+    childContext.activeStreamingTools = null;
+    childContext.activeNonBlockingToolTasks = null;
     return childContext;
   }
 
@@ -1573,8 +1607,9 @@ class BaseLlmFlow {
 
   Future<Content> _appendLiveUserContent(
     InvocationContext context,
-    Content content,
-  ) async {
+    Content content, {
+    Map<String, Object?>? stateDelta,
+  }) async {
     final bool isFunctionResponse = content.parts.any(
       (Part part) => part.functionResponse != null,
     );
@@ -1595,6 +1630,9 @@ class BaseLlmFlow {
       branch: context.branch,
       isolationScope: context.isolationScope,
       content: resolvedContent.copyWith(),
+      actions: stateDelta != null && stateDelta.isNotEmpty
+          ? EventActions(stateDelta: Map<String, Object?>.from(stateDelta))
+          : null,
     );
     await context.sessionService.appendEvent(
       session: context.session,

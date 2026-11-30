@@ -121,12 +121,11 @@ class LiveRequestQueue {
 
   /// Enqueues [request] unless the queue is closed.
   void send(LiveRequest request) {
-    if (request.close) {
-      close();
-      return;
-    }
     if (_closed) {
       return;
+    }
+    if (request.close) {
+      _closed = true;
     }
     _enqueue(request);
   }

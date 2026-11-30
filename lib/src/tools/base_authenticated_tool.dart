@@ -30,6 +30,9 @@ abstract class BaseAuthenticatedTool extends BaseTool {
   final AuthConfig? _authConfig;
   final CredentialManager? _credentialManager;
 
+  /// The auth configuration attached to this tool, if any.
+  AuthConfig? get authConfig => _authConfig;
+
   /// Fallback payload returned when user authorization is still required.
   final Object? responseForAuthRequired;
 

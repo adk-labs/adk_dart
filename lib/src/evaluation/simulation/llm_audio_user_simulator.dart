@@ -109,15 +109,21 @@ class LlmAudioUserSimulatorConfig extends BaseUserSimulatorConfig {
     if (config is LlmAudioUserSimulatorConfig) {
       return config;
     }
-    final Map<String, Object?> raw = config.values;
+    final Map<String, Object?> raw = config.toJson();
     final Object? rawMax =
         raw['maxAllowedInvocations'] ?? raw['max_allowed_invocations'];
     return LlmAudioUserSimulatorConfig(
       type: (raw['type'] as String?) ?? 'llm_audio',
       model: (raw['model'] as String?) ?? 'gemini-2.5-flash',
+      modelConfiguration: _parseGenerateContentConfig(
+        raw['modelConfiguration'] ?? raw['model_configuration'],
+      ),
       audioModel:
           (raw['audioModel'] ?? raw['audio_model']) as String? ??
           _defaultAudioModel,
+      audioModelConfiguration: _parseGenerateContentConfig(
+        raw['audioModelConfiguration'] ?? raw['audio_model_configuration'],
+      ),
       includeTextWithAudio:
           (raw['includeTextWithAudio'] ?? raw['include_text_with_audio'])
               as bool? ??
@@ -133,6 +139,78 @@ class LlmAudioUserSimulatorConfig extends BaseUserSimulatorConfig {
           (raw['customInstructions'] ?? raw['custom_instructions']) as String?,
       values: raw,
     );
+  }
+
+  static GenerateContentConfig? _parseGenerateContentConfig(Object? raw) {
+    if (raw is GenerateContentConfig) {
+      return raw;
+    }
+    if (raw is! Map) {
+      return null;
+    }
+    final Map<String, Object?> configMap = raw.map(
+      (Object? k, Object? v) => MapEntry('$k', v),
+    );
+    final Object? rawThinking =
+        configMap['thinkingConfig'] ?? configMap['thinking_config'];
+    final Object? rawSpeech =
+        configMap['speechConfig'] ?? configMap['speech_config'];
+    return GenerateContentConfig(
+      temperature: (configMap['temperature'] as num?)?.toDouble(),
+      topP: ((configMap['topP'] ?? configMap['top_p']) as num?)?.toDouble(),
+      topK: ((configMap['topK'] ?? configMap['top_k']) as num?)?.toInt(),
+      maxOutputTokens:
+          ((configMap['maxOutputTokens'] ?? configMap['max_output_tokens'])
+                  as num?)
+              ?.toInt(),
+      systemInstruction:
+          (configMap['systemInstruction'] ?? configMap['system_instruction'])
+              as String?,
+      thinkingConfig: rawThinking is Map
+          ? rawThinking.map((Object? k, Object? v) => MapEntry('$k', v))
+          : null,
+      speechConfig: rawSpeech is Map
+          ? rawSpeech.map((Object? k, Object? v) => MapEntry('$k', v))
+          : null,
+    );
+  }
+
+  static Map<String, Object?> _generateContentConfigToJson(
+    GenerateContentConfig config,
+  ) {
+    return <String, Object?>{
+      if (config.temperature != null) 'temperature': config.temperature,
+      if (config.topP != null) 'top_p': config.topP,
+      if (config.topK != null) 'top_k': config.topK,
+      if (config.maxOutputTokens != null)
+        'max_output_tokens': config.maxOutputTokens,
+      if (config.systemInstruction != null)
+        'system_instruction': config.systemInstruction,
+      if (config.thinkingConfig != null)
+        'thinking_config': config.thinkingConfig,
+      if (config.speechConfig != null) 'speech_config': config.speechConfig,
+    };
+  }
+
+  @override
+  Map<String, Object?> toJson() {
+    final Map<String, Object?> result = <String, Object?>{
+      ...values,
+      'type': type,
+      'model': model,
+      'model_configuration': _generateContentConfigToJson(modelConfiguration),
+      'audio_model': audioModel,
+      'audio_model_configuration': _generateContentConfigToJson(
+        audioModelConfiguration,
+      ),
+      'include_text_with_audio': includeTextWithAudio,
+      'include_function_calls': includeFunctionCalls,
+      'max_allowed_invocations': maxAllowedInvocations,
+    };
+    if (customInstructions != null) {
+      result['custom_instructions'] = customInstructions;
+    }
+    return result;
   }
 }
 
@@ -153,14 +231,32 @@ class LlmAudioUserSimulator extends UserSimulator<LlmAudioUserSimulatorConfig> {
   }) : _audioLlm = audioLlm,
        _textSimulator =
            textSimulator ??
-           LlmBackedUserSimulator(
+           _buildDefaultTextSimulator(
              config: config,
-             conversationScenario: _requireConversationScenario(
-               conversationScenario,
-             ),
+             conversationScenario: conversationScenario,
              llmFactory: llmFactory,
            ),
        super(configDecoder: LlmAudioUserSimulatorConfig.fromBase);
+
+  static LlmBackedUserSimulator _buildDefaultTextSimulator({
+    required BaseUserSimulatorConfig config,
+    ConversationScenario? conversationScenario,
+    BaseLlm Function(String model)? llmFactory,
+  }) {
+    final LlmAudioUserSimulatorConfig resolved =
+        LlmAudioUserSimulatorConfig.fromBase(config);
+    return LlmBackedUserSimulator(
+      config: LlmBackedUserSimulatorConfig(
+        model: resolved.model,
+        modelConfiguration: resolved.modelConfiguration,
+        maxAllowedInvocations: resolved.maxAllowedInvocations,
+        customInstructions: resolved.customInstructions,
+        includeFunctionCalls: resolved.includeFunctionCalls,
+      ),
+      conversationScenario: _requireConversationScenario(conversationScenario),
+      llmFactory: llmFactory,
+    );
+  }
 
   final BaseLlm? _audioLlm;
   final UserSimulator _textSimulator;

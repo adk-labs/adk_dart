@@ -220,7 +220,7 @@ class _FakeLiveConnection extends BaseLlmConnection {
   Stream<LlmResponse> receive() => _responses.stream;
 
   @override
-  Future<void> sendContent(Content content) async {}
+  Future<void> sendContent(Content content, {bool partial = false}) async {}
 
   @override
   Future<void> sendHistory(List<Content> history) async {}

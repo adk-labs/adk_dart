@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 
 import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
@@ -87,6 +88,137 @@ class ActiveBackgroundTool {
   FutureOr<void> Function()? onCancel;
 }
 
+/// Live `MapBase` view of streaming tools backed by
+/// [InvocationContext.activeBackgroundTools].
+class ActiveStreamingToolsView extends MapBase<String, ActiveStreamingTool> {
+  /// Creates a view backed by [_getBackgroundTools].
+  ActiveStreamingToolsView(this._getBackgroundTools);
+
+  final Map<String, ActiveBackgroundTool> Function() _getBackgroundTools;
+
+  static bool _isStreamingEntry(ActiveBackgroundTool entry) =>
+      entry.inputStream != null || entry.isGenerator;
+
+  @override
+  ActiveStreamingTool? operator [](Object? key) {
+    if (key is! String) {
+      return null;
+    }
+    final ActiveBackgroundTool? entry = _getBackgroundTools()[key];
+    if (entry == null || !_isStreamingEntry(entry)) {
+      return null;
+    }
+    return ActiveStreamingTool(task: entry.task, stream: entry.inputStream);
+  }
+
+  @override
+  void operator []=(String key, ActiveStreamingTool value) {
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    final ActiveBackgroundTool? existing = map[key];
+    map[key] = ActiveBackgroundTool(
+      toolName: existing?.toolName ?? key,
+      functionCallId: existing?.functionCallId ?? key,
+      task: value.task,
+      inputStream: value.stream,
+      isGenerator: true,
+      arguments: existing?.arguments,
+      onCancel: existing?.onCancel,
+    );
+  }
+
+  @override
+  void clear() {
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    map.removeWhere((_, ActiveBackgroundTool entry) => _isStreamingEntry(entry));
+  }
+
+  @override
+  Iterable<String> get keys => _getBackgroundTools().entries
+      .where((MapEntry<String, ActiveBackgroundTool> e) => _isStreamingEntry(e.value))
+      .map((MapEntry<String, ActiveBackgroundTool> e) => e.key);
+
+  @override
+  ActiveStreamingTool? remove(Object? key) {
+    if (key is! String) {
+      return null;
+    }
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    final ActiveBackgroundTool? existing = map[key];
+    if (existing == null || !_isStreamingEntry(existing)) {
+      return null;
+    }
+    map.remove(key);
+    return ActiveStreamingTool(
+      task: existing.task,
+      stream: existing.inputStream,
+    );
+  }
+}
+
+/// Live `MapBase` view of non-blocking tool tasks backed by
+/// [InvocationContext.activeBackgroundTools].
+class ActiveNonBlockingToolTasksView extends MapBase<String, Future<void>> {
+  /// Creates a view backed by [_getBackgroundTools].
+  ActiveNonBlockingToolTasksView(this._getBackgroundTools);
+
+  final Map<String, ActiveBackgroundTool> Function() _getBackgroundTools;
+
+  static bool _isTaskEntry(ActiveBackgroundTool entry) =>
+      entry.task != null && !entry.isGenerator;
+
+  @override
+  Future<void>? operator [](Object? key) {
+    if (key is! String) {
+      return null;
+    }
+    final ActiveBackgroundTool? entry = _getBackgroundTools()[key];
+    if (entry == null || !_isTaskEntry(entry)) {
+      return null;
+    }
+    return entry.task;
+  }
+
+  @override
+  void operator []=(String key, Future<void> value) {
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    final ActiveBackgroundTool? existing = map[key];
+    map[key] = ActiveBackgroundTool(
+      toolName: existing?.toolName ?? key,
+      functionCallId: existing?.functionCallId ?? key,
+      task: value,
+      inputStream: existing?.inputStream,
+      isGenerator: false,
+      arguments: existing?.arguments,
+      onCancel: existing?.onCancel,
+    );
+  }
+
+  @override
+  void clear() {
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    map.removeWhere((_, ActiveBackgroundTool entry) => _isTaskEntry(entry));
+  }
+
+  @override
+  Iterable<String> get keys => _getBackgroundTools().entries
+      .where((MapEntry<String, ActiveBackgroundTool> e) => _isTaskEntry(e.value))
+      .map((MapEntry<String, ActiveBackgroundTool> e) => e.key);
+
+  @override
+  Future<void>? remove(Object? key) {
+    if (key is! String) {
+      return null;
+    }
+    final Map<String, ActiveBackgroundTool> map = _getBackgroundTools();
+    final ActiveBackgroundTool? existing = map[key];
+    if (existing == null || !_isTaskEntry(existing)) {
+      return null;
+    }
+    map.remove(key);
+    return existing.task;
+  }
+}
+
 class _InvocationAbortState {
   _InvocationAbortState(AdkAbortSignal? signal) {
     bindSignal(signal);
@@ -132,8 +264,8 @@ class InvocationContext {
     Map<String, bool>? endOfAgents,
     this.endInvocation = false,
     this.liveRequestQueue,
-    this.activeStreamingTools,
-    this.activeNonBlockingToolTasks,
+    Map<String, ActiveStreamingTool>? activeStreamingTools,
+    Map<String, Future<void>>? activeNonBlockingToolTasks,
     Map<String, ActiveBackgroundTool>? activeBackgroundTools,
     this.transcriptionCache,
     this.liveSessionResumptionHandle,
@@ -160,6 +292,12 @@ class InvocationContext {
        privateMetadata = privateMetadata ?? <String, Object?>{},
        _abortSignal = abortSignal ?? AdkAbortSignal() {
     _abortState = _InvocationAbortState(_abortSignal);
+    if (activeStreamingTools != null) {
+      this.activeStreamingTools = activeStreamingTools;
+    }
+    if (activeNonBlockingToolTasks != null) {
+      this.activeNonBlockingToolTasks = activeNonBlockingToolTasks;
+    }
   }
 
   /// Artifact service used for persistence and retrieval.
@@ -213,14 +351,107 @@ class InvocationContext {
   /// Queue used by live-mode request handling.
   LiveRequestQueue? liveRequestQueue;
 
+  ActiveStreamingToolsView? _activeStreamingToolsView;
+  bool _hasStreamingToolsView = false;
+
   /// Active streaming tool handles by function call ID or tool name.
-  Map<String, ActiveStreamingTool>? activeStreamingTools;
+  Map<String, ActiveStreamingTool>? get activeStreamingTools {
+    if (_hasStreamingToolsView ||
+        activeBackgroundTools.values.any(
+          ActiveStreamingToolsView._isStreamingEntry,
+        )) {
+      _hasStreamingToolsView = true;
+      return _activeStreamingToolsView ??= ActiveStreamingToolsView(
+        () => activeBackgroundTools,
+      );
+    }
+    return null;
+  }
+
+  set activeStreamingTools(Map<String, ActiveStreamingTool>? value) {
+    if (value == null) {
+      _hasStreamingToolsView = false;
+      activeBackgroundTools.removeWhere(
+        (_, ActiveBackgroundTool entry) =>
+            ActiveStreamingToolsView._isStreamingEntry(entry),
+      );
+      return;
+    }
+    _hasStreamingToolsView = true;
+    final ActiveStreamingToolsView view = _activeStreamingToolsView ??=
+        ActiveStreamingToolsView(() => activeBackgroundTools);
+    if (!identical(value, view)) {
+      final Map<String, ActiveStreamingTool> snapshot =
+          Map<String, ActiveStreamingTool>.from(value);
+      view.clear();
+      view.addAll(snapshot);
+    }
+  }
+
+  ActiveNonBlockingToolTasksView? _activeNonBlockingToolTasksView;
+  bool _hasNonBlockingTasksView = false;
 
   /// Active background tasks executing non-blocking tools in Live mode.
-  Map<String, Future<void>>? activeNonBlockingToolTasks;
+  Map<String, Future<void>>? get activeNonBlockingToolTasks {
+    if (_hasNonBlockingTasksView ||
+        activeBackgroundTools.values.any(
+          ActiveNonBlockingToolTasksView._isTaskEntry,
+        )) {
+      _hasNonBlockingTasksView = true;
+      return _activeNonBlockingToolTasksView ??= ActiveNonBlockingToolTasksView(
+        () => activeBackgroundTools,
+      );
+    }
+    return null;
+  }
+
+  set activeNonBlockingToolTasks(Map<String, Future<void>>? value) {
+    if (value == null) {
+      _hasNonBlockingTasksView = false;
+      activeBackgroundTools.removeWhere(
+        (_, ActiveBackgroundTool entry) =>
+            ActiveNonBlockingToolTasksView._isTaskEntry(entry),
+      );
+      return;
+    }
+    _hasNonBlockingTasksView = true;
+    final ActiveNonBlockingToolTasksView view =
+        _activeNonBlockingToolTasksView ??= ActiveNonBlockingToolTasksView(
+          () => activeBackgroundTools,
+        );
+    if (!identical(value, view)) {
+      final Map<String, Future<void>> snapshot =
+          Map<String, Future<void>>.from(value);
+      view.clear();
+      view.addAll(snapshot);
+    }
+  }
 
   /// Active background tool calls (streaming and non-blocking) keyed by function call ID.
   Map<String, ActiveBackgroundTool> activeBackgroundTools;
+
+  StreamController<Event>? _liveEventController;
+
+  /// Stream of out-of-band events enqueued onto this invocation context.
+  Stream<Event> get liveEventStream =>
+      (_liveEventController ??= StreamController<Event>()).stream;
+
+  /// Enqueues an out-of-band live [event] onto this invocation context.
+  void enqueueLiveEvent(Event event) {
+    final StreamController<Event> controller =
+        (_liveEventController ??= StreamController<Event>());
+    if (!controller.isClosed) {
+      controller.add(event);
+    }
+  }
+
+  /// Closes the live invocation event queue if it was opened.
+  void closeLiveEventQueue() {
+    final StreamController<Event>? controller = _liveEventController;
+    if (controller != null && !controller.isClosed) {
+      controller.close();
+    }
+  }
 
   /// Cached transcription payloads across realtime turns.
   List<Object?>? transcriptionCache;
@@ -828,6 +1059,7 @@ class InvocationContext {
     )
       ..parentInvocationId = parentInvocationId
       .._invocationCostManager = _invocationCostManager
+      .._liveEventController = _liveEventController
       .._abortState =
           (abortSignal == null || identical(abortSignal, this.abortSignal))
           ? _abortState

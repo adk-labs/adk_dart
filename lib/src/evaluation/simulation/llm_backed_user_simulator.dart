@@ -152,7 +152,27 @@ class LlmBackedUserSimulatorConfig extends BaseUserSimulatorConfig {
     if (customInstructions != null) {
       result['custom_instructions'] = customInstructions;
     }
+    result['model_configuration'] = _generateContentConfigToJson(
+      modelConfiguration,
+    );
     return result;
+  }
+
+  static Map<String, Object?> _generateContentConfigToJson(
+    GenerateContentConfig config,
+  ) {
+    return <String, Object?>{
+      if (config.temperature != null) 'temperature': config.temperature,
+      if (config.topP != null) 'top_p': config.topP,
+      if (config.topK != null) 'top_k': config.topK,
+      if (config.maxOutputTokens != null)
+        'max_output_tokens': config.maxOutputTokens,
+      if (config.systemInstruction != null)
+        'system_instruction': config.systemInstruction,
+      if (config.thinkingConfig != null)
+        'thinking_config': config.thinkingConfig,
+      if (config.speechConfig != null) 'speech_config': config.speechConfig,
+    };
   }
 }
 

@@ -1195,7 +1195,11 @@ void main() {
       );
       manager.cacheRealtimeBlob(
         ctx,
-        InlineData(mimeType: 'video/mp4', data: <int>[6, 7, 8, 9]),
+        InlineData(mimeType: 'video/mp4', data: <int>[9, 9]),
+      );
+      manager.cacheRealtimeBlob(
+        ctx,
+        InlineData(mimeType: 'image/webp', data: <int>[6, 7, 8, 9]),
       );
 
       final Map<String, int> stats = manager.getCacheStats(ctx);
@@ -1225,7 +1229,7 @@ void main() {
       );
       expect(unpacked, hasLength(2));
       expect(unpacked[0].blob.mimeType, 'image/png');
-      expect(unpacked[1].blob.mimeType, 'video/mp4');
+      expect(unpacked[1].blob.mimeType, 'image/webp');
     });
 
     test('BaseLlmFlow.handleControlEventFlush preserves visual cache on interrupted and flushes on turnComplete', () async {

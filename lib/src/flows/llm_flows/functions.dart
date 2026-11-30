@@ -2877,7 +2877,6 @@ Future<void> waitForLiveToolCalls(
 Future<void> stopBackgroundToolTasks(
   InvocationContext invocationContext,
 ) async {
-  invocationContext.activeNonBlockingToolTasks?.clear();
   final List<ActiveBackgroundTool> activeTools = invocationContext
       .activeBackgroundTools
       .values

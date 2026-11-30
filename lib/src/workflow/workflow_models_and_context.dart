@@ -4,6 +4,9 @@ part of 'workflow.dart';
 String confirmationInterruptId(String nodePath) =>
     'wf_tool_confirmation:$nodePath';
 
+/// Returns the auth interrupt identifier for [nodePath].
+String authInterruptId(String nodePath) => 'wf_auth:$nodePath';
+
 /// Error thrown when a workflow graph fails static validation.
 class GraphValidationError extends ArgumentError {
   /// Creates a graph validation error with [message].
@@ -26,6 +29,61 @@ class WorkflowDataError extends ArgumentError {
 class WorkflowInvariantError extends StateError {
   /// Creates a workflow invariant error with [message].
   WorkflowInvariantError(super.message);
+}
+
+/// Error thrown when a dynamic workflow node fails during execution.
+class DynamicNodeFailError implements Exception {
+  /// Creates a dynamic node failure error.
+  DynamicNodeFailError({
+    required this.message,
+    required this.error,
+    required this.errorNodePath,
+    Object? statusCode,
+    Object? details,
+  }) : statusCode = statusCode ?? _extractStatusCode(error),
+       details = details ?? _extractDetails(error);
+
+  /// Human-readable failure message.
+  final String message;
+
+  /// Underlying error raised by the dynamic node.
+  final Object error;
+
+  /// Path of the dynamic node that failed.
+  final String errorNodePath;
+
+  /// Optional HTTP/RPC status code surfaced from [error].
+  final Object? statusCode;
+
+  /// Optional structured details surfaced from [error].
+  final Object? details;
+
+  static Object? _extractStatusCode(Object error) {
+    try {
+      final dynamic dyn = error;
+      return dyn.statusCode ?? dyn.code;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Object? _extractDetails(Object error) {
+    try {
+      final dynamic dyn = error;
+      final Object? details = dyn.details;
+      if (details != null) {
+        return details;
+      }
+      final dynamic response = dyn.response;
+      if (response != null) {
+        return response.text;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
+  String toString() => 'DynamicNodeFailError($errorNodePath): $message';
 }
 
 /// Chronological barrier used to coordinate deterministic replay ordering.
@@ -518,6 +576,7 @@ class WorkflowContext {
     bool useAsOutput = false,
     bool useSubBranch = false,
     String? overrideBranch,
+    String? overrideIsolationScope,
     String description = '',
     bool? rerunOnResume,
     bool? waitForOutput,
@@ -683,6 +742,7 @@ class WorkflowContext {
       resumeInputs: state?.resumeInputs.isNotEmpty == true
           ? Map<String, Object?>.from(state!.resumeInputs)
           : const <String, Object?>{},
+      overrideIsolationScope: overrideIsolationScope,
     );
     final Completer<void> tracker = Completer<void>();
     _cancellation.pendingDynamicChildren.add(tracker.future);
@@ -859,9 +919,16 @@ class WorkflowContext {
     return '$next';
   }
 
-  WorkflowContext _childExecutionContext({Map<String, Object?>? resumeInputs}) {
+  WorkflowContext _childExecutionContext({
+    Map<String, Object?>? resumeInputs,
+    String? overrideIsolationScope,
+  }) {
+    final InvocationContext? effectiveInvocationContext =
+        overrideIsolationScope != null
+        ? invocationContext?.copyWith(isolationScope: overrideIsolationScope)
+        : invocationContext;
     return WorkflowContext._(
-      invocationContext: invocationContext,
+      invocationContext: effectiveInvocationContext,
       input: input,
       cancellation: _cancellation,
       outputs: outputs,

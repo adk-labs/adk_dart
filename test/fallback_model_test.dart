@@ -76,7 +76,7 @@ class _TestConnection extends BaseLlmConnection {
   Future<void> sendHistory(List<Content> history) async {}
 
   @override
-  Future<void> sendContent(Content content) async {}
+  Future<void> sendContent(Content content, {bool partial = false}) async {}
 
   @override
   Future<void> sendRealtime(RealtimeBlob blob) async {}

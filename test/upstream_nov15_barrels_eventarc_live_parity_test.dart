@@ -114,7 +114,7 @@ class _ScriptedLiveConnection extends adk.BaseLlmConnection {
   Future<void> sendHistory(List<adk.Content> history) async {}
 
   @override
-  Future<void> sendContent(adk.Content content) async {}
+  Future<void> sendContent(adk.Content content, {bool partial = false}) async {}
 
   @override
   Future<void> sendActivityStart() async {

@@ -86,6 +86,15 @@ class UserSimulatorProvider {
       );
     }
 
-    return StaticUserSimulator(staticConversation: evalCase.conversation!);
+    final StaticUserSimulator staticSimulator = StaticUserSimulator(
+      staticConversation: evalCase.conversation!,
+    );
+    if (_resolveSimulatorType(_userSimulatorConfig) == 'llm_audio') {
+      return LlmAudioUserSimulator(
+        config: _userSimulatorConfig,
+        textSimulator: staticSimulator,
+      );
+    }
+    return staticSimulator;
   }
 }
