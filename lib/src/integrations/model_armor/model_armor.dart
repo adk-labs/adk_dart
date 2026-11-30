@@ -13,6 +13,7 @@ import '../../tools/_google_access_token.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/tool_context.dart';
 import '../../types/content.dart';
+import '../../version.dart';
 
 /// Filter match state reported by Model Armor sanitization APIs.
 enum ModelArmorFilterMatchState {
@@ -301,6 +302,7 @@ class GoogleCloudModelArmorClient implements ModelArmorClient {
         ...authHeaders,
         HttpHeaders.contentTypeHeader: 'application/json',
         HttpHeaders.acceptHeader: 'application/json',
+        'User-Agent': 'adk-model-armor-plugin google-adk/$adkVersion',
       },
       body: jsonEncode(payload),
     );
@@ -330,13 +332,15 @@ class GoogleCloudModelArmorClient implements ModelArmorClient {
     Map<String, Object?> map,
   ) {
     final ModelArmorFilterMatchState matchState = _parseMatchState(
-      map['filterMatchState'],
+      map['filterMatchState'] ?? map['filter_match_state'],
     );
     final ModelArmorInvocationResult invocationResult = _parseInvocationResult(
-      map['invocationResult'],
+      map['invocationResult'] ?? map['invocation_result'],
     );
-    final Map<String, Object?> filterResults = map['filterResults'] is Map
-        ? (map['filterResults'] as Map).map(
+    final Object? rawFilterResults =
+        map['filterResults'] ?? map['filter_results'];
+    final Map<String, Object?> filterResults = rawFilterResults is Map
+        ? rawFilterResults.map(
             (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
           )
         : const <String, Object?>{};
@@ -344,17 +348,30 @@ class GoogleCloudModelArmorClient implements ModelArmorClient {
     ModelArmorSdpDeidentifyResult? sdpDeidentifyResult;
     final Object? rawSdp = filterResults['sdp'];
     if (rawSdp is Map) {
-      final Object? rawDeidentify =
-          rawSdp['deidentifyResult'] ?? rawSdp['sdpDeidentifyResult'];
-      if (rawDeidentify is Map) {
-        sdpDeidentifyResult = ModelArmorSdpDeidentifyResult(
-          executionState: _parseInvocationResult(
-            rawDeidentify['executionState'],
-          ),
-          matchState: _parseMatchState(rawDeidentify['matchState']),
-          deidentifiedText: rawDeidentify['data']?['text']?.toString() ??
-              rawDeidentify['deidentifiedText']?.toString(),
-        );
+      final Object? unwrappedSdp = _unwrapFilterResultOneof(rawSdp);
+      if (unwrappedSdp is Map) {
+        final Object? rawDeidentify =
+            unwrappedSdp['deidentifyResult'] ??
+            unwrappedSdp['deidentify_result'] ??
+            unwrappedSdp['sdpDeidentifyResult'] ??
+            unwrappedSdp['sdp_deidentify_result'];
+        if (rawDeidentify is Map) {
+          final Object? data = rawDeidentify['data'];
+          final String? deidentifiedText =
+              (data is Map ? data['text']?.toString() : null) ??
+              rawDeidentify['deidentifiedText']?.toString() ??
+              rawDeidentify['deidentified_text']?.toString();
+          sdpDeidentifyResult = ModelArmorSdpDeidentifyResult(
+            executionState: _parseInvocationResult(
+              rawDeidentify['executionState'] ??
+                  rawDeidentify['execution_state'],
+            ),
+            matchState: _parseMatchState(
+              rawDeidentify['matchState'] ?? rawDeidentify['match_state'],
+            ),
+            deidentifiedText: deidentifiedText,
+          );
+        }
       }
     }
 
@@ -376,7 +393,11 @@ class GoogleCloudModelArmorClient implements ModelArmorClient {
 
   ModelArmorInvocationResult _parseInvocationResult(Object? raw) {
     return switch (raw?.toString()) {
-      'SUCCESS' || 'success' => ModelArmorInvocationResult.success,
+      'SUCCESS' ||
+      'success' ||
+      'EXECUTION_SUCCESS' ||
+      'execution_success' ||
+      'EXECUTION_STATE_SUCCESS' => ModelArmorInvocationResult.success,
       'PARTIAL' || 'partial' => ModelArmorInvocationResult.partial,
       'FAILURE' || 'failure' => ModelArmorInvocationResult.failure,
       _ => ModelArmorInvocationResult.unspecified,
@@ -522,12 +543,17 @@ class ModelArmorPlugin extends BasePlugin {
     ModelArmorClient? client,
     super.name = 'model_armor_plugin',
   }) : _config = config,
+       _location = _extractLocation(config),
        _client =
            client ??
            GoogleCloudModelArmorClient(location: _extractLocation(config));
 
   final ModelArmorConfig _config;
+  final String _location;
   final ModelArmorClient _client;
+
+  /// Regional location shared by all configured Model Armor templates.
+  String get location => _location;
 
   /// Active Model Armor configuration for this plugin.
   ModelArmorConfig get config => _config;
@@ -769,6 +795,72 @@ String _extractLocation(ModelArmorConfig config) {
   return locations.first;
 }
 
+const Set<String> _oneofFilterResultKeys = <String>{
+  'sdpFilterResult',
+  'sdp_filter_result',
+  'raiFilterResult',
+  'rai_filter_result',
+  'csamFilterResult',
+  'csam_filter_result',
+  'piAndJailbreakFilterResult',
+  'pi_and_jailbreak_filter_result',
+  'maliciousUriFilterResult',
+  'malicious_uri_filter_result',
+  'virusScanFilterResult',
+  'virus_scan_filter_result',
+};
+
+Object? _unwrapFilterResultOneof(Map<Object?, Object?> map) {
+  for (final String key in _oneofFilterResultKeys) {
+    if (map.containsKey(key) && map[key] is Map) {
+      return map[key];
+    }
+  }
+  if (map.length == 1) {
+    final MapEntry<Object?, Object?> only = map.entries.first;
+    final String key = '${only.key}';
+    if ((key.endsWith('FilterResult') || key.endsWith('_filter_result')) &&
+        only.value is Map) {
+      return only.value;
+    }
+  }
+  return map;
+}
+
+bool _isExecutionSuccess(Object? executionState) {
+  if (executionState == ModelArmorInvocationResult.success) {
+    return true;
+  }
+  if (executionState is String) {
+    return executionState == 'EXECUTION_SUCCESS' ||
+        executionState == 'execution_success' ||
+        executionState == 'EXECUTION_STATE_SUCCESS' ||
+        executionState == 'SUCCESS' ||
+        executionState == 'success';
+  }
+  return false;
+}
+
+bool _isMatchFound(Object? matchState) {
+  if (matchState == ModelArmorFilterMatchState.matchFound) {
+    return true;
+  }
+  if (matchState is String) {
+    return matchState == 'MATCH_FOUND' || matchState == 'matchFound';
+  }
+  return false;
+}
+
+bool _isNoMatchFound(Object? matchState) {
+  if (matchState == ModelArmorFilterMatchState.noMatchFound) {
+    return true;
+  }
+  if (matchState is String) {
+    return matchState == 'NO_MATCH_FOUND' || matchState == 'noMatchFound';
+  }
+  return false;
+}
+
 String? _tryExtractDeidentifiedData(ModelArmorSanitizationResult result) {
   String? deidentifiedText;
   final ModelArmorSdpDeidentifyResult? sdp = result.sdpDeidentifyResult;
@@ -791,9 +883,33 @@ String? _tryExtractDeidentifiedData(ModelArmorSanitizationResult result) {
           deidentifiedText = val.deidentifiedText;
         }
       } else if (val is Map) {
-        final Object? data = val['deidentifiedText'] ?? val['data'];
-        if (data is String && data.isNotEmpty) {
-          deidentifiedText = data;
+        final Object? unwrapped = _unwrapFilterResultOneof(val);
+        if (unwrapped is Map) {
+          final Object? deidentifyRaw =
+              unwrapped['deidentifyResult'] ??
+              unwrapped['deidentify_result'] ??
+              unwrapped['sdpDeidentifyResult'] ??
+              unwrapped['sdp_deidentify_result'] ??
+              unwrapped;
+          if (deidentifyRaw is Map) {
+            final Object? matchState =
+                deidentifyRaw['matchState'] ?? deidentifyRaw['match_state'];
+            final Object? executionState =
+                deidentifyRaw['executionState'] ??
+                deidentifyRaw['execution_state'];
+            if (_isMatchFound(matchState) &&
+                _isExecutionSuccess(executionState)) {
+              final Object? dataField = deidentifyRaw['data'];
+              final Object? textCandidate =
+                  (dataField is Map ? dataField['text'] : null) ??
+                  deidentifyRaw['deidentifiedText'] ??
+                  deidentifyRaw['deidentified_text'] ??
+                  (dataField is String ? dataField : null);
+              if (textCandidate is String && textCandidate.isNotEmpty) {
+                deidentifiedText = textCandidate;
+              }
+            }
+          }
         }
       }
       continue;
@@ -808,7 +924,7 @@ String? _tryExtractDeidentifiedData(ModelArmorSanitizationResult result) {
 
 bool _subFilterMatched(Object? filterValue) {
   if (filterValue == null) {
-    return false;
+    return true;
   }
   if (filterValue is bool) {
     return filterValue;
@@ -817,26 +933,21 @@ bool _subFilterMatched(Object? filterValue) {
     return filterValue != ModelArmorFilterMatchState.noMatchFound;
   }
   if (filterValue is Map) {
+    final Object? unwrapped = _unwrapFilterResultOneof(filterValue);
+    if (unwrapped is! Map) {
+      return true;
+    }
     final Object? matchState =
-        filterValue['matchState'] ?? filterValue['match_state'];
-    if (matchState is ModelArmorFilterMatchState) {
-      return matchState != ModelArmorFilterMatchState.noMatchFound;
-    }
-    if (matchState is String) {
-      return matchState != 'NO_MATCH_FOUND';
-    }
+        unwrapped['matchState'] ?? unwrapped['match_state'];
     if (matchState is bool) {
       return matchState;
     }
-    final Object? executionState =
-        filterValue['executionState'] ?? filterValue['execution_state'];
-    if (executionState != null &&
-        executionState != ModelArmorInvocationResult.success &&
-        executionState != 'EXECUTION_STATE_SUCCESS') {
-      return true;
+    if (_isNoMatchFound(matchState)) {
+      return false;
     }
+    return true;
   }
-  return false;
+  return true;
 }
 
 String _extractPartsText(List<Part> parts) {
@@ -935,7 +1046,7 @@ Object? _filterScreenable(Object? obj) {
     if (obj.thought) {
       return null;
     }
-    return obj.text != null && obj.text!.isNotEmpty ? obj.text : null;
+    return obj.text != null && obj.text!.trim().isNotEmpty ? obj.text : null;
   }
   if (obj is Content) {
     if (obj.parts.isEmpty) {
@@ -972,18 +1083,26 @@ String _extractToolOutputText(Object? toolResponse) {
     return '';
   }
   if (toolResponse is String) {
-    return toolResponse;
+    return toolResponse.trim().isEmpty ? '' : toolResponse;
   }
   final Object? filtered = _filterScreenable(toolResponse);
   if (filtered == null) {
     return '';
   }
   if (filtered is String) {
-    return filtered;
+    return filtered.trim().isEmpty ? '' : filtered;
   }
   try {
-    return jsonEncode(filtered);
+    final String serialized = jsonEncode(filtered);
+    if (serialized == '{}' ||
+        serialized == '[]' ||
+        serialized == 'null' ||
+        serialized == '""') {
+      return '';
+    }
+    return serialized;
   } catch (_) {
-    return '$filtered';
+    final String text = '$filtered';
+    return text.trim().isEmpty ? '' : text;
   }
 }

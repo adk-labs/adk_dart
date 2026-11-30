@@ -51,12 +51,17 @@ class LangchainTool extends FunctionTool {
     String? toolName,
     String? toolDescription,
     Map<String, dynamic>? parametersJsonSchema,
+    this.returnDirect = false,
   }) : _parametersJsonSchema = parametersJsonSchema,
        super(
          func: toolRunner,
          name: _firstNonEmpty(name, toolName) ?? 'langchain_tool',
          description: _firstNonEmpty(description, toolDescription) ?? '',
        );
+
+  /// Whether tool execution should set `skipSummarization = true` on
+  /// `toolContext.actions`.
+  final bool returnDirect;
 
   static String? _firstNonEmpty(String? primary, String? fallback) {
     if (primary != null && primary.isNotEmpty) {
@@ -78,21 +83,52 @@ class LangchainTool extends FunctionTool {
   }) async {
     final Map<String, dynamic> sanitized = Map<String, dynamic>.from(args);
     sanitized.remove('run_manager');
-    return super.run(args: sanitized, toolContext: toolContext);
+    final Object? result = await super.run(
+      args: sanitized,
+      toolContext: toolContext,
+    );
+    if (returnDirect) {
+      toolContext.actions.skipSummarization = true;
+    }
+    return result;
   }
 
-  /// Returns the configured schema override when available.
+  /// Returns the configured schema override when available, with `run_manager`
+  /// stripped from `properties` and `required`.
   @override
   FunctionDeclaration? getDeclaration() {
-    final Map<String, dynamic>? schema = _parametersJsonSchema;
-    if (schema != null) {
-      return FunctionDeclaration(
-        name: name,
-        description: description,
-        parameters: Map<String, dynamic>.from(schema),
-      );
+    final FunctionDeclaration? base = _parametersJsonSchema != null
+        ? FunctionDeclaration(
+            name: name,
+            description: description,
+            parameters: Map<String, dynamic>.from(_parametersJsonSchema),
+          )
+        : super.getDeclaration();
+    if (base == null) {
+      return null;
     }
-    return super.getDeclaration();
+    final Map<String, dynamic> params = Map<String, dynamic>.from(
+      base.parameters,
+    );
+    final Object? props = params['properties'];
+    if (props is Map) {
+      final Map<String, dynamic> updatedProps = Map<String, dynamic>.from(
+        props.map((Object? k, Object? v) => MapEntry('$k', v)),
+      )..remove('run_manager');
+      params['properties'] = updatedProps;
+    }
+    final Object? req = params['required'];
+    if (req is List) {
+      params['required'] = req
+          .where((Object? item) => '$item' != 'run_manager')
+          .toList();
+    }
+    return FunctionDeclaration(
+      name: base.name,
+      description: base.description,
+      parameters: params,
+      response: base.response,
+    );
   }
 
   /// Builds a [LangchainTool] from serialized config values.

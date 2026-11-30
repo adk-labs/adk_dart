@@ -2,9 +2,12 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../../agents/context.dart';
 import '../../tools/_google_access_token.dart';
@@ -89,11 +92,19 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
   HttpAgentEngineEnvironmentClient({
     this.accessToken,
     HttpClient Function()? httpClientFactory,
+    this.lroPollInterval = const Duration(milliseconds: 500),
+    this.lroTimeout = const Duration(seconds: 120),
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   /// Optional OAuth2 access token override (defaults to ADC).
   final String? accessToken;
   final HttpClient Function() _httpClientFactory;
+
+  /// Interval between Vertex AI LRO status polls.
+  final Duration lroPollInterval;
+
+  /// Maximum duration to wait for a Vertex AI LRO to complete.
+  final Duration lroTimeout;
 
   late final ShellBackedAgentEngineSandboxClient _shellHelper =
       ShellBackedAgentEngineSandboxClient(commandRunner: execute);
@@ -163,6 +174,43 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
     }
   }
 
+  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) async {
+    if (op['error'] != null) {
+      throw AgentEngineSandboxApiException(
+        message: 'Vertex AI LRO failed: ${op['error']}',
+      );
+    }
+    if (op['done'] == true) {
+      return op;
+    }
+    final Object? opName = op['name'];
+    if (opName is! String || !opName.contains('/operations/')) {
+      return op;
+    }
+    final Stopwatch stopwatch = Stopwatch()..start();
+    while (stopwatch.elapsed < lroTimeout) {
+      if (lroPollInterval > Duration.zero) {
+        await Future<void>.delayed(lroPollInterval);
+      }
+      final Map<String, Object?> current = await _requestJson(
+        'GET',
+        _v1beta1Uri(opName),
+      );
+      if (current['error'] != null) {
+        throw AgentEngineSandboxApiException(
+          message: 'Vertex AI LRO failed: ${current['error']}',
+        );
+      }
+      if (current['done'] == true) {
+        return current;
+      }
+    }
+    throw TimeoutException(
+      'Timed out waiting for Vertex AI operation $opName.',
+      lroTimeout,
+    );
+  }
+
   @override
   Future<String> createSandbox({
     required String agentEngineResourceName,
@@ -174,16 +222,17 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
         'spec': <String, Object?>{'template': sandboxConfig},
       if (ttl != null) 'ttl': '${ttl.inSeconds}s',
     };
-    final Map<String, Object?> op = await _requestJson(
+    final Map<String, Object?> initialOp = await _requestJson(
       'POST',
       _v1beta1Uri(agentEngineResourceName, suffix: '/sandboxEnvironments'),
       body: body,
     );
+    final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
     if (response is Map && response['name'] is String) {
       return response['name'] as String;
     }
-    if (op['name'] is String) {
+    if (op['name'] is String && !(op['name'] as String).contains('/operations/')) {
       return op['name'] as String;
     }
     throw const AgentEngineSandboxApiException(
@@ -241,7 +290,11 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
 
   @override
   Future<void> deleteSandbox(String sandboxResourceName) async {
-    await _requestJson('DELETE', _v1beta1Uri(sandboxResourceName));
+    final Map<String, Object?> op = await _requestJson(
+      'DELETE',
+      _v1beta1Uri(sandboxResourceName),
+    );
+    await _pollLro(op);
   }
 
   @override
@@ -269,20 +322,22 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
 
   @override
   Future<void> pauseSandbox(String sandboxResourceName) async {
-    await _requestJson(
+    final Map<String, Object?> op = await _requestJson(
       'POST',
       _v1beta1Uri(sandboxResourceName, suffix: ':pause'),
       body: const <String, Object?>{},
     );
+    await _pollLro(op);
   }
 
   @override
   Future<void> resumeSandbox(String sandboxResourceName) async {
-    await _requestJson(
+    final Map<String, Object?> op = await _requestJson(
       'POST',
       _v1beta1Uri(sandboxResourceName, suffix: ':resume'),
       body: const <String, Object?>{},
     );
+    await _pollLro(op);
   }
 }
 
@@ -368,7 +423,7 @@ class ShellBackedAgentEngineSandboxClient
     final String quoted = _shellQuote(path);
     final String sizeCommand =
         'if [ ! -e $quoted ]; then exit 66; fi; '
-        'size=\$(stat -L -c %s $quoted) || exit \$?; '
+        'size=\$(stat -L -c %s -- $quoted) || exit \$?; '
         'if [ "\$size" -gt ${AgentEngineEnvironment.maxReadFileBytes} ]; then '
         'echo "\$size"; exit 67; fi; '
         'echo "\$size"';
@@ -481,7 +536,7 @@ class ShellBackedAgentEngineSandboxClient
     if (encoded.length <= AgentEngineEnvironment.writeChunkBase64Chars) {
       final String command =
           'set -o pipefail && mkdir -p -- $quotedDir && '
-          'printf %s -- ${_shellQuote(encoded)} | base64 -d > $quotedPath';
+          'printf %s ${_shellQuote(encoded)} | base64 -d > $quotedPath';
       final EnvironmentExecutionResult res = await execute(
         sandboxResourceName: sandboxResourceName,
         command: command,
@@ -613,6 +668,8 @@ Directory _coerceAgentEngineWorkingDir(
 class AgentEngineEnvironment extends BaseEnvironment {
   /// Creates an Agent Engine execution environment.
   AgentEngineEnvironment({
+    this.projectId,
+    this.location = 'us-central1',
     this.agentEngineResourceName,
     this.sandboxResourceName,
     Object? workingDir,
@@ -620,25 +677,33 @@ class AgentEngineEnvironment extends BaseEnvironment {
     this.sandboxConfig,
     this.deleteOnClose = false,
     this.maxUnreachableRetries = defaultMaxUnreachableRetries,
-    this.unreachableRetryDelay = Duration.zero,
+    this.unreachableRetryDelay = const Duration(seconds: 2),
+    this.unreachableRetryTimeout = const Duration(seconds: 60),
     AgentEngineEnvironmentClient? client,
+    SandboxManager? sandboxManager,
     Directory? workingDirectory,
   }) : _workingDir = _coerceAgentEngineWorkingDir(
          workingDir,
          fallback: workingDirectory ?? Directory(agentEngineSandboxWorkspace),
        ),
        _client = client,
+       _sandboxManager = sandboxManager,
        super(
          workingDirectory: _coerceAgentEngineWorkingDir(
            workingDir,
            fallback: workingDirectory ?? Directory(agentEngineSandboxWorkspace),
          ),
        ) {
-    if ((agentEngineResourceName == null ||
-            agentEngineResourceName!.trim().isEmpty) &&
-        (sandboxResourceName == null || sandboxResourceName!.trim().isEmpty)) {
+    final bool hasEngine =
+        agentEngineResourceName != null &&
+        agentEngineResourceName!.trim().isNotEmpty;
+    final bool hasSandbox =
+        sandboxResourceName != null && sandboxResourceName!.trim().isNotEmpty;
+    final bool hasProject = projectId != null && projectId!.trim().isNotEmpty;
+    if (!hasEngine && !hasSandbox && !hasProject) {
       throw ArgumentError(
-        'Either agentEngineResourceName or sandboxResourceName must be provided.',
+        'One of projectId, agentEngineResourceName, or sandboxResourceName '
+        'must be provided.',
       );
     }
   }
@@ -663,6 +728,12 @@ class AgentEngineEnvironment extends BaseEnvironment {
 
   /// Base64 chunk size used when staging large file writes (96 KiB).
   static const int writeChunkBase64Chars = 96 * 1024;
+
+  /// Optional Google Cloud project ID for auto-provisioning via [SandboxManager].
+  final String? projectId;
+
+  /// Google Cloud region for auto-provisioning (defaults to `'us-central1'`).
+  final String location;
 
   /// Resource name of the parent Vertex AI Agent Engine (`reasoningEngines/*`).
   final String? agentEngineResourceName;
@@ -693,9 +764,17 @@ class AgentEngineEnvironment extends BaseEnvironment {
   /// Delay between unreachable sandbox retry attempts.
   final Duration unreachableRetryDelay;
 
+  /// Wall-clock deadline for retrying unreachable sandbox errors (default 60s).
+  final Duration unreachableRetryTimeout;
+
   final AgentEngineEnvironmentClient? _client;
+  final SandboxManager? _sandboxManager;
   late final AgentEngineEnvironmentClient _effectiveClient =
       _client ?? HttpAgentEngineEnvironmentClient();
+  late final SandboxManager? _effectiveManager = _sandboxManager ??
+      ((projectId != null && projectId!.trim().isNotEmpty)
+          ? SandboxManager(projectId: projectId!.trim(), location: location)
+          : null);
   String? _activeSandboxResourceName;
   bool _createdSandbox = false;
   bool _initialized = false;
@@ -732,6 +811,8 @@ class AgentEngineEnvironment extends BaseEnvironment {
       );
     }
     return <String, Object?>{
+      'projectId': projectId,
+      'location': location,
       'agentEngineResourceName': agentEngineResourceName,
       'sandboxResourceName': _createdSandbox ? null : sandboxResourceName,
       'workingDir': _workingDir.path,
@@ -741,6 +822,8 @@ class AgentEngineEnvironment extends BaseEnvironment {
       'maxUnreachableRetries': maxUnreachableRetries,
       'unreachableRetryDelayMicroseconds':
           unreachableRetryDelay.inMicroseconds,
+      'unreachableRetryTimeoutMicroseconds':
+          unreachableRetryTimeout.inMicroseconds,
       'createdSandbox': false,
     };
   }
@@ -756,7 +839,11 @@ class AgentEngineEnvironment extends BaseEnvironment {
     final int? ttlMicros = state['ttlMicroseconds'] as int?;
     final int? retryDelayMicros =
         state['unreachableRetryDelayMicroseconds'] as int?;
+    final int? retryTimeoutMicros =
+        state['unreachableRetryTimeoutMicroseconds'] as int?;
     final AgentEngineEnvironment env = AgentEngineEnvironment(
+      projectId: state['projectId'] as String?,
+      location: (state['location'] as String?) ?? 'us-central1',
       agentEngineResourceName: state['agentEngineResourceName'] as String?,
       sandboxResourceName: state['sandboxResourceName'] as String?,
       workingDir: state['workingDir'] as String?,
@@ -767,8 +854,11 @@ class AgentEngineEnvironment extends BaseEnvironment {
           (state['maxUnreachableRetries'] as int?) ??
           defaultMaxUnreachableRetries,
       unreachableRetryDelay: retryDelayMicros == null
-          ? Duration.zero
+          ? const Duration(seconds: 2)
           : Duration(microseconds: retryDelayMicros),
+      unreachableRetryTimeout: retryTimeoutMicros == null
+          ? const Duration(seconds: 60)
+          : Duration(microseconds: retryTimeoutMicros),
     );
     env._initialized = false;
     env._createdSandbox = false;
@@ -785,35 +875,90 @@ class AgentEngineEnvironment extends BaseEnvironment {
     super.isInitialized = value;
   }
 
+  Future<bool> _sandboxExists(String sandboxName) async {
+    if (_effectiveManager != null && _client == null) {
+      return _effectiveManager.sandboxExists(sandboxName);
+    }
+    try {
+      final String state = await _effectiveClient.getSandboxState(sandboxName);
+      return state != 'STATE_TERMINATED' &&
+          state != 'STATE_DELETING' &&
+          state != 'STATE_DELETED';
+    } on AgentEngineSandboxApiException catch (error) {
+      if (error.code == 404) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
   @override
   Future<void> initialize({Context? ctx}) {
     return _withLifecycleLock<void>(() async {
       if (_initialized) {
         return;
       }
-      if (_paused && _activeSandboxResourceName != null) {
-        try {
-          await _effectiveClient.resumeSandbox(_activeSandboxResourceName!);
-        } catch (_) {
-          await _effectiveClient.waitUntilRunning(_activeSandboxResourceName!);
+      String? candidateName = _activeSandboxResourceName;
+      if (candidateName == null &&
+          sandboxResourceName != null &&
+          sandboxResourceName!.trim().isNotEmpty) {
+        candidateName = sandboxResourceName!.trim();
+        _createdSandbox = false;
+      }
+
+      if (candidateName != null) {
+        final bool exists = await _sandboxExists(candidateName);
+        if (!exists) {
+          if (!_createdSandbox) {
+            throw StateError('Sandbox $candidateName does not exist.');
+          }
+          candidateName = null;
+          _activeSandboxResourceName = null;
+        }
+      }
+
+      if (candidateName != null) {
+        _activeSandboxResourceName = candidateName;
+        if (_paused) {
+          try {
+            if (_effectiveManager != null && _client == null) {
+              await _effectiveManager.resumeSandboxIfPaused(candidateName);
+            } else {
+              await _effectiveClient.resumeSandbox(candidateName);
+            }
+          } catch (_) {
+            await _effectiveClient.waitUntilRunning(candidateName);
+          }
         }
         _paused = false;
         _initialized = true;
         super.isInitialized = true;
         return;
       }
-      if (sandboxResourceName != null &&
-          sandboxResourceName!.trim().isNotEmpty) {
-        _activeSandboxResourceName = sandboxResourceName!.trim();
-        _createdSandbox = false;
+
+      if (_effectiveManager != null &&
+          _client == null &&
+          (agentEngineResourceName == null ||
+              agentEngineResourceName!.trim().isEmpty)) {
+        final String templateName =
+            (sandboxConfig != null && sandboxConfig!.isNotEmpty)
+            ? sandboxConfig!
+            : await _effectiveManager.getShellTemplateName(
+                await _effectiveManager.getAgentEngineName(),
+              );
+        _activeSandboxResourceName = await _effectiveManager.createSandbox(
+          sandboxTemplateName: templateName,
+          ttlSeconds: ttl?.inSeconds ?? 3600,
+          useShell: true,
+        );
       } else {
         _activeSandboxResourceName = await _effectiveClient.createSandbox(
           agentEngineResourceName: agentEngineResourceName!.trim(),
           sandboxConfig: sandboxConfig,
           ttl: ttl,
         );
-        _createdSandbox = true;
       }
+      _createdSandbox = true;
       _paused = false;
       _initialized = true;
       super.isInitialized = true;
@@ -831,78 +976,76 @@ class AgentEngineEnvironment extends BaseEnvironment {
   @override
   Future<EnvironmentExecutionResult> execute(
     String command, {
-    Duration? timeout = const Duration(seconds: 30),
+    Duration? timeout,
     String? workingDir,
     Map<String, String>? envVars,
     Context? ctx,
   }) async {
     _requireInitialized();
-    final Duration resolvedTimeout = timeout ?? const Duration(seconds: 30);
-    final Duration effectiveTimeout = resolvedTimeout > maxExecutionTimeout
-        ? maxExecutionTimeout
-        : resolvedTimeout;
+    final Duration? effectiveTimeout = timeout == null
+        ? null
+        : (timeout > maxExecutionTimeout ? maxExecutionTimeout : timeout);
     final String effectiveWorkingDir = workingDir ?? this.workingDir.path;
     final String wrappedCommand = _wrapCommandWithEnvAndWorkingDir(
       command: command,
       workingDir: effectiveWorkingDir,
       envVars: envVars,
     );
-    return _executeWithRetry(
-      client: _effectiveClient,
+    return _runWithRetry<EnvironmentExecutionResult>(
       sandboxName: _activeSandboxResourceName!,
-      command: wrappedCommand,
-      workingDir: effectiveWorkingDir,
-      timeout: effectiveTimeout,
-      envVars: envVars,
+      onTimeout: () => const EnvironmentExecutionResult(
+        exitCode: -1,
+        timedOut: true,
+      ),
+      action: () => _effectiveClient.execute(
+        sandboxResourceName: _activeSandboxResourceName!,
+        command: wrappedCommand,
+        workingDir: effectiveWorkingDir,
+        timeout: effectiveTimeout,
+        envVars: envVars,
+      ),
     );
   }
 
-  Future<EnvironmentExecutionResult> _executeWithRetry({
-    required AgentEngineEnvironmentClient client,
+  Future<T> _runWithRetry<T>({
     required String sandboxName,
-    required String command,
-    required String workingDir,
-    required Duration timeout,
-    required Map<String, String>? envVars,
+    required Future<T> Function() action,
+    T Function()? onTimeout,
   }) async {
     bool resumed = false;
     int unreachableRetries = 0;
+    Stopwatch? unreachableStopwatch;
     while (true) {
       try {
-        return await client.execute(
-          sandboxResourceName: sandboxName,
-          command: command,
-          workingDir: workingDir,
-          timeout: timeout,
-          envVars: envVars,
-        );
+        return await action();
       } catch (error) {
-        if (_isTimeoutError(error)) {
-          return const EnvironmentExecutionResult(
-            exitCode: -1,
-            timedOut: true,
-          );
+        if (onTimeout != null && _isTimeoutError(error)) {
+          return onTimeout();
         }
         if (_isUnreachableError(error)) {
-          if (unreachableRetries < maxUnreachableRetries) {
-            unreachableRetries += 1;
-            if (unreachableRetryDelay > Duration.zero) {
+          if (unreachableRetryDelay > Duration.zero) {
+            unreachableStopwatch ??= Stopwatch()..start();
+            if (unreachableStopwatch.elapsed < unreachableRetryTimeout) {
               await Future<void>.delayed(unreachableRetryDelay);
+              continue;
             }
+          } else if (unreachableRetries < maxUnreachableRetries) {
+            unreachableRetries += 1;
             continue;
           }
           rethrow;
         }
-        if (resumed || !_isPausedOrResumingError(error)) {
+        if (resumed || _isTimeoutError(error) || !_isPausedOrResumingError(error)) {
           rethrow;
         }
-        final String state = await client.getSandboxState(sandboxName);
+        final String state = await _effectiveClient.getSandboxState(sandboxName);
         if (state == sandboxStateRunning) {
           rethrow;
         }
-        await client.waitUntilRunning(sandboxName);
+        await _effectiveClient.waitUntilRunning(sandboxName);
         resumed = true;
         unreachableRetries = 0;
+        unreachableStopwatch = null;
       }
     }
   }
@@ -911,9 +1054,13 @@ class AgentEngineEnvironment extends BaseEnvironment {
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
     _requireInitialized();
     final String resolved = _resolvePath(path);
-    return _effectiveClient.readFile(
-      sandboxResourceName: _activeSandboxResourceName!,
-      path: resolved,
+    final String sandboxName = _activeSandboxResourceName!;
+    return _runWithRetry<List<int>>(
+      sandboxName: sandboxName,
+      action: () => _effectiveClient.readFile(
+        sandboxResourceName: sandboxName,
+        path: resolved,
+      ),
     );
   }
 
@@ -932,10 +1079,14 @@ class AgentEngineEnvironment extends BaseEnvironment {
     }
     _requireInitialized();
     final String resolved = _resolvePath(path);
-    await _effectiveClient.writeFile(
-      sandboxResourceName: _activeSandboxResourceName!,
-      path: resolved,
-      bytes: bytes,
+    final String sandboxName = _activeSandboxResourceName!;
+    await _runWithRetry<void>(
+      sandboxName: sandboxName,
+      action: () => _effectiveClient.writeFile(
+        sandboxResourceName: sandboxName,
+        path: resolved,
+        bytes: bytes,
+      ),
     );
   }
 
@@ -1363,10 +1514,14 @@ class SandboxClient {
   }
 
   /// Sends a batch of CDP [commands] in a single `execute` request to [sandboxName].
+  ///
+  /// Falls back to sequential [makeCdpRequest] execution when the batch
+  /// endpoint is unavailable or fails.
   Future<List<Map<String, Object?>>> makeCdpBatchRequest(
     String sandboxName,
-    List<Map<String, Object?>> commands,
-  ) async {
+    List<Map<String, Object?>> commands, {
+    bool stopOnError = true,
+  }) async {
     recordedBatches.add((
       sandboxName: sandboxName,
       commands: List<Map<String, Object?>>.from(commands),
@@ -1393,6 +1548,7 @@ class SandboxClient {
 
     final Map<String, Object?> cdpBatchJson = <String, Object?>{
       'commands': payloadCommands,
+      'stopOnError': stopOnError,
     };
     final String b64Data = base64Encode(utf8.encode(jsonEncode(cdpBatchJson)));
     final Map<String, Object?> requestBody = <String, Object?>{
@@ -1404,90 +1560,164 @@ class SandboxClient {
       ],
     };
 
-    final HttpClient httpClient = _httpClientFactory();
     try {
-      final Uri uri = Uri.parse('$baseUrl/v1beta1/$sandboxName:execute');
-      final HttpClientRequest request = await httpClient.postUrl(uri);
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_accessToken');
-      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-      request.add(utf8.encode(jsonEncode(requestBody)));
-      final HttpClientResponse response = await request.close();
-      final String responseText = await utf8.decoder.bind(response).join();
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'ExecuteSandboxEnvironment failed (${response.statusCode}): $responseText',
-          uri: uri,
+      final HttpClient httpClient = _httpClientFactory();
+      try {
+        final Uri uri = Uri.parse('$baseUrl/v1beta1/$sandboxName:execute');
+        final HttpClientRequest request = await httpClient.postUrl(uri);
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $_accessToken',
         );
-      }
-      if (responseText.trim().isEmpty) {
-        return <Map<String, Object?>>[];
-      }
-      final Object? decoded = jsonDecode(responseText);
-      if (decoded is! Map) {
-        return <Map<String, Object?>>[];
-      }
-      final Object? outputs = decoded['outputs'];
-      if (outputs is List && outputs.isNotEmpty) {
-        final Object? firstOutput = outputs.first;
-        if (firstOutput is Map && firstOutput['data'] is String) {
-          final String decodedOutput = utf8.decode(
-            base64Decode(firstOutput['data'] as String),
+        request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+        request.add(utf8.encode(jsonEncode(requestBody)));
+        final HttpClientResponse response = await request.close();
+        final String responseText = await utf8.decoder.bind(response).join();
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw HttpException(
+            'ExecuteSandboxEnvironment failed (${response.statusCode}): $responseText',
+            uri: uri,
           );
-          final Object? parsed = jsonDecode(decodedOutput);
-          if (parsed is Map && parsed['responses'] is List) {
-            return (parsed['responses'] as List)
-                .whereType<Map<Object?, Object?>>()
-                .map(
-                  (Map<Object?, Object?> item) =>
-                      item.map((Object? k, Object? v) => MapEntry('$k', v)),
-                )
-                .toList();
+        }
+        if (responseText.trim().isEmpty) {
+          return <Map<String, Object?>>[];
+        }
+        final Object? decoded = jsonDecode(responseText);
+        if (decoded is! Map) {
+          return <Map<String, Object?>>[];
+        }
+        final Object? outputs = decoded['outputs'];
+        if (outputs is List && outputs.isNotEmpty) {
+          final Object? firstOutput = outputs.first;
+          if (firstOutput is Map && firstOutput['data'] is String) {
+            final String decodedOutput = utf8.decode(
+              base64Decode(firstOutput['data'] as String),
+            );
+            final Object? parsed = jsonDecode(decodedOutput);
+            if (parsed is Map && parsed['responses'] is List) {
+              return (parsed['responses'] as List)
+                  .whereType<Map<Object?, Object?>>()
+                  .map(
+                    (Map<Object?, Object?> item) =>
+                        item.map((Object? k, Object? v) => MapEntry('$k', v)),
+                  )
+                  .toList();
+            }
+            if (parsed is Map) {
+              return <Map<String, Object?>>[
+                parsed.map((Object? k, Object? v) => MapEntry('$k', v)),
+              ];
+            }
           }
-          if (parsed is Map) {
-            return <Map<String, Object?>>[
-              parsed.map((Object? k, Object? v) => MapEntry('$k', v)),
-            ];
+        }
+        return <Map<String, Object?>>[];
+      } finally {
+        httpClient.close(force: false);
+      }
+    } catch (_) {
+      if (commands.length <= 1) {
+        rethrow;
+      }
+      final List<Map<String, Object?>> results = <Map<String, Object?>>[];
+      for (final Map<String, Object?> cmd in commands) {
+        try {
+          final Map<String, Object?> result = await makeCdpRequest(
+            sandboxName,
+            '${cmd['method'] ?? cmd['command'] ?? ''}',
+            (cmd['params'] as Map?)?.cast<String, Object?>(),
+          );
+          results.add(<String, Object?>{'status': 'success', 'result': result});
+        } catch (error) {
+          results.add(<String, Object?>{
+            'status': 'error',
+            'error': '$error',
+          });
+          if (stopOnError) {
+            break;
           }
         }
       }
-      return <Map<String, Object?>>[];
-    } finally {
-      httpClient.close(force: false);
+      return results;
     }
   }
 
+  static bool _isTransientNavigationError(Object error) {
+    final String lower = '$error'.toLowerCase();
+    return lower.contains('context was destroyed') ||
+        lower.contains('navigation');
+  }
+
   /// Captures a PNG screenshot from [sandboxName] via `Page.captureScreenshot`.
-  Future<Uint8List?> getScreenshot(String sandboxName) async {
-    final Map<String, Object?> res = await makeCdpRequest(
-      sandboxName,
-      'Page.captureScreenshot',
-      <String, Object?>{'format': 'png'},
-    );
-    final Object? result = res['result'];
-    if (result is Map && result['data'] is String) {
-      return Uint8List.fromList(base64Decode(result['data'] as String));
+  Future<Uint8List?> getScreenshot(
+    String sandboxName, {
+    int maxRetries = 3,
+  }) async {
+    Object? lastError;
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final Map<String, Object?> res = await makeCdpRequest(
+          sandboxName,
+          'Page.captureScreenshot',
+          <String, Object?>{'format': 'png'},
+        );
+        final Object? result = res['result'];
+        if (result is Map && result['data'] is String) {
+          return Uint8List.fromList(base64Decode(result['data'] as String));
+        }
+        return null;
+      } catch (error) {
+        lastError = error;
+        if (_isTransientNavigationError(error) && attempt < maxRetries - 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    if (lastError != null) {
+      throw lastError;
     }
     return null;
   }
 
   /// Retrieves the current `window.location.href` from [sandboxName].
-  Future<String> getCurrentUrl(String sandboxName) async {
-    final Map<String, Object?> res = await makeCdpRequest(
-      sandboxName,
-      'Runtime.evaluate',
-      <String, Object?>{
-        'expression': 'window.location.href',
-        'returnByValue': true,
-      },
-    );
-    final Object? outerResult = res['result'];
-    if (outerResult is Map) {
-      final Object? innerResult = outerResult['result'];
-      if (innerResult is Map && innerResult['value'] is String) {
-        return innerResult['value'] as String;
+  Future<String?> getCurrentUrl(
+    String sandboxName, {
+    int maxRetries = 3,
+  }) async {
+    Object? lastError;
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final Map<String, Object?> res = await makeCdpRequest(
+          sandboxName,
+          'Runtime.evaluate',
+          <String, Object?>{
+            'expression': 'window.location.href',
+            'returnByValue': true,
+          },
+        );
+        final Object? outerResult = res['result'];
+        if (outerResult is Map) {
+          final Object? innerResult = outerResult['result'];
+          if (innerResult is Map && innerResult['value'] is String) {
+            final String value = innerResult['value'] as String;
+            return value.isEmpty ? null : value;
+          }
+        }
+        return null;
+      } catch (error) {
+        lastError = error;
+        if (_isTransientNavigationError(error) && attempt < maxRetries - 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
+        rethrow;
       }
     }
-    return '';
+    if (lastError != null) {
+      throw lastError;
+    }
+    return null;
   }
 
   /// Navigates [sandboxName] to [url], prepending `https://` when no scheme is present.
@@ -1784,13 +2014,46 @@ class SandboxClient {
     String sandboxName,
     String text, {
     bool pressEnter = false,
+    bool clearBeforeTyping = false,
   }) async {
-    final List<Map<String, Object?>> commands = <Map<String, Object?>>[
-      <String, Object?>{
-        'method': 'Input.insertText',
-        'params': <String, Object?>{'text': text},
-      },
-    ];
+    final List<Map<String, Object?>> commands = <Map<String, Object?>>[];
+    if (clearBeforeTyping) {
+      final Map<String, Object> backSpec = cdpSpecialKeys['backspace']!;
+      commands.addAll(<Map<String, Object?>>[
+        <String, Object?>{
+          'method': 'Input.dispatchKeyEvent',
+          'params': <String, Object?>{
+            'type': 'keyDown',
+            'modifiers': 2,
+            'key': 'a',
+            'code': 'KeyA',
+            'windowsVirtualKeyCode': 65,
+          },
+        },
+        <String, Object?>{
+          'method': 'Input.dispatchKeyEvent',
+          'params': <String, Object?>{
+            'type': 'keyUp',
+            'modifiers': 0,
+            'key': 'a',
+            'code': 'KeyA',
+            'windowsVirtualKeyCode': 65,
+          },
+        },
+        <String, Object?>{
+          'method': 'Input.dispatchKeyEvent',
+          'params': <String, Object?>{'type': 'keyDown', ...backSpec},
+        },
+        <String, Object?>{
+          'method': 'Input.dispatchKeyEvent',
+          'params': <String, Object?>{'type': 'keyUp', ...backSpec},
+        },
+      ]);
+    }
+    commands.add(<String, Object?>{
+      'method': 'Input.insertText',
+      'params': <String, Object?>{'text': text},
+    });
     if (pressEnter) {
       final Map<String, Object> enterSpec = cdpSpecialKeys['enter']!;
       commands.addAll(<Map<String, Object?>>[
@@ -1967,21 +2230,61 @@ class SandboxClient {
   }
 
   /// Navigates one step back in the browser history.
-  Future<void> goBack(String sandboxName) async {
+  ///
+  /// Returns `true` if navigation occurred, or `false` if already at the start.
+  Future<bool> goBack(String sandboxName) async {
+    final Map<String, Object?> historyRes = await makeCdpRequest(
+      sandboxName,
+      'Page.getNavigationHistory',
+    );
+    final Object? result = historyRes['result'];
+    if (result is! Map) {
+      return false;
+    }
+    final int currentIndex = (result['currentIndex'] as num?)?.toInt() ?? 0;
+    final Object? entries = result['entries'];
+    if (entries is! List || currentIndex <= 0 || currentIndex >= entries.length) {
+      return false;
+    }
+    final Object? targetEntry = entries[currentIndex - 1];
+    if (targetEntry is! Map || targetEntry['id'] == null) {
+      return false;
+    }
     await makeCdpRequest(
       sandboxName,
-      'Runtime.evaluate',
-      <String, Object?>{'expression': 'window.history.back()'},
+      'Page.navigateToHistoryEntry',
+      <String, Object?>{'entryId': targetEntry['id']},
     );
+    return true;
   }
 
   /// Navigates one step forward in the browser history.
-  Future<void> goForward(String sandboxName) async {
+  ///
+  /// Returns `true` if navigation occurred, or `false` if already at the end.
+  Future<bool> goForward(String sandboxName) async {
+    final Map<String, Object?> historyRes = await makeCdpRequest(
+      sandboxName,
+      'Page.getNavigationHistory',
+    );
+    final Object? result = historyRes['result'];
+    if (result is! Map) {
+      return false;
+    }
+    final int currentIndex = (result['currentIndex'] as num?)?.toInt() ?? 0;
+    final Object? entries = result['entries'];
+    if (entries is! List || currentIndex + 1 >= entries.length) {
+      return false;
+    }
+    final Object? targetEntry = entries[currentIndex + 1];
+    if (targetEntry is! Map || targetEntry['id'] == null) {
+      return false;
+    }
     await makeCdpRequest(
       sandboxName,
-      'Runtime.evaluate',
-      <String, Object?>{'expression': 'window.history.forward()'},
+      'Page.navigateToHistoryEntry',
+      <String, Object?>{'entryId': targetEntry['id']},
     );
+    return true;
   }
 
   /// Dispatches a chord of [keys] (e.g. `['Control', 'c']`).
@@ -2203,6 +2506,7 @@ class InMemoryVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
         .add(<String, Object?>{
           'name': name,
           'displayName': displayName,
+          'state': 'ACTIVE',
           'config': config,
         });
     return name;
@@ -2233,7 +2537,10 @@ class InMemoryVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
   Future<Map<String, Object?>> getSandbox(String sandboxName) async {
     final Map<String, Object?>? sbx = _sandboxes[sandboxName];
     if (sbx == null) {
-      throw StateError('Sandbox not found: $sandboxName');
+      throw AgentEngineSandboxApiException(
+        code: 404,
+        message: 'Sandbox not found: $sandboxName',
+      );
     }
     return Map<String, Object?>.from(sbx);
   }
@@ -2275,6 +2582,8 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     this.location = 'us-central1',
     this.accessToken,
     HttpClient Function()? httpClientFactory,
+    this.lroPollInterval = const Duration(milliseconds: 500),
+    this.lroTimeout = const Duration(seconds: 120),
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   /// Google Cloud project ID.
@@ -2286,6 +2595,12 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
   /// Optional OAuth2 access token override (defaults to ADC).
   final String? accessToken;
   final HttpClient Function() _httpClientFactory;
+
+  /// Interval between Vertex AI LRO status polls.
+  final Duration lroPollInterval;
+
+  /// Maximum duration to wait for a Vertex AI LRO to complete.
+  final Duration lroTimeout;
 
   String get _baseUrl => 'https://$location-aiplatform.googleapis.com/v1beta1';
 
@@ -2341,6 +2656,43 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     }
   }
 
+  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) async {
+    if (op['error'] != null) {
+      throw AgentEngineSandboxApiException(
+        message: 'Vertex AI LRO failed: ${op['error']}',
+      );
+    }
+    if (op['done'] == true) {
+      return op;
+    }
+    final Object? opName = op['name'];
+    if (opName is! String || !opName.contains('/operations/')) {
+      return op;
+    }
+    final Stopwatch stopwatch = Stopwatch()..start();
+    while (stopwatch.elapsed < lroTimeout) {
+      if (lroPollInterval > Duration.zero) {
+        await Future<void>.delayed(lroPollInterval);
+      }
+      final Map<String, Object?> current = await _requestJson(
+        'GET',
+        _uri(opName),
+      );
+      if (current['error'] != null) {
+        throw AgentEngineSandboxApiException(
+          message: 'Vertex AI LRO failed: ${current['error']}',
+        );
+      }
+      if (current['done'] == true) {
+        return current;
+      }
+    }
+    throw TimeoutException(
+      'Timed out waiting for Vertex AI operation $opName.',
+      lroTimeout,
+    );
+  }
+
   @override
   Future<List<Map<String, Object?>>> listAgentEngines() async {
     final Map<String, Object?> payload = await _requestJson(
@@ -2361,11 +2713,12 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
 
   @override
   Future<String> createAgentEngine({required String displayName}) async {
-    final Map<String, Object?> op = await _requestJson(
+    final Map<String, Object?> initialOp = await _requestJson(
       'POST',
       _uri('projects/$projectId/locations/$location/reasoningEngines'),
       body: <String, Object?>{'displayName': displayName},
     );
+    final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
     if (response is Map && response['name'] is String) {
       return response['name'] as String;
@@ -2399,7 +2752,7 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     required String displayName,
     required Map<String, Object?> config,
   }) async {
-    final Map<String, Object?> op = await _requestJson(
+    final Map<String, Object?> initialOp = await _requestJson(
       'POST',
       _uri('$agentEngineName/sandboxEnvironmentTemplates'),
       body: <String, Object?>{
@@ -2407,6 +2760,7 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
         ...config,
       },
     );
+    final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
     if (response is Map && response['name'] is String) {
       return response['name'] as String;
@@ -2422,17 +2776,18 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     String? serviceAccountEmail,
     Duration? ttl,
   }) async {
-    final Map<String, Object?> op = await _requestJson(
+    final Map<String, Object?> initialOp = await _requestJson(
       'POST',
       _uri('$agentEngineName/sandboxEnvironments'),
       body: <String, Object?>{
         'displayName': displayName,
-        'spec': spec,
+        ...spec,
         if (serviceAccountEmail != null && serviceAccountEmail.isNotEmpty)
           'serviceAccountEmail': serviceAccountEmail,
         if (ttl != null) 'ttl': '${ttl.inSeconds}s',
       },
     );
+    final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
     if (response is Map && response['name'] is String) {
       return response['name'] as String;
@@ -2447,25 +2802,31 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
 
   @override
   Future<void> pauseSandbox(String sandboxName) async {
-    await _requestJson(
+    final Map<String, Object?> op = await _requestJson(
       'POST',
       _uri('$sandboxName:pause'),
       body: const <String, Object?>{},
     );
+    await _pollLro(op);
   }
 
   @override
   Future<void> resumeSandbox(String sandboxName) async {
-    await _requestJson(
+    final Map<String, Object?> op = await _requestJson(
       'POST',
       _uri('$sandboxName:resume'),
       body: const <String, Object?>{},
     );
+    await _pollLro(op);
   }
 
   @override
   Future<void> deleteSandbox(String sandboxName) async {
-    await _requestJson('DELETE', _uri(sandboxName));
+    final Map<String, Object?> op = await _requestJson(
+      'DELETE',
+      _uri(sandboxName),
+    );
+    await _pollLro(op);
   }
 
   @override
@@ -2480,10 +2841,32 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
         'inputs': <String, Object?>{'command': command},
       },
     );
-    return (
-      stdout: '${response['stdout'] ?? ''}',
-      stderr: '${response['stderr'] ?? ''}',
-    );
+    if (response.containsKey('stdout') || response.containsKey('stderr')) {
+      return (
+        stdout: '${response['stdout'] ?? ''}',
+        stderr: '${response['stderr'] ?? ''}',
+      );
+    }
+    final Object? outputs = response['outputs'];
+    if (outputs is List && outputs.isNotEmpty) {
+      final Object? first = outputs.first;
+      if (first is Map && first['data'] is String) {
+        try {
+          final Object? parsed = jsonDecode(
+            utf8.decode(base64Decode(first['data'] as String)),
+          );
+          if (parsed is Map) {
+            return (
+              stdout: '${parsed['stdout'] ?? ''}',
+              stderr: '${parsed['stderr'] ?? ''}',
+            );
+          }
+        } catch (_) {
+          // Fall through to raw empty strings.
+        }
+      }
+    }
+    return const (stdout: '', stderr: '');
   }
 }
 
@@ -2585,6 +2968,52 @@ class SandboxManager {
     );
   }
 
+  static Object? _canonicalizeJson(Object? value) {
+    if (value is Map) {
+      final List<String> keys = value.keys.map((Object? k) => '$k').toList()
+        ..sort();
+      return <String, Object?>{
+        for (final String k in keys) k: _canonicalizeJson(value[k]),
+      };
+    }
+    if (value is List) {
+      return value.map(_canonicalizeJson).toList();
+    }
+    return value;
+  }
+
+  static String _templateDisplayName(
+    String prefix,
+    Map<String, Object?> config,
+  ) {
+    final String canonical = jsonEncode(_canonicalizeJson(config));
+    final String digest = sha256
+        .convert(utf8.encode(canonical))
+        .toString()
+        .substring(0, 12);
+    return '$prefix-$digest';
+  }
+
+  static String _parentAgentEngineName(String resourceName) {
+    final int idx = resourceName.indexOf('/sandboxEnvironment');
+    if (idx < 0) {
+      throw ArgumentError.value(
+        resourceName,
+        'resourceName',
+        '$resourceName is not an Agent Engine sandbox template or snapshot name.',
+      );
+    }
+    final String engineName = resourceName.substring(0, idx);
+    if (!engineName.contains('/reasoningEngines/')) {
+      throw ArgumentError.value(
+        resourceName,
+        'resourceName',
+        '$resourceName is not an Agent Engine sandbox template or snapshot name.',
+      );
+    }
+    return engineName;
+  }
+
   /// Finds or creates an Agent Engine matching [agentEngineName].
   Future<String> getAgentEngineName() async {
     final List<Map<String, Object?>> engines = await _controlClient
@@ -2600,46 +3029,58 @@ class SandboxManager {
 
   /// Finds or creates a shell sandbox template under [engineName].
   Future<String> getShellTemplateName(String engineName) async {
+    final Map<String, Object?> config = <String, Object?>{
+      'default_container_environment': <String, Object?>{
+        'default_container_category': 'SHELL',
+      },
+    };
+    final String displayName = _templateDisplayName(shellTemplateName, config);
     final List<Map<String, Object?>> templates = await _controlClient
         .listSandboxTemplates(engineName);
     for (final Map<String, Object?> tmpl in templates) {
-      if (tmpl['displayName'] == shellTemplateName && tmpl['name'] is String) {
+      if (tmpl['displayName'] == displayName &&
+          tmpl['state'] == 'ACTIVE' &&
+          tmpl['name'] is String) {
         return tmpl['name'] as String;
       }
     }
     return _controlClient.createSandboxTemplate(
       agentEngineName: engineName,
-      displayName: shellTemplateName,
-      config: <String, Object?>{
-        'shellEnvironment': <String, Object?>{},
-        'warmPoolConfig': <String, Object?>{'targetCount': 0},
-      },
+      displayName: displayName,
+      config: config,
     );
   }
 
   /// Finds or creates a custom container sandbox template under [engineName].
   Future<String> getCustomContainerTemplateName(String engineName) async {
-    final List<Map<String, Object?>> templates = await _controlClient
-        .listSandboxTemplates(engineName);
-    for (final Map<String, Object?> tmpl in templates) {
-      if (tmpl['displayName'] == customContainerTemplateName &&
-          tmpl['name'] is String) {
-        return tmpl['name'] as String;
-      }
-    }
     if (imageUri == null || imageUri!.isEmpty) {
       throw ArgumentError(
         'Cannot create a new CustomContainerTemplate without an imageUri. '
         'Either provide an existing sandboxTemplateName or specify an imageUri.',
       );
     }
+    final Map<String, Object?> config = <String, Object?>{
+      'custom_container_environment': <String, Object?>{
+        'custom_container_spec': <String, Object?>{'image_uri': imageUri},
+      },
+    };
+    final String displayName = _templateDisplayName(
+      customContainerTemplateName,
+      config,
+    );
+    final List<Map<String, Object?>> templates = await _controlClient
+        .listSandboxTemplates(engineName);
+    for (final Map<String, Object?> tmpl in templates) {
+      if (tmpl['displayName'] == displayName &&
+          tmpl['state'] == 'ACTIVE' &&
+          tmpl['name'] is String) {
+        return tmpl['name'] as String;
+      }
+    }
     return _controlClient.createSandboxTemplate(
       agentEngineName: engineName,
-      displayName: customContainerTemplateName,
-      config: <String, Object?>{
-        'customContainerEnvironment': <String, Object?>{'imageUri': imageUri},
-        'warmPoolConfig': <String, Object?>{'targetCount': 0},
-      },
+      displayName: displayName,
+      config: config,
     );
   }
 
@@ -2650,26 +3091,37 @@ class SandboxManager {
     int ttlSeconds = 3600,
     bool useShell = false,
   }) async {
-    String? engineName;
-    if (sandboxTemplateName != null &&
-        sandboxTemplateName.contains('/sandboxEnvironmentTemplates/')) {
-      engineName = sandboxTemplateName
-          .split('/sandboxEnvironmentTemplates/')
-          .first;
-    } else {
-      engineName = await getAgentEngineName();
+    final bool hasTemplate =
+        sandboxTemplateName != null && sandboxTemplateName.isNotEmpty;
+    final bool hasSnapshot =
+        sandboxSnapshotName != null && sandboxSnapshotName.isNotEmpty;
+    if (hasTemplate && hasSnapshot) {
+      throw ArgumentError(
+        'Exactly one of sandboxTemplateName and sandboxSnapshotName must be set.',
+      );
     }
 
-    final String templateName =
-        sandboxTemplateName ??
-        (useShell
-            ? await getShellTemplateName(engineName)
-            : await getCustomContainerTemplateName(engineName));
-
-    final Map<String, Object?> spec = <String, Object?>{
-      'sandboxEnvironmentTemplate': templateName,
-      'sandboxEnvironmentSnapshot': ?sandboxSnapshotName,
-    };
+    final String engineName;
+    final Map<String, Object?> spec;
+    if (hasTemplate) {
+      engineName = _parentAgentEngineName(sandboxTemplateName);
+      spec = <String, Object?>{
+        'sandbox_environment_template': sandboxTemplateName,
+      };
+    } else if (hasSnapshot) {
+      engineName = _parentAgentEngineName(sandboxSnapshotName);
+      spec = <String, Object?>{
+        'sandbox_environment_snapshot': sandboxSnapshotName,
+      };
+    } else {
+      engineName = await getAgentEngineName();
+      final String templateName = useShell
+          ? await getShellTemplateName(engineName)
+          : await getCustomContainerTemplateName(engineName);
+      spec = <String, Object?>{
+        'sandbox_environment_template': templateName,
+      };
+    }
 
     return _controlClient.createSandbox(
       agentEngineName: engineName,
@@ -2688,9 +3140,16 @@ class SandboxManager {
     return (sandbox['state'] as String?) ?? 'STATE_UNSPECIFIED';
   }
 
-  /// Pauses [sandboxName].
-  Future<void> pauseSandbox(String sandboxName) =>
-      _controlClient.pauseSandbox(sandboxName);
+  /// Pauses [sandboxName], returning `true` if paused or `false` if already
+  /// paused/pausing.
+  Future<bool> pauseSandbox(String sandboxName) async {
+    final String state = await getSandboxState(sandboxName);
+    if (state == 'STATE_PAUSED' || state == 'STATE_PAUSING') {
+      return false;
+    }
+    await _controlClient.pauseSandbox(sandboxName);
+    return true;
+  }
 
   /// Resumes [sandboxName] if it is currently paused, waiting until it reaches `'STATE_RUNNING'`.
   Future<bool> resumeSandboxIfPaused(String sandboxName) async {
@@ -2719,13 +3178,22 @@ class SandboxManager {
   Future<void> deleteSandbox(String sandboxName) =>
       _controlClient.deleteSandbox(sandboxName);
 
-  /// Returns `true` if [sandboxName] exists.
+  static const Set<String> _goneStates = <String>{
+    'STATE_TERMINATED',
+    'STATE_DELETING',
+    'STATE_DELETED',
+  };
+
+  /// Returns `true` if [sandboxName] exists and has not terminated.
   Future<bool> sandboxExists(String sandboxName) async {
     try {
-      await _controlClient.getSandbox(sandboxName);
-      return true;
-    } on Object {
-      return false;
+      final String state = await getSandboxState(sandboxName);
+      return !_goneStates.contains(state);
+    } on AgentEngineSandboxApiException catch (error) {
+      if (error.code == 404) {
+        return false;
+      }
+      rethrow;
     }
   }
 
@@ -2734,13 +3202,25 @@ class SandboxManager {
     String sandboxName, {
     Duration timeout = const Duration(seconds: 60),
     Duration pollInterval = const Duration(seconds: 1),
-  }) {
-    return waitUntilState(
-      sandboxName,
-      'STATE_RUNNING',
-      timeout: timeout,
-      pollInterval: pollInterval,
-    );
+  }) async {
+    final Stopwatch stopwatch = Stopwatch()..start();
+    while (stopwatch.elapsed < timeout) {
+      final String state = await getSandboxState(sandboxName);
+      if (state == 'STATE_RUNNING') {
+        return true;
+      }
+      if (_goneStates.contains(state)) {
+        throw StateError('Sandbox $sandboxName is $state.');
+      }
+      if (state == 'STATE_PAUSED') {
+        await resumeSandboxIfPaused(sandboxName);
+        continue;
+      }
+      if (pollInterval > Duration.zero) {
+        await Future<void>.delayed(pollInterval);
+      }
+    }
+    return false;
   }
 
   /// Polls until [sandboxName] reaches [targetState].
@@ -2789,11 +3269,26 @@ typedef VmaasSandboxManager = SandboxManager;
 /// );
 /// ```
 class AgentEngineSandboxComputer extends BaseComputer {
+  static const int _maxRememberedSessions = 1024;
+  static const Duration _defaultTokenTimeout = Duration(seconds: 3600);
+  static const Duration _tokenRefreshBuffer = Duration(seconds: 60);
+  static final Object _boundResourcesZoneKey = Object();
+
+  /// Runs [action] in a [Zone] with an isolated session-resource binding slot.
+  static Future<T> runWithSessionScope<T>(Future<T> Function() action) {
+    final List<Map<String, String>?> box = <Map<String, String>?>[null];
+    return runZoned(
+      action,
+      zoneValues: <Object, Object?>{_boundResourcesZoneKey: box},
+    );
+  }
+
   /// Creates an [AgentEngineSandboxComputer].
   AgentEngineSandboxComputer({
     this.projectId,
     this.location = 'us-central1',
     this.serviceAccountEmail,
+    String? agentEngineName,
     String? sandboxName,
     this.sandboxTemplateName,
     this.sandboxSnapshotName,
@@ -2802,8 +3297,14 @@ class AgentEngineSandboxComputer extends BaseComputer {
     this.viewportSize = (1280, 720),
     SandboxManager? sandboxManager,
     SandboxClient? sandboxClient,
-  }) : _sandboxName = sandboxName,
-       _createdByUs = sandboxName == null,
+    Future<String> Function()? accessTokenProvider,
+    DateTime Function()? clock,
+  }) : _agentEngineName =
+           agentEngineName ??
+           _extractParentEngineName(sandboxName) ??
+           _extractParentEngineName(sandboxTemplateName) ??
+           _extractParentEngineName(sandboxSnapshotName),
+       _sandboxName = sandboxName,
        _sandboxManager =
            sandboxManager ??
            SandboxManager(
@@ -2811,13 +3312,27 @@ class AgentEngineSandboxComputer extends BaseComputer {
              location: location,
              serviceAccountEmail: serviceAccountEmail,
            ),
+       _suppliedSandboxClient = sandboxClient,
        _sandboxClient =
            sandboxClient ??
            SandboxClient(
              accessToken: '',
              endpoint: 'https://$location-aiplatform.googleapis.com',
-             cdpTransport: _defaultInMemoryCdpTransport,
-           );
+           ),
+       _accessTokenProvider = accessTokenProvider,
+       _clock = clock ?? DateTime.now;
+
+  static String? _extractParentEngineName(String? resourceName) {
+    if (resourceName == null || resourceName.isEmpty) {
+      return null;
+    }
+    final int idx = resourceName.indexOf('/sandboxEnvironment');
+    if (idx < 0) {
+      return null;
+    }
+    final String prefix = resourceName.substring(0, idx);
+    return prefix.contains('/reasoningEngines/') ? prefix : null;
+  }
 
   /// Google Cloud project ID.
   final String? projectId;
@@ -2843,13 +3358,25 @@ class AgentEngineSandboxComputer extends BaseComputer {
   /// Screen viewport dimensions `(width, height)`.
   final (int, int) viewportSize;
 
-  String? _sandboxName;
-  bool _createdByUs;
+  final String? _agentEngineName;
+  final String? _sandboxName;
   final SandboxManager _sandboxManager;
+  final SandboxClient? _suppliedSandboxClient;
   final SandboxClient _sandboxClient;
+  final Future<String> Function()? _accessTokenProvider;
+  final DateTime Function() _clock;
 
-  /// Active sandbox resource name, if initialized.
-  String? get sandboxName => _sandboxName;
+  final LinkedHashMap<(String, String, String), Map<String, String>>
+  _resourcesBySession =
+      LinkedHashMap<(String, String, String), Map<String, String>>();
+  Map<String, String>? _lastPreparedResources;
+
+  String? _cachedAccessToken;
+  DateTime? _tokenExpiry;
+
+  /// Active sandbox resource name, if initialized or bound.
+  String? get sandboxName =>
+      _sandboxName ?? _boundResources['sandboxName'];
 
   /// Underlying [SandboxManager].
   SandboxManager get sandboxManager => _sandboxManager;
@@ -2857,92 +3384,115 @@ class AgentEngineSandboxComputer extends BaseComputer {
   /// Underlying [SandboxClient].
   SandboxClient get sandboxClient => _sandboxClient;
 
-  static Future<List<Map<String, Object?>>> _defaultInMemoryCdpTransport({
-    required String sandboxName,
-    required List<Map<String, Object?>> commands,
-    required String accessToken,
-    required String baseUrl,
-  }) async {
-    return commands.map((Map<String, Object?> cmd) {
-      final String? method = cmd['method'] as String?;
-      if (method == 'Page.captureScreenshot') {
-        return <String, Object?>{
-          'result': <String, Object?>{'data': base64Encode(const <int>[137, 80, 78, 71])},
-        };
-      }
-      if (method == 'Runtime.evaluate') {
-        return <String, Object?>{
-          'result': <String, Object?>{
-            'result': <String, Object?>{'value': 'https://www.google.com/'},
-          },
-        };
-      }
-      if (method == 'Browser.getVersion') {
-        return <String, Object?>{
-          'result': <String, Object?>{'product': 'Chrome/Headless'},
-        };
-      }
-      return <String, Object?>{'result': <String, Object?>{}};
-    }).toList();
+  Map<String, String> get _boundResources {
+    final Object? zoneBox = Zone.current[_boundResourcesZoneKey];
+    if (zoneBox is List<Map<String, String>?> &&
+        zoneBox.isNotEmpty &&
+        zoneBox[0] != null) {
+      return zoneBox[0]!;
+    }
+    return _lastPreparedResources ??= <String, String>{};
   }
 
   @override
   Future<void> prepare(ToolContext toolContext) async {
-    final Object? savedName = toolContext.state[vmaasSandboxStateKey];
-    if (savedName is String && savedName.isNotEmpty) {
-      if (_sandboxName != savedName) {
-        _sandboxName = savedName;
-        _createdByUs = true;
-      }
-      final bool isAlive = await _sandboxManager.resumeSandboxIfPaused(
-        _sandboxName!,
-      );
-      if (isAlive) {
-        return;
-      }
-      _sandboxName = null;
-    }
-
-    if (_sandboxName != null && !_createdByUs) {
-      final bool isAlive = await _sandboxManager.resumeSandboxIfPaused(
-        _sandboxName!,
-      );
-      if (!isAlive) {
-        throw StateError(
-          'Explicitly provided sandbox $_sandboxName is invalid or terminated.',
-        );
-      }
-      return;
-    }
-
-    _sandboxName = await _sandboxManager.createSandbox(
-      sandboxTemplateName: sandboxTemplateName,
-      sandboxSnapshotName: sandboxSnapshotName,
-      ttlSeconds: sandboxTtlSeconds,
+    final (String, String, String) key = (
+      toolContext.session.appName,
+      toolContext.session.userId,
+      toolContext.session.id,
     );
-    _createdByUs = true;
-    toolContext.state[vmaasSandboxStateKey] = _sandboxName;
+    final Map<String, String>? existing = _resourcesBySession.remove(key);
+    final Map<String, String> resources = existing ?? <String, String>{};
+    _resourcesBySession[key] = resources;
+    while (_resourcesBySession.length > _maxRememberedSessions) {
+      _resourcesBySession.remove(_resourcesBySession.keys.first);
+    }
+    _lastPreparedResources = resources;
+    final Object? zoneBox = Zone.current[_boundResourcesZoneKey];
+    if (zoneBox is List<Map<String, String>?> && zoneBox.isNotEmpty) {
+      zoneBox[0] = resources;
+    }
+  }
+
+  Future<String> _getOrRefreshAccessToken() async {
+    final DateTime now = _clock();
+    if (_cachedAccessToken != null &&
+        _tokenExpiry != null &&
+        now.isBefore(_tokenExpiry!.subtract(_tokenRefreshBuffer))) {
+      return _cachedAccessToken!;
+    }
+    final String token = _accessTokenProvider != null
+        ? await _accessTokenProvider()
+        : await resolveDefaultGoogleAccessToken(
+            scopes: const <String>[
+              'https://www.googleapis.com/auth/cloud-platform',
+            ],
+          );
+    _cachedAccessToken = token;
+    _tokenExpiry = now.add(_defaultTokenTimeout);
+    return token;
+  }
+
+  Future<SandboxClient> _getSandboxClient() async {
+    if (_suppliedSandboxClient == null) {
+      try {
+        final String token = await _getOrRefreshAccessToken();
+        _sandboxClient.updateAccessToken(token);
+      } catch (_) {
+        _cachedAccessToken = null;
+        _tokenExpiry = null;
+        final String token = await _getOrRefreshAccessToken();
+        _sandboxClient.updateAccessToken(token);
+      }
+    }
+    return _sandboxClient;
+  }
+
+  Future<String> _createComputerUseSandbox() async {
+    if (sandboxTemplateName != null && sandboxTemplateName!.isNotEmpty) {
+      return _sandboxManager.createSandbox(
+        sandboxTemplateName: sandboxTemplateName,
+        ttlSeconds: sandboxTtlSeconds,
+      );
+    }
+    if (sandboxSnapshotName != null && sandboxSnapshotName!.isNotEmpty) {
+      return _sandboxManager.createSandbox(
+        sandboxSnapshotName: sandboxSnapshotName,
+        ttlSeconds: sandboxTtlSeconds,
+      );
+    }
+    final String engineName =
+        _agentEngineName ?? await _sandboxManager.getAgentEngineName();
+    return _sandboxManager.controlClient.createSandbox(
+      agentEngineName: engineName,
+      displayName: 'adk_computer_use_sandbox',
+      spec: const <String, Object?>{
+        'computer_use_environment': <String, Object?>{},
+      },
+      serviceAccountEmail: serviceAccountEmail,
+      ttl: Duration(seconds: sandboxTtlSeconds),
+    );
   }
 
   @override
   Future<void> initialize() async {
-    if (_sandboxName == null || _sandboxName!.isEmpty) {
-      _sandboxName = await _sandboxManager.createSandbox(
-        sandboxTemplateName: sandboxTemplateName,
-        sandboxSnapshotName: sandboxSnapshotName,
-        ttlSeconds: sandboxTtlSeconds,
-      );
-      _createdByUs = true;
-    } else {
-      await _sandboxManager.resumeSandboxIfPaused(_sandboxName!);
-    }
+    await _ensureSandbox();
   }
 
   Future<String> _ensureSandbox() async {
-    if (_sandboxName == null || _sandboxName!.isEmpty) {
-      await initialize();
+    if (_sandboxName != null && _sandboxName.isNotEmpty) {
+      await _sandboxManager.resumeSandboxIfPaused(_sandboxName);
+      return _sandboxName;
     }
-    return _sandboxName!;
+    final Map<String, String> resources = _boundResources;
+    final String? sessionSandbox = resources['sandboxName'];
+    if (sessionSandbox != null && sessionSandbox.isNotEmpty) {
+      await _sandboxManager.resumeSandboxIfPaused(sessionSandbox);
+      return sessionSandbox;
+    }
+    final String created = await _createComputerUseSandbox();
+    resources['sandboxName'] = created;
+    return created;
   }
 
   @override
@@ -2955,23 +3505,26 @@ class AgentEngineSandboxComputer extends BaseComputer {
   @override
   Future<ComputerState> currentState() async {
     final String sbx = await _ensureSandbox();
-    final Uint8List? screenshotBytes = await _sandboxClient.getScreenshot(sbx);
-    final String url = await _sandboxClient.getCurrentUrl(sbx);
-    return ComputerState(screenshot: screenshotBytes, url: url);
+    final SandboxClient client = await _getSandboxClient();
+    final Uint8List? screenshotBytes = await client.getScreenshot(sbx);
+    final String? url = await client.getCurrentUrl(sbx);
+    return ComputerState(screenshot: screenshotBytes, url: url ?? '');
   }
 
   /// Captures a raw PNG screenshot from the browser sandbox.
   Future<Uint8List?> takeScreenshot() async {
     final String sbx = await _ensureSandbox();
-    return _sandboxClient.getScreenshot(sbx);
+    final SandboxClient client = await _getSandboxClient();
+    return client.getScreenshot(sbx);
   }
 
   @override
   Future<ComputerState> openWebBrowser() async {
     final String sbx = await _ensureSandbox();
-    final String url = await _sandboxClient.getCurrentUrl(sbx);
-    if (url.isEmpty || url == 'about:blank') {
-      await _sandboxClient.navigate(sbx, searchEngineUrl);
+    final SandboxClient client = await _getSandboxClient();
+    final String? url = await client.getCurrentUrl(sbx);
+    if (url == null || url.isEmpty || url == 'about:blank') {
+      await client.navigate(sbx, searchEngineUrl);
     }
     return currentState();
   }
@@ -2979,63 +3532,72 @@ class AgentEngineSandboxComputer extends BaseComputer {
   @override
   Future<ComputerState> clickAt(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.clickAt(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.clickAt(sbx, x, y);
     return currentState();
   }
 
   @override
   Future<ComputerState> hoverAt(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.hoverAt(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.hoverAt(sbx, x, y);
     return currentState();
   }
 
   /// Moves the mouse cursor to `(x, y)` and returns the updated [ComputerState].
   Future<ComputerState> move(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.move(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.move(sbx, x, y);
     return currentState();
   }
 
   /// Presses and holds the left mouse button at `(x, y)`.
   Future<ComputerState> mouseDown(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.mouseDown(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.mouseDown(sbx, x, y);
     return currentState();
   }
 
   /// Releases the left mouse button at `(x, y)`.
   Future<ComputerState> mouseUp(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.mouseUp(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.mouseUp(sbx, x, y);
     return currentState();
   }
 
   /// Performs a right-click (context click) at `(x, y)`.
   Future<ComputerState> contextClick(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.contextClick(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.contextClick(sbx, x, y);
     return currentState();
   }
 
   /// Performs a double-click at `(x, y)`.
   Future<ComputerState> doubleClick(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.doubleClick(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.doubleClick(sbx, x, y);
     return currentState();
   }
 
   /// Performs a triple-click at `(x, y)`.
   Future<ComputerState> tripleClick(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.tripleClick(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.tripleClick(sbx, x, y);
     return currentState();
   }
 
   /// Performs a middle-click at `(x, y)`.
   Future<ComputerState> middleClick(int x, int y) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.middleClick(sbx, x, y);
+    final SandboxClient client = await _getSandboxClient();
+    await client.middleClick(sbx, x, y);
     return currentState();
   }
 
@@ -3047,14 +3609,15 @@ class AgentEngineSandboxComputer extends BaseComputer {
     int destinationY,
   ) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.dragAndDrop(sbx, x, y, destinationX, destinationY);
+    final SandboxClient client = await _getSandboxClient();
+    await client.dragAndDrop(sbx, x, y, destinationX, destinationY);
     return currentState();
   }
 
   @override
   Future<ComputerState> scrollDocument(String direction) {
     final (int width, int height) = viewportSize;
-    return scrollAt(width ~/ 2, height ~/ 2, direction, 500);
+    return scrollAt(width ~/ 2, height ~/ 2, direction, 400);
   }
 
   @override
@@ -3065,14 +3628,16 @@ class AgentEngineSandboxComputer extends BaseComputer {
     int magnitude,
   ) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.scrollAt(sbx, x, y, direction, magnitude);
+    final SandboxClient client = await _getSandboxClient();
+    await client.scrollAt(sbx, x, y, direction, magnitude);
     return currentState();
   }
 
   @override
   Future<ComputerState> typeText(String text, {bool pressEnter = false}) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.typeText(sbx, text, pressEnter: pressEnter);
+    final SandboxClient client = await _getSandboxClient();
+    await client.typeText(sbx, text, pressEnter: pressEnter);
     return currentState();
   }
 
@@ -3085,7 +3650,8 @@ class AgentEngineSandboxComputer extends BaseComputer {
     bool clearBeforeTyping = true,
   }) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.typeTextAt(
+    final SandboxClient client = await _getSandboxClient();
+    await client.typeTextAt(
       sbx,
       x,
       y,
@@ -3099,21 +3665,24 @@ class AgentEngineSandboxComputer extends BaseComputer {
   /// Presses and releases [key].
   Future<ComputerState> pressKey(String key) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.pressKey(sbx, key);
+    final SandboxClient client = await _getSandboxClient();
+    await client.pressKey(sbx, key);
     return currentState();
   }
 
   /// Presses and holds [key].
   Future<ComputerState> keyDown(String key) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.keyDown(sbx, key);
+    final SandboxClient client = await _getSandboxClient();
+    await client.keyDown(sbx, key);
     return currentState();
   }
 
   /// Releases [key].
   Future<ComputerState> keyUp(String key) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.keyUp(sbx, key);
+    final SandboxClient client = await _getSandboxClient();
+    await client.keyUp(sbx, key);
     return currentState();
   }
 
@@ -3128,28 +3697,32 @@ class AgentEngineSandboxComputer extends BaseComputer {
   @override
   Future<ComputerState> keyCombination(List<String> keys) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.keyCombination(sbx, keys);
+    final SandboxClient client = await _getSandboxClient();
+    await client.keyCombination(sbx, keys);
     return currentState();
   }
 
   @override
   Future<ComputerState> navigate(String url) async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.navigate(sbx, url);
+    final SandboxClient client = await _getSandboxClient();
+    await client.navigate(sbx, url);
     return currentState();
   }
 
   @override
   Future<ComputerState> goBack() async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.goBack(sbx);
+    final SandboxClient client = await _getSandboxClient();
+    await client.goBack(sbx);
     return currentState();
   }
 
   @override
   Future<ComputerState> goForward() async {
     final String sbx = await _ensureSandbox();
-    await _sandboxClient.goForward(sbx);
+    final SandboxClient client = await _getSandboxClient();
+    await client.goForward(sbx);
     return currentState();
   }
 
@@ -3157,17 +3730,7 @@ class AgentEngineSandboxComputer extends BaseComputer {
   Future<ComputerState> search() => navigate(searchEngineUrl);
 
   @override
-  Future<void> close() async {
-    if (_sandboxName != null && _createdByUs) {
-      try {
-        await _sandboxManager.deleteSandbox(_sandboxName!);
-      } on Object {
-        // Ignore deletion errors during cleanup.
-      } finally {
-        _sandboxName = null;
-      }
-    }
-  }
+  Future<void> close() async {}
 }
 
 /// Idiomatic alias for [AgentEngineSandboxComputer].

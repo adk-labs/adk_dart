@@ -431,9 +431,17 @@ class CheckGroundingClient implements GroundingClient {
       );
     }
 
-    final Object? decoded = bodyText.trim().isEmpty
-        ? <String, Object?>{}
-        : jsonDecode(bodyText);
+    final Object? decoded;
+    try {
+      decoded = bodyText.trim().isEmpty
+          ? <String, Object?>{}
+          : jsonDecode(bodyText);
+    } on FormatException catch (e) {
+      throw CheckGroundingApiException(
+        statusCode: response.statusCode,
+        message: 'CheckGrounding API returned invalid JSON: $e',
+      );
+    }
     if (decoded is! Map) {
       throw const CheckGroundingApiException(
         message: 'CheckGrounding API returned a non-object JSON payload.',

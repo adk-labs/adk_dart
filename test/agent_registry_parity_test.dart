@@ -128,7 +128,7 @@ void main() {
       );
       expect(toolset.toolNamePrefix, 'Test_Prefix');
       expect(params.url, 'https://mcp.googleapis.com/v1');
-      expect(params.headers, containsPair('Authorization', 'Bearer token'));
+      expect(params.headers, isEmpty);
       expect(
         resolvedTools.single.customMetadata?['gcp.mcp.server.destination.id'],
         'mcp-123',

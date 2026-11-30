@@ -26,6 +26,113 @@ const String _gcpMcpServerDestinationIdKey = 'gcp.mcp.server.destination.id';
 const String _runtimeReferenceAttribute =
     'agentregistry.googleapis.com/system/RuntimeReference';
 
+/// Details for a single connection interface on an Agent Registry [Endpoint].
+class Interface {
+  /// Creates an [Interface].
+  const Interface({this.url, this.protocolBinding});
+
+  /// Creates an [Interface] from a JSON map.
+  factory Interface.fromJson(Map<String, Object?> json) {
+    return Interface(
+      url: json['url'] as String?,
+      protocolBinding: json['protocolBinding'] as String?,
+    );
+  }
+
+  /// Connection URI for this interface.
+  final String? url;
+
+  /// Protocol binding identifier (e.g. `'JSONRPC'`, `'HTTP_JSON'`).
+  final String? protocolBinding;
+
+  /// Serializes this interface to a JSON map.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'url': ?url,
+    'protocolBinding': ?protocolBinding,
+  };
+}
+
+/// Full metadata for a registered Agent Registry endpoint.
+class Endpoint {
+  /// Creates an [Endpoint].
+  const Endpoint({
+    this.name,
+    this.endpointId,
+    this.displayName,
+    this.description,
+    this.interfaces = const <Interface>[],
+    this.createTime,
+    this.updateTime,
+    this.attributes = const <String, Object?>{},
+  });
+
+  /// Creates an [Endpoint] from a JSON map.
+  factory Endpoint.fromJson(Map<String, Object?> json) {
+    final Object? rawInterfaces = json['interfaces'];
+    final List<Interface> interfaces = rawInterfaces is List
+        ? rawInterfaces
+              .whereType<Map>()
+              .map(
+                (Map item) => Interface.fromJson(
+                  item.map((Object? k, Object? v) => MapEntry('$k', v)),
+                ),
+              )
+              .toList(growable: false)
+        : const <Interface>[];
+    final Object? rawAttrs = json['attributes'];
+    final Map<String, Object?> attributes = rawAttrs is Map
+        ? rawAttrs.map((Object? k, Object? v) => MapEntry('$k', v))
+        : const <String, Object?>{};
+    return Endpoint(
+      name: json['name'] as String?,
+      endpointId: json['endpointId'] as String?,
+      displayName: json['displayName'] as String?,
+      description: json['description'] as String?,
+      interfaces: interfaces,
+      createTime: json['createTime'] as String?,
+      updateTime: json['updateTime'] as String?,
+      attributes: attributes,
+    );
+  }
+
+  /// Resource name of the endpoint.
+  final String? name;
+
+  /// Stable endpoint identifier.
+  final String? endpointId;
+
+  /// Human-readable display name.
+  final String? displayName;
+
+  /// Optional endpoint description.
+  final String? description;
+
+  /// Connection interfaces exposed by this endpoint.
+  final List<Interface> interfaces;
+
+  /// Creation timestamp (RFC 3339).
+  final String? createTime;
+
+  /// Last update timestamp (RFC 3339).
+  final String? updateTime;
+
+  /// Additional endpoint attributes.
+  final Map<String, Object?> attributes;
+
+  /// Serializes this endpoint to a JSON map.
+  Map<String, Object?> toJson() => <String, Object?>{
+    'name': ?name,
+    'endpointId': ?endpointId,
+    'displayName': ?displayName,
+    'description': ?description,
+    if (interfaces.isNotEmpty)
+      'interfaces': interfaces.map((Interface i) => i.toJson()).toList(),
+    'createTime': ?createTime,
+    'updateTime': ?updateTime,
+    if (attributes.isNotEmpty) 'attributes': attributes,
+  };
+}
+
 /// Selects the `authProviderBinding` from the most recently updated binding.
 Map<String, Object?>? selectAuthProviderBinding(
   List<Map<String, Object?>> bindings, [
@@ -206,6 +313,7 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
 
   AgentRegistry? _bindingRegistry;
   AuthConfig? _reboundAuthConfig;
+  bool _authRevoked = false;
   Future<void>? _rebindInFlight;
 
   @override
@@ -213,6 +321,9 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
     if (_bindingRegistry != null &&
         (Platform.environment['GOOGLE_CLOUD_AGENT_ENGINE_ID'] ?? '').isNotEmpty) {
       unawaited(rebindForDeployment());
+    }
+    if (_authRevoked) {
+      return null;
     }
     return (_reboundAuthConfig ?? super.getAuthConfig())?.copyWith();
   }
@@ -252,7 +363,7 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
         return;
       }
       final GcpAuthProviderScheme? reboundScheme = await registry
-          .resolveAuthProviderScheme(
+          .fetchAvailableAuthScheme(
             resourceId,
             deployedAgentId,
             continueUri: continueUri,
@@ -262,6 +373,10 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
           authScheme: reboundScheme,
           authCredential: authCredential,
         );
+        _authRevoked = false;
+      } else {
+        _reboundAuthConfig = null;
+        _authRevoked = true;
       }
     } catch (_) {
       // Keep the auth provider chosen at deploy time if lookup fails.
@@ -573,9 +688,7 @@ class AgentRegistry {
       mcpServerId: mcpServerId,
       connectionParams: StreamableHTTPConnectionParams(
         url: endpointUri,
-        headers: shouldAttachGoogleAuth
-            ? await getAuthHeaders()
-            : <String, String>{},
+        headers: const <String, String>{},
       ),
       toolNamePrefix: prefix,
       headerProvider: headerProvider,
@@ -583,7 +696,10 @@ class AgentRegistry {
       authScheme: resolvedAuthScheme,
       authCredential: authCredential,
       continueUri: continueUri,
-      bindingRegistry: resolveBindings && authScheme == null ? this : null,
+      bindingRegistry:
+          resolveBindings && authScheme == null && resolvedAuthScheme != null
+          ? this
+          : null,
     );
   }
 
@@ -671,8 +787,7 @@ class AgentRegistry {
                   authProviderBinding['authProvider'] ??
                       authProviderBinding['auth_provider'],
                 );
-          if ((targetId.isEmpty || targetId.endsWith(resourceId)) &&
-              authProvider.isNotEmpty) {
+          if (targetId.endsWith(resourceId) && authProvider.isNotEmpty) {
             bindings.add(binding);
           }
         }
@@ -724,7 +839,7 @@ class AgentRegistry {
         final String uri = runtimeRef is Map
             ? _readString(runtimeRef['uri'])
             : '';
-        if (uri.contains(runtimePath)) {
+        if (uri.endsWith(runtimePath)) {
           final String id = _readString(agent['agentId']);
           if (id.isNotEmpty) {
             _deployedAgentId = id;
@@ -981,10 +1096,13 @@ class AgentRegistry {
       params: method == 'POST' ? null : params,
     );
     try {
-      final Map<String, String> headers = <String, String>{
-        ...await getAuthHeaders(),
-        'Content-Type': 'application/json',
-      };
+      final Map<String, String> headers = mergeTrackingHeaders(
+        <String, String>{
+          ...await getAuthHeaders(),
+          'Content-Type': 'application/json',
+          'x-goog-user-project': projectId,
+        },
+      );
       final AgentRegistryHttpResponse response = method == 'POST'
           ? await _httpPostProvider(uri, headers: headers, body: body)
           : await _httpGetProvider(uri, headers: headers);

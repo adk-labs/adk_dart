@@ -821,7 +821,6 @@ void main() {
         sandboxResourceName:
             'projects/p/locations/us-central1/reasoningEngines/1/sandboxEnvironments/sb1',
       );
-      await named.initialize();
       final AgentEngineEnvironment restoredNamed =
           AgentEngineEnvironment.fromSerializableState(
             named.toSerializableState(),

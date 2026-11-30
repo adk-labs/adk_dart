@@ -50,28 +50,40 @@ String _normalizeObjectPath(String raw) {
 }
 
 String _combinePrefix(String basePath, String? prefix) {
+  final String trimmedBase = basePath.replaceAll('\\', '/').trim();
+  final bool baseHasTrailingSlash = trimmedBase.endsWith('/');
   final String cleanBase = _normalizeObjectPath(basePath);
   if (prefix == null || prefix.isEmpty) {
+    if (baseHasTrailingSlash && cleanBase.contains('/')) {
+      return '$cleanBase/';
+    }
     return cleanBase;
   }
+  final bool prefixHasTrailingSlash = prefix.endsWith('/');
   final String cleanPrefix = prefix.replaceAll(RegExp(r'^/+|/+$'), '');
   if (cleanPrefix.isEmpty) {
+    if (prefixHasTrailingSlash && cleanBase.isNotEmpty) {
+      return '$cleanBase/';
+    }
     return cleanBase;
   }
-  if (cleanBase.isEmpty) {
-    return cleanPrefix;
-  }
-  return '$cleanBase/$cleanPrefix';
+  final String joined = cleanBase.isEmpty
+      ? cleanPrefix
+      : '$cleanBase/$cleanPrefix';
+  return prefixHasTrailingSlash ? '$joined/' : joined;
 }
 
 bool _withinMaxDepth(String root, String candidate, int? maxdepth) {
   if (maxdepth == null) {
     return true;
   }
-  final String rel = root.isEmpty
+  final String trimmedRoot = root.endsWith('/')
+      ? root.substring(0, root.length - 1)
+      : root;
+  final String rel = trimmedRoot.isEmpty
       ? candidate
-      : candidate.startsWith('$root/')
-      ? candidate.substring(root.length + 1)
+      : candidate.startsWith('$trimmedRoot/')
+      ? candidate.substring(trimmedRoot.length + 1)
       : '';
   if (rel.isEmpty) {
     return true;
@@ -955,10 +967,10 @@ class S3FsspecFilesystem extends FilesystemProtocol {
 
     // Canonical URI (path segments RFC 3986 encoded).
     final String rawPath = uri.path.isEmpty ? '/' : uri.path;
-    final String canonicalUri = _awsUriEncode(
-      Uri.decodeFull(rawPath),
-      encodeSlash: false,
-    );
+    final String canonicalUri = rawPath
+        .split('/')
+        .map((String segment) => _awsUriEncode(Uri.decodeComponent(segment)))
+        .join('/');
 
     // Canonical query string (sorted by encoded key, then encoded value).
     final List<(String, String)> queryPairs = <(String, String)>[];

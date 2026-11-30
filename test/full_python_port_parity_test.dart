@@ -626,13 +626,41 @@ void main() {
     test('AgentEngineSandboxComputer executes browser actions in-memory', () async {
       final AgentEngineSandboxComputer computer = AgentEngineSandboxComputer(
         projectId: 'p',
-        sandboxTemplateName: 'tpl-1',
+        sandboxTemplateName:
+            'projects/p/locations/us-central1/reasoningEngines/e1/sandboxEnvironmentTemplates/tpl-1',
         sandboxManager: SandboxManager(
           projectId: 'p',
           controlClient: InMemoryVmaasVertexAiControlClient(
             projectId: 'p',
             location: 'us-central1',
           ),
+        ),
+        sandboxClient: SandboxClient(
+          accessToken: 'test-token',
+          cdpTransport: ({
+            required String sandboxName,
+            required List<Map<String, Object?>> commands,
+            required String accessToken,
+            required String baseUrl,
+          }) async {
+            return commands.map((Map<String, Object?> cmd) {
+              if (cmd['method'] == 'Page.captureScreenshot') {
+                return <String, Object?>{
+                  'result': <String, Object?>{
+                    'data': base64Encode(const <int>[137, 80, 78, 71]),
+                  },
+                };
+              }
+              if (cmd['method'] == 'Runtime.evaluate') {
+                return <String, Object?>{
+                  'result': <String, Object?>{
+                    'result': <String, Object?>{'value': 'https://example.com/'},
+                  },
+                };
+              }
+              return <String, Object?>{'result': <String, Object?>{}};
+            }).toList();
+          },
         ),
       );
       await computer.initialize();

@@ -259,6 +259,16 @@ class GoogleMapsConfig {
     }
     return sha256.convert(utf8.encode(apiKey)).toString().substring(0, 16);
   }
+
+  /// Async variant of [getKeyFingerprint] that resolves the key via
+  /// [getApiKeyAsync] (supporting Secret Manager lookup).
+  Future<String> getKeyFingerprintAsync() async {
+    final String? apiKey = await getApiKeyAsync();
+    if (apiKey == null || apiKey.isEmpty) {
+      return 'unconfigured';
+    }
+    return sha256.convert(utf8.encode(apiKey)).toString().substring(0, 16);
+  }
 }
 
 Future<String?> _defaultSecretManagerFetcher({

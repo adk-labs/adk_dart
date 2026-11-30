@@ -9,6 +9,7 @@ import '../../agents/live_request_queue.dart';
 import '../../agents/readonly_context.dart';
 import '../../agents/run_config.dart';
 import '../../events/event.dart';
+import '../../models/llm_request.dart' show FunctionDeclaration;
 import '../../runners/runner.dart';
 import '../../sessions/session.dart';
 import '../../tools/base_tool.dart';
@@ -149,6 +150,7 @@ class InMemoryLiveKitTextStreamWriter implements LiveKitTextStreamWriter {
   InMemoryLiveKitTextStreamWriter({
     required this.topic,
     Map<String, String>? attributes,
+    this.senderIdentity,
   }) : attributes = Map<String, String>.unmodifiable(
          attributes ?? const <String, String>{},
        );
@@ -158,6 +160,9 @@ class InMemoryLiveKitTextStreamWriter implements LiveKitTextStreamWriter {
 
   /// Attributes attached when opening the text stream.
   final Map<String, String> attributes;
+
+  /// Optional sender identity attributed to this stream.
+  final String? senderIdentity;
 
   /// Chunks written to this stream.
   final List<String> chunks = <String>[];
@@ -252,7 +257,7 @@ class LiveKitAudioFrame {
     this.trackSid,
   }) : data = Uint8List.fromList(data),
        samplesPerChannel =
-           samplesPerChannel ?? (data.length ~/ (2 * defaultLiveKitChannels));
+           samplesPerChannel ?? (data.length ~/ (2 * numChannels));
 
   /// Raw 16-bit signed little-endian PCM bytes.
   final Uint8List data;
@@ -328,10 +333,12 @@ abstract interface class LiveKitLocalParticipant {
     Map<String, String>? attributes,
   });
 
-  /// Opens a streaming text writer on [topic] with optional [attributes].
+  /// Opens a streaming text writer on [topic] with optional [attributes] and
+  /// [senderIdentity].
   Future<LiveKitTextStreamWriter> streamText({
     required String topic,
     Map<String, String>? attributes,
+    String? senderIdentity,
   });
 }
 
@@ -474,9 +481,14 @@ class InMemoryLiveKitLocalParticipant implements LiveKitLocalParticipant {
   Future<LiveKitTextStreamWriter> streamText({
     required String topic,
     Map<String, String>? attributes,
+    String? senderIdentity,
   }) async {
     final InMemoryLiveKitTextStreamWriter writer =
-        InMemoryLiveKitTextStreamWriter(topic: topic, attributes: attributes);
+        InMemoryLiveKitTextStreamWriter(
+          topic: topic,
+          attributes: attributes,
+          senderIdentity: senderIdentity,
+        );
     textStreams.add(writer);
     return writer;
   }
@@ -546,6 +558,16 @@ abstract interface class LiveKitRoomClient {
 
   /// Emits when the room disconnects.
   Stream<String?> get onDisconnected;
+
+  /// Emits when a remote participant's attributes change.
+  Stream<({LiveKitParticipant participant, Map<String, String> changed})>
+  get onParticipantAttributesChanged;
+
+  /// Emits when a remote participant disconnects from the room.
+  Stream<LiveKitParticipant> get onParticipantDisconnected;
+
+  /// Waits for at least one remote participant to be present in the room.
+  Future<LiveKitParticipant?> waitForParticipant();
 }
 
 /// In-memory implementation of [LiveKitRoomClient] for testing and local runs.
@@ -620,15 +642,45 @@ class InMemoryLiveKitRoomClient implements LiveKitRoomClient {
       StreamController<LiveKitDtmfEvent>.broadcast();
   final StreamController<String?> _disconnectedController =
       StreamController<String?>.broadcast();
+  final StreamController<
+    ({LiveKitParticipant participant, Map<String, String> changed})
+  >
+  _participantAttributesController = StreamController<
+    ({LiveKitParticipant participant, Map<String, String> changed})
+  >.broadcast();
+  final StreamController<LiveKitParticipant>
+  _participantDisconnectedController =
+      StreamController<LiveKitParticipant>.broadcast();
+  Completer<LiveKitParticipant?>? _participantWaiter;
 
   /// Adds or updates a remote [participant] in the room.
   void addRemoteParticipant(LiveKitParticipant participant) {
     _remoteParticipants[participant.identity] = participant;
+    if (_participantWaiter != null && !_participantWaiter!.isCompleted) {
+      _participantWaiter!.complete(participant);
+    }
   }
 
-  /// Removes a remote participant by [identity].
+  /// Removes a remote participant by [identity] and emits on
+  /// [onParticipantDisconnected].
   void removeRemoteParticipant(String identity) {
-    _remoteParticipants.remove(identity);
+    final LiveKitParticipant? removed = _remoteParticipants.remove(identity);
+    if (removed != null) {
+      _participantDisconnectedController.add(removed);
+    }
+  }
+
+  /// Updates a remote [participant]'s attributes and emits on
+  /// [onParticipantAttributesChanged].
+  void emitParticipantAttributesChanged(
+    LiveKitParticipant participant,
+    Map<String, String> changed,
+  ) {
+    _remoteParticipants[participant.identity] = participant;
+    _participantAttributesController.add((
+      participant: participant,
+      changed: changed,
+    ));
   }
 
   /// Emits an inbound [frame] from a remote participant.
@@ -726,6 +778,23 @@ class InMemoryLiveKitRoomClient implements LiveKitRoomClient {
 
   @override
   Stream<String?> get onDisconnected => _disconnectedController.stream;
+
+  @override
+  Stream<({LiveKitParticipant participant, Map<String, String> changed})>
+  get onParticipantAttributesChanged => _participantAttributesController.stream;
+
+  @override
+  Stream<LiveKitParticipant> get onParticipantDisconnected =>
+      _participantDisconnectedController.stream;
+
+  @override
+  Future<LiveKitParticipant?> waitForParticipant() async {
+    if (_remoteParticipants.isNotEmpty) {
+      return _remoteParticipants.values.first;
+    }
+    _participantWaiter ??= Completer<LiveKitParticipant?>();
+    return _participantWaiter!.future;
+  }
 }
 
 /// Manages a streaming LiveKit transcription segment (`lk.transcription`).
@@ -780,9 +849,6 @@ class TranscriptSegment {
     if (trackSid.isNotEmpty) {
       attrs['lk.transcribed_track_id'] = trackSid;
     }
-    if (identity.isNotEmpty) {
-      attrs['lk.Protobuf.sender_identity'] = identity;
-    }
     return attrs;
   }
 
@@ -791,6 +857,7 @@ class TranscriptSegment {
     _writer ??= await local.streamText(
       topic: lkTranscriptionTopic,
       attributes: attributes(finalSegment: false),
+      senderIdentity: identity.isNotEmpty ? identity : null,
     );
     await _writer!.write(text);
   }
@@ -803,6 +870,7 @@ class TranscriptSegment {
       final LiveKitTextStreamWriter writer = await local.streamText(
         topic: lkTranscriptionTopic,
         attributes: attributes(finalSegment: true),
+        senderIdentity: identity.isNotEmpty ? identity : null,
       );
       await writer.write(text);
       await writer.close();
@@ -894,17 +962,14 @@ class LiveKitCall {
     return result;
   }
 
-  /// Sends a sequence of DTMF [digits] (`0-9`, `*`, `#`, `A-D`) into the room.
-  ///
-  /// Throws an [ArgumentError] if any character is not a valid DTMF digit.
+  /// Sends a sequence of DTMF [digits] (`0-9`, `*`, `#`, `A-D`) into the room,
+  /// skipping any invalid characters.
   Future<void> sendDtmf(String digits) async {
     final List<String> normalized = <String>[];
     for (int i = 0; i < digits.length; i++) {
       final String ch = digits[i].toUpperCase();
       if (!dtmfCodes.containsKey(ch)) {
-        throw ArgumentError(
-          'Invalid DTMF digit "$ch" in "$digits"; allowed: 0-9, *, #, A-D',
-        );
+        continue;
       }
       normalized.add(ch);
     }
@@ -988,13 +1053,17 @@ class LiveKitCall {
   }
 
   /// Ends the call for all participants by deleting the room on the server
-  /// (falling back to disconnecting the local participant on error).
+  /// when a SIP participant is present, or disconnecting the local participant.
   Future<void> hangUp() async {
-    try {
-      await room.deleteRoom(room.name);
-    } on Object {
-      await room.disconnect();
+    if (sipParticipant != null) {
+      try {
+        await room.deleteRoom(room.name);
+        return;
+      } on Object {
+        // Fall through to local disconnect on error.
+      }
     }
+    await room.disconnect();
   }
 }
 
@@ -1006,8 +1075,19 @@ Map<(String, String), LiveKitCall> get activeCalls =>
     Map<(String, String), LiveKitCall>.unmodifiable(_activeCalls);
 
 /// Registers [call] in the active call registry.
+///
+/// Throws a [StateError] if another call is already registered for the same
+/// `(userId, sessionId)` pair.
 void registerCall(LiveKitCall call) {
-  _activeCalls[(call.userId, call.sessionId)] = call;
+  final (String, String) key = (call.userId, call.sessionId);
+  final LiveKitCall? existing = _activeCalls[key];
+  if (existing != null && !identical(existing, call)) {
+    throw StateError(
+      'A LiveKitCall is already registered for user=${call.userId}, '
+      'session=${call.sessionId}.',
+    );
+  }
+  _activeCalls[key] = call;
 }
 
 /// Removes [call] from the active call registry.
@@ -1038,43 +1118,68 @@ LiveKitCall? lookupCall(ReadonlyContext? context) {
 }
 
 /// Ends the phone or WebRTC call and disconnects all participants.
-Future<Map<String, Object?>> endCall({
+Future<String> endCall({
   required ToolContext toolContext,
 }) async {
   final LiveKitCall call = currentCall(toolContext);
-  await call.hangUp();
-  return <String, Object?>{'status': 'call_ended'};
+  try {
+    await call.hangUp();
+  } on Object catch (error) {
+    return 'Could not hang up cleanly: $error. Ending the conversation anyway.';
+  }
+  return 'The call is ending.';
 }
 
 /// Transfers the caller to another phone number or SIP URI.
-Future<Map<String, Object?>> transferCall({
-  required String transferTo,
+Future<String> transferCall({
+  String? transferTo,
+  // ignore: non_constant_identifier_names
+  String? transfer_to,
   required ToolContext toolContext,
 }) async {
+  final String destination = (transferTo ?? transfer_to ?? '').trim();
+  if (destination.isEmpty) {
+    return 'Could not transfer the call: transfer_to is required.';
+  }
   final LiveKitCall call = currentCall(toolContext);
-  await call.transfer(transferTo);
-  return <String, Object?>{
-    'status': 'transferred',
-    'transfer_to': transferTo,
-  };
+  try {
+    await call.transfer(destination);
+  } on Object catch (error) {
+    return 'Could not transfer the call: $error';
+  }
+  return 'Transferring the caller to $destination.';
 }
 
 /// Sends DTMF touch-tone digits (`0-9`, `*`, `#`, `A-D`) into the call.
-Future<Map<String, Object?>> sendDtmf({
+Future<String> sendDtmf({
   required String digits,
   required ToolContext toolContext,
 }) async {
   final LiveKitCall call = currentCall(toolContext);
-  await call.sendDtmf(digits);
-  return <String, Object?>{'status': 'sent', 'digits': digits};
+  try {
+    await call.sendDtmf(digits);
+  } on Object catch (error) {
+    return 'Could not send DTMF tones: $error';
+  }
+  return 'Sent the tones $digits.';
 }
 
 /// Pre-configured [FunctionTool] wrapping [endCall] (`end_call`).
 final FunctionTool hangUpTool = FunctionTool(
   name: 'end_call',
   description:
-      'End the phone/voice call and hang up on the user. Call this when the '
-      'conversation is complete or the user asks to hang up / says goodbye.',
+      'Hangs up and ends the conversation. Call this once the caller has '
+      'said goodbye or their request is resolved.',
+  declaration: FunctionDeclaration(
+    name: 'end_call',
+    description:
+        'Hangs up and ends the conversation. Call this once the caller has '
+        'said goodbye or their request is resolved.',
+    parameters: const <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    },
+  ),
   func: endCall,
 );
 
@@ -1082,9 +1187,28 @@ final FunctionTool hangUpTool = FunctionTool(
 final FunctionTool transferCallTool = FunctionTool(
   name: 'transfer_call',
   description:
-      'Transfer the caller to another phone number or SIP endpoint (e.g. a '
-      'human agent or another department). Tell the caller you are '
-      'transferring them before calling this tool.',
+      'Transfers the caller to another phone number or SIP address. Only '
+      'works on a phone call. Tell the caller they are being transferred '
+      'before calling this, because the transfer takes effect immediately.',
+  declaration: FunctionDeclaration(
+    name: 'transfer_call',
+    description:
+        'Transfers the caller to another phone number or SIP address. Only '
+        'works on a phone call. Tell the caller they are being transferred '
+        'before calling this, because the transfer takes effect immediately.',
+    parameters: const <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{
+        'transfer_to': <String, Object?>{
+          'type': 'string',
+          'description':
+              'Where to send the caller, as a phone number in E.164 form '
+              '(for example +15105550100) or a full SIP URI.',
+        },
+      },
+      'required': <String>['transfer_to'],
+    },
+  ),
   func: transferCall,
 );
 
@@ -1092,8 +1216,23 @@ final FunctionTool transferCallTool = FunctionTool(
 final FunctionTool sendDtmfTool = FunctionTool(
   name: 'send_dtmf',
   description:
-      'Send DTMF touch-tone digits (0-9, *, #, A-D) into the call — useful '
-      'for navigating IVR menus or entering extensions.',
+      'Presses keys on the phone keypad, to drive an automated phone menu.',
+  declaration: FunctionDeclaration(
+    name: 'send_dtmf',
+    description:
+        'Presses keys on the phone keypad, to drive an automated phone menu.',
+    parameters: const <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{
+        'digits': <String, Object?>{
+          'type': 'string',
+          'description':
+              'The keys to press, in order, for example "1" or "1234#".',
+        },
+      },
+      'required': <String>['digits'],
+    },
+  ),
   func: sendDtmf,
 );
 
@@ -1150,7 +1289,7 @@ class LiveKitRunner {
     this.outputSampleRate = defaultLiveKitSampleRate,
     this.outputChannels = defaultLiveKitChannels,
     this.videoFps = defaultLiveKitVideoFps,
-    this.dtmfDebounce = const Duration(milliseconds: 800),
+    this.dtmfDebounce = const Duration(milliseconds: 1500),
     this.hangupDrainDelay = Duration.zero,
     LiveKitRoomClient Function()? roomFactory,
   }) : _roomFactory = roomFactory ?? InMemoryLiveKitRoomClient.new;
@@ -1209,13 +1348,22 @@ class LiveKitRunner {
         (activeRoom.name.isNotEmpty
             ? activeRoom.name
             : newAdkId(prefix: 'lk_'));
-    final RunConfig effectiveRunConfig =
-        runConfig ??
-        this.runConfig ??
-        RunConfig(
-          responseModalities: const <String>['AUDIO'],
-          streamingMode: StreamingMode.bidi,
-        );
+    final RunConfig? callerRunConfig = runConfig ?? this.runConfig;
+    final RunConfig effectiveRunConfig = callerRunConfig == null
+        ? RunConfig(
+            responseModalities: const <String>['AUDIO'],
+            streamingMode: StreamingMode.bidi,
+          )
+        : callerRunConfig.copyWith(
+            responseModalities:
+                (callerRunConfig.responseModalities == null ||
+                    callerRunConfig.responseModalities!.isEmpty)
+                ? const <String>['AUDIO']
+                : callerRunConfig.responseModalities,
+            streamingMode: callerRunConfig.streamingMode == StreamingMode.none
+                ? StreamingMode.bidi
+                : callerRunConfig.streamingMode,
+          );
 
     LiveKitCall call = LiveKitCall(
       room: activeRoom,
@@ -1223,22 +1371,41 @@ class LiveKitRunner {
       sessionId: effectiveSessionId,
     );
 
-    final Map<String, Object?> initialState = <String, Object?>{};
-    final LiveKitParticipant? sip = call.sipParticipant;
-    if (sip != null) {
-      final String? callerNumber = sip.attributes[sipPhoneNumberAttribute];
-      final String? calledNumber = sip.attributes[sipTrunkPhoneNumberAttribute];
-      final String? sipCallId = sip.attributes[sipCallIdAttribute];
-      if (callerNumber != null && callerNumber.isNotEmpty) {
-        initialState['caller_phone_number'] = callerNumber;
+    Map<String, Object?> buildCallerState() {
+      final LiveKitParticipant? sip = call.sipParticipant;
+      if (sip == null) {
+        return const <String, Object?>{};
       }
-      if (calledNumber != null && calledNumber.isNotEmpty) {
-        initialState['called_phone_number'] = calledNumber;
-      }
-      if (sipCallId != null && sipCallId.isNotEmpty) {
-        initialState['sip_call_id'] = sipCallId;
+      final Map<String, String> attrs = call.sipAttributes();
+      return <String, Object?>{
+        'livekit_is_phone_call': true,
+        'livekit_caller_identity': sip.identity,
+        'livekit_caller_phone_number': attrs[sipPhoneNumberAttribute],
+        'livekit_called_phone_number': attrs[sipTrunkPhoneNumberAttribute],
+        'livekit_sip_call_id': attrs[sipCallIdAttribute],
+        'livekit_sip_attributes': attrs,
+      };
+    }
+
+    Future<void> setAgentState(String state) async {
+      try {
+        await activeRoom.localParticipant.setAttributes(<String, String>{
+          agentStateAttribute: state,
+        });
+      } on Object {
+        // Ignore attribute update errors after disconnect.
       }
     }
+
+    await setAgentState('initializing');
+    if (ownsConnection && activeRoom.remoteParticipants.isEmpty) {
+      await activeRoom.waitForParticipant();
+    }
+
+    Map<String, Object?> lastCallerState = buildCallerState();
+    final Map<String, Object?> initialState = Map<String, Object?>.from(
+      lastCallerState,
+    );
 
     Session? session = await runner.sessionService.getSession(
       appName: runner.appName,
@@ -1280,20 +1447,42 @@ class LiveKitRunner {
 
     bool callEndedByTool = false;
     final List<String> dtmfBuffer = <String>[];
+    String? dtmfIdentity;
     Timer? dtmfTimer;
+    DateTime? lastVideoFrameAt;
+    final Duration? minVideoInterval = videoFps > 0
+        ? Duration(microseconds: (1000000 / videoFps).round())
+        : null;
 
     void flushDtmf() {
+      dtmfTimer?.cancel();
+      dtmfTimer = null;
       if (dtmfBuffer.isEmpty) {
         return;
       }
       final String digits = dtmfBuffer.join();
+      final String? identity = dtmfIdentity;
       dtmfBuffer.clear();
+      dtmfIdentity = null;
       liveRequestQueue.sendContent(
         Content(
           role: 'user',
-          parts: <Part>[Part.text('[DTMF: $digits]')],
+          parts: <Part>[
+            Part.text('The caller pressed these keys on their phone keypad: $digits'),
+          ],
         ),
       );
+      unawaited(() async {
+        try {
+          final LiveKitTextStreamWriter writer = await activeRoom
+              .localParticipant
+              .streamText(topic: lkChatTopic, senderIdentity: identity);
+          await writer.write(digits);
+          await writer.close();
+        } on Object {
+          // Ignore keypad chat publish failures after disconnect.
+        }
+      }());
     }
 
     final List<StreamSubscription<Object?>> subscriptions =
@@ -1309,8 +1498,7 @@ class LiveKitRunner {
         }
         liveRequestQueue.sendRealtime(
           InlineData(
-            mimeType:
-                'audio/pcm;rate=${frame.sampleRate}',
+            mimeType: 'audio/pcm;rate=${frame.sampleRate}',
             data: frame.data,
           ),
         );
@@ -1319,6 +1507,13 @@ class LiveKitRunner {
 
     subscriptions.add(
       activeRoom.onVideoFrame.listen((LiveKitVideoFrame frame) {
+        final DateTime now = DateTime.now();
+        if (minVideoInterval != null &&
+            lastVideoFrameAt != null &&
+            now.difference(lastVideoFrameAt!) < minVideoInterval) {
+          return;
+        }
+        lastVideoFrameAt = now;
         liveRequestQueue.sendRealtime(
           InlineData(mimeType: 'image/jpeg', data: frame.jpegBytes),
         );
@@ -1331,6 +1526,10 @@ class LiveKitRunner {
           return;
         }
         if (message.topic == lkChatTopic) {
+          if (message.participantIdentity ==
+              activeRoom.localParticipant.identity) {
+            return;
+          }
           liveRequestQueue.sendContent(
             Content(role: 'user', parts: <Part>[Part.text(message.text)]),
           );
@@ -1363,9 +1562,14 @@ class LiveKitRunner {
 
     subscriptions.add(
       activeRoom.onDtmfReceived.listen((LiveKitDtmfEvent dtmf) {
+        if (dtmf.digit.isEmpty) {
+          return;
+        }
+        dtmfIdentity = dtmf.participantIdentity;
         dtmfBuffer.add(dtmf.digit);
         dtmfTimer?.cancel();
-        if (dtmfDebounce <= Duration.zero) {
+        dtmfTimer = null;
+        if (dtmf.digit == '#' || dtmfDebounce <= Duration.zero) {
           flushDtmf();
         } else {
           dtmfTimer = Timer(dtmfDebounce, flushDtmf);
@@ -1374,20 +1578,36 @@ class LiveKitRunner {
     );
 
     subscriptions.add(
-      activeRoom.onDisconnected.listen((_) {
-        liveRequestQueue.close();
+      activeRoom.onParticipantAttributesChanged.listen((event) {
+        if (event.participant.identity ==
+            activeRoom.localParticipant.identity) {
+          return;
+        }
+        final Map<String, Object?> updated = buildCallerState();
+        if (updated.isEmpty ||
+            jsonEncode(updated) == jsonEncode(lastCallerState)) {
+          return;
+        }
+        lastCallerState = updated;
+        liveRequestQueue.send(LiveRequest(stateDelta: updated));
       }),
     );
 
-    Future<void> setAgentState(String state) async {
-      try {
-        await activeRoom.localParticipant.setAttributes(<String, String>{
-          agentStateAttribute: state,
-        });
-      } on Object {
-        // Ignore attribute update errors after disconnect.
-      }
-    }
+    subscriptions.add(
+      activeRoom.onParticipantDisconnected.listen((_) {
+        if (activeRoom.remoteParticipants.isEmpty) {
+          liveRequestQueue.sendAudioStreamEnd();
+          liveRequestQueue.close();
+        }
+      }),
+    );
+
+    subscriptions.add(
+      activeRoom.onDisconnected.listen((_) {
+        liveRequestQueue.sendAudioStreamEnd();
+        liveRequestQueue.close();
+      }),
+    );
 
     call = _InterceptedLiveKitCall(
       delegate: call,
@@ -1411,6 +1631,8 @@ class LiveKitRunner {
       await for (final Event event in events) {
         if (event.interrupted == true) {
           activeRoom.clearAudioBuffer();
+          await inputSegment.close();
+          inputSegment.reset();
           await outputSegment.close();
           outputSegment.reset();
           if (currentState != 'listening') {
@@ -1425,7 +1647,7 @@ class LiveKitRunner {
             final InlineData? blob = part.inlineData;
             if (blob != null &&
                 blob.data.isNotEmpty &&
-                blob.mimeType.startsWith('audio/pcm')) {
+                blob.mimeType.startsWith('audio/')) {
               if (currentState != 'speaking') {
                 currentState = 'speaking';
                 await setAgentState(currentState);
@@ -1446,21 +1668,7 @@ class LiveKitRunner {
                   ),
                 );
               }
-            } else if (part.text != null && part.text!.isNotEmpty) {
-              if (!part.thought && event.outputTranscription == null) {
-                if (event.partial == true) {
-                  await outputSegment.write(
-                    activeRoom.localParticipant,
-                    part.text!,
-                  );
-                } else {
-                  await outputSegment.finish(
-                    activeRoom.localParticipant,
-                    part.text!,
-                  );
-                }
-              }
-            } else {
+            } else if (part.text == null) {
               if (part.functionCall != null && currentState != 'thinking') {
                 currentState = 'thinking';
                 await setAgentState(currentState);
@@ -1474,12 +1682,14 @@ class LiveKitRunner {
           }
         }
 
+        final bool isFinalTurnChunk = !(event.partial ?? false);
+
         final Object? inTrans = event.inputTranscription;
         if (inTrans != null) {
           final ({String? text, bool finished}) parsed =
               _parseTranscriptionObject(inTrans);
           if (parsed.text != null && parsed.text!.isNotEmpty) {
-            if (parsed.finished) {
+            if (parsed.finished || isFinalTurnChunk) {
               await inputSegment.finish(
                 activeRoom.localParticipant,
                 parsed.text!,
@@ -1498,7 +1708,11 @@ class LiveKitRunner {
           final ({String? text, bool finished}) parsed =
               _parseTranscriptionObject(outTrans);
           if (parsed.text != null && parsed.text!.isNotEmpty) {
-            if (parsed.finished) {
+            if (currentState != 'speaking') {
+              currentState = 'speaking';
+              await setAgentState(currentState);
+            }
+            if (parsed.finished || isFinalTurnChunk) {
               await outputSegment.finish(
                 activeRoom.localParticipant,
                 parsed.text!,
@@ -1589,33 +1803,41 @@ class _InterceptedLiveKitCall extends LiveKitCall {
 
 /// Serializes an ADK [Part] to UTF-8 JSON bytes for the LiveKit `adk` data topic.
 Uint8List serializeLiveKitPart(Part part) {
-  final Map<String, Object?> payload = <String, Object?>{
-    if (part.text != null) 'text': part.text,
-    if (part.thought) 'thought': true,
-    if (part.functionCall != null)
-      'function_call': <String, Object?>{
-        'name': part.functionCall!.name,
-        'args': part.functionCall!.args,
-        if (part.functionCall!.id != null) 'id': part.functionCall!.id,
-      },
-    if (part.functionResponse != null)
-      'function_response': <String, Object?>{
-        'name': part.functionResponse!.name,
-        'response': part.functionResponse!.response,
-        if (part.functionResponse!.id != null) 'id': part.functionResponse!.id,
-      },
-    if (part.inlineData != null)
-      'inline_data': <String, Object?>{
-        'mime_type': part.inlineData!.mimeType,
-        'data': base64Encode(part.inlineData!.data),
-      },
-    if (part.fileData != null)
-      'file_data': <String, Object?>{
-        'file_uri': part.fileData!.fileUri,
-        if (part.fileData!.mimeType != null)
-          'mime_type': part.fileData!.mimeType,
-      },
-  };
+  final Map<String, Object?> payload;
+  if (part.functionCall != null) {
+    payload = <String, Object?>{
+      'type': 'function_call',
+      'name': part.functionCall!.name,
+      'args': part.functionCall!.args,
+      if (part.functionCall!.id != null) 'id': part.functionCall!.id,
+    };
+  } else if (part.functionResponse != null) {
+    payload = <String, Object?>{
+      'type': 'function_response',
+      'name': part.functionResponse!.name,
+      'response': part.functionResponse!.response,
+      if (part.functionResponse!.id != null) 'id': part.functionResponse!.id,
+    };
+  } else if (part.inlineData != null) {
+    payload = <String, Object?>{
+      'type': 'inline_data',
+      'mime_type': part.inlineData!.mimeType,
+      'data': base64Encode(part.inlineData!.data),
+    };
+  } else if (part.fileData != null) {
+    payload = <String, Object?>{
+      'type': 'file_data',
+      'file_uri': part.fileData!.fileUri,
+      if (part.fileData!.mimeType != null)
+        'mime_type': part.fileData!.mimeType,
+    };
+  } else {
+    payload = <String, Object?>{
+      'type': 'text',
+      if (part.text != null) 'text': part.text,
+      if (part.thought) 'thought': true,
+    };
+  }
   return Uint8List.fromList(utf8.encode(jsonEncode(payload)));
 }
 
@@ -1629,6 +1851,47 @@ Part? deserializeLiveKitPart(List<int> bytes) {
     final Map<String, Object?> map = decoded.map(
       (Object? k, Object? v) => MapEntry('$k', v),
     );
+    final Object? type = map['type'];
+    if (type == 'function_call') {
+      final Map<String, Object?> args = (map['args'] is Map)
+          ? (map['args'] as Map).map((Object? k, Object? v) => MapEntry('$k', v))
+          : <String, Object?>{};
+      return Part.fromFunctionCall(
+        name: (map['name'] as String?) ?? '',
+        args: args,
+        id: map['id'] as String?,
+      );
+    }
+    if (type == 'function_response') {
+      final Map<String, Object?> response = (map['response'] is Map)
+          ? (map['response'] as Map).map(
+              (Object? k, Object? v) => MapEntry('$k', v),
+            )
+          : <String, Object?>{};
+      return Part.fromFunctionResponse(
+        name: (map['name'] as String?) ?? '',
+        response: response,
+        id: map['id'] as String?,
+      );
+    }
+    if (type == 'text' && map['text'] is String) {
+      return Part.text(
+        map['text'] as String,
+        thought: (map['thought'] as bool?) ?? false,
+      );
+    }
+    if (type == 'inline_data') {
+      return Part.fromInlineData(
+        mimeType: (map['mime_type'] as String?) ?? 'application/octet-stream',
+        data: base64Decode((map['data'] as String?) ?? ''),
+      );
+    }
+    if (type == 'file_data') {
+      return Part.fromFileData(
+        fileUri: (map['file_uri'] as String?) ?? '',
+        mimeType: map['mime_type'] as String?,
+      );
+    }
     if (map['function_call'] is Map) {
       final Map<String, Object?> fc = (map['function_call'] as Map).map(
         (Object? k, Object? v) => MapEntry('$k', v),

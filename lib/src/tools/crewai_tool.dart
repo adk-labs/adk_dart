@@ -45,14 +45,34 @@ class CrewaiTool extends FunctionTool {
     required List<String> mandatoryArgs,
     String? name,
     String? description,
+    String? toolName,
+    String? toolDescription,
     Map<String, dynamic>? parametersJsonSchema,
+    super.toolContextParamNames,
   }) : _mandatoryArgs = List<String>.from(mandatoryArgs),
        _parametersJsonSchema = parametersJsonSchema,
        super(
          func: toolRunner,
-         name: name ?? 'crewai_tool',
-         description: description ?? '',
+         name: _firstNonEmptyNormalized(name, toolName) ?? 'crewai_tool',
+         description:
+             _firstNonEmptyNormalized(description, toolDescription) ?? '',
        );
+
+  static String? _firstNonEmptyNormalized(String? primary, String? fallback) {
+    final String? p = _normalizeText(primary);
+    if (p != null) {
+      return p;
+    }
+    return _normalizeText(fallback);
+  }
+
+  static String? _normalizeText(String? value) {
+    if (value == null) {
+      return null;
+    }
+    final String collapsed = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return collapsed.isEmpty ? null : collapsed;
+  }
 
   final List<String> _mandatoryArgs;
   final Map<String, dynamic>? _parametersJsonSchema;
@@ -65,6 +85,9 @@ class CrewaiTool extends FunctionTool {
   }) async {
     final Map<String, dynamic> argsToCall = Map<String, dynamic>.from(args);
     argsToCall.remove('self');
+    for (final String param in toolContextParamNames) {
+      argsToCall.remove(param);
+    }
 
     final List<String> missing = _mandatoryArgs
         .where((String arg) => !argsToCall.containsKey(arg))
@@ -81,18 +104,48 @@ class CrewaiTool extends FunctionTool {
     return super.run(args: argsToCall, toolContext: toolContext);
   }
 
-  /// Returns the configured schema override when available.
+  /// Returns the configured schema override when available, with
+  /// [toolContextParamNames] stripped.
   @override
   FunctionDeclaration? getDeclaration() {
-    final Map<String, dynamic>? schema = _parametersJsonSchema;
-    if (schema != null) {
-      return FunctionDeclaration(
-        name: name,
-        description: description,
-        parameters: Map<String, dynamic>.from(schema),
-      );
+    final FunctionDeclaration? base = _parametersJsonSchema != null
+        ? FunctionDeclaration(
+            name: name,
+            description: description,
+            parameters: Map<String, dynamic>.from(_parametersJsonSchema),
+          )
+        : super.getDeclaration();
+    if (base == null) {
+      return null;
     }
-    return super.getDeclaration();
+    if (toolContextParamNames.isEmpty) {
+      return base;
+    }
+    final Map<String, dynamic> params = Map<String, dynamic>.from(
+      base.parameters,
+    );
+    final Object? props = params['properties'];
+    if (props is Map) {
+      final Map<String, dynamic> updatedProps = Map<String, dynamic>.from(
+        props.map((Object? k, Object? v) => MapEntry('$k', v)),
+      );
+      for (final String param in toolContextParamNames) {
+        updatedProps.remove(param);
+      }
+      params['properties'] = updatedProps;
+    }
+    final Object? req = params['required'];
+    if (req is List) {
+      params['required'] = req
+          .where((Object? item) => !toolContextParamNames.contains('$item'))
+          .toList();
+    }
+    return FunctionDeclaration(
+      name: base.name,
+      description: base.description,
+      parameters: params,
+      response: base.response,
+    );
   }
 
   /// Builds a [CrewaiTool] from serialized config values.

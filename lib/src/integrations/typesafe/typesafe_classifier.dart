@@ -170,7 +170,8 @@ ClassifierAnswer _toAnswer(
   }
   final String expected = question is Binary ? 'noul' : question.type;
   final Object? rawType = raw['type'];
-  if (rawType != null && rawType != expected && !(question is Binary && rawType == 'binary')) {
+  if (rawType == null ||
+      (rawType != expected && !(question is Binary && rawType == 'binary'))) {
     throw FormatException(
       "TypeSafe returned a '$rawType' answer to '$name', which is a "
       "'$expected' question.",
@@ -263,13 +264,15 @@ String _resolveApiKey(String? apiKey, Map<String, String>? environment) {
   return resolved;
 }
 
-String _resolveBaseUrl(String baseUrl, Map<String, String>? environment) {
+String _resolveBaseUrl(String? baseUrl, Map<String, String>? environment) {
   final Map<String, String> env = environment ?? readSystemEnvironment();
-  String resolved = baseUrl.trim();
-  if (resolved == TypesafeClassifier.defaultBaseUrl) {
+  String resolved = (baseUrl ?? '').trim();
+  if (resolved.isEmpty) {
     final String? envBaseUrl = env[_baseUrlEnvVar]?.trim();
     if (envBaseUrl != null && envBaseUrl.isNotEmpty) {
       resolved = envBaseUrl;
+    } else {
+      resolved = TypesafeClassifier.defaultBaseUrl;
     }
   }
   while (resolved.endsWith('/')) {
@@ -304,27 +307,34 @@ class TypesafeClassifier extends BaseClassifier {
   /// Default per-request timeout in seconds.
   static const double defaultTimeoutSeconds = 30.0;
 
+  /// Default maximum number of total attempts (initial + retries).
+  static const int defaultMaxAttempts = 3;
+
   /// Default maximum number of retry attempts after an initial failure.
-  static const int defaultMaxRetries = 5;
+  static const int defaultMaxRetries = defaultMaxAttempts - 1;
 
   /// HTTP status codes that trigger automatic backoff and retry.
   static const Set<int> retryableStatusCodes = <int>{429, 529};
 
   /// Creates a [TypesafeClassifier] for [model].
   ///
-  /// Resolves [apiKey] from the parameter or `TYPESAFE_API_KEY` in
-  /// [environment]. Throws an [ArgumentError] when the API key is missing,
-  /// [timeout] is not positive, or [maxRetries] is negative.
+  /// Resolves [apiKey] lazily in [_send] from the parameter or
+  /// `TYPESAFE_API_KEY` in [environment]. Throws an [ArgumentError] when
+  /// [timeout] is not positive or [maxAttempts]/[maxRetries] is invalid.
   TypesafeClassifier({
     super.model = 'jev-latest',
     String? apiKey,
-    String baseUrl = defaultBaseUrl,
+    String? baseUrl,
     this.timeout = defaultTimeoutSeconds,
-    this.maxRetries = defaultMaxRetries,
+    int? maxAttempts,
+    int? maxRetries,
     TypesafeHttpTransport? httpTransport,
     Map<String, String>? environment,
-  }) : _apiKey = _resolveApiKey(apiKey, environment),
+  }) : _explicitApiKey = apiKey,
+       _environment = environment,
        baseUrl = _resolveBaseUrl(baseUrl, environment),
+       maxAttempts = maxAttempts ?? (maxRetries != null ? maxRetries + 1 : defaultMaxAttempts),
+       maxRetries = maxRetries ?? (maxAttempts != null ? maxAttempts - 1 : defaultMaxRetries),
        _httpTransport = httpTransport {
     if (timeout <= 0 || timeout.isNaN) {
       throw ArgumentError.value(
@@ -333,22 +343,24 @@ class TypesafeClassifier extends BaseClassifier {
         'timeout must be greater than 0.',
       );
     }
-    if (maxRetries < 0) {
-      throw ArgumentError.value(
-        maxRetries,
-        'maxRetries',
-        'maxRetries must be non-negative.',
+    if (this.maxAttempts < 1 || this.maxRetries < 0) {
+      throw ArgumentError(
+        'maxAttempts must be >= 1 and maxRetries must be non-negative.',
       );
     }
   }
 
-  final String _apiKey;
+  final String? _explicitApiKey;
+  final Map<String, String>? _environment;
 
   /// Base URL of the TypeSafe API without trailing slash.
   final String baseUrl;
 
   /// Request timeout in seconds.
   final double timeout;
+
+  /// Maximum number of total request attempts (initial + retries).
+  final int maxAttempts;
 
   /// Maximum number of retries on rate-limited (`429`) or overloaded (`529`) responses.
   final int maxRetries;
@@ -405,9 +417,10 @@ class TypesafeClassifier extends BaseClassifier {
   }
 
   Future<TypesafeHttpResponse> _send(Map<String, Object?> body) async {
+    final String apiKey = _resolveApiKey(_explicitApiKey, _environment);
     final Uri url = Uri.parse('$baseUrl$_systemOnePath');
     final Map<String, String> headers = <String, String>{
-      'Authorization': 'Bearer $_apiKey',
+      'Authorization': 'Bearer $apiKey',
       'Content-Type': 'application/json',
       // Typesafe is a third party, so the hosting runtime is not sent.
       'User-Agent': getClientLabels(excludeRuntimeTag: true).join(' '),
@@ -418,7 +431,7 @@ class TypesafeClassifier extends BaseClassifier {
     final TypesafeHttpTransport transport = _httpTransport ?? _defaultSend;
 
     TypesafeHttpResponse? lastResponse;
-    for (int attempt = 0; attempt <= maxRetries; attempt += 1) {
+    for (int attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         final TypesafeHttpResponse response = await transport(
           url: url,
@@ -430,23 +443,35 @@ class TypesafeClassifier extends BaseClassifier {
         if (!retryableStatusCodes.contains(response.statusCode)) {
           return response;
         }
-        if (attempt < maxRetries) {
+        if (attempt + 1 < maxAttempts) {
           final Duration delay = _retryDelay(attempt, response.headers);
           if (_httpTransport == null && delay > Duration.zero) {
             await Future<void>.delayed(delay);
           }
         }
       } on TimeoutException {
-        if (attempt >= maxRetries) {
+        if (attempt + 1 >= maxAttempts) {
           rethrow;
+        }
+        final Duration delay = _retryDelay(attempt, const <String, String>{});
+        if (_httpTransport == null && delay > Duration.zero) {
+          await Future<void>.delayed(delay);
         }
       } on SocketException {
-        if (attempt >= maxRetries) {
+        if (attempt + 1 >= maxAttempts) {
           rethrow;
         }
+        final Duration delay = _retryDelay(attempt, const <String, String>{});
+        if (_httpTransport == null && delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
       } on HttpException {
-        if (attempt >= maxRetries) {
+        if (attempt + 1 >= maxAttempts) {
           rethrow;
+        }
+        final Duration delay = _retryDelay(attempt, const <String, String>{});
+        if (_httpTransport == null && delay > Duration.zero) {
+          await Future<void>.delayed(delay);
         }
       }
     }
