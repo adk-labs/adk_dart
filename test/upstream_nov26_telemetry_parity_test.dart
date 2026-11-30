@@ -130,7 +130,7 @@ void main() {
       final AdkMetricRecord record = recorder.records.single;
       expect(record.attributes, <String, Object?>{
         'gen_ai.operation.name': 'generate_content',
-        'gen_ai.provider.name': 'gcp.vertex.agent',
+        'gen_ai.provider.name': 'gcp.vertex_ai',
         'gen_ai.request.model': 'gemini-2.5-flash',
         'error.type': 'StateError',
       });

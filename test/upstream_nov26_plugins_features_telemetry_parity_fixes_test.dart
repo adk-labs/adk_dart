@@ -246,7 +246,7 @@ void main() {
           toolContext: _newToolContext('inv_null_fallback'),
           error: Exception('boom'),
         ),
-        throwsA(isA<TypeError>()),
+        throwsA(isA<StateError>()),
       );
     });
 
@@ -272,7 +272,7 @@ void main() {
           toolContext: _newToolContext('inv_bad_cb'),
           error: Exception('boom'),
         ),
-        throwsA(isA<TypeError>()),
+        throwsA(isA<StateError>()),
       );
     });
   });

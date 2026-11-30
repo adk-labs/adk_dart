@@ -199,19 +199,27 @@ String? classifyToolResultError({
   return _mcpErrorMessage(fields);
 }
 
-final Expando<Set<ToolContext>> _recordedToolErrorsByPlugin =
-    Expando<Set<ToolContext>>('adk_tool_errors_recorded');
+final Expando<Expando<bool>> _recordedToolErrorsByPlugin =
+    Expando<Expando<bool>>('adk_tool_errors_recorded');
 
 /// Marks that [plugin] recorded the failure of [toolContext] in
 /// `onToolErrorCallback`.
 void markToolErrorRecorded(Object plugin, ToolContext toolContext) {
-  final Set<ToolContext> contexts =
-      _recordedToolErrorsByPlugin[plugin] ??= Set<ToolContext>.identity();
-  contexts.add(toolContext);
+  final Expando<bool> contexts = _recordedToolErrorsByPlugin[plugin] ??=
+      Expando<bool>('adk_recorded_tool_contexts');
+  contexts[toolContext] = true;
 }
 
 /// Reports and clears whether [plugin] already recorded the failure of
 /// [toolContext].
 bool popToolErrorRecorded(Object plugin, ToolContext toolContext) {
-  return _recordedToolErrorsByPlugin[plugin]?.remove(toolContext) ?? false;
+  final Expando<bool>? contexts = _recordedToolErrorsByPlugin[plugin];
+  if (contexts == null) {
+    return false;
+  }
+  final bool recorded = contexts[toolContext] == true;
+  if (recorded) {
+    contexts[toolContext] = null;
+  }
+  return recorded;
 }

@@ -56,22 +56,9 @@ class ReflectAndRetryModelPlugin extends BasePlugin {
   /// Finish reasons / error codes that should trigger reflection and retry.
   final List<String> onModelErrors;
 
-  final Map<String, Map<String, int>> _scopedFailureCounters =
-      <String, Map<String, int>>{};
-
-  Future<void> _lock = Future<void>.value();
-
-  Future<T> _synchronized<T>(FutureOr<T> Function() action) {
-    final Completer<T> completer = Completer<T>();
-    _lock = _lock.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      }
-    });
-    return completer.future;
-  }
+  late final ScopedFailureTracker _failureTracker = ScopedFailureTracker(
+    trackingScope,
+  );
 
   /// Internal framework function tool registered into the model request.
   Map<String, dynamic> adkHandleModelError({
@@ -149,12 +136,7 @@ Formulate a new plan based on your analysis and try a corrected or different app
   }
 
   Future<void> _forgetInvocation(String invocationId) async {
-    if (trackingScope != TrackingScope.invocation) {
-      return;
-    }
-    await _synchronized<void>(() {
-      _scopedFailureCounters.remove(invocationId);
-    });
+    await _failureTracker.clearInvocation(invocationId);
   }
 
   void _provideReflectionTool(LlmRequest llmRequest) {
@@ -294,12 +276,10 @@ Formulate a new plan based on your analysis and try a corrected or different app
   }
 
   String _getModelScopeKey(CallbackContext callbackContext) {
-    switch (trackingScope) {
-      case TrackingScope.invocation:
-        return callbackContext.invocationContext.invocationId;
-      case TrackingScope.global:
-        return globalScopeKey;
-    }
+    return resolveScopeKey(
+      trackingScope,
+      callbackContext.invocationContext.invocationId,
+    );
   }
 
   String _getModelNameFromContext(CallbackContext callbackContext) {
@@ -314,24 +294,13 @@ Formulate a new plan based on your analysis and try a corrected or different app
     String scopeKey,
     String modelName,
   ) async {
-    return _synchronized<int>(() {
-      final Map<String, int> counter = _scopedFailureCounters.putIfAbsent(
-        scopeKey,
-        () => <String, int>{},
-      );
-      final int newCount = (counter[modelName] ?? 0) + 1;
-      counter[modelName] = newCount;
-      return newCount;
-    });
+    return _failureTracker.increment(scopeKey, modelName);
   }
 
   Future<void> _resetModelFailureCount(
     String scopeKey,
     String modelName,
   ) async {
-    await _synchronized<void>(() {
-      final Map<String, int>? counter = _scopedFailureCounters[scopeKey];
-      counter?.remove(modelName);
-    });
+    await _failureTracker.reset(scopeKey, modelName);
   }
 }

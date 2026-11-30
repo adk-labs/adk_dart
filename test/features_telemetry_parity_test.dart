@@ -245,11 +245,12 @@ void main() {
       expect(enabled.metricReaders, hasLength(1));
       expect(enabled.logRecordProcessors, hasLength(1));
 
-      final BatchLogRecordProcessor logProcessor =
-          enabled.logRecordProcessors.single as BatchLogRecordProcessor;
-      final CloudLoggingExporter exporter =
-          logProcessor.exporter as CloudLoggingExporter;
-      expect(exporter.defaultLogName, 'custom-log');
+      final GCPBatchLogRecordProcessor logProcessor =
+          enabled.logRecordProcessors.single as GCPBatchLogRecordProcessor;
+      final OtlpLogExporter exporter =
+          logProcessor.exporter as OtlpLogExporter;
+      expect(logProcessor.defaultLogName, 'custom-log');
+      expect(exporter.endpoint, defaultTelemetryLogsEndpoint);
     });
 
     test('gcp trace endpoint honors mTLS environment selection', () {
@@ -629,6 +630,7 @@ void main() {
           contents: <Content>[Content.userText('hello')],
         );
         final Map<String, String> env = <String, String>{
+          adkTelemetrySchemaVersionOptIn: '1',
           otelInstrumentationGenaiCaptureMessageContent: 'true',
         };
 

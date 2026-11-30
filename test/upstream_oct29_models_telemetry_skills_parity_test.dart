@@ -667,7 +667,7 @@ void main() {
         wfRecord.explicitBucketBoundariesAdvisory,
         workflowDurationBucketBounds,
       );
-      expect(wfRecord.attributes['gen_ai.agent.name'], 'wf_agent');
+      expect(wfRecord.attributes['gen_ai.workflow.name'], 'wf_agent');
 
       final AdkMetricRecord opRecord = metrics.firstWhere(
         (AdkMetricRecord r) => r.name == genAiClientOperationDurationMetric,
@@ -767,7 +767,7 @@ void main() {
         (GenerateContentSpan? _) async {},
       );
       final TraceSpanRecord claudeSpan = tracer.finishedSpans.last;
-      expect(claudeSpan.attributes['gen_ai.system'], 'anthropic');
+      expect(claudeSpan.attributes['gen_ai.provider.name'], 'anthropic');
 
       await useInferenceSpan<void>(
         LlmRequest(model: 'gemini-2.5-pro'),
@@ -776,7 +776,7 @@ void main() {
         (GenerateContentSpan? _) async {},
       );
       final TraceSpanRecord geminiSpan = tracer.finishedSpans.last;
-      expect(geminiSpan.attributes['gen_ai.system'], 'gcp.gemini');
+      expect(geminiSpan.attributes['gen_ai.provider.name'], 'gcp.gemini');
 
       await useInferenceSpan<void>(
         LlmRequest(model: 'llama-3.3-70b'),
@@ -785,7 +785,7 @@ void main() {
         (GenerateContentSpan? _) async {},
       );
       final TraceSpanRecord otherSpan = tracer.finishedSpans.last;
-      expect(otherSpan.attributes['gen_ai.system'], '_other');
+      expect(otherSpan.attributes['gen_ai.provider.name'], 'gcp.gemini');
     });
   });
 

@@ -27,6 +27,7 @@ import 'setup.dart';
 import 'sqlite_span_exporter.dart';
 import '_experimental_semconv.dart' as experimental_semconv;
 import '_genai_instrumentor.dart';
+import '_stable_semconv.dart' as stable_semconv;
 
 export '../utils/credential_names.dart';
 export '_agent_engine.dart';
@@ -801,9 +802,11 @@ void traceCallLlm(
   }
 
   final String? finishReason = llmResponse.finishReason;
-  if (finishReason != null && finishReason.isNotEmpty) {
+  final bool hasReportedFinishReason =
+      experimental_semconv.isReportedFinishReason(finishReason);
+  if (hasReportedFinishReason) {
     targetSpan.setAttribute('gen_ai.response.finish_reasons', <String>[
-      finishReason.toLowerCase(),
+      finishReason!.toLowerCase(),
     ]);
   }
 }
@@ -1511,9 +1514,11 @@ void traceInferenceResult(
       invocationContext ?? generateContentSpan?.invocationContext;
 
   final String? finishReason = llmResponse.finishReason;
-  if (finishReason != null && finishReason.isNotEmpty) {
+  final bool hasReportedFinishReason =
+      experimental_semconv.isReportedFinishReason(finishReason);
+  if (hasReportedFinishReason) {
     targetSpan.setAttribute('gen_ai.response.finish_reasons', <String>[
-      finishReason.toLowerCase(),
+      finishReason!.toLowerCase(),
     ]);
   }
   final String? responseModel = _responseModel(
@@ -1555,7 +1560,7 @@ void traceInferenceResult(
         environment: environment,
       ),
     );
-    if (finishReason != null && finishReason.isNotEmpty) {
+    if (hasReportedFinishReason) {
       generateContentSpan.endInference();
     }
     return;
@@ -1565,9 +1570,10 @@ void traceInferenceResult(
     llmResponse,
     invocationContext: effectiveInvocationContext,
     llmRequest: llmRequest,
+    telemetryConfig: telemetryConfig,
     environment: environment,
   );
-  if (finishReason != null && finishReason.isNotEmpty) {
+  if (hasReportedFinishReason) {
     generateContentSpan?.endInference();
   }
 }
@@ -2233,13 +2239,6 @@ bool _shouldAddRequestResponseToSpans({Map<String, String>? environment}) {
   return !disabled;
 }
 
-bool _shouldLogPromptResponseContent({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
-  final String value =
-      (env[otelInstrumentationGenaiCaptureMessageContent] ?? '').toLowerCase();
-  return value == 'true' || value == '1';
-}
-
 bool _shouldAddContentToExperimentalSpans({Map<String, String>? environment}) {
   final String mode = experimental_semconv.getContentCapturingMode(
     environment: environment,
@@ -2272,19 +2271,10 @@ Object? _serializeContent(Object? content) {
   return _safeJsonSerialize(content);
 }
 
-Object? _serializeContentWithElision(
-  Object? content, {
-  Map<String, String>? environment,
-}) {
-  if (!_shouldLogPromptResponseContent(environment: environment)) {
-    return userContentElided;
-  }
-  return _serializeContent(content);
-}
-
 void _emitStablePromptLogs(
   LlmRequest llmRequest, {
   String? systemName,
+  TelemetryConfig telemetryConfig = const TelemetryConfig(),
   Map<String, Object?> logOnlyCommonAttributes = const <String, Object?>{},
   Map<String, String>? environment,
 }) {
@@ -2293,13 +2283,13 @@ void _emitStablePromptLogs(
       _resolveGenAiSystemName(llmRequest.model, environment: environment);
   otelLogger.emit(
     OTelLogRecord(
-      eventName: 'gen_ai.system.message',
-      body: <String, Object?>{
-        'content': _serializeContentWithElision(
-          llmRequest.config.systemInstruction,
-          environment: environment,
-        ),
-      },
+      eventName: stable_semconv.genAiSystemMessageEvent,
+      body: stable_semconv.systemMessageBody(
+        llmRequest,
+        telemetryConfig,
+        environment: environment,
+        serializeContent: _serializeContent,
+      ),
       attributes: <String, Object?>{'gen_ai.system': resolvedSystemName},
     ),
   );
@@ -2307,7 +2297,7 @@ void _emitStablePromptLogs(
   final Map<String, Object?> userMessageAttributes = <String, Object?>{
     'gen_ai.system': resolvedSystemName,
   };
-  if (_shouldLogPromptResponseContent(environment: environment)) {
+  if (telemetryConfig.resolveShouldAddContentToLogs(environment: environment)) {
     final Object? userId = logOnlyCommonAttributes['user.id'];
     if (userId != null) {
       userMessageAttributes['user.id'] = userId;
@@ -2317,13 +2307,13 @@ void _emitStablePromptLogs(
   for (final Content content in llmRequest.contents) {
     otelLogger.emit(
       OTelLogRecord(
-        eventName: 'gen_ai.user.message',
-        body: <String, Object?>{
-          'content': _serializeContentWithElision(
-            content,
-            environment: environment,
-          ),
-        },
+        eventName: stable_semconv.genAiUserMessageEvent,
+        body: stable_semconv.userMessageBody(
+          content,
+          telemetryConfig,
+          environment: environment,
+          serializeContent: _serializeContent,
+        ),
         attributes: userMessageAttributes,
       ),
     );
@@ -2334,22 +2324,24 @@ void _emitChoiceLog(
   LlmResponse llmResponse, {
   InvocationContext? invocationContext,
   LlmRequest? llmRequest,
+  TelemetryConfig? telemetryConfig,
   Map<String, String>? environment,
 }) {
-  final Map<String, Object?> body = <String, Object?>{
-    'content': _serializeContentWithElision(
-      llmResponse.content,
-      environment: environment,
-    ),
-    'index': 0,
-  };
-  if (llmResponse.finishReason != null) {
-    body['finish_reason'] = llmResponse.finishReason;
-  }
+  final TelemetryConfig effectiveConfig =
+      telemetryConfig ??
+      (invocationContext != null
+          ? telemetryConfigFromInvocationContext(invocationContext)
+          : const TelemetryConfig());
+  final Map<String, Object?> body = stable_semconv.choiceBody(
+    llmResponse,
+    effectiveConfig,
+    environment: environment,
+    serializeContent: _serializeContent,
+  );
 
   otelLogger.emit(
     OTelLogRecord(
-      eventName: 'gen_ai.choice',
+      eventName: stable_semconv.genAiChoiceEvent,
       body: body,
       attributes: <String, Object?>{
         'gen_ai.system': _inferenceSystemName(
@@ -2364,58 +2356,15 @@ void _emitChoiceLog(
 }
 
 void _setUsageMetadataAttributes(TraceSpanRecord span, Object? usageMetadata) {
-  final Map<String, Object?>? usage = _usageMetadataAsMap(usageMetadata);
-  if (usage == null) {
+  if (usageMetadata == null) {
     return;
   }
-
-  final Object? promptTokenCount =
-      usage['prompt_token_count'] ?? usage['promptTokenCount'];
-  final Object? candidatesTokenCount =
-      usage['candidates_token_count'] ?? usage['candidatesTokenCount'];
-  final Object? reasoningTokens =
-      usage['thoughts_token_count'] ??
-      usage['thoughtsTokenCount'] ??
-      usage['reasoning_tokens'] ??
-      usage['reasoningTokens'];
-  final Object? systemInstructionTokens =
-      usage['system_instruction_tokens'] ?? usage['systemInstructionTokens'];
-
-  if (promptTokenCount is num) {
-    span.setAttribute('gen_ai.usage.input_tokens', promptTokenCount);
+  final Map<String, Object?> attrs = TokenUsage.fromUsageMetadata(
+    usageMetadata,
+  ).toAttributes();
+  for (final MapEntry<String, Object?> entry in attrs.entries) {
+    span.setAttribute(entry.key, entry.value);
   }
-  if (candidatesTokenCount is num) {
-    final num outputTokens = reasoningTokens is num
-        ? candidatesTokenCount + reasoningTokens
-        : candidatesTokenCount;
-    span.setAttribute('gen_ai.usage.output_tokens', outputTokens);
-  }
-  if (reasoningTokens is num) {
-    span.setAttribute('gen_ai.usage.reasoning.output_tokens', reasoningTokens);
-  }
-  if (systemInstructionTokens is num) {
-    span.setAttribute(
-      'gen_ai.usage.experimental.system_instruction_tokens',
-      systemInstructionTokens,
-    );
-  }
-}
-
-Map<String, Object?>? _usageMetadataAsMap(Object? usageMetadata) {
-  if (usageMetadata is Map<String, Object?>) {
-    return usageMetadata;
-  }
-  if (usageMetadata is Map<String, dynamic>) {
-    return usageMetadata.map(
-      (String key, dynamic value) => MapEntry<String, Object?>(key, value),
-    );
-  }
-  if (usageMetadata is Map) {
-    return usageMetadata.map(
-      (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
-    );
-  }
-  return null;
 }
 
 Object? _thinkingBudgetValue(Object? thinkingConfig) {
@@ -2716,6 +2665,24 @@ bool _shouldEmitNativeTelemetry(
   );
 }
 
+const Set<String> _resourceCollectionSegments = <String>{
+  'endpoints',
+  'locations',
+  'models',
+  'projects',
+  'publishers',
+  'tunedmodels',
+};
+
+String _guessGeminiSystemName({Map<String, String>? environment}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final String value = (env['GOOGLE_GENAI_USE_VERTEXAI'] ?? '').toLowerCase();
+  if (value == 'true' || value == '1') {
+    return 'vertex_ai';
+  }
+  return 'gemini';
+}
+
 String? _genAiSystemNameFromModel(
   String? model, {
   Map<String, String>? environment,
@@ -2724,16 +2691,20 @@ String? _genAiSystemNameFromModel(
     return null;
   }
   if (isGeminiModel(model)) {
-    final Map<String, String> env = environment ?? Platform.environment;
-    final String value = (env['GOOGLE_GENAI_USE_VERTEXAI'] ?? '').toLowerCase();
-    if (value == 'true' || value == '1') {
-      return 'gcp.vertex.agent';
-    }
-    return 'gcp.gemini';
+    return _guessGeminiSystemName(environment: environment);
   }
   final String normalized = extractModelName(model);
-  if (normalized.startsWith('claude-')) {
+  final String lowered = normalized.toLowerCase();
+  if (lowered.startsWith('claude-') || lowered.startsWith('claude.')) {
     return 'anthropic';
+  }
+  final int slashIndex = normalized.indexOf('/');
+  if (slashIndex > 0) {
+    final String provider = normalized.substring(0, slashIndex).toLowerCase();
+    if (provider.isNotEmpty &&
+        !_resourceCollectionSegments.contains(provider)) {
+      return provider;
+    }
   }
   return null;
 }
@@ -2742,7 +2713,8 @@ String _resolveGenAiSystemName(
   String? model, {
   Map<String, String>? environment,
 }) {
-  return _genAiSystemNameFromModel(model, environment: environment) ?? '_other';
+  return _genAiSystemNameFromModel(model, environment: environment) ??
+      _guessGeminiSystemName(environment: environment);
 }
 
 String? _responseModel(
@@ -3034,7 +3006,11 @@ class TelemetryConfig {
         return true;
       }
     }
-    return experimental_semconv.isExperimentalSemconv(environment: env);
+    if (experimental_semconv.isExperimentalSemconv(environment: env)) {
+      return true;
+    }
+    return resolveTelemetrySchemaVersion(environment: env) >=
+        schemaVersionSemconvAligned;
   }
 }
 

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../agents/base_agent.dart';
@@ -28,7 +29,6 @@ import '../tools/tool_context.dart';
 import '../tools/transfer_to_agent_tool.dart';
 import '../types/content.dart';
 import '../utils/function_call_names.dart';
-import '../version.dart';
 import '_bigquery_agent_analytics_eval_sql.dart';
 import 'base_plugin.dart';
 import 'callback_helpers.dart';
@@ -92,6 +92,9 @@ const List<String> _analyticsViewEventTypes = <String>[
   'NODE_ERROR',
   'WORKFLOW_NODE_FIRST_OBSERVED',
   'WORKFLOW_NODE_OBSERVATION_SUMMARY',
+  'EVENT_COMPACTION',
+  'AGENT_STATE_CHECKPOINT',
+  'A2A_INTERACTION',
 ];
 
 const int _maxInFlightWorkflowSegments = 4096;
@@ -131,6 +134,8 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
                    maxBatchSize: (config?.batchSize ?? 1) <= 0
                        ? 1
                        : (config?.batchSize ?? 1),
+                   exactlyOnceDelivery: config?.exactlyOnceDelivery ?? false,
+                   retryConfig: config?.retryConfig,
                    httpClient: httpClient,
                    accessTokenProvider: accessToken == null
                        ? accessTokenProvider
@@ -595,6 +600,45 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         _TraceManager.popSpan(callbackContext, expectedKind: 'llm_request');
       }
 
+      if (event.actions.compaction != null) {
+        final compaction = event.actions.compaction!;
+        final _FormatResult formattedCompaction = _formatContent(
+          compaction.compactedContent,
+          maxLen: config.maxContentLength,
+        );
+        await _logEvent(
+          'EVENT_COMPACTION',
+          callbackContext,
+          rawContent: <String, Object?>{
+            'start_timestamp': compaction.startTimestamp,
+            'end_timestamp': compaction.endTimestamp,
+            'compacted_content': formattedCompaction.text,
+          },
+          isTruncated: formattedCompaction.isTruncated,
+          eventData: EventData(sourceEvent: event),
+        );
+      }
+
+      if (event.actions.agentState != null ||
+          event.actions.endOfAgent == true) {
+        final _TruncateResult stateResult = event.actions.agentState != null
+            ? _recursiveSmartTruncate(
+                event.actions.agentState,
+                config.maxContentLength,
+              )
+            : _TruncateResult(value: null, isTruncated: false);
+        await _logEvent(
+          'AGENT_STATE_CHECKPOINT',
+          callbackContext,
+          rawContent: <String, Object?>{
+            'agent_state': stateResult.value,
+            'end_of_agent': event.actions.endOfAgent == true,
+          },
+          isTruncated: stateResult.isTruncated,
+          eventData: EventData(sourceEvent: event),
+        );
+      }
+
       if (_workflowObservationsEnabled) {
         try {
           final (_WorkflowObservationSegment, bool, double?)?
@@ -788,6 +832,42 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
             adkExtras: <String, Object?>{
               'pause_kind': 'tool',
               'function_call_id': orphanPauseId,
+            },
+          ),
+        );
+      }
+
+      final Map<String, dynamic>? meta = event.customMetadata;
+      if (meta != null &&
+          (meta['a2a:request'] != null || meta['a2a:response'] != null)) {
+        final Map<String, Object?> a2aKeys = <String, Object?>{
+          for (final MapEntry<String, dynamic> entry in meta.entries)
+            if (entry.key.startsWith('a2a:')) entry.key: entry.value,
+        };
+        final _TruncateResult a2aTruncated = _recursiveSmartTruncate(
+          a2aKeys,
+          config.maxContentLength,
+        );
+        final Object? responsePayload = a2aKeys['a2a:response'];
+        Object? a2aContent;
+        bool contentTruncated = false;
+        if (responsePayload != null) {
+          final _TruncateResult contentResult = _recursiveSmartTruncate(
+            responsePayload,
+            config.maxContentLength,
+          );
+          a2aContent = contentResult.value;
+          contentTruncated = contentResult.isTruncated;
+        }
+        await _logEvent(
+          'A2A_INTERACTION',
+          callbackContext,
+          rawContent: a2aContent,
+          isTruncated: a2aTruncated.isTruncated || contentTruncated,
+          eventData: EventData(
+            sourceEvent: event,
+            extraAttributes: <String, Object?>{
+              'a2a_metadata': a2aTruncated.value,
             },
           ),
         );
@@ -1807,6 +1887,7 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
 
     final Map<String, Object?> row = <String, Object?>{
       'timestamp': DateTime.now().toUtc().toIso8601String(),
+      'event_id': newUuid(),
       'event_type': eventType,
       'agent': callbackContext.agentName,
       'session_id': callbackContext.session.id,
@@ -1824,15 +1905,6 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
       'status': resolvedEventData.status,
       'error_message': effectiveErrorMessage,
       'is_truncated': isTruncated,
-      'sdk_version': adkVersion,
-      _schemaVersionLabelKey: _schemaVersion,
-      'project_id': projectId,
-      'dataset_id': datasetId,
-      'table_id': tableId,
-      'location': location,
-      if (config.exactlyOnceDelivery)
-        'insert_id':
-            '${callbackContext.invocationId}_${eventType}_${DateTime.now().microsecondsSinceEpoch}',
     };
 
     try {
@@ -1893,6 +1965,26 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         "JSON_VALUE(attributes, '\$.adk.drain_callback') AS drain_callback",
         "JSON_VALUE(attributes, '\$.adk.boundary_basis') AS boundary_basis",
         "SAFE_CAST(JSON_VALUE(attributes, '\$.adk.truncated_node_count') AS INT64) AS truncated_node_count",
+      ],
+      'EVENT_COMPACTION' => const <String>[
+        "CAST(JSON_VALUE(content, '\$.start_timestamp') AS FLOAT64) AS start_seconds",
+        "CAST(JSON_VALUE(content, '\$.end_timestamp') AS FLOAT64) AS end_seconds",
+        "TIMESTAMP_MICROS(CAST(CAST(JSON_VALUE(content, '\$.start_timestamp') AS FLOAT64) * 1000000 AS INT64)) AS window_start",
+        "TIMESTAMP_MICROS(CAST(CAST(JSON_VALUE(content, '\$.end_timestamp') AS FLOAT64) * 1000000 AS INT64)) AS window_end",
+        "JSON_QUERY(content, '\$.compacted_content') AS compacted_content",
+      ],
+      'AGENT_STATE_CHECKPOINT' => const <String>[
+        "JSON_QUERY(content, '\$.agent_state') AS agent_state",
+        "JSON_TYPE(JSON_QUERY(content, '\$.agent_state')) AS agent_state_type",
+        "SAFE_CAST(JSON_VALUE(content, '\$.end_of_agent') AS BOOL) AS end_of_agent",
+        "JSON_VALUE(attributes, '\$.adk.source_event_id') AS source_event_id",
+      ],
+      'A2A_INTERACTION' => const <String>[
+        'content AS response_content',
+        "JSON_VALUE(attributes, '\$.a2a_metadata.\"a2a:task_id\"') AS a2a_task_id",
+        "JSON_VALUE(attributes, '\$.a2a_metadata.\"a2a:context_id\"') AS a2a_context_id",
+        "JSON_QUERY(attributes, '\$.a2a_metadata.\"a2a:request\"') AS a2a_request",
+        "JSON_QUERY(attributes, '\$.a2a_metadata.\"a2a:response\"') AS a2a_response",
       ],
       _ => const <String>[],
     };

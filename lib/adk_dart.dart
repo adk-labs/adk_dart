@@ -381,10 +381,22 @@ export 'src/sessions/sqlite_session_service.dart';
 export 'src/sessions/state.dart';
 export 'src/sessions/vertex_ai_session_service.dart';
 
+export 'src/telemetry/_adk_attributes.dart'
+    show
+        adkExperimentalResponseSource,
+        adkExperimentalSkillScriptEndedWithError,
+        adkRootAgentName,
+        adkSkillAdditionalTools;
+export 'src/telemetry/_agent_engine_metric_exporter.dart';
+export 'src/telemetry/_experimental_semconv.dart' show isReportedFinishReason;
+export 'src/telemetry/_hallucination.dart';
+export 'src/telemetry/_instrumentation.dart' hide SkillTelemetry;
+export 'src/telemetry/_stable_semconv.dart';
 export 'src/telemetry/base_telemetry_service.dart';
 export 'src/telemetry/google_cloud.dart';
 export 'src/telemetry/in_memory_telemetry_service.dart';
 export 'src/telemetry/metrics.dart';
+export 'src/telemetry/node_tracing.dart';
 export 'src/telemetry/setup.dart';
 export 'src/telemetry/sqlite_span_exporter.dart';
 export 'src/telemetry/tracing.dart';

@@ -1109,9 +1109,8 @@ void main() {
           .toList();
       expect(ttfc, hasLength(1));
       expect(ttfc.single.value, closeTo(0.25, 1e-6));
-      expect(chunkDurations, hasLength(2));
-      expect(chunkDurations[0].value, closeTo(0.25, 1e-6));
-      expect(chunkDurations[1].value, closeTo(0.40, 1e-6));
+      expect(chunkDurations, hasLength(1));
+      expect(chunkDurations.single.value, closeTo(0.40, 1e-6));
     });
   });
 }

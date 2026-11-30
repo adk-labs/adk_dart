@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import '_agent_engine_metric_exporter.dart';
 import 'setup.dart';
 import 'sqlite_span_exporter.dart';
 
@@ -478,4 +479,34 @@ Map<String, String>? telemetryUserAgentHeaders({
     userAgent += ' OTel-OTLP-Exporter-Dart/$otlpExporterVersion';
   }
   return <String, String>{'User-Agent': userAgent};
+}
+
+MetricsState? _agentEngineMetricsState;
+
+/// Returns the cached [MetricsState] on Agent Engine when
+/// `GOOGLE_CLOUD_AGENT_ENGINE_ID` is set, or `null` otherwise.
+MetricsState? getAgentEngineMetricsSetup({
+  Object? exporter,
+  Map<String, String>? environment,
+}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  if ((env[googleCloudAgentEngineIdEnvVar] ?? '').isEmpty) {
+    return null;
+  }
+  if (_agentEngineMetricsState != null) {
+    return _agentEngineMetricsState;
+  }
+  if (exporter == null) {
+    return null;
+  }
+  _agentEngineMetricsState = buildRequestDrivenMetrics(
+    exporter,
+    environment: env,
+  );
+  return _agentEngineMetricsState;
+}
+
+/// Clears the cached Agent Engine [MetricsState] for tests.
+void resetAgentEngineMetricsSetupForTest() {
+  _agentEngineMetricsState = null;
 }

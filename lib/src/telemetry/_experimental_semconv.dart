@@ -7,6 +7,7 @@ import 'dart:io';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
 import '../types/content.dart';
+import 'metrics.dart' show TokenUsage;
 import 'tracing.dart' show TelemetryConfig;
 
 /// Span attribute writer abstraction used by telemetry helpers.
@@ -225,34 +226,11 @@ void setOperationDetailsAttributesFromResponse(
     ];
   }
 
-  final Map<String, Object?>? usage = _usageMetadataAsMap(
-    llmResponse.usageMetadata,
-  );
-  if (usage != null) {
-    final Object? promptTokenCount =
-        usage['prompt_token_count'] ?? usage['promptTokenCount'];
-    final Object? candidatesTokenCount =
-        usage['candidates_token_count'] ?? usage['candidatesTokenCount'];
-    final Object? reasoningTokens =
-        usage['thoughts_token_count'] ??
-        usage['thoughtsTokenCount'] ??
-        usage['reasoning_tokens'] ??
-        usage['reasoningTokens'];
-
-    if (promptTokenCount is num) {
-      operationDetailsCommonAttributes[genAiUsageInputTokens] =
-          promptTokenCount;
-    }
-    if (candidatesTokenCount is num) {
-      final num outputTokens = reasoningTokens is num
-          ? candidatesTokenCount + reasoningTokens
-          : candidatesTokenCount;
-      operationDetailsCommonAttributes[genAiUsageOutputTokens] = outputTokens;
-    }
-    if (reasoningTokens is num) {
-      operationDetailsCommonAttributes[genAiUsageReasoningOutputTokens] =
-          reasoningTokens;
-    }
+  if (llmResponse.usageMetadata != null) {
+    final TokenUsage tokenUsage = TokenUsage.fromUsageMetadata(
+      llmResponse.usageMetadata,
+    );
+    operationDetailsCommonAttributes.addAll(tokenUsage.toAttributes());
   }
 
   final Map<String, Object?> responseAttributes =
@@ -382,15 +360,21 @@ Map<String, Object?> _operationDetailsAttributesNoContent(
     final Map<String, Object?> asMap = definition.map(
       (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
     );
+    final Object? name = asMap['name'];
+    final Object? toolType = asMap['type'];
+    if (name is! String || toolType is! String) {
+      continue;
+    }
     if (asMap.containsKey('parameters')) {
+      final Object? description = asMap['description'];
       sanitized.add(<String, Object?>{
-        'name': asMap['name'],
-        'description': asMap['description'],
+        'name': name,
+        'description': description is String ? description : null,
         'parameters': null,
-        'type': asMap['type'],
+        'type': functionToolDefinitionType,
       });
     } else {
-      sanitized.add(asMap);
+      sanitized.add(<String, Object?>{'name': name, 'type': toolType});
     }
   }
 
@@ -414,14 +398,14 @@ List<Map<String, Object?>> _toolToToolDefinition(ToolDeclaration tool) {
   }
 
   final Map<String, Object?> genericToolMap = <String, Object?>{
-    'googleSearch': tool.googleSearch,
-    'googleSearchRetrieval': tool.googleSearchRetrieval,
-    'urlContext': tool.urlContext,
-    'codeExecution': tool.codeExecution,
-    'googleMaps': tool.googleMaps,
-    'enterpriseWebSearch': tool.enterpriseWebSearch,
+    'google_search': tool.googleSearch,
+    'google_search_retrieval': tool.googleSearchRetrieval,
+    'url_context': tool.urlContext,
+    'code_execution': tool.codeExecution,
+    'google_maps': tool.googleMaps,
+    'enterprise_web_search': tool.enterpriseWebSearch,
     'retrieval': tool.retrieval,
-    'computerUse': tool.computerUse,
+    'computer_use': tool.computerUse,
   };
 
   for (final MapEntry<String, Object?> entry in genericToolMap.entries) {
@@ -542,8 +526,11 @@ Map<String, Object?>? _toPart(
   }
 
   if (part.functionCall != null) {
+    final String? callId = part.functionCall!.id;
     return <String, Object?>{
-      'id': part.functionCall!.id ?? fallbackId(part.functionCall!.name),
+      'id': (callId != null && callId.isNotEmpty)
+          ? callId
+          : fallbackId(part.functionCall!.name),
       'name': part.functionCall!.name,
       'arguments': part.functionCall!.args,
       'type': 'tool_call',
@@ -551,9 +538,11 @@ Map<String, Object?>? _toPart(
   }
 
   if (part.functionResponse != null) {
+    final String? responseId = part.functionResponse!.id;
     return <String, Object?>{
-      'id':
-          part.functionResponse!.id ?? fallbackId(part.functionResponse!.name),
+      'id': (responseId != null && responseId.isNotEmpty)
+          ? responseId
+          : fallbackId(part.functionResponse!.name),
       'response': part.functionResponse!.response,
       'type': 'tool_call_response',
     };
@@ -582,15 +571,25 @@ List<Map<String, Object?>> _toSystemInstructions(String? systemInstruction) {
   ];
 }
 
-String? _toFinishReason(String? finishReason) {
+/// Whether the model reported why generation stopped.
+///
+/// Returns `false` for `null`, empty, or `finish_reason_unspecified`/`unspecified`.
+bool isReportedFinishReason(String? finishReason) {
   if (finishReason == null || finishReason.isEmpty) {
+    return false;
+  }
+  final String normalized = finishReason.toLowerCase();
+  return normalized != 'finish_reason_unspecified' &&
+      normalized != 'unspecified';
+}
+
+String? _toFinishReason(String? finishReason) {
+  if (!isReportedFinishReason(finishReason)) {
     return null;
   }
 
-  final String normalized = finishReason.toLowerCase();
-  if (normalized == 'finish_reason_unspecified' ||
-      normalized == 'other' ||
-      normalized == 'unspecified') {
+  final String normalized = finishReason!.toLowerCase();
+  if (normalized == 'other') {
     return 'error';
   }
   if (normalized == 'stop') {
@@ -600,23 +599,6 @@ String? _toFinishReason(String? finishReason) {
     return 'length';
   }
   return normalized;
-}
-
-Map<String, Object?>? _usageMetadataAsMap(Object? usageMetadata) {
-  if (usageMetadata is Map<String, Object?>) {
-    return usageMetadata;
-  }
-  if (usageMetadata is Map<String, dynamic>) {
-    return usageMetadata.map(
-      (String key, dynamic value) => MapEntry<String, Object?>(key, value),
-    );
-  }
-  if (usageMetadata is Map) {
-    return usageMetadata.map(
-      (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
-    );
-  }
-  return null;
 }
 
 String _safeJsonSerializeNoWhitespaces(Object? value) {

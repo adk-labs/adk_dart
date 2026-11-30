@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import '_agent_engine.dart';
+import '_agent_engine_metric_exporter.dart';
 import 'setup.dart';
 
 /// Environment key for overriding default Cloud Logging log name.
@@ -24,6 +26,22 @@ const String defaultTelemetryTracesEndpoint =
 /// Default mTLS Cloud Trace OTLP endpoint.
 const String defaultMtlsTelemetryTracesEndpoint =
     'https://telemetry.mtls.googleapis.com/v1/traces';
+
+/// Default Cloud Monitoring OTLP metrics endpoint.
+const String defaultTelemetryMetricsEndpoint =
+    'https://telemetry.googleapis.com/v1/metrics';
+
+/// Default mTLS Cloud Monitoring OTLP metrics endpoint.
+const String defaultMtlsTelemetryMetricsEndpoint =
+    'https://telemetry.mtls.googleapis.com/v1/metrics';
+
+/// Default Cloud Logging OTLP logs endpoint.
+const String defaultTelemetryLogsEndpoint =
+    'https://telemetry.googleapis.com/v1/logs';
+
+/// Default mTLS Cloud Logging OTLP logs endpoint.
+const String defaultMtlsTelemetryLogsEndpoint =
+    'https://telemetry.mtls.googleapis.com/v1/logs';
 
 enum _MtlsEndpoint { auto, always, never }
 
@@ -141,13 +159,37 @@ OTelHooks getGcpExporters({
 
   final List<MetricReader> metricReaders = <MetricReader>[];
   if (enableCloudMetrics) {
-    metricReaders.add(getGcpMetricsExporter(projectId));
+    final OtlpMetricExporter metricExporter = OtlpMetricExporter(
+      session: auth.credentials,
+      endpoint: resolveTelemetryMetricsEndpoint(environment: environment),
+      headers: telemetryUserAgentHeaders(environment: environment),
+    );
+    final MetricsState? agentEngineMetrics = getAgentEngineMetricsSetup(
+      exporter: metricExporter,
+      environment: environment,
+    );
+    if (agentEngineMetrics != null) {
+      metricReaders.add(agentEngineMetrics.reader);
+      spanProcessors.add(agentEngineMetrics.spanProcessor);
+    } else {
+      metricReaders.add(
+        getGcpMetricsExporter(
+          projectId,
+          credentials: auth.credentials,
+          environment: environment,
+        ),
+      );
+    }
   }
 
   final List<LogRecordProcessor> logRecordProcessors = <LogRecordProcessor>[];
   if (enableCloudLogging) {
     logRecordProcessors.add(
-      getGcpLogsExporter(projectId, environment: environment),
+      getGcpLogsExporter(
+        projectId,
+        credentials: auth.credentials,
+        environment: environment,
+      ),
     );
   }
 
@@ -173,6 +215,7 @@ SpanProcessor getGcpSpanExporter(
         hasDefaultClientCertificate: hasDefaultClientCertificate,
         useClientCertificate: useClientCertificate,
       ),
+      headers: telemetryUserAgentHeaders(environment: environment),
     ),
   );
 }
@@ -183,11 +226,57 @@ String resolveTelemetryTracesEndpoint({
   bool hasDefaultClientCertificate = false,
   bool? useClientCertificate,
 }) {
+  return _resolveTelemetryEndpoint(
+    defaultEndpoint: defaultTelemetryTracesEndpoint,
+    mtlsEndpoint: defaultMtlsTelemetryTracesEndpoint,
+    environment: environment,
+    hasDefaultClientCertificate: hasDefaultClientCertificate,
+    useClientCertificate: useClientCertificate,
+  );
+}
+
+/// Resolves the telemetry metrics endpoint using Google API mTLS environment.
+String resolveTelemetryMetricsEndpoint({
+  Map<String, String>? environment,
+  bool hasDefaultClientCertificate = false,
+  bool? useClientCertificate,
+}) {
+  return _resolveTelemetryEndpoint(
+    defaultEndpoint: defaultTelemetryMetricsEndpoint,
+    mtlsEndpoint: defaultMtlsTelemetryMetricsEndpoint,
+    environment: environment,
+    hasDefaultClientCertificate: hasDefaultClientCertificate,
+    useClientCertificate: useClientCertificate,
+  );
+}
+
+/// Resolves the telemetry logs endpoint using Google API mTLS environment.
+String resolveTelemetryLogsEndpoint({
+  Map<String, String>? environment,
+  bool hasDefaultClientCertificate = false,
+  bool? useClientCertificate,
+}) {
+  return _resolveTelemetryEndpoint(
+    defaultEndpoint: defaultTelemetryLogsEndpoint,
+    mtlsEndpoint: defaultMtlsTelemetryLogsEndpoint,
+    environment: environment,
+    hasDefaultClientCertificate: hasDefaultClientCertificate,
+    useClientCertificate: useClientCertificate,
+  );
+}
+
+String _resolveTelemetryEndpoint({
+  required String defaultEndpoint,
+  required String mtlsEndpoint,
+  Map<String, String>? environment,
+  bool hasDefaultClientCertificate = false,
+  bool? useClientCertificate,
+}) {
   final Map<String, String> env = environment ?? Platform.environment;
   final bool clientCertEnabled =
       useClientCertificate ?? _useClientCertificateEffective(env);
   if (!clientCertEnabled) {
-    return defaultTelemetryTracesEndpoint;
+    return defaultEndpoint;
   }
 
   final String rawEndpoint = (env['GOOGLE_API_USE_MTLS_ENDPOINT'] ?? 'auto')
@@ -196,9 +285,9 @@ String resolveTelemetryTracesEndpoint({
 
   if (endpointMode == _MtlsEndpoint.always ||
       (endpointMode == _MtlsEndpoint.auto && hasDefaultClientCertificate)) {
-    return defaultMtlsTelemetryTracesEndpoint;
+    return mtlsEndpoint;
   }
-  return defaultTelemetryTracesEndpoint;
+  return defaultEndpoint;
 }
 
 _MtlsEndpoint _parseMtlsEndpoint(String value) {
@@ -233,30 +322,144 @@ bool _useClientCertificateEffective(Map<String, String> environment) {
   return raw == 'true';
 }
 
-/// Returns a Cloud Monitoring metrics exporter hook.
-MetricReader getGcpMetricsExporter(String projectId) {
+/// Returns a Cloud Monitoring OTLP metrics exporter hook.
+MetricReader getGcpMetricsExporter(
+  String projectId, {
+  Object? credentials,
+  Map<String, String>? environment,
+}) {
+  final OtlpMetricExporter exporter = OtlpMetricExporter(
+    session: credentials,
+    endpoint: resolveTelemetryMetricsEndpoint(environment: environment),
+    headers: telemetryUserAgentHeaders(environment: environment),
+  );
+  final MetricsState? agentEngineMetrics = getAgentEngineMetricsSetup(
+    exporter: exporter,
+    environment: environment,
+  );
+  if (agentEngineMetrics != null) {
+    return agentEngineMetrics.reader;
+  }
   return PeriodicExportingMetricReader(
-    CloudMonitoringMetricsExporter(projectId: projectId),
-    exportIntervalMillis: 60000,
+    exporter,
+    exportIntervalMillis: minExportIntervalMs.toInt(),
   );
 }
 
-/// Returns a Cloud Logging exporter hook.
+/// Batching log record processor that keeps Cloud Logging log names and labels
+/// stable across local and Agent Engine environments.
+class GCPBatchLogRecordProcessor extends BatchLogRecordProcessor {
+  /// Creates a [GCPBatchLogRecordProcessor] for [exporter] and [projectId].
+  GCPBatchLogRecordProcessor(
+    super.exporter,
+    this.projectId, {
+    Map<String, String>? environment,
+  }) : _environment = environment {
+    final Map<String, String> env = environment ?? Platform.environment;
+    final String fallbackLogName =
+        (env[googleCloudAgentEngineIdEnvVar] ?? '').isNotEmpty
+        ? defaultAgentEngineLogName
+        : defaultGcpLogName;
+    defaultLogName =
+        env[gcpLogNameEnvVariableName] ??
+        env['GOOGLE_CLOUD_DEFAULT_LOG_NAME'] ??
+        fallbackLogName;
+    logResource = _agentEngineLogResource(projectId, env);
+  }
+
+  /// Google Cloud project identifier.
+  final String projectId;
+
+  /// Effective default `gcp.log_name`.
+  late final String defaultLogName;
+
+  /// MonitoredResource hints for Cloud Logging on Agent Engine.
+  late final OTelResource logResource;
+
+  final Map<String, String>? _environment;
+
+  static OTelResource _agentEngineLogResource(
+    String projectId,
+    Map<String, String> env,
+  ) {
+    final String agentEngineId = env[googleCloudAgentEngineIdEnvVar] ?? '';
+    if (agentEngineId.isEmpty) {
+      return OTelResource();
+    }
+    final String location =
+        env['GOOGLE_CLOUD_AGENT_ENGINE_LOCATION'] ??
+        env['GOOGLE_CLOUD_LOCATION'] ??
+        '';
+    return OTelResource(
+      attributes: <String, Object?>{
+        'gcp.resource_type': 'aiplatform.googleapis.com/ReasoningEngine',
+        'location': location,
+        'reasoning_engine_id': agentEngineId,
+        'resource_container': 'projects/$projectId',
+      },
+    );
+  }
+
+  /// Rewrites [logPayload] with `event.name`, `gcp.log_name`, Agent Engine
+  /// resource hints, and `service.version`, then forwards to [exporter].
+  Map<String, Object?> prepareLogPayload(
+    Map<String, Object?> logPayload, {
+    OTelResource? resource,
+  }) {
+    final Map<String, String> env = _environment ?? Platform.environment;
+    final Map<String, Object?> copy = Map<String, Object?>.from(logPayload);
+    final Map<String, Object?> attributes = Map<String, Object?>.from(
+      (copy['attributes'] as Map?)?.map(
+            (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+          ) ??
+          const <String, Object?>{},
+    );
+
+    final Object? eventName = copy['event_name'];
+    if (eventName is String && eventName.isNotEmpty) {
+      attributes.putIfAbsent('event.name', () => eventName);
+      if ((env[googleCloudAgentEngineIdEnvVar] ?? '').isNotEmpty) {
+        copy['event_name'] = null;
+      }
+    }
+    attributes.putIfAbsent('gcp.log_name', () => defaultLogName);
+
+    final OTelResource mergedResource = (resource ?? OTelResource()).merge(
+      logResource,
+    );
+    final Object? serviceVersion =
+        mergedResource.attributes['service.version'];
+    if (serviceVersion != null) {
+      attributes.putIfAbsent('service.version', () => serviceVersion);
+    }
+
+    copy['attributes'] = attributes;
+    if (mergedResource.attributes.isNotEmpty) {
+      copy['resource'] = Map<String, Object?>.from(mergedResource.attributes);
+    }
+    return copy;
+  }
+
+  @override
+  void onEmitPayload(Map<String, Object?> logPayload) {
+    super.onEmitPayload(prepareLogPayload(logPayload));
+  }
+}
+
+/// Returns a Cloud Logging OTLP exporter hook.
 LogRecordProcessor getGcpLogsExporter(
   String projectId, {
+  Object? credentials,
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
-  final String fallbackLogName =
-      (env['GOOGLE_CLOUD_AGENT_ENGINE_ID'] ?? '').isNotEmpty
-      ? defaultAgentEngineLogName
-      : defaultGcpLogName;
-  final String logName =
-      env[gcpLogNameEnvVariableName] ??
-      env['GOOGLE_CLOUD_DEFAULT_LOG_NAME'] ??
-      fallbackLogName;
-  return BatchLogRecordProcessor(
-    CloudLoggingExporter(projectId: projectId, defaultLogName: logName),
+  return GCPBatchLogRecordProcessor(
+    OtlpLogExporter(
+      session: credentials,
+      endpoint: resolveTelemetryLogsEndpoint(environment: environment),
+      headers: telemetryUserAgentHeaders(environment: environment),
+    ),
+    projectId,
+    environment: environment,
   );
 }
 

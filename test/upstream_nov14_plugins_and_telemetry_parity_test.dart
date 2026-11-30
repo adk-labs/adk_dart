@@ -1032,7 +1032,7 @@ void main() {
         Event(invocationId: 'inv_claude_child', author: 'child_under_claude'),
         (GenerateContentSpan? gcSpan) async {
           claudeChildEmittedNativeSpan = gcSpan != null;
-          expect(gcSpan?.span.attributes['gen_ai.system'], 'anthropic');
+          expect(gcSpan?.span.attributes['gen_ai.provider.name'], 'anthropic');
         },
         environment: const <String, String>{},
       );

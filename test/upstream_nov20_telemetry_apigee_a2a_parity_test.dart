@@ -306,7 +306,9 @@ void main() {
                 content: Content.modelText('hello'),
                 finishReason: 'STOP',
               ),
-              environment: const <String, String>{},
+              environment: const <String, String>{
+                adkTelemetrySchemaVersionOptIn: '1',
+              },
             );
 
             expect(
@@ -314,7 +316,9 @@ void main() {
               'claude-3-5-sonnet',
             );
           },
-          environment: const <String, String>{},
+          environment: const <String, String>{
+            adkTelemetrySchemaVersionOptIn: '1',
+          },
         );
 
         final OTelLogRecord choiceLog = otelLogger.records.lastWhere(

@@ -14,6 +14,9 @@ import 'base_plugin.dart';
 /// Returns whether [invocationContext] ended in a paused state awaiting
 /// long-running tool results, tool confirmation, or authentication.
 bool isPausedInvocation(InvocationContext invocationContext) {
+  if (invocationContext.isAborted) {
+    return false;
+  }
   final Set<String> openInterrupts = <String>{};
   final Map<String, String> childToOriginalId = <String, String>{};
   final Map<String, Set<String>> originalToChildIds = <String, Set<String>>{};
@@ -186,9 +189,88 @@ class ToolReflectionContext {
   final String defaultGuidance;
 }
 
+/// Resolves the failure-tracking scope key for [trackingScope] and
+/// [invocationId], rejecting empty `invocationId` in [TrackingScope.invocation].
+String resolveScopeKey(TrackingScope trackingScope, String? invocationId) {
+  switch (trackingScope) {
+    case TrackingScope.invocation:
+      if (invocationId == null || invocationId.isEmpty) {
+        throw ArgumentError.value(
+          invocationId,
+          'invocationId',
+          'invocationId must be non-empty when trackingScope is TrackingScope.invocation.',
+        );
+      }
+      return invocationId;
+    case TrackingScope.global:
+      return globalScopeKey;
+  }
+}
+
+/// Synchronized per-scope failure counter shared by reflect-and-retry plugins.
+class ScopedFailureTracker {
+  /// Creates a [ScopedFailureTracker] for [trackingScope].
+  ScopedFailureTracker(this.trackingScope);
+
+  /// Tracking scope mode.
+  final TrackingScope trackingScope;
+
+  final Map<String, Map<String, int>> _counters =
+      <String, Map<String, int>>{};
+  Future<void> _lock = Future<void>.value();
+
+  /// Runs [action] serialized with other tracker mutations.
+  Future<T> synchronized<T>(FutureOr<T> Function() action) {
+    final Completer<T> completer = Completer<T>();
+    _lock = _lock.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  /// Increments the failure counter for [targetKey] under [scopeKey].
+  Future<int> increment(String scopeKey, String targetKey) {
+    return synchronized<int>(() {
+      final Map<String, int> counter = _counters.putIfAbsent(
+        scopeKey,
+        () => <String, int>{},
+      );
+      final int next = (counter[targetKey] ?? 0) + 1;
+      counter[targetKey] = next;
+      return next;
+    });
+  }
+
+  /// Resets the failure counter for [targetKey] under [scopeKey].
+  Future<void> reset(String scopeKey, String targetKey) {
+    return synchronized<void>(() {
+      _counters[scopeKey]?.remove(targetKey);
+    });
+  }
+
+  /// Clears all failure counters for [invocationId] when in
+  /// [TrackingScope.invocation] mode.
+  Future<void> clearInvocation(String? invocationId) async {
+    if (trackingScope != TrackingScope.invocation) {
+      return;
+    }
+    final String scopeKey = resolveScopeKey(trackingScope, invocationId);
+    await synchronized<void>(() {
+      _counters.remove(scopeKey);
+    });
+  }
+
+  /// Read-only view of tracked scope keys (for diagnostics/tests).
+  Iterable<String> get trackedScopeKeys => _counters.keys;
+}
+
 /// Callback signature for generating custom tool reflection or retry-exceeded guidance.
 typedef ToolGuidanceCallback =
-    FutureOr<String?> Function(ToolReflectionContext context);
+    FutureOr<String> Function(ToolReflectionContext context);
 
 /// Plugin that provides reflection guidance and bounded retries for tool errors.
 class ReflectAndRetryToolPlugin extends BasePlugin {
@@ -239,25 +321,15 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
   /// replaces the built-in retry-exceeded guidance when non-null.
   final Object? retryExceededGuidance;
 
-  final Map<String, Map<String, int>> _scopedFailureCounters =
-      <String, Map<String, int>>{};
+  late final ScopedFailureTracker _failureTracker = ScopedFailureTracker(
+    trackingScope,
+  );
   final Expando<bool> _declinedCalls = Expando<bool>(
     'reflect_retry_declined_calls',
   );
 
-  Future<void> _lock = Future<void>.value();
-
-  Future<T> _synchronized<T>(FutureOr<T> Function() action) {
-    final Completer<T> completer = Completer<T>();
-    _lock = _lock.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      }
-    });
-    return completer.future;
-  }
+  Future<T> _synchronized<T>(FutureOr<T> Function() action) =>
+      _failureTracker.synchronized(action);
 
   /// Intercepts successful tool results and checks for embedded errors.
   @override
@@ -354,12 +426,7 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
   }
 
   Future<void> _forgetInvocation(String invocationId) async {
-    if (trackingScope != TrackingScope.invocation) {
-      return;
-    }
-    await _synchronized<void>(() {
-      _scopedFailureCounters.remove(invocationId);
-    });
+    await _failureTracker.clearInvocation(invocationId);
   }
 
   Future<Map<String, dynamic>?> _handleToolError(
@@ -382,18 +449,17 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     }
 
     final String scopeKey = getScopeKey(toolContext);
-    final int currentRetries = await _synchronized<int>(() {
-      final Map<String, int> toolFailureCounter = _scopedFailureCounters
-          .putIfAbsent(scopeKey, () => <String, int>{});
-      final int next = (toolFailureCounter[tool.name] ?? 0) + 1;
-      toolFailureCounter[tool.name] = next;
-      if (next > maxRetries &&
-          throwExceptionIfRetryExceeded &&
-          fromOnToolError) {
+    final int currentRetries = await _failureTracker.increment(
+      scopeKey,
+      tool.name,
+    );
+    if (currentRetries > maxRetries &&
+        throwExceptionIfRetryExceeded &&
+        fromOnToolError) {
+      await _synchronized<void>(() {
         _declinedCalls[toolContext] = true;
-      }
-      return next;
-    });
+      });
+    }
 
     if (currentRetries <= maxRetries) {
       return _createToolReflectionResponse(
@@ -413,12 +479,7 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
 
   /// Returns the tracking scope key for [toolContext].
   String getScopeKey(ToolContext toolContext) {
-    switch (trackingScope) {
-      case TrackingScope.invocation:
-        return toolContext.invocationId;
-      case TrackingScope.global:
-        return globalScopeKey;
-    }
+    return resolveScopeKey(trackingScope, toolContext.invocationId);
   }
 
   Future<void> _resetFailuresForTool(
@@ -426,10 +487,7 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     String toolName,
   ) async {
     final String scopeKey = getScopeKey(toolContext);
-    await _synchronized<void>(() {
-      final Map<String, int>? state = _scopedFailureCounters[scopeKey];
-      state?.remove(toolName);
-    });
+    await _failureTracker.reset(scopeKey, toolName);
   }
 
   Exception _ensureException(Object error) {
@@ -467,7 +525,12 @@ class ReflectAndRetryToolPlugin extends BasePlugin {
     } else {
       return null;
     }
-    return result as String;
+    if (result is String) {
+      return result;
+    }
+    throw StateError(
+      'ToolGuidanceCallback must return a String, got ${result.runtimeType}.',
+    );
   }
 
   String _getDefaultReflectionGuidance(

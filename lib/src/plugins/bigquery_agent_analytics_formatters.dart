@@ -690,6 +690,9 @@ const Set<String> _knownBracketedSentinels = <String>{
   return (sanitized, changed || lengthTruncated);
 }
 
+/// Alias for [HybridContentParser] matching upstream `ContentParser` name.
+typedef ContentParser = HybridContentParser;
+
 /// Content parser and fail-closed credential sanitizer for BigQuery rows.
 class HybridContentParser {
   /// Creates a [HybridContentParser] with the given [maxLength].

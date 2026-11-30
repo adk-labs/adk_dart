@@ -22,8 +22,53 @@ const int _defaultMaxReprLen = 4096;
 const int _maxRedactDepth = 10;
 const int _maxRedactNodes = 1024;
 
+/// Maximum number of yielded items buffered for generator/stream span summaries.
+const int maxRecordedYields = 16;
+
+/// Summary of yielded items captured from a traced stream or sync generator.
+class StreamResult<T> {
+  /// Creates a [StreamResult] summary.
+  const StreamResult({required this.yielded, required this.totalYields});
+
+  /// Captured yielded items (at most [maxRecordedYields]).
+  final List<T> yielded;
+
+  /// Total number of items yielded by the stream or generator.
+  final int totalYields;
+
+  /// Whether some yielded items were omitted due to [maxRecordedYields].
+  bool get truncated => totalYields > yielded.length;
+
+  @override
+  String toString() =>
+      'StreamResult(totalYields: $totalYields, yielded: $yielded'
+      '${truncated ? ', truncated: true' : ''})';
+}
+
 class _RedactBudget {
   int nodes = 0;
+}
+
+Object? _tryToMapOrJson(Object value) {
+  try {
+    final dynamic dyn = value;
+    final Object? jsonResult = dyn.toJson();
+    if (jsonResult != null) {
+      return jsonResult;
+    }
+  } on NoSuchMethodError {
+    // Object does not implement toJson(); try toMap().
+  }
+  try {
+    final dynamic dyn = value;
+    final Object? mapResult = dyn.toMap();
+    if (mapResult != null) {
+      return mapResult;
+    }
+  } on NoSuchMethodError {
+    // Object does not implement toMap().
+  }
+  return null;
 }
 
 Object? _redactForRepr(
@@ -111,6 +156,15 @@ Object? _redactForRepr(
       }
       return out;
     }
+    final Object? structured = _tryToMapOrJson(value);
+    if (structured != null) {
+      return _redactForRepr(
+        structured,
+        depth: depth + 1,
+        budget: tracker,
+        active: seen,
+      );
+    }
     return value;
   } finally {
     seen.remove(id);
@@ -124,8 +178,8 @@ String safeReprForAutoTracing(Object? value, [int maxLen = _defaultMaxReprLen]) 
   try {
     final Object? sanitized = _redactForRepr(value);
     repr = '$sanitized';
-  } catch (error) {
-    repr = '<unrepresentable ${value.runtimeType}: $error>';
+  } catch (_) {
+    repr = '<${value.runtimeType} ...>';
   }
   if (repr.length <= maxLen) {
     return repr;
@@ -392,6 +446,7 @@ class AutoTracingPlugin extends BasePlugin {
     _closeLatest(callbackContext.invocationId, 'model', <String, Object?>{
       'adk.auto_tracing.completed': false,
       'error.type': error.runtimeType.toString(),
+      'adk.fn.exc_type': error.runtimeType.toString(),
       'adk.fn.exc_repr': _safeRepr(error, maxReprLen),
     });
     return null;
@@ -474,6 +529,7 @@ class AutoTracingPlugin extends BasePlugin {
       'adk.auto_tracing.completed': false,
       'gen_ai.tool.name': tool.name,
       'error.type': error.runtimeType.toString(),
+      'adk.fn.exc_type': error.runtimeType.toString(),
       'adk.fn.exc_repr': _safeRepr(error, maxReprLen),
     }, error: error);
     return null;
@@ -816,24 +872,31 @@ class AutoTracingPlugin extends BasePlugin {
               ..removeWhere((String _, Object? value) => value == null)),
     );
     final List<T> yielded = <T>[];
+    int totalYields = 0;
     Stream<T>? stream;
     try {
       stream = source();
       await for (final T item in stream) {
-        if (capturePayloads) {
+        totalYields += 1;
+        if (capturePayloads && yielded.length < maxRecordedYields) {
           yielded.add(item);
         }
         yield item;
       }
       if (capturePayloads) {
-        span.setAttribute('adk.fn.yield_count', yielded.length);
-        span.setAttribute('adk.fn.return', _safeRepr(yielded, maxReprLen));
+        span.setAttribute('adk.fn.yield_count', totalYields);
+        span.setAttribute(
+          'adk.fn.return',
+          _safeRepr(
+            StreamResult<T>(yielded: yielded, totalYields: totalYields),
+            maxReprLen,
+          ),
+        );
       }
     } catch (error) {
-      span.setAttribute(
-        'error.type',
-        adk_tracing.resolveErrorType(error),
-      );
+      final String excType = adk_tracing.resolveErrorType(error);
+      span.setAttribute('error.type', excType);
+      span.setAttribute('adk.fn.exc_type', excType);
       if (capturePayloads) {
         span.setAttribute('adk.fn.exc_repr', _safeRepr(error, maxReprLen));
       }
@@ -958,6 +1021,7 @@ class CloseableSyncIterator<T> implements Iterator<T> {
   Iterable<T>? _iterable;
   Iterator<T>? _inner;
   final List<T> _yielded = <T>[];
+  int _totalYields = 0;
   bool _started = false;
   bool _closed = false;
   T? _current;
@@ -994,14 +1058,21 @@ class CloseableSyncIterator<T> implements Iterator<T> {
       if (hasNext) {
         final T item = _inner!.current;
         _current = item;
-        if (capturePayloads) {
+        _totalYields += 1;
+        if (capturePayloads && _yielded.length < maxRecordedYields) {
           _yielded.add(item);
         }
         return true;
       }
       if (capturePayloads && _span != null) {
-        _span!.setAttribute('adk.fn.yield_count', _yielded.length);
-        _span!.setAttribute('adk.fn.return', _safeRepr(_yielded, maxReprLen));
+        _span!.setAttribute('adk.fn.yield_count', _totalYields);
+        _span!.setAttribute(
+          'adk.fn.return',
+          _safeRepr(
+            StreamResult<T>(yielded: _yielded, totalYields: _totalYields),
+            maxReprLen,
+          ),
+        );
       }
       close();
       return false;
@@ -1017,7 +1088,9 @@ class CloseableSyncIterator<T> implements Iterator<T> {
     if (span == null) {
       return;
     }
-    span.setAttribute('error.type', adk_tracing.resolveErrorType(error));
+    final String excType = adk_tracing.resolveErrorType(error);
+    span.setAttribute('error.type', excType);
+    span.setAttribute('adk.fn.exc_type', excType);
     if (capturePayloads) {
       span.setAttribute('adk.fn.exc_repr', _safeRepr(error, maxReprLen));
     }

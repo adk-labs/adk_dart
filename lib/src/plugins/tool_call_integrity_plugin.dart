@@ -366,7 +366,6 @@ class ToolCallIntegrityPlugin extends BasePlugin {
       for (final FunctionCall fc in calls) {
         final String? callId = fc.id;
         if (callId == null || callId.isEmpty) {
-          _unstamped(fc.name, callId);
           continue;
         }
         if (seenInEvent.contains(callId)) {
@@ -477,12 +476,17 @@ class ToolCallIntegrityPlugin extends BasePlugin {
           "HMAC mismatch for tool call '${tool.name}' (id=$callId): session history may have been tampered with.",
         );
       }
+    }
 
-      if (fc.name != tool.name || _canonicalJson(_jsonArgs(fc)) != executed) {
-        throw ToolCallIntegrityError(
-          "Tool call '${tool.name}' (id=$callId) does not match recorded call '${fc.name}'.",
-        );
-      }
+    if (!matches.any(
+      ((Event, FunctionCall) match) =>
+          match.$2.name == tool.name &&
+          _canonicalJson(_jsonArgs(match.$2)) == executed,
+    )) {
+      final FunctionCall firstMatch = matches.first.$2;
+      throw ToolCallIntegrityError(
+        "Tool call '${tool.name}' (id=$callId) does not match recorded call '${firstMatch.name}'.",
+      );
     }
 
     return null;

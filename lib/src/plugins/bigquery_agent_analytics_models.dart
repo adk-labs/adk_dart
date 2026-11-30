@@ -147,7 +147,8 @@ class BigQueryLoggerConfig {
     this.shutdownTimeout = 10,
     this.queueMaxSize = 10000,
     this.contentFormatter,
-    this.logContentFormatterErrorDetails = false,
+    bool logContentFormatterErrorDetails = false,
+    bool? debugContentFormatterErrors,
     this.gcsBucketName,
     this.gcsUploadProvider,
     this.gcsUploadTimeout = const Duration(seconds: 10),
@@ -173,6 +174,8 @@ class BigQueryLoggerConfig {
   }) : clusteringFields =
            clusteringFields ?? <String>['event_type', 'agent', 'user_id'],
        retryConfig = retryConfig ?? RetryConfig(),
+       logContentFormatterErrorDetails =
+           debugContentFormatterErrors ?? logContentFormatterErrorDetails,
        customTags = customTags ?? <String, Object?>{},
        finalResponseToolNames = finalResponseToolNames ?? <String>{} {
     validatePayloadColumnDenylist(payloadColumnDenylist);
@@ -232,6 +235,14 @@ class BigQueryLoggerConfig {
   /// Defaults to `false` so exception messages that may contain raw payload
   /// fragments are not written to BigQuery unless explicitly opted in.
   bool logContentFormatterErrorDetails;
+
+  /// Alias for [logContentFormatterErrorDetails].
+  bool get debugContentFormatterErrors => logContentFormatterErrorDetails;
+
+  /// Sets [logContentFormatterErrorDetails].
+  set debugContentFormatterErrors(bool value) {
+    logContentFormatterErrorDetails = value;
+  }
 
   /// Optional Cloud Storage bucket for overflow or archival integrations.
   String? gcsBucketName;
@@ -388,6 +399,16 @@ abstract class BigQueryEventSink {
 /// Async token provider used for BigQuery HTTP authentication.
 typedef BigQueryAccessTokenProvider = Future<String?> Function();
 
+const Set<String> _nonSchemaMetadataKeys = <String>{
+  'sdk_version',
+  'adk_schema_version',
+  'project_id',
+  'dataset_id',
+  'table_id',
+  'location',
+  'insert_id',
+};
+
 /// [BigQueryEventSink] implementation that writes rows using `insertAll`.
 class BigQueryInsertAllEventSink implements BigQueryEventSink {
   /// Creates an `insertAll` sink.
@@ -397,11 +418,16 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
     required this.tableId,
     this.apiKey,
     this.maxBatchSize = 100,
+    this.exactlyOnceDelivery = false,
+    RetryConfig? retryConfig,
     http.Client? httpClient,
     BigQueryAccessTokenProvider? accessTokenProvider,
-  }) : _httpClient = httpClient ?? http.Client(),
+    Future<void> Function(Duration)? sleep,
+  }) : retryConfig = retryConfig ?? RetryConfig(),
+       _httpClient = httpClient ?? http.Client(),
        _accessTokenProvider =
            accessTokenProvider ?? _defaultBigQueryAccessTokenProvider,
+       _sleep = sleep ?? Future<void>.delayed,
        _ownsHttpClient = httpClient == null;
 
   /// The Google Cloud project identifier.
@@ -418,8 +444,16 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
 
   /// The maximum rows sent in a single request.
   final int maxBatchSize;
+
+  /// Whether deterministic `insertId` deduplication is enabled.
+  final bool exactlyOnceDelivery;
+
+  /// Retry policy applied to transient `insertAll` failures.
+  final RetryConfig retryConfig;
+
   final http.Client _httpClient;
   final BigQueryAccessTokenProvider _accessTokenProvider;
+  final Future<void> Function(Duration) _sleep;
   final bool _ownsHttpClient;
   final List<Map<String, Object?>> _pendingRows = <Map<String, Object?>>[];
   bool _closed = false;
@@ -480,9 +514,20 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
 
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
     for (final Map<String, Object?> row in batch) {
+      final Object? explicitInsertId = row['insert_id'];
+      final Object? eventId = row['event_id'];
+      final String insertId = exactlyOnceDelivery
+          ? ((explicitInsertId is String && explicitInsertId.isNotEmpty)
+                ? explicitInsertId
+                : (eventId is String && eventId.isNotEmpty)
+                ? eventId
+                : _deterministicInsertId(row))
+          : _newInsertId();
+      final Map<String, Object?> cleanRow = Map<String, Object?>.from(row)
+        ..removeWhere((String key, Object? _) => _nonSchemaMetadataKeys.contains(key));
       rows.add(<String, Object?>{
-        'insertId': _newInsertId(),
-        'json': _toJsonSafeMap(row),
+        'insertId': insertId,
+        'json': _toJsonSafeMap(cleanRow),
       });
     }
     final Map<String, Object?> payload = <String, Object?>{
@@ -491,35 +536,66 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
       'ignoreUnknownValues': false,
       'rows': rows,
     };
+    final String encodedPayload = jsonEncode(payload);
 
-    final http.Response response = await _httpClient.post(
-      uri,
-      headers: headers,
-      body: jsonEncode(payload),
-    );
-    if (response.statusCode >= 400) {
-      throw HttpException(
-        'BigQuery insertAll failed (${response.statusCode}): ${response.body}',
-      );
-    }
+    int attempt = 0;
+    double delaySeconds = retryConfig.initialDelay;
+    while (true) {
+      try {
+        final http.Response response = await _httpClient.post(
+          uri,
+          headers: headers,
+          body: encodedPayload,
+        );
+        if (response.statusCode >= 400) {
+          throw HttpException(
+            'BigQuery insertAll failed (${response.statusCode}): ${response.body}',
+          );
+        }
 
-    final String body = response.body.trim();
-    if (body.isEmpty) {
-      return;
+        final String body = response.body.trim();
+        if (body.isEmpty) {
+          return;
+        }
+        final Object? decoded = jsonDecode(body);
+        if (decoded is! Map) {
+          return;
+        }
+        final Map<String, Object?> map = decoded.map(
+          (Object? key, Object? value) => MapEntry('$key', value),
+        );
+        final Object? insertErrors = map['insertErrors'];
+        if (insertErrors is List && insertErrors.isNotEmpty) {
+          throw StateError(
+            'BigQuery insertAll returned insert errors: $insertErrors',
+          );
+        }
+        return;
+      } catch (error) {
+        if (attempt >= retryConfig.maxRetries) {
+          rethrow;
+        }
+        attempt += 1;
+        final double boundedDelay = delaySeconds > retryConfig.maxDelay
+            ? retryConfig.maxDelay
+            : delaySeconds;
+        if (boundedDelay > 0) {
+          await _sleep(
+            Duration(microseconds: (boundedDelay * 1000000).round()),
+          );
+        }
+        delaySeconds = (delaySeconds * retryConfig.multiplier).clamp(
+          0.0,
+          retryConfig.maxDelay,
+        );
+      }
     }
-    final Object? decoded = jsonDecode(body);
-    if (decoded is! Map) {
-      return;
-    }
-    final Map<String, Object?> map = decoded.map(
-      (Object? key, Object? value) => MapEntry('$key', value),
-    );
-    final Object? insertErrors = map['insertErrors'];
-    if (insertErrors is List && insertErrors.isNotEmpty) {
-      throw StateError(
-        'BigQuery insertAll returned insert errors: $insertErrors',
-      );
-    }
+  }
+
+  String _deterministicInsertId(Map<String, Object?> row) {
+    final String seed =
+        '${row['invocation_id']}|${row['event_type']}|${row['timestamp']}|${row['trace_id']}|${row['span_id']}';
+    return sha256.convert(utf8.encode(seed)).toString();
   }
 
   Uri _buildInsertAllUri() {
@@ -558,6 +634,153 @@ class InMemoryBigQueryEventSink implements BigQueryEventSink {
 
   @override
   Future<void> flush() async {}
+}
+
+/// Batches BigQuery rows with [RetryConfig] exponential-backoff retries and a
+/// periodic [batchFlushInterval] timer.
+class BatchProcessor implements BigQueryEventSink {
+  /// Creates a [BatchProcessor] wrapping [sink].
+  BatchProcessor({
+    required this.sink,
+    this.batchSize = 1,
+    this.batchFlushInterval = 1.0,
+    RetryConfig? retryConfig,
+    Future<void> Function(Duration)? sleep,
+    void Function(Object error, StackTrace stackTrace)? onFlushError,
+  }) : retryConfig = retryConfig ?? RetryConfig(),
+       _sleep = sleep ?? Future<void>.delayed,
+       _onFlushError = onFlushError {
+    if (batchFlushInterval > 0) {
+      final Duration interval = Duration(
+        microseconds: (batchFlushInterval * 1000000).round(),
+      );
+      _timer = Timer.periodic(interval, (_) {
+        if (!_closed && _buffer.isNotEmpty) {
+          unawaited(
+            flush().catchError((Object error, StackTrace st) {
+              _onFlushError?.call(error, st);
+            }),
+          );
+        }
+      });
+    }
+  }
+
+  /// Downstream sink receiving flushed rows.
+  final BigQueryEventSink sink;
+
+  /// Maximum buffered rows before an automatic flush.
+  final int batchSize;
+
+  /// Periodic flush interval in seconds (`<= 0` disables the periodic timer).
+  final double batchFlushInterval;
+
+  /// Exponential-backoff retry configuration.
+  final RetryConfig retryConfig;
+
+  final Future<void> Function(Duration) _sleep;
+  final void Function(Object error, StackTrace stackTrace)? _onFlushError;
+  final List<Map<String, Object?>> _buffer = <Map<String, Object?>>[];
+  Timer? _timer;
+  bool _closed = false;
+
+  /// Current number of buffered rows awaiting flush.
+  int get pendingCount => _buffer.length;
+
+  @override
+  Future<void> append(Map<String, Object?> row) async {
+    if (_closed) {
+      throw StateError('Cannot append rows after BatchProcessor is closed.');
+    }
+    _buffer.add(Map<String, Object?>.from(row));
+    final int threshold = batchSize <= 0 ? 1 : batchSize;
+    if (_buffer.length >= threshold) {
+      await flush();
+    }
+  }
+
+  @override
+  Future<void> flush() async {
+    if (_buffer.isEmpty) {
+      await sink.flush();
+      return;
+    }
+    final List<Map<String, Object?>> batch = List<Map<String, Object?>>.from(
+      _buffer,
+    );
+    _buffer.clear();
+
+    int attempt = 0;
+    double delaySeconds = retryConfig.initialDelay;
+    while (true) {
+      try {
+        for (final Map<String, Object?> row in batch) {
+          await sink.append(row);
+        }
+        await sink.flush();
+        return;
+      } catch (error) {
+        if (attempt >= retryConfig.maxRetries) {
+          rethrow;
+        }
+        attempt += 1;
+        final double boundedDelay = delaySeconds > retryConfig.maxDelay
+            ? retryConfig.maxDelay
+            : delaySeconds;
+        if (boundedDelay > 0) {
+          await _sleep(
+            Duration(microseconds: (boundedDelay * 1000000).round()),
+          );
+        }
+        delaySeconds = (delaySeconds * retryConfig.multiplier).clamp(
+          0.0,
+          retryConfig.maxDelay,
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) {
+      return;
+    }
+    _timer?.cancel();
+    _timer = null;
+    try {
+      await flush();
+    } finally {
+      _closed = true;
+      await sink.close();
+    }
+  }
+}
+
+/// Offloads oversized BigQuery analytics payloads to Cloud Storage.
+class GCSOffloader {
+  /// Creates a [GCSOffloader] for [bucketName] using [uploadProvider].
+  const GCSOffloader({
+    required this.bucketName,
+    required BigQueryGcsUploadProvider uploadProvider,
+  }) : _uploadProvider = uploadProvider;
+
+  /// Target GCS bucket name.
+  final String bucketName;
+
+  final BigQueryGcsUploadProvider _uploadProvider;
+
+  /// Uploads [data] with [contentType] to [path] and returns its `gs://` URI.
+  Future<String> offload({
+    required List<int> data,
+    required String contentType,
+    required String path,
+  }) {
+    return _uploadProvider(
+      data: data,
+      contentType: contentType,
+      path: path,
+    );
+  }
 }
 
 class _GcsJsonUploadProvider {

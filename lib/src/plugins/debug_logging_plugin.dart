@@ -300,13 +300,16 @@ class DebugLoggingPlugin extends BasePlugin {
     if (state == null) {
       return;
     }
+    final Map<String, Object?>? serializedData = data == null
+        ? null
+        : _safeSerialize(data) as Map<String, Object?>?;
     state.entries.add(
       _DebugEntry(
         timestamp: _getTimestamp(),
         entryType: entryType,
         invocationId: invocationId,
         agentName: agentName,
-        data: data,
+        data: serializedData,
       ),
     );
   }
@@ -372,6 +375,9 @@ class DebugLoggingPlugin extends BasePlugin {
       'error_code': event.errorCode,
       'error_message': event.errorMessage,
       'long_running_tool_ids': event.longRunningToolIds?.toList(),
+      'has_grounding_metadata': event.groundingMetadata != null,
+      if (event.usageMetadata != null)
+        'usage_metadata': _safeSerialize(event.usageMetadata),
     };
     final NodeInfo nodeInfo = event.nodeInfo;
     if (nodeInfo.path.isNotEmpty) {
@@ -457,16 +463,19 @@ class DebugLoggingPlugin extends BasePlugin {
       final Map<String, Object?> outputData = state.toJson();
       final JsonEncoder encoder = const JsonEncoder.withIndent('  ');
       await _outputFile.parent.create(recursive: true);
-      await _outputFile.writeAsString(
-        '---\n${encoder.convert(outputData)}\n',
-        mode: FileMode.append,
-        flush: true,
-      );
+      if (!await _outputFile.exists()) {
+        await _outputFile.create();
+      }
       if (!Platform.isWindows) {
         try {
           Process.runSync('chmod', <String>['600', _outputFile.path]);
         } catch (_) {}
       }
+      await _outputFile.writeAsString(
+        '---\n${encoder.convert(outputData)}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
     } catch (writeError) {
       stderr.writeln('Failed to write debug data: $writeError');
     } finally {
@@ -541,6 +550,18 @@ class DebugLoggingPlugin extends BasePlugin {
     }
     if (llmRequest.config.responseSchema != null) {
       configData['has_response_schema'] = true;
+    }
+    if (llmRequest.config.temperature != null) {
+      configData['temperature'] = llmRequest.config.temperature;
+    }
+    if (llmRequest.config.topP != null) {
+      configData['top_p'] = llmRequest.config.topP;
+    }
+    if (llmRequest.config.topK != null) {
+      configData['top_k'] = llmRequest.config.topK;
+    }
+    if (llmRequest.config.maxOutputTokens != null) {
+      configData['max_output_tokens'] = llmRequest.config.maxOutputTokens;
     }
     if (configData.isNotEmpty) {
       requestData['config'] = configData;

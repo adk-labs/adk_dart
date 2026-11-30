@@ -249,7 +249,7 @@ void main() {
       });
     }
 
-    expect(metric(genAiAgentInvocationDurationMetric).unit, 'ms');
+    expect(metric(genAiAgentInvocationDurationMetric).unit, 's');
     expect(metric(genAiAgentRequestSizeMetric).value, 7);
     expect(metric(genAiAgentResponseSizeMetric).value, 8);
     expect(metric(genAiToolRequestSizeMetric).value, 5);

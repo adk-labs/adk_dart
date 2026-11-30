@@ -32,8 +32,8 @@ void main() {
         recorder,
         genAiAgentInvocationDurationMetric,
       );
-      expect(record.value, 123.0);
-      expect(record.unit, 'ms');
+      expect(record.value, 0.123);
+      expect(record.unit, 's');
       expect(record.description, 'Duration of agent invocations.');
       expect(record.attributes['gen_ai.agent.name'], 'my-agent');
       expect(record.attributes['error.type'], 'StateError');
@@ -131,7 +131,8 @@ void main() {
         recorder,
         genAiToolExecutionDurationMetric,
       );
-      expect(duration.value, 45.0);
+      expect(duration.value, 0.045);
+      expect(duration.unit, 's');
       expect(duration.attributes['error.type'], 'FormatException');
 
       final AdkMetricRecord response = _recordByName(

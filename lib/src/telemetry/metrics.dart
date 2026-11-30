@@ -10,30 +10,50 @@ import '../models/llm_request.dart';
 import '../models/llm_response.dart';
 import '../types/content.dart';
 import '../utils/system_environment/system_environment.dart';
+import '_adk_attributes.dart';
 import '_genai_instrumentor.dart';
+import '_hallucination.dart';
+import 'tracing.dart' show TelemetryConfig;
 
 /// Metric name for client token usage.
 const String genAiClientTokenUsageMetric = 'gen_ai.client.token.usage';
 
 /// Metric name for inference chunk durations.
 const String genAiClientInferenceChunkDurationMetric =
-    'gen_ai.client.inference.chunk.duration';
+    'gen_ai.client.inference.time_per_output_chunk';
+
+/// Metric name for time per output inference chunk.
+const String genAiClientInferenceTimePerOutputChunkMetric =
+    'gen_ai.client.inference.time_per_output_chunk';
 
 /// Metric name for time to first inference chunk.
 const String genAiClientOperationTimeToFirstChunkMetric =
-    'gen_ai.client.operation.time_to_first_chunk';
+    'gen_ai.client.inference.time_to_first_chunk';
+
+/// Metric name for time to first inference chunk (semconv-aligned).
+const String genAiClientInferenceTimeToFirstChunkMetric =
+    'gen_ai.client.inference.time_to_first_chunk';
 
 /// Metric name for agent invocation durations.
 const String genAiAgentInvocationDurationMetric =
-    'gen_ai.agent.invocation.duration';
+    'gen_ai.invoke_agent.duration';
+
+/// Metric name for agent invocation durations (semconv-aligned).
+const String genAiInvokeAgentDurationMetric = 'gen_ai.invoke_agent.duration';
 
 /// Metric name for workflow invocation durations.
 const String genAiWorkflowInvocationDurationMetric =
-    'gen_ai.workflow.invocation.duration';
+    'gen_ai.invoke_workflow.duration';
+
+/// Metric name for workflow invocation durations (semconv-aligned).
+const String genAiInvokeWorkflowDurationMetric =
+    'gen_ai.invoke_workflow.duration';
 
 /// Metric name for tool execution durations.
-const String genAiToolExecutionDurationMetric =
-    'gen_ai.tool.execution.duration';
+const String genAiToolExecutionDurationMetric = 'gen_ai.execute_tool.duration';
+
+/// Metric name for tool execution durations (semconv-aligned).
+const String genAiExecuteToolDurationMetric = 'gen_ai.execute_tool.duration';
 
 /// Metric name for client operation durations.
 const String genAiClientOperationDurationMetric =
@@ -321,9 +341,9 @@ void recordAgentInvocationDuration(
   _record(
     recorder,
     AdkMetricRecord(
-      name: genAiAgentInvocationDurationMetric,
-      value: duration.inMilliseconds.toDouble(),
-      unit: 'ms',
+      name: genAiInvokeAgentDurationMetric,
+      value: duration.inMicroseconds.toDouble() / 1000000.0,
+      unit: 's',
       description: 'Duration of agent invocations.',
       attributes: _agentAttributes(agentName, error: error),
       explicitBucketBoundariesAdvisory: agentDurationBucketBounds,
@@ -335,17 +355,24 @@ void recordAgentInvocationDuration(
 void recordWorkflowInvocationDuration(
   String workflowName,
   Duration duration, {
+  bool nested = false,
   Object? error,
   AdkMetricsRecorder? recorder,
 }) {
+  final Map<String, Object?> attrs = <String, Object?>{
+    'gen_ai.operation.name': 'invoke_workflow',
+    if (nested) 'gen_ai.workflow.nested': true,
+    if (error != null) 'error.type': _resolveMetricErrorType(error),
+    if (workflowName.isNotEmpty) 'gen_ai.workflow.name': workflowName,
+  };
   _record(
     recorder,
     AdkMetricRecord(
-      name: genAiWorkflowInvocationDurationMetric,
-      value: duration.inMilliseconds.toDouble() / 1000.0,
+      name: genAiInvokeWorkflowDurationMetric,
+      value: duration.inMicroseconds.toDouble() / 1000000.0,
       unit: 's',
-      description: 'Total duration of a workflow execution.',
-      attributes: _agentAttributes(workflowName, error: error),
+      description: 'Duration of workflow invocations.',
+      attributes: attrs,
       explicitBucketBoundariesAdvisory: workflowDurationBucketBounds,
     ),
   );
@@ -425,8 +452,8 @@ void recordClientInferenceDuration({
   );
 }
 
-/// Records the latency of an inference chunk and, for the first chunk, the
-/// time to first chunk.
+/// Records the latency of an inference chunk: either time to first chunk or
+/// time per output chunk (mutually exclusive).
 void recordClientInferenceChunk(
   Duration duration, {
   required bool isFirstChunk,
@@ -435,14 +462,21 @@ void recordClientInferenceChunk(
   String? requestModel,
   String? responseModel,
   String? system,
+  String? providerName,
   String? serverAddress,
   int? serverPort,
+  Map<String, String>? environment,
   AdkMetricsRecorder? recorder,
 }) {
+  final String resolvedProviderName =
+      (providerName != null && providerName.isNotEmpty)
+      ? providerName
+      : resolveGenAiProviderName(requestModel, environment: environment);
   final Map<String, Object?> attributes = <String, Object?>{
     if (agentName != null && agentName.isNotEmpty)
       'gen_ai.agent.name': agentName,
     'gen_ai.operation.name': operationName,
+    'gen_ai.provider.name': resolvedProviderName,
     if (requestModel != null && requestModel.isNotEmpty)
       'gen_ai.request.model': requestModel,
     if (responseModel != null && responseModel.isNotEmpty)
@@ -458,22 +492,25 @@ void recordClientInferenceChunk(
     _record(
       recorder,
       AdkMetricRecord(
-        name: genAiClientOperationTimeToFirstChunkMetric,
+        name: genAiClientInferenceTimeToFirstChunkMetric,
         value: durationSeconds,
         unit: 's',
-        description: 'Time to first chunk of a streaming GenAI operation.',
+        description:
+            'Time to receive the first chunk, measured from when the client issues the generation request to when the first chunk is received in the response stream.',
         attributes: attributes,
         explicitBucketBoundariesAdvisory: operationDurationBucketBounds,
       ),
     );
+    return;
   }
   _record(
     recorder,
     AdkMetricRecord(
-      name: genAiClientInferenceChunkDurationMetric,
+      name: genAiClientInferenceTimePerOutputChunkMetric,
       value: durationSeconds,
       unit: 's',
-      description: 'Duration between consecutive inference chunks.',
+      description:
+          'Time per output chunk, recorded for each chunk received after the first one, measured as the time elapsed from the end of the previous chunk to the end of the current chunk.',
       attributes: attributes,
       explicitBucketBoundariesAdvisory: operationDurationBucketBounds,
     ),
@@ -531,17 +568,26 @@ void recordToolExecutionDuration(
   String toolName,
   String agentName,
   Duration duration, {
+  String? toolType,
   Object? error,
+  String? errorType,
   AdkMetricsRecorder? recorder,
 }) {
+  final Map<String, Object?> attrs = _toolAttributes(
+    toolName,
+    agentName,
+    toolType: toolType,
+    error: error,
+    errorType: errorType,
+  );
   _record(
     recorder,
     AdkMetricRecord(
-      name: genAiToolExecutionDurationMetric,
-      value: duration.inMilliseconds.toDouble(),
-      unit: 'ms',
+      name: genAiExecuteToolDurationMetric,
+      value: duration.inMicroseconds.toDouble() / 1000000.0,
+      unit: 's',
       description: 'Duration of tool executions.',
-      attributes: _toolAttributes(toolName, agentName, error: error),
+      attributes: attrs,
       explicitBucketBoundariesAdvisory: operationDurationBucketBounds,
     ),
   );
@@ -609,6 +655,16 @@ class ModalityTokenUsage {
   String toString() => 'ModalityTokenUsage($modality: $tokenCount)';
 }
 
+int? _mergeTokenBucket(int? current, int? incoming) {
+  if (current == null) {
+    return incoming;
+  }
+  if (incoming == null) {
+    return current;
+  }
+  return current + incoming;
+}
+
 /// Aggregated token usage extracted from one or more LLM responses.
 class TokenUsage {
   /// Creates a token usage summary.
@@ -621,6 +677,7 @@ class TokenUsage {
     this.toolInputTokens,
     this.promptInputTokens,
     this.candidateOutputTokens,
+    this.systemInstructionTokens,
     this.inputTokensByModality = const <ModalityTokenUsage>[],
     this.cacheReadInputTokensByModality = const <ModalityTokenUsage>[],
     this.toolInputTokensByModality = const <ModalityTokenUsage>[],
@@ -651,6 +708,9 @@ class TokenUsage {
   /// Candidate output tokens.
   final int? candidateOutputTokens;
 
+  /// System instruction tokens.
+  final int? systemInstructionTokens;
+
   /// Per-modality input tokens (prompt + tool input tokens).
   final List<ModalityTokenUsage> inputTokensByModality;
 
@@ -665,6 +725,68 @@ class TokenUsage {
 
   /// Total derived tokens (`(inputTokens ?? 0) + (outputTokens ?? 0)`).
   int get totalTokens => (inputTokens ?? 0) + (outputTokens ?? 0);
+
+  /// Folds another call's [usage] into these totals, bucket by bucket.
+  TokenUsage add(TokenUsage usage) {
+    return TokenUsage(
+      inputTokens: _mergeTokenBucket(inputTokens, usage.inputTokens),
+      outputTokens: _mergeTokenBucket(outputTokens, usage.outputTokens),
+      cacheReadInputTokens: _mergeTokenBucket(
+        cacheReadInputTokens,
+        usage.cacheReadInputTokens,
+      ),
+      cacheWriteInputTokens: _mergeTokenBucket(
+        cacheWriteInputTokens,
+        usage.cacheWriteInputTokens,
+      ),
+      reasoningOutputTokens: _mergeTokenBucket(
+        reasoningOutputTokens,
+        usage.reasoningOutputTokens,
+      ),
+      toolInputTokens: _mergeTokenBucket(toolInputTokens, usage.toolInputTokens),
+      promptInputTokens: _mergeTokenBucket(
+        promptInputTokens,
+        usage.promptInputTokens,
+      ),
+      candidateOutputTokens: _mergeTokenBucket(
+        candidateOutputTokens,
+        usage.candidateOutputTokens,
+      ),
+      systemInstructionTokens: _mergeTokenBucket(
+        systemInstructionTokens,
+        usage.systemInstructionTokens,
+      ),
+      inputTokensByModality: inputTokensByModality,
+      cacheReadInputTokensByModality: cacheReadInputTokensByModality,
+      toolInputTokensByModality: toolInputTokensByModality,
+      outputTokensByModality: outputTokensByModality,
+    );
+  }
+
+  /// Returns a map of OpenTelemetry token usage attributes.
+  Map<String, Object?> toAttributes() {
+    final Map<String, Object?> attrs = <String, Object?>{};
+    if (inputTokens != null) {
+      attrs['gen_ai.usage.input_tokens'] = inputTokens;
+    }
+    if (outputTokens != null) {
+      attrs['gen_ai.usage.output_tokens'] = outputTokens;
+    }
+    if (cacheReadInputTokens != null) {
+      attrs['gen_ai.usage.cache_read.input_tokens'] = cacheReadInputTokens;
+    }
+    if (cacheWriteInputTokens != null) {
+      attrs['gen_ai.usage.cache_creation.input_tokens'] = cacheWriteInputTokens;
+    }
+    if (reasoningOutputTokens != null) {
+      attrs['gen_ai.usage.reasoning.output_tokens'] = reasoningOutputTokens;
+    }
+    if (systemInstructionTokens != null) {
+      attrs['gen_ai.usage.experimental.system_instruction_tokens'] =
+          systemInstructionTokens;
+    }
+    return attrs;
+  }
 
   /// Extracts [TokenUsage] from a raw [usageMetadata] map or object.
   static TokenUsage fromUsageMetadata(
@@ -708,6 +830,10 @@ class TokenUsage {
         'cache_creation_input_tokens',
         'cacheCreationInputTokens',
       ],
+    );
+    final int? resolvedSystemInstructionTokens = _readIntField(
+      usageMetadata,
+      const <String>['system_instruction_tokens', 'systemInstructionTokens'],
     );
 
     final List<ModalityTokenUsage> promptByModality = _extractModalityTokens(
@@ -764,6 +890,7 @@ class TokenUsage {
       toolInputTokens: toolTokens,
       promptInputTokens: promptTokens,
       candidateOutputTokens: candidatesTokens,
+      systemInstructionTokens: resolvedSystemInstructionTokens,
       inputTokensByModality: List<ModalityTokenUsage>.unmodifiable(
         inputByModality,
       ),
@@ -1009,19 +1136,26 @@ bool _useVertexAi(Map<String, String> env) {
   return raw == '1' || raw == 'true';
 }
 
-/// Resolves the semconv `gen_ai.provider.name` value for [model].
-String resolveGenAiProviderName(
-  String? model, {
-  Map<String, String>? environment,
-}) {
-  final Map<String, String> env = environment ?? _safeMetricsEnvironment;
-  if (isGeminiModelName(model)) {
-    return _useVertexAi(env) ? 'gcp.vertex.agent' : 'gcp.gemini';
+const Set<String> _resourceCollectionSegments = <String>{
+  'endpoints',
+  'locations',
+  'models',
+  'projects',
+  'publishers',
+  'tunedmodels',
+};
+
+String _extractBareModelName(String model) {
+  final List<String> segments = model.split('/');
+  final int modelsIndex = segments.lastIndexOf('models');
+  if (modelsIndex >= 0 && modelsIndex + 1 < segments.length) {
+    return segments.sublist(modelsIndex + 1).join('/');
   }
-  if (model != null && model.startsWith('claude-')) {
-    return 'anthropic';
-  }
-  return '_other';
+  return model;
+}
+
+String _guessGeminiSystemName(Map<String, String> env) {
+  return _useVertexAi(env) ? 'vertex_ai' : 'gemini';
 }
 
 /// Resolves the legacy schema v1 `gen_ai.system` / provider name for [model].
@@ -1030,13 +1164,44 @@ String resolveGenAiSystemNameV1(
   Map<String, String>? environment,
 }) {
   final Map<String, String> env = environment ?? _safeMetricsEnvironment;
-  if (isGeminiModelName(model)) {
-    return _useVertexAi(env) ? 'gcp.vertex.agent' : 'gemini';
+  if (model == null || model.isEmpty) {
+    return _guessGeminiSystemName(env);
   }
-  if (model != null && model.startsWith('claude-')) {
+  if (isGeminiModelName(model)) {
+    return _guessGeminiSystemName(env);
+  }
+  final String modelName = _extractBareModelName(model);
+  final String lowered = modelName.toLowerCase();
+  if (lowered.startsWith('claude-') || lowered.startsWith('claude.')) {
     return 'anthropic';
   }
-  return '_other';
+  final int slashIndex = modelName.indexOf('/');
+  if (slashIndex > 0) {
+    final String provider = modelName.substring(0, slashIndex).toLowerCase();
+    if (provider.isNotEmpty &&
+        !_resourceCollectionSegments.contains(provider)) {
+      return provider;
+    }
+  }
+  return _guessGeminiSystemName(env);
+}
+
+/// Resolves the semconv `gen_ai.provider.name` value for [model].
+String resolveGenAiProviderName(
+  String? model, {
+  Map<String, String>? environment,
+}) {
+  final String systemName = resolveGenAiSystemNameV1(
+    model,
+    environment: environment,
+  );
+  if (systemName == 'gemini') {
+    return 'gcp.gemini';
+  }
+  if (systemName == 'vertex_ai') {
+    return 'gcp.vertex_ai';
+  }
+  return systemName;
 }
 
 /// Records the number of model calls made directly within an agent invocation.
@@ -1199,7 +1364,7 @@ void recordInferenceTokenUsage({
           ...baseAttributes,
           'gen_ai.token.type': tokenType,
           'gen_ai.token.type.detail': ?detail,
-          'gen_ai.Usage.experimental.modality': ?modality,
+          'gen_ai.usage.experimental.modality': ?modality,
         },
         explicitBucketBoundariesAdvisory: tokenUsageBucketBounds,
       ),
@@ -1307,19 +1472,59 @@ void recordClientTokenUsage({
       ? resolveGenAiSystemNameV1(llmRequest.model, environment: environment)
       : resolveGenAiProviderName(llmRequest.model, environment: environment);
 
-  recordInferenceTokenUsage(
-    tokenUsage: tokenUsage,
-    agentName: agentName,
-    requestModel: llmRequest.model,
-    responseModel: responseModel,
-    system: system,
-    providerName: providerName,
-    serverAddress: serverAddress,
-    serverPort: serverPort,
-    finishReasons: finishReasons.isEmpty ? null : finishReasons,
-    error: error,
-    recorder: recorder,
-  );
+  final Map<String, Object?> baseAttributes = <String, Object?>{
+    if (agentName.isNotEmpty) 'gen_ai.agent.name': agentName,
+    'gen_ai.operation.name': 'generate_content',
+    'gen_ai.provider.name': providerName,
+    if (llmRequest.model != null && llmRequest.model!.isNotEmpty)
+      'gen_ai.request.model': llmRequest.model,
+    if (responseModel != null && responseModel.isNotEmpty)
+      'gen_ai.response.model': responseModel,
+    if (system != null && system.isNotEmpty) 'gen_ai.system': system,
+    if (serverAddress != null && serverAddress.isNotEmpty)
+      'server.address': serverAddress,
+    'server.port': ?serverPort,
+    if (finishReasons.isNotEmpty)
+      'gen_ai.response.finish_reasons': List<String>.unmodifiable(
+        finishReasons,
+      ),
+    if (error != null) 'error.type': _resolveMetricErrorType(error),
+  };
+
+  final int inputTokenCount = tokenUsage.inputTokens ?? 0;
+  final int outputTokenCount = tokenUsage.outputTokens ?? 0;
+  if (inputTokenCount > 0) {
+    _record(
+      recorder,
+      AdkMetricRecord(
+        name: genAiClientTokenUsageMetric,
+        value: inputTokenCount,
+        unit: '{token}',
+        description: 'Number of input and output tokens used.',
+        attributes: <String, Object?>{
+          ...baseAttributes,
+          'gen_ai.token.type': 'input',
+        },
+        explicitBucketBoundariesAdvisory: tokenUsageBucketBounds,
+      ),
+    );
+  }
+  if (outputTokenCount > 0) {
+    _record(
+      recorder,
+      AdkMetricRecord(
+        name: genAiClientTokenUsageMetric,
+        value: outputTokenCount,
+        unit: '{token}',
+        description: 'Number of input and output tokens used.',
+        attributes: <String, Object?>{
+          ...baseAttributes,
+          'gen_ai.token.type': 'output',
+        },
+        explicitBucketBoundariesAdvisory: tokenUsageBucketBounds,
+      ),
+    );
+  }
 }
 
 List<ModalityTokenUsage> _extractSemconvModalityTokens(Object? details) {
@@ -1599,6 +1804,10 @@ int? _readIntField(Object source, List<String> keys) {
           value = dyn.cache_creation_input_tokens;
         case 'cacheCreationInputTokens':
           value = dyn.cacheCreationInputTokens;
+        case 'system_instruction_tokens':
+          value = dyn.system_instruction_tokens;
+        case 'systemInstructionTokens':
+          value = dyn.systemInstructionTokens;
         case 'token_count':
           value = dyn.token_count;
         case 'tokenCount':
@@ -1722,11 +1931,525 @@ Map<String, Object?> _agentAttributes(String agentName, {Object? error}) {
 Map<String, Object?> _toolAttributes(
   String toolName,
   String agentName, {
+  String? toolType,
   Object? error,
+  String? errorType,
 }) {
   return <String, Object?>{
     'gen_ai.agent.name': agentName,
     'gen_ai.tool.name': toolName,
-    if (error != null) 'error.type': error.runtimeType.toString(),
+    if (toolType != null && toolType.isNotEmpty) 'gen_ai.tool.type': toolType,
+    if (error != null)
+      'error.type': _resolveMetricErrorType(error)
+    else if (errorType != null && errorType.isNotEmpty)
+      'error.type': errorType,
   };
+}
+
+// ===========================================================================
+// Experimental `adk.experimental.*` metrics (gated by TelemetryConfig)
+// ===========================================================================
+
+/// Bucket boundaries for experimental input token histograms.
+const List<int> experimentalInputTokenBucketBounds = <int>[
+  0,
+  128,
+  256,
+  512,
+  1024,
+  2048,
+  4096,
+  8192,
+  16384,
+  32768,
+  65536,
+  131072,
+  262144,
+  524288,
+  1048576,
+];
+
+/// Bucket boundaries for experimental output token histograms.
+const List<int> experimentalOutputTokenBucketBounds = <int>[
+  0,
+  32,
+  64,
+  128,
+  256,
+  512,
+  1024,
+  2048,
+  4096,
+  8192,
+  16384,
+  32768,
+  65536,
+  131072,
+];
+
+/// Metric name for per-invocation input tokens.
+const String adkExperimentalInvokeAgentInputTokensMetric =
+    'adk.experimental.invoke_agent.input_tokens';
+
+/// Metric name for per-invocation output tokens.
+const String adkExperimentalInvokeAgentOutputTokensMetric =
+    'adk.experimental.invoke_agent.output_tokens';
+
+/// Metric name for per-invocation total tokens.
+const String adkExperimentalInvokeAgentTotalTokensMetric =
+    'adk.experimental.invoke_agent.total_tokens';
+
+/// Metric name for per-invocation cache-read input tokens.
+const String adkExperimentalInvokeAgentCacheReadInputTokensMetric =
+    'adk.experimental.invoke_agent.cache_read.input_tokens';
+
+/// Metric name for per-invocation reasoning output tokens.
+const String adkExperimentalInvokeAgentReasoningOutputTokensMetric =
+    'adk.experimental.invoke_agent.reasoning.output_tokens';
+
+/// Metric name for per-invocation tool input tokens.
+const String adkExperimentalInvokeAgentToolInputTokensMetric =
+    'adk.experimental.invoke_agent.tool.input_tokens';
+
+/// Metric name for per-invocation skill loads.
+const String adkExperimentalInvokeAgentSkillLoadsMetric =
+    'adk.experimental.invoke_agent.skill.loads';
+
+/// Metric name for per-workflow input tokens.
+const String adkExperimentalInvokeWorkflowInputTokensMetric =
+    'adk.experimental.invoke_workflow.input_tokens';
+
+/// Metric name for per-workflow output tokens.
+const String adkExperimentalInvokeWorkflowOutputTokensMetric =
+    'adk.experimental.invoke_workflow.output_tokens';
+
+/// Metric name for per-workflow total tokens.
+const String adkExperimentalInvokeWorkflowTotalTokensMetric =
+    'adk.experimental.invoke_workflow.total_tokens';
+
+/// Metric name for per-workflow cache-read input tokens.
+const String adkExperimentalInvokeWorkflowCacheReadInputTokensMetric =
+    'adk.experimental.invoke_workflow.cache_read.input_tokens';
+
+/// Metric name for per-workflow reasoning output tokens.
+const String adkExperimentalInvokeWorkflowReasoningOutputTokensMetric =
+    'adk.experimental.invoke_workflow.reasoning.output_tokens';
+
+/// Metric name for per-workflow tool input tokens.
+const String adkExperimentalInvokeWorkflowToolInputTokensMetric =
+    'adk.experimental.invoke_workflow.tool.input_tokens';
+
+/// Metric name for per-workflow inference calls.
+const String adkExperimentalInvokeWorkflowInferenceCallsMetric =
+    'adk.experimental.invoke_workflow.inference_calls';
+
+/// Metric name for per-workflow tool calls.
+const String adkExperimentalInvokeWorkflowToolCallsMetric =
+    'adk.experimental.invoke_workflow.tool_calls';
+
+/// Metric name for per-workflow skill loads.
+const String adkExperimentalInvokeWorkflowSkillLoadsMetric =
+    'adk.experimental.invoke_workflow.skill.loads';
+
+/// Metric name for per-workflow compactions.
+const String adkExperimentalInvokeWorkflowCompactionsMetric =
+    'adk.experimental.invoke_workflow.compactions';
+
+/// Metric name for skill script executions.
+const String adkExperimentalSkillScriptExecutionsMetric =
+    'adk.experimental.skill.script.executions';
+
+/// Metric name for skill loads.
+const String adkExperimentalSkillLoadsMetric = 'adk.experimental.skill.loads';
+
+bool _allExperimentalGatesEnabled(
+  List<String> gates, {
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+}) {
+  final TelemetryConfig config = telemetryConfig ?? const TelemetryConfig();
+  for (final String gate in gates) {
+    if (!config.isExperimentalFeatureEnabled(gate, environment: environment)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+Map<String, Object?> _invokeWorkflowAttrs(
+  String rootAgentName,
+  String? workflowName, {
+  bool nested = false,
+}) {
+  return <String, Object?>{
+    adkRootAgentName: rootAgentName,
+    if (workflowName != null && workflowName.isNotEmpty)
+      'gen_ai.workflow.name': workflowName,
+    if (nested) 'gen_ai.workflow.nested': true,
+  };
+}
+
+/// Records the token spend accumulated over one agent invocation (gated on `token_usage`).
+void recordInvokeAgentTokenUsage(
+  String agentName,
+  TokenUsage totals, {
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['token_usage'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  final Map<String, Object?> attrs = <String, Object?>{
+    'gen_ai.agent.name': agentName,
+  };
+  void rec(String name, int value, List<int> bounds) {
+    _record(
+      recorder,
+      AdkMetricRecord(
+        name: name,
+        value: value,
+        unit: '{token}',
+        description: 'Token usage summed over one agent invocation.',
+        attributes: attrs,
+        explicitBucketBoundariesAdvisory: bounds,
+      ),
+    );
+  }
+
+  rec(
+    adkExperimentalInvokeAgentInputTokensMetric,
+    totals.inputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeAgentOutputTokensMetric,
+    totals.outputTokens ?? 0,
+    experimentalOutputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeAgentTotalTokensMetric,
+    totals.totalTokens,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeAgentCacheReadInputTokensMetric,
+    totals.cacheReadInputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeAgentReasoningOutputTokensMetric,
+    totals.reasoningOutputTokens ?? 0,
+    experimentalOutputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeAgentToolInputTokensMetric,
+    totals.toolInputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+}
+
+/// Records the token spend of one workflow (gated on `workflow` and `token_usage`).
+void recordInvokeWorkflowTokenUsage({
+  required String rootAgentName,
+  String? workflowName,
+  required TokenUsage totals,
+  bool nested = false,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['workflow', 'token_usage'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  final Map<String, Object?> attrs = _invokeWorkflowAttrs(
+    rootAgentName,
+    workflowName,
+    nested: nested,
+  );
+  void rec(String name, int value, List<int> bounds) {
+    _record(
+      recorder,
+      AdkMetricRecord(
+        name: name,
+        value: value,
+        unit: '{token}',
+        description: 'Token usage summed over one workflow invocation.',
+        attributes: attrs,
+        explicitBucketBoundariesAdvisory: bounds,
+      ),
+    );
+  }
+
+  rec(
+    adkExperimentalInvokeWorkflowInputTokensMetric,
+    totals.inputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeWorkflowOutputTokensMetric,
+    totals.outputTokens ?? 0,
+    experimentalOutputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeWorkflowTotalTokensMetric,
+    totals.totalTokens,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeWorkflowCacheReadInputTokensMetric,
+    totals.cacheReadInputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeWorkflowReasoningOutputTokensMetric,
+    totals.reasoningOutputTokens ?? 0,
+    experimentalOutputTokenBucketBounds,
+  );
+  rec(
+    adkExperimentalInvokeWorkflowToolInputTokensMetric,
+    totals.toolInputTokens ?? 0,
+    experimentalInputTokenBucketBounds,
+  );
+}
+
+/// Records the inference calls made across one workflow (gated on `workflow`).
+void recordInvokeWorkflowInferenceCalls({
+  required String rootAgentName,
+  String? workflowName,
+  required int count,
+  bool nested = false,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['workflow'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalInvokeWorkflowInferenceCallsMetric,
+      value: count,
+      unit: '1',
+      description: 'Number of inference (model) calls over one workflow.',
+      attributes: _invokeWorkflowAttrs(
+        rootAgentName,
+        workflowName,
+        nested: nested,
+      ),
+      explicitBucketBoundariesAdvisory: callCountBucketBounds,
+    ),
+  );
+}
+
+/// Records the tool calls made across one workflow (gated on `workflow`).
+void recordInvokeWorkflowToolCalls({
+  required String rootAgentName,
+  String? workflowName,
+  required int count,
+  bool nested = false,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['workflow'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalInvokeWorkflowToolCallsMetric,
+      value: count,
+      unit: '1',
+      description: 'Number of tool calls over one workflow.',
+      attributes: _invokeWorkflowAttrs(
+        rootAgentName,
+        workflowName,
+        nested: nested,
+      ),
+      explicitBucketBoundariesAdvisory: callCountBucketBounds,
+    ),
+  );
+}
+
+/// Records a skill script execution (gated on `skills`).
+void recordSkillScriptExecution({
+  required String agentName,
+  required MaybeHallucinated<String> skillName,
+  required MaybeHallucinated<String> scriptPath,
+  int? scriptExitCode,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['skills'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  final Map<String, Object?> attrs = <String, Object?>{
+    'gen_ai.agent.name': agentName,
+    'gen_ai.skill.name': skillName.bounded(),
+    'gen_ai.skill.resource.name': scriptPath.bounded(),
+    if (scriptExitCode != null)
+      adkExperimentalSkillScriptEndedWithError: scriptExitCode != 0,
+  };
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalSkillScriptExecutionsMetric,
+      value: 1,
+      unit: '1',
+      description: 'Number of skill script executions.',
+      attributes: attrs,
+    ),
+  );
+}
+
+/// Records one skill load (gated on `skills`).
+void recordSkillLoad({
+  required String agentName,
+  required MaybeHallucinated<String> skillName,
+  String? errorType,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['skills'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  final Map<String, Object?> attrs = <String, Object?>{
+    'gen_ai.agent.name': agentName,
+    'gen_ai.skill.name': skillName.bounded(),
+    'error.type': ?errorType,
+  };
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalSkillLoadsMetric,
+      value: 1,
+      unit: '1',
+      description: 'Number of times a skill was loaded.',
+      attributes: attrs,
+    ),
+  );
+}
+
+/// Records the number of skill loads in an agent invocation (gated on `skills`).
+void recordInvokeAgentSkillLoads(
+  String agentName,
+  int count, {
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['skills'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalInvokeAgentSkillLoadsMetric,
+      value: count,
+      unit: '1',
+      description: 'Number of skill loads over one agent invocation.',
+      attributes: <String, Object?>{'gen_ai.agent.name': agentName},
+      explicitBucketBoundariesAdvisory: callCountBucketBounds,
+    ),
+  );
+}
+
+/// Records the skill loads made across one workflow (gated on `skills` and `workflow`).
+void recordInvokeWorkflowSkillLoads({
+  required String rootAgentName,
+  String? workflowName,
+  required int count,
+  bool nested = false,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['skills', 'workflow'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalInvokeWorkflowSkillLoadsMetric,
+      value: count,
+      unit: '1',
+      description: 'Number of skill loads over one workflow.',
+      attributes: _invokeWorkflowAttrs(
+        rootAgentName,
+        workflowName,
+        nested: nested,
+      ),
+      explicitBucketBoundariesAdvisory: callCountBucketBounds,
+    ),
+  );
+}
+
+/// Records the conversation compactions made across one workflow (gated on `compaction` and `workflow`).
+void recordInvokeWorkflowCompactions({
+  required String rootAgentName,
+  String? workflowName,
+  required int count,
+  bool nested = false,
+  TelemetryConfig? telemetryConfig,
+  Map<String, String>? environment,
+  AdkMetricsRecorder? recorder,
+}) {
+  if (!_allExperimentalGatesEnabled(
+    const <String>['compaction', 'workflow'],
+    telemetryConfig: telemetryConfig,
+    environment: environment,
+  )) {
+    return;
+  }
+  _record(
+    recorder,
+    AdkMetricRecord(
+      name: adkExperimentalInvokeWorkflowCompactionsMetric,
+      value: count,
+      unit: '1',
+      description: 'Number of conversation compactions over one workflow.',
+      attributes: _invokeWorkflowAttrs(
+        rootAgentName,
+        workflowName,
+        nested: nested,
+      ),
+      explicitBucketBoundariesAdvisory: callCountBucketBounds,
+    ),
+  );
 }
