@@ -1,7 +1,7 @@
-## 2026.12.01
+## 2026.12.1
 
 - **Upstream `adk-python` Parity (`bee78e7ce..30737fa45`)**:
-  - Updated `adkPackageVersion` to `'2026.12.01'` (`adkVersion` remains `'2.15.1'`).
+  - Updated `adkPackageVersion` to `'2026.12.1'` (`adkVersion` remains `'2.15.1'`).
   - **Compaction (`9f0ed1f83`)**: Updated `_extractPromptTokenCount` in `lib/src/apps/compaction.dart` to prefer `initial_prompt_token_count` / `initialPromptTokenCount` (falling back to `prompt_token_count` / `promptTokenCount`) so multi-hop Gemini continuations do not trigger premature token-threshold compaction, and added `initialPromptTokenCount` to `GeminiUsageMetadata`.
   - **Models / LiteLlm (`cd867daa9`)**: Preserved empty-text signed Anthropic thinking blocks (`text: ''`, non-empty `thoughtSignature`) in `_aggregateStreamingThoughtParts` and `_contentToMessageParams` (`lib/src/models/lite_llm_message_converter.dart`) while keeping opaque signature-only parts (`text == null`) excluded.
   - **Artifacts (`6700fc9cc`)**: Preserved `FileData.displayName` under `adkDisplayName` metadata on save and restored it on load for URI-backed artifacts across `GcsArtifactService` (in-memory & live HTTP) and `FsspecArtifactService`.

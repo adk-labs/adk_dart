@@ -1,8 +1,8 @@
 # Changelog
 
-## 2026.12.01
+## 2026.12.1
 
-- Bumped package version to `2026.12.01`.
+- Bumped package version to `2026.12.1`.
 
 ## 2026.11.29
 
