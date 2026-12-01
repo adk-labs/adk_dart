@@ -1,10 +1,128 @@
 # ADK JS Daily Change Report
 
-- Date (UTC): 2026-11-29
+- Date (UTC): 2026-12-01
 - Source: `google/adk-js`
-- Latest SHA: `a0522e55d450e42082e80b7ce74dcda54eb01351`
+- Latest SHA: `d19b346aa24f952fe5d3fc2d499f8b190f6c3fd6`
 - Previous SHA: `a0522e55d450e42082e80b7ce74dcda54eb01351`
 
-## Result
+## Summary
 
-No upstream changes since the last check.
+- New commits: 10
+
+## Commits
+
+- [d19b346](https://github.com/google/adk-js/commit/d19b346aa24f952fe5d3fc2d499f8b190f6c3fd6) fix(integrations): fix BigQuery SDK options and analytics part_attributes JSON (#1371) (Scott Mansfield, 2026-11-30)
+- [fe679c1](https://github.com/google/adk-js/commit/fe679c186c9527e6079aaa91ad7a1c865e33dacd) fix(agents): unwrap non-Struct AgentEngineClient outputs in deleteSession and queries (#1368) (Scott Mansfield, 2026-11-30)
+- [1f74aec](https://github.com/google/adk-js/commit/1f74aeca0598a2696937f76ae98c37801d63c704) feat(core): add classifiers and GeminiDecisionsClassifier (#1262) (Scott Mansfield, 2026-11-30)
+- [b800dd3](https://github.com/google/adk-js/commit/b800dd3efa5ff6e79378a0c10c03dd815dbc657c) fix(core): align pre-v2.5 SDK conversions, schema constraints, and plugin types (#1392) (Scott Mansfield, 2026-11-30)
+- [92eb54d](https://github.com/google/adk-js/commit/92eb54da7a2a69bff43b7a899fecdad15e98548d) fix(core): support Gemini 3.x actions in adaptComputerUseTool and Interactions computerUse config (#1391) (Scott Mansfield, 2026-11-30)
+- [6c7e433](https://github.com/google/adk-js/commit/6c7e4331af5533ceced5e2456a42277e01537b93) fix(integrations): remove coroutine and func runner fallbacks from LangchainTool (#1366) (Scott Mansfield, 2026-11-30)
+- [eb81429](https://github.com/google/adk-js/commit/eb814297ae364ad284f58e7d6c8a365489b405fd) fix(integrations): declare zod, test @langchain/core interop, and fix tool adapters (#1372) (Scott Mansfield, 2026-11-30)
+- [099dfb8](https://github.com/google/adk-js/commit/099dfb89b49ed52b2f18e2c7bec4c5e0659e27cb) fix(core): align pre-v2.5 options, error messages, JSDoc, and guides (#1376) (Scott Mansfield, 2026-11-30)
+- [b0914df](https://github.com/google/adk-js/commit/b0914df9c43a45f5319f5f88357a4cd582f4e2b7) fix(integrations): support async Anthropic SDK auth and language-tagged code fences (#1370) (Scott Mansfield, 2026-11-30)
+- [73d7158](https://github.com/google/adk-js/commit/73d71586c880742b4be2078b08c45362e257c6a4) fix(a2a): unify agent card building and address #1352 review feedback (#1379) (Scott Mansfield, 2026-11-30)
+
+## Changed Files
+
+- `M	core/src/a2a/agent_card.ts`
+- `M	core/src/a2a/agent_executor.ts`
+- `M	core/src/a2a/agent_to_a2a.ts`
+- `M	core/src/a2a/index.ts`
+- `M	core/src/agents/agent_engine_client.ts`
+- `M	core/src/agents/base_agent.ts`
+- `M	core/src/agents/functions.ts`
+- `M	core/src/auth/credential_service/base_credential_service.ts`
+- `M	core/src/auth/oauth2/oauth2_credential_refresher.ts`
+- `M	core/src/auth/refresher/base_credential_refresher.ts`
+- `A	core/src/classifiers/base_classifier.ts`
+- `A	core/src/classifiers/classifier_node.ts`
+- `A	core/src/classifiers/gemini_decisions_classifier.ts`
+- `A	core/src/classifiers/llm_classifier.ts`
+- `A	core/src/classifiers/types.ts`
+- `M	core/src/cli/cli_eval.ts`
+- `M	core/src/common.ts`
+- `M	core/src/events/event_actions.ts`
+- `M	core/src/features/feature_registry.ts`
+- `M	core/src/integrations/agent_registry/agent_registry.ts`
+- `M	core/src/memory/vertex_ai_memory_bank_service.ts`
+- `M	core/src/models/interactions_utils.ts`
+- `M	core/src/models/llm_request.ts`
+- `M	core/src/plugins/_reflect_retry_utils.ts`
+- `M	core/src/plugins/base_plugin.ts`
+- `M	core/src/plugins/global_instruction_plugin.ts`
+- `M	core/src/plugins/reflect_retry_model_plugin.ts`
+- `M	core/src/plugins/tool_call_integrity_plugin.ts`
+- `M	core/src/sessions/state.ts`
+- `M	core/src/sessions/vertex_ai_session_service.ts`
+- `M	core/src/skills/loader.ts`
+- `M	core/src/tools/apihub_tool/clients/apihub_client.ts`
+- `M	core/src/tools/computer_use/computer_use_toolset.ts`
+- `M	core/src/tools/openapi_tool/auth/auth_helpers.ts`
+- `M	core/src/tools/openapi_tool/auth/credential_exchangers/base_auth_credential_exchanger.ts`
+- `M	core/src/tools/openapi_tool/auth/credential_exchangers/oauth2_exchanger.ts`
+- `M	core/src/tools/openapi_tool/common/common.ts`
+- `M	core/src/utils/async_hooks_shim.ts`
+- `M	core/src/utils/client_labels.ts`
+- `M	core/src/utils/env_aware_utils.ts`
+- `M	core/src/utils/error_utils.ts`
+- `M	core/src/utils/gemini_schema_util.ts`
+- `M	core/src/utils/model_name.ts`
+- `M	core/src/workflow/base_node.ts`
+- `M	core/src/workflow/errors.ts`
+- `M	core/src/workflow/index.ts`
+- `M	core/src/workflow/utils/graph_validation.ts`
+- `M	core/src/workflow/utils/workflow_graph_utils.ts`
+- `M	core/test/a2a/agent_card_test.ts`
+- `M	core/test/a2a/agent_executor_test.ts`
+- `M	core/test/a2a/agent_to_a2a_test.ts`
+- `M	core/test/agents/agent_engine_client_test.ts`
+- `M	core/test/agents/functions_test.ts`
+- `A	core/test/classifiers/base_classifier_test.ts`
+- `A	core/test/classifiers/classifier_node_test.ts`
+- `A	core/test/classifiers/gemini_decisions_classifier_test.ts`
+- `A	core/test/classifiers/llm_classifier_test.ts`
+- `A	core/test/classifiers/types_test.ts`
+- `M	core/test/cli/cli_eval_test.ts`
+- `M	core/test/memory/vertex_ai_memory_bank_service_test.ts`
+- `A	core/test/models/interactions_utils_sdk_alignment_test.ts`
+- `M	core/test/models/interactions_utils_test.ts`
+- `M	core/test/models/llm_request_test.ts`
+- `M	core/test/plugins/global_instruction_plugin_test.ts`
+- `M	core/test/plugins/reflect_retry_model_plugin_test.ts`
+- `M	core/test/plugins/reflect_retry_tool_plugin_test.ts`
+- `M	core/test/skills/loader_test.ts`
+- `M	core/test/tools/computer_use/computer_use_toolset_test.ts`
+- `M	core/test/utils/client_labels_test.ts`
+- `M	core/test/utils/gemini_schema_util_test.ts`
+- `M	docs/guides/README.md`
+- `M	docs/guides/a2a/index.md`
+- `M	docs/guides/integrations/langchain/index.md`
+- `M	docs/guides/integrations/models/anthropic_llm/index.md`
+- `M	docs/guides/memory/index.md`
+- `M	docs/guides/tools/openapi_tool/index.md`
+- `M	integrations/package.json`
+- `M	integrations/src/bigquery/bigquery_credentials.ts`
+- `M	integrations/src/bigquery/client.ts`
+- `M	integrations/src/bigquery/query_tool.ts`
+- `M	integrations/src/bigquery_analytics/content_parser.ts`
+- `M	integrations/src/bigquery_analytics/python_json.ts`
+- `M	integrations/src/crewai/crewai_tool.ts`
+- `M	integrations/src/index.ts`
+- `M	integrations/src/index_web.ts`
+- `M	integrations/src/langchain/langchain_tool.ts`
+- `M	integrations/src/models/anthropic_utils.ts`
+- `A	integrations/src/utils/schema_clone.ts`
+- `M	integrations/test/bigquery/bigquery_credentials_test.ts`
+- `M	integrations/test/bigquery/bigquery_metadata_and_query_tool_test.ts`
+- `M	integrations/test/bigquery_analytics/content_parser_test.ts`
+- `M	integrations/test/bigquery_analytics/python_json_test.ts`
+- `M	integrations/test/crewai/crewai_tool_test.ts`
+- `A	integrations/test/langchain/langchain_core_interop_test.ts`
+- `M	integrations/test/langchain/langchain_tool_test.ts`
+- `M	integrations/test/models/anthropic_llm_test.ts`
+- `M	integrations/test/models/anthropic_utils_test.ts`
+- `M	package-lock.json`
+- `M	samples/code_execution/agent.ts`
+- `M	samples/tools/README.md`
+- `M	samples/tools/agent.ts`
+- `M	samples/tools/openapi_tool/README.md`
