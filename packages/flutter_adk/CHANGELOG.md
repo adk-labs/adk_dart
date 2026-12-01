@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.01
+
+- Bumped package version to `2026.12.01` and dependency `adk_dart: ^2026.12.01`.
+
 ## 2026.11.29
 
 - Bumped package version to `2026.11.29` and dependency `adk_dart: ^2026.11.29`.

@@ -1,3 +1,16 @@
+## 2026.12.01
+
+- **Upstream `adk-python` Parity (`bee78e7ce..30737fa45`)**:
+  - Updated `adkPackageVersion` to `'2026.12.01'` (`adkVersion` remains `'2.15.1'`).
+  - **Compaction (`9f0ed1f83`)**: Updated `_extractPromptTokenCount` in `lib/src/apps/compaction.dart` to prefer `initial_prompt_token_count` / `initialPromptTokenCount` (falling back to `prompt_token_count` / `promptTokenCount`) so multi-hop Gemini continuations do not trigger premature token-threshold compaction, and added `initialPromptTokenCount` to `GeminiUsageMetadata`.
+  - **Models / LiteLlm (`cd867daa9`)**: Preserved empty-text signed Anthropic thinking blocks (`text: ''`, non-empty `thoughtSignature`) in `_aggregateStreamingThoughtParts` and `_contentToMessageParams` (`lib/src/models/lite_llm_message_converter.dart`) while keeping opaque signature-only parts (`text == null`) excluded.
+  - **Artifacts (`6700fc9cc`)**: Preserved `FileData.displayName` under `adkDisplayName` metadata on save and restored it on load for URI-backed artifacts across `GcsArtifactService` (in-memory & live HTTP) and `FsspecArtifactService`.
+  - **Evaluation (`0cbbe7ca4`)**: Added `AgentEvaluator.formatDetailedResultRows` in `lib/src/evaluation/agent_evaluator.dart` and wired `printDetailedResults` so `null` `score` and `threshold` values render as empty cells (`''`) without throwing or discarding evaluation results.
+  - **A2A (`a4929329c`)**: Added `A2aTaskStore`, `InMemoryA2aTaskStore`, and `BoundedA2aTaskStore` (`lib/src/a2a/utils/bounded_task_store.dart`, exported from `a2a.dart` and `adk_dart.dart`) enforcing creator-only task scoping, 1-hour terminal-state TTL (`completed`, `failed`, `canceled`, `rejected`), and 10,000-task LRU eviction; wired as the default in `toA2a` and `A2aApplication`.
+  - Verified `adk-web` remains aligned with `v1.0.8` (`4b7d11542`, `main-PJ4DBNMP.js`).
+- **Parity & Security Audit Fixes (`4ebae9f8..8146a985`)**:
+  - Hardened A2A security/wire protocol, tool auth/shell/SSRF/zip guards, code-executor sandboxes, telemetry scopes/metrics/exporters/redaction, `ModelArmor` fail-closed behavior, S3 SigV4, `VMaaS`, `AgentRegistry` revocation, `LiveKit`, `Workflow` `ToolNode` HITL/graph validation, live cache/streaming cleanup, and evaluator polarity/audio simulator parity.
+
 ## 2026.11.29
 
 - **Full `adk-python` Runtime, Engine & API Parity Audit (`bee78e7ce`)**:

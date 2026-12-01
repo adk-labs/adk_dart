@@ -22,7 +22,7 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_litertlm: ^2026.11.29
+  adk_litertlm: ^2026.12.01
 ```
 
 ## Getting Started

@@ -62,7 +62,7 @@ dart pub add adk
 
 ```yaml
 dependencies:
-  adk: ^2026.11.29
+  adk: ^2026.12.01
 ```
 
 ## 参考

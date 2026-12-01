@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.12.01
+
+- Bumped package version to `2026.12.01` and dependency `adk_dart: ^2026.12.01`.
+- **Bounded & Creator-Scoped Default A2A Task Store (`a4929329c`)**:
+  - Added `registerTaskStoreService` / `createTaskStoreService` (`memory` scheme) to `ServiceRegistry` and `createTaskStoreFromOptions` to `service_factory.dart`, returning `BoundedA2aTaskStore(InMemoryA2aTaskStore())` by default.
+  - Updated `_AdkDevWebContext` in `web_server.dart` to enforce 10,000-task LRU eviction, 1-hour terminal-state TTL, and creator-scoped isolation on `_a2aTasksByApp` (cleaning up associated updates and push configs on eviction).
+- **CLI, Deployers & Conformance Parity (`afdd869b`, `6cad120e`)**:
+  - Aligned CLI deploy pipelines (Cloud Run, Docker, GKE, Agent Engine, `_dev_deploy`) and CLI conformance runner with `adk-python`.
+
 ## 2026.11.29
 
 - Bumped package version to `2026.11.29` and dependency `adk_dart: ^2026.11.29`.
