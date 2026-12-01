@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:adk_dart/adk_dart.dart';
 import 'package:test/test.dart';
 
@@ -206,6 +208,151 @@ void main() {
           );
           expect(compacted, isTrue);
           expect(summarizer.callCount, 1);
+        },
+      );
+    });
+
+    group('LiteLlm empty-text signed thinking blocks (cd867daa9)', () {
+      test(
+        'preserves empty-text signed thinking blocks across Anthropic routes',
+        () {
+          for (final String model in <String>[
+            'anthropic/claude-4-sonnet',
+            'bedrock/anthropic.claude-sonnet-4-20250514-v1:0',
+            'vertex_ai/claude-sonnet-4@20250514',
+          ]) {
+            final Map<String, Object?> payload = LiteLlm.buildPayload(
+              LlmRequest(
+                model: model,
+                contents: <Content>[
+                  Content(
+                    role: 'model',
+                    parts: <Part>[
+                      Part(
+                        text: '',
+                        thought: true,
+                        thoughtSignature: utf8.encode('sig_empty'),
+                      ),
+                      Part.text('Final answer'),
+                    ],
+                  ),
+                ],
+              ),
+              stream: false,
+            );
+
+            final Map<String, Object?> message =
+                (payload['messages'] as List<Object?>).single
+                    as Map<String, Object?>;
+            expect(message['thinking_blocks'], <Object?>[
+              <String, Object?>{
+                'type': 'thinking',
+                'thinking': '',
+                'signature': 'sig_empty',
+              },
+            ]);
+          }
+        },
+      );
+
+      test(
+        'excludes opaque signature-only thought parts with null text from thinking_blocks',
+        () {
+          final Map<String, Object?> payload = LiteLlm.buildPayload(
+            LlmRequest(
+              model: 'anthropic/claude-4-sonnet',
+              contents: <Content>[
+                Content(
+                  role: 'model',
+                  parts: <Part>[
+                    Part(
+                      text: null,
+                      thought: true,
+                      thoughtSignature: utf8.encode('opaque_sig'),
+                    ),
+                    Part.text('Final answer'),
+                  ],
+                ),
+              ],
+            ),
+            stream: false,
+          );
+
+          final Map<String, Object?> message =
+              (payload['messages'] as List<Object?>).single
+                  as Map<String, Object?>;
+          expect(message.containsKey('thinking_blocks'), isFalse);
+          expect(message['content'], 'Final answer');
+        },
+      );
+
+      test(
+        'parses thinking_blocks with null or empty thinking text and round-trips signature',
+        () {
+          final LlmResponse parsed = LiteLlm.parseCompletionResponse(
+            <String, Object?>{
+              'model': 'anthropic/claude-4-sonnet',
+              'choices': <Object?>[
+                <String, Object?>{
+                  'finish_reason': 'stop',
+                  'message': <String, Object?>{
+                    'role': 'assistant',
+                    'thinking_blocks': <Object?>[
+                      <String, Object?>{
+                        'type': 'thinking',
+                        'thinking': null,
+                        'signature': 'sig_null_text',
+                      },
+                      <String, Object?>{
+                        'type': 'thinking',
+                        'thinking': '',
+                        'signature': 'sig_empty_text',
+                      },
+                    ],
+                    'content': 'done',
+                  },
+                },
+              ],
+              'usage': <String, Object?>{
+                'prompt_tokens': 1,
+                'completion_tokens': 2,
+                'total_tokens': 3,
+              },
+            },
+          );
+
+          final List<Part> parts = parsed.content?.parts ?? const <Part>[];
+          expect(parts, hasLength(3));
+          expect(parts[0].text, '');
+          expect(parts[0].thought, isTrue);
+          expect(parts[0].thoughtSignature, utf8.encode('sig_null_text'));
+          expect(parts[1].text, '');
+          expect(parts[1].thought, isTrue);
+          expect(parts[1].thoughtSignature, utf8.encode('sig_empty_text'));
+          expect(parts[2].text, 'done');
+
+          final Map<String, Object?> roundTrip = LiteLlm.buildPayload(
+            LlmRequest(
+              model: 'anthropic/claude-4-sonnet',
+              contents: <Content>[parsed.content!],
+            ),
+            stream: false,
+          );
+          final Map<String, Object?> msg =
+              (roundTrip['messages'] as List<Object?>).single
+                  as Map<String, Object?>;
+          expect(msg['thinking_blocks'], <Object?>[
+            <String, Object?>{
+              'type': 'thinking',
+              'thinking': '',
+              'signature': 'sig_null_text',
+            },
+            <String, Object?>{
+              'type': 'thinking',
+              'thinking': '',
+              'signature': 'sig_empty_text',
+            },
+          ]);
         },
       );
     });

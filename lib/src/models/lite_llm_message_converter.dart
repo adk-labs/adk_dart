@@ -259,11 +259,16 @@ List<Part> _aggregateStreamingThoughtParts(Iterable<Part> thoughtParts) {
       currentTexts.add(text);
     }
     if (part.thoughtSignature != null) {
+      final String? aggregatedText =
+          (currentTexts.isNotEmpty || part.text != null)
+          ? currentTexts.join()
+          : null;
       aggregated.add(
-        Part.text(
-          currentTexts.join(),
+        Part(
+          text: aggregatedText,
           thought: true,
-        ).copyWith(thoughtSignature: part.thoughtSignature),
+          thoughtSignature: List<int>.from(part.thoughtSignature!),
+        ),
       );
       currentTexts.clear();
     }
@@ -674,15 +679,15 @@ List<Map<String, Object?>> _contentToMessages(
     final List<Map<String, Object?>> thinkingBlocks = aggregatedParts
         .where(
           (Part part) =>
-              part.thoughtSignature != null &&
               part.text != null &&
-              part.text!.isNotEmpty,
+              part.thoughtSignature != null &&
+              part.thoughtSignature!.isNotEmpty,
         )
         .map(
           (Part part) => <String, Object?>{
             'type': 'thinking',
             'thinking': part.text!,
-            'signature': utf8.decode(part.thoughtSignature!),
+            'signature': _decodeThinkingBlockSignature(part.thoughtSignature!),
           },
         )
         .toList(growable: false);
@@ -1455,6 +1460,14 @@ String? _encodeThoughtSignature(List<int>? thoughtSignature) {
     return null;
   }
   return base64Encode(thoughtSignature);
+}
+
+String _decodeThinkingBlockSignature(List<int> thoughtSignature) {
+  try {
+    return utf8.decode(thoughtSignature);
+  } on FormatException {
+    return base64Encode(thoughtSignature);
+  }
 }
 
 List<int>? _extractThoughtSignatureFromToolCall(Map<String, Object?> toolCall) {
