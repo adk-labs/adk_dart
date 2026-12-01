@@ -29,7 +29,7 @@ const Set<String> _rapidSetxattrsReservedKeys = <String>{
   'timeout',
 };
 
-/// Custom-metadata key storing `InlineData.displayName`.
+/// Custom-metadata key storing `InlineData.displayName` or `FileData.displayName`.
 const String adkDisplayNameMetadataKey = 'adkDisplayName';
 
 /// Custom-metadata key marking a `Part.text(...)` artifact.
@@ -345,7 +345,7 @@ class FsspecObjectMetadata {
   /// Returns `true` if the object was saved from a `Part.text(...)`.
   bool get isText => _getReserved(adkIsTextMetadataKey) == 'true';
 
-  /// Returns the `InlineData.displayName` recorded on the object, if any.
+  /// Returns the `InlineData.displayName` or `FileData.displayName` recorded on the object, if any.
   String? get displayName {
     final String? value = _getReserved(adkDisplayNameMetadataKey);
     return (value != null && value.isNotEmpty) ? value : null;

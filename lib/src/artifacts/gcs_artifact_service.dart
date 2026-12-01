@@ -565,6 +565,10 @@ class GcsArtifactService extends BaseArtifactService {
       data = const <int>[];
       contentType = _normalizeMimeType(artifact.fileData!.mimeType);
       fileUri = _normalizeCanonicalFileUri(parsedUri);
+      final String? fileDisplayName = artifact.fileData!.displayName;
+      if (fileDisplayName != null && fileDisplayName.isNotEmpty) {
+        displayName = fileDisplayName;
+      }
     } else {
       throw InputValidationError(
         'Artifact must have either inline_data, text, or file_data.',
@@ -646,6 +650,10 @@ class GcsArtifactService extends BaseArtifactService {
       data = const <int>[];
       contentType = _normalizeMimeType(artifact.fileData!.mimeType);
       fileUri = _normalizeCanonicalFileUri(parsedUri);
+      final String? fileDisplayName = artifact.fileData!.displayName;
+      if (fileDisplayName != null && fileDisplayName.isNotEmpty) {
+        metadata[_displayNameMetadataKey] = fileDisplayName;
+      }
       metadata[_fileUriMetadataKey] = fileUri;
       if (contentType != null) {
         metadata[_fileMimeTypeMetadataKey] = contentType;
@@ -760,7 +768,13 @@ class GcsArtifactService extends BaseArtifactService {
       if (dereferenced != null) {
         return dereferenced;
       }
-      return Part.fromFileData(fileUri: fileUri, mimeType: blob.contentType);
+      return Part.fromFileData(
+        fileUri: fileUri,
+        mimeType: blob.contentType,
+        displayName: (blob.displayName?.isNotEmpty ?? false)
+            ? blob.displayName
+            : null,
+      );
     }
     if (blob.isText) {
       return Part.text(utf8.decode(blob.data, allowMalformed: true));
@@ -815,6 +829,13 @@ class GcsArtifactService extends BaseArtifactService {
 
     final Map<String, String> metadata = _asStringMap(blobMetadata['metadata']);
     final String? fileUri = _getFileUriFromMetadata(metadata);
+    final String? rawDisplayName = _asNullableString(
+      metadata[_displayNameMetadataKey],
+    );
+    final String? displayName =
+        (rawDisplayName != null && rawDisplayName.isNotEmpty)
+        ? rawDisplayName
+        : null;
     final String? blobContentType = _normalizeMimeType(
       _asNullableString(blobMetadata['contentType']),
     );
@@ -834,6 +855,7 @@ class GcsArtifactService extends BaseArtifactService {
       return Part.fromFileData(
         fileUri: _normalizeCanonicalFileUri(fileUri),
         mimeType: resolvedMimeType,
+        displayName: displayName,
       );
     }
 
@@ -856,9 +878,6 @@ class GcsArtifactService extends BaseArtifactService {
       );
     }
 
-    final String? displayName = _asNullableString(
-      metadata[_displayNameMetadataKey],
-    );
     final Part loaded = Part.fromInlineData(
       mimeType: blobContentType ?? 'application/octet-stream',
       data: mediaResponse.bodyBytes,

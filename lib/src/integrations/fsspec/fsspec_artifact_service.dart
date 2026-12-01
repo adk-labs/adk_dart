@@ -1657,6 +1657,10 @@ class FsspecArtifactService extends BaseArtifactService {
       if (fileMimeType != null && fileMimeType.isNotEmpty) {
         blobMetadata[_adkFileMimeTypeMetadataKey] = fileMimeType;
       }
+      final String? fileDisplayName = fileData.displayName;
+      if (fileDisplayName != null && fileDisplayName.isNotEmpty) {
+        blobMetadata[_adkDisplayNameMetadataKey] = fileDisplayName;
+      }
       data = const <int>[];
       contentType = (fileMimeType != null && fileMimeType.isNotEmpty)
           ? fileMimeType
@@ -1772,6 +1776,7 @@ class FsspecArtifactService extends BaseArtifactService {
       return Part.fromFileData(
         fileUri: fileUri,
         mimeType: objectMetadata.fileMimeType ?? storedContentType,
+        displayName: objectMetadata.displayName,
       );
     }
 

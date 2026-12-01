@@ -356,5 +356,212 @@ void main() {
         },
       );
     });
+
+    group('URI-backed artifact displayName preservation (6700fc9cc)', () {
+      test(
+        'GcsArtifactService in-memory preserves FileData.displayName and leaves omitted null',
+        () async {
+          final GcsArtifactService service = GcsArtifactService(
+            'test-bucket',
+            mode: GcsArtifactMode.inMemory,
+          );
+
+          final int v0 = await service.saveArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'report.pdf',
+            artifact: Part.fromFileData(
+              fileUri: 'gs://source-bucket/report.pdf',
+              mimeType: 'application/pdf',
+              displayName: 'Quarterly Report.pdf',
+            ),
+          );
+          final Part? loaded0 = await service.loadArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'report.pdf',
+            version: v0,
+          );
+          expect(loaded0?.fileData?.fileUri, 'gs://source-bucket/report.pdf');
+          expect(loaded0?.fileData?.mimeType, 'application/pdf');
+          expect(loaded0?.fileData?.displayName, 'Quarterly Report.pdf');
+
+          final int v1 = await service.saveArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'plain.txt',
+            artifact: Part.fromFileData(
+              fileUri: 'gs://source-bucket/plain.txt',
+              mimeType: 'text/plain',
+            ),
+          );
+          final Part? loaded1 = await service.loadArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'plain.txt',
+            version: v1,
+          );
+          expect(loaded1?.fileData?.fileUri, 'gs://source-bucket/plain.txt');
+          expect(loaded1?.fileData?.displayName, isNull);
+        },
+      );
+
+      test(
+        'GcsArtifactService live HTTP preserves FileData.displayName via adkDisplayName metadata',
+        () async {
+          final Map<String, Map<String, Object?>> storedObjects =
+              <String, Map<String, Object?>>{};
+          final GcsArtifactService live = GcsArtifactService(
+            'my-bucket',
+            authHeadersProvider: () async => const <String, String>{
+              'authorization': 'Bearer tok',
+            },
+            httpRequestProvider: (GcsArtifactHttpRequest req) async {
+              if (req.method == 'GET' &&
+                  req.uri.path == '/storage/v1/b/my-bucket/o') {
+                return GcsArtifactHttpResponse(
+                  statusCode: 200,
+                  bodyBytes: utf8.encode(
+                    jsonEncode(<String, Object?>{'items': <Object?>[]}),
+                  ),
+                );
+              }
+              if (req.method == 'POST' &&
+                  req.uri.path == '/upload/storage/v1/b/my-bucket/o') {
+                final String name = req.uri.queryParameters['name']!;
+                storedObjects[name] = <String, Object?>{
+                  'name': name,
+                  'contentType': req.headers['content-type'],
+                  'metadata': <String, Object?>{},
+                };
+                return GcsArtifactHttpResponse(statusCode: 200);
+              }
+              if (req.method == 'PATCH' &&
+                  req.uri.path.startsWith('/storage/v1/b/my-bucket/o/')) {
+                final String encodedName = req.uri.path.substring(
+                  '/storage/v1/b/my-bucket/o/'.length,
+                );
+                final String name = Uri.decodeComponent(encodedName);
+                final Map<String, Object?> body =
+                    jsonDecode(utf8.decode(req.bodyBytes))
+                        as Map<String, Object?>;
+                storedObjects[name]!['metadata'] = body['metadata'];
+                if (body.containsKey('contentType')) {
+                  storedObjects[name]!['contentType'] = body['contentType'];
+                }
+                return GcsArtifactHttpResponse(statusCode: 200);
+              }
+              if (req.method == 'GET' &&
+                  req.uri.path.startsWith('/storage/v1/b/my-bucket/o/')) {
+                final String encodedName = req.uri.path.substring(
+                  '/storage/v1/b/my-bucket/o/'.length,
+                );
+                final String name = Uri.decodeComponent(encodedName);
+                final Map<String, Object?>? obj = storedObjects[name];
+                if (obj == null) {
+                  return GcsArtifactHttpResponse(statusCode: 404);
+                }
+                return GcsArtifactHttpResponse(
+                  statusCode: 200,
+                  bodyBytes: utf8.encode(jsonEncode(obj)),
+                );
+              }
+              return GcsArtifactHttpResponse(statusCode: 404);
+            },
+          );
+
+          await live.saveArtifact(
+            appName: 'app',
+            userId: 'u1',
+            sessionId: 's1',
+            filename: 'doc.pdf',
+            artifact: Part.fromFileData(
+              fileUri: 'gs://other-bucket/doc.pdf',
+              mimeType: 'application/pdf',
+              displayName: 'Live Report.pdf',
+            ),
+          );
+
+          final Part? loaded = await live.loadArtifact(
+            appName: 'app',
+            userId: 'u1',
+            sessionId: 's1',
+            filename: 'doc.pdf',
+            version: 0,
+          );
+          expect(loaded?.fileData?.fileUri, 'gs://other-bucket/doc.pdf');
+          expect(loaded?.fileData?.mimeType, 'application/pdf');
+          expect(loaded?.fileData?.displayName, 'Live Report.pdf');
+        },
+      );
+
+      test(
+        'FsspecArtifactService preserves FileData.displayName on metadata-capable backends',
+        () async {
+          overrideFeatureEnabled(FeatureName.fsspecArtifactService, true);
+          addTearDown(
+            () =>
+                overrideFeatureEnabled(FeatureName.fsspecArtifactService, false),
+          );
+          final InMemoryFsspecFilesystem fs = InMemoryFsspecFilesystem(
+            protocol: const <String>['gs'],
+          );
+          final FsspecArtifactService service = FsspecArtifactService(
+            'gs://test-bucket',
+            fs: fs,
+          );
+
+          await service.saveArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'uri_with_name.pdf',
+            artifact: Part.fromFileData(
+              fileUri: 'gs://external/uri_with_name.pdf',
+              mimeType: 'application/pdf',
+              displayName: 'External Report.pdf',
+            ),
+          );
+          final Part? withName = await service.loadArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'uri_with_name.pdf',
+          );
+          expect(
+            withName?.fileData?.fileUri,
+            'gs://external/uri_with_name.pdf',
+          );
+          expect(withName?.fileData?.mimeType, 'application/pdf');
+          expect(withName?.fileData?.displayName, 'External Report.pdf');
+
+          await service.saveArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'uri_without_name.pdf',
+            artifact: Part.fromFileData(
+              fileUri: 'gs://external/uri_without_name.pdf',
+              mimeType: 'application/pdf',
+            ),
+          );
+          final Part? withoutName = await service.loadArtifact(
+            appName: 'app',
+            userId: 'user',
+            sessionId: 'sess',
+            filename: 'uri_without_name.pdf',
+          );
+          expect(
+            withoutName?.fileData?.fileUri,
+            'gs://external/uri_without_name.pdf',
+          );
+          expect(withoutName?.fileData?.displayName, isNull);
+        },
+      );
+    });
   });
 }
