@@ -589,11 +589,44 @@ class AgentEvaluator {
 
     // Parity note: Python conditionally prints tabulated metric diagnostics.
     // Dart keeps evaluation deterministic/non-verbose by default while
-    // accepting the same control surface.
+    // formatting detailed rows safely when requested so null scores/thresholds
+    // never throw or discard evaluation results.
     if (printDetailedResults) {
-      // Intentionally a no-op.
+      for (final EvalCaseResult runResult in evalCaseResults) {
+        formatDetailedResultRows(runResult: runResult);
+      }
     }
     return summaries;
+  }
+
+  /// Formats per-invocation detail rows for [runResult], rendering `null`
+  /// `score` and `threshold` values as empty strings (`''`).
+  static List<Map<String, Object?>> formatDetailedResultRows({
+    required EvalCaseResult runResult,
+  }) {
+    final List<Map<String, Object?>> rows = <Map<String, Object?>>[];
+    for (final EvalMetricResultPerInvocation perInv
+        in runResult.evalMetricResultPerInvocation) {
+      final Invocation? expected = perInv.expectedInvocation;
+      final Invocation actual = perInv.actualInvocation;
+      for (final EvalMetricResultSpec metricResult in perInv.evalMetricResults) {
+        final double? score = metricResult.score;
+        final double? threshold = metricResult.threshold;
+        rows.add(<String, Object?>{
+          'eval_status': metricResult.evalStatus.name,
+          'score': score ?? '',
+          'threshold': threshold ?? '',
+          'prompt': _contentToText(
+            expected?.userContent ?? actual.userContent,
+          ),
+          'expected_response': _contentToText(expected?.finalResponse),
+          'actual_response': _contentToText(actual.finalResponse),
+          'expected_tool_calls': _toolCallsToText(expected?.intermediateData),
+          'actual_tool_calls': _toolCallsToText(actual.intermediateData),
+        });
+      }
+    }
+    return rows;
   }
 
   static List<Map<String, Object?>> _getResultsAsRows({

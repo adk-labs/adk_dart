@@ -23,6 +23,42 @@ class _RecordingSummarizer extends BaseEventsSummarizer {
   }
 }
 
+class _EchoTestAgent extends BaseAgent {
+  _EchoTestAgent() : super(name: 'echo_test_agent');
+
+  @override
+  Stream<Event> runAsyncImpl(InvocationContext context) async* {
+    yield Event(
+      invocationId: context.invocationId,
+      author: name,
+      content: Content.modelText('pong'),
+    );
+  }
+}
+
+class _NullScoreInformationalEvaluator extends Evaluator {
+  @override
+  Future<EvaluationResult> evaluateInvocations({
+    required List<Invocation> actualInvocations,
+    List<Invocation>? expectedInvocations,
+    ConversationScenario? conversationScenario,
+  }) async {
+    return EvaluationResult(
+      overallScore: null,
+      overallEvalStatus: EvalStatus.informational,
+      perInvocationResults: actualInvocations
+          .map(
+            (Invocation inv) => PerInvocationResult(
+              actualInvocation: inv,
+              score: null,
+              evalStatus: EvalStatus.informational,
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
 void main() {
   group('Upstream 2026-12-01 parity', () {
     group('Compaction initial_prompt_token_count (9f0ed1f83)', () {
@@ -560,6 +596,131 @@ void main() {
             'gs://external/uri_without_name.pdf',
           );
           expect(withoutName?.fileData?.displayName, isNull);
+        },
+      );
+    });
+
+    group('Eval detail formatting with null score/threshold (0cbbe7ca4)', () {
+      test(
+        'formatDetailedResultRows renders null score and threshold as empty cells',
+        () {
+          final EvalCaseResult runResult = EvalCaseResult(
+            evalSetId: 'set-1',
+            evalId: 'case-1',
+            finalEvalStatus: EvalStatus.informational,
+            evalMetricResultPerInvocation: <EvalMetricResultPerInvocation>[
+              EvalMetricResultPerInvocation(
+                actualInvocation: Invocation(
+                  userContent: <String, Object?>{
+                    'role': 'user',
+                    'parts': <Object?>[
+                      <String, Object?>{'text': 'hello'},
+                    ],
+                  },
+                  finalResponse: <String, Object?>{
+                    'role': 'model',
+                    'parts': <Object?>[
+                      <String, Object?>{'text': 'world'},
+                    ],
+                  },
+                ),
+                evalMetricResults: <EvalMetricResultSpec>[
+                  EvalMetricResultSpec(
+                    metricName: 'invocation_duration_v1',
+                    score: null,
+                    threshold: null,
+                    evalStatus: EvalStatus.informational,
+                  ),
+                ],
+              ),
+            ],
+            overallEvalMetricResults: <EvalMetricResultSpec>[
+              EvalMetricResultSpec(
+                metricName: 'invocation_duration_v1',
+                score: null,
+                threshold: null,
+                evalStatus: EvalStatus.informational,
+              ),
+            ],
+          );
+
+          final List<Map<String, Object?>> rows =
+              AgentEvaluator.formatDetailedResultRows(runResult: runResult);
+          expect(rows, hasLength(1));
+          expect(rows.single['eval_status'], 'informational');
+          expect(rows.single['score'], '');
+          expect(rows.single['threshold'], '');
+          expect(rows.single['prompt'], 'hello');
+          expect(rows.single['actual_response'], 'world');
+        },
+      );
+
+      test(
+        'evaluateEvalSet with printDetailedResults: true preserves results when score or threshold is null',
+        () async {
+          final EvalSet evalSet = EvalSet(
+            evalSetId: 'set-null-detail',
+            evalCases: <EvalCase>[
+              EvalCase(
+                evalId: 'case-info',
+                conversation: <Invocation>[
+                  Invocation(
+                    userContent: <String, Object?>{
+                      'role': 'user',
+                      'parts': <Object?>[
+                        <String, Object?>{'text': 'ping'},
+                      ],
+                    },
+                    finalResponse: <String, Object?>{
+                      'role': 'model',
+                      'parts': <Object?>[
+                        <String, Object?>{'text': 'pong'},
+                      ],
+                    },
+                  ),
+                ],
+              ),
+            ],
+          );
+
+          final _EchoTestAgent agent = _EchoTestAgent();
+          final MetricEvaluatorRegistry registry = defaultMetricEvaluatorRegistry
+              .fork();
+          registry.registerEvaluator(
+            metricInfo: MetricInfo(
+              metricName: 'custom_info_metric',
+              description: 'Informational metric with null score/threshold',
+              metricValueInfo: MetricValueInfo(
+                interval: Interval(minValue: 0.0, maxValue: 1.0),
+              ),
+            ),
+            evaluatorFactory: (_) => _NullScoreInformationalEvaluator(),
+          );
+          final List<AgentEvalCaseSummary> summaries =
+              await AgentEvaluator.evaluateEvalSet(
+                rootAgent: agent,
+                evalSet: evalSet,
+                evalConfig: EvalConfig(
+                  criteria: <String, Object?>{'custom_info_metric': 0.0},
+                ),
+                numRuns: 1,
+                printDetailedResults: true,
+                metricRegistry: registry,
+              );
+
+          expect(summaries, hasLength(1));
+          expect(summaries.single.evalCaseId, 'case-info');
+          expect(summaries.single.passed, isTrue);
+          expect(
+            summaries.single.metrics
+                .where(
+                  (AgentMetricAggregate m) =>
+                      m.metricName == 'custom_info_metric',
+                )
+                .single
+                .evalStatus,
+            EvalStatus.informational,
+          );
         },
       );
     });
