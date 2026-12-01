@@ -32,6 +32,7 @@ class GeminiUsageMetadata {
   /// Creates usage metadata.
   GeminiUsageMetadata({
     this.promptTokenCount,
+    this.initialPromptTokenCount,
     this.cachedContentTokenCount,
     this.candidatesTokenCount,
     this.totalTokenCount,
@@ -46,6 +47,9 @@ class GeminiUsageMetadata {
 
   /// Number of input tokens consumed.
   final int? promptTokenCount;
+
+  /// Number of input tokens consumed in the initial hop of a multi-hop call.
+  final int? initialPromptTokenCount;
 
   /// Number of cached input tokens reused.
   final int? cachedContentTokenCount;
@@ -81,6 +85,8 @@ class GeminiUsageMetadata {
   Map<String, Object?> toJson() {
     return <String, Object?>{
       if (promptTokenCount != null) 'prompt_token_count': promptTokenCount,
+      if (initialPromptTokenCount != null)
+        'initial_prompt_token_count': initialPromptTokenCount,
       if (cachedContentTokenCount != null)
         'cached_content_token_count': cachedContentTokenCount,
       if (candidatesTokenCount != null)

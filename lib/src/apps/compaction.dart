@@ -10,6 +10,7 @@ import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../events/rewind_events.dart';
 import '../flows/llm_flows/contents.dart' as contents_flow;
+import '../models/gemini_llm_connection.dart';
 import '../sessions/base_session_service.dart';
 import '../sessions/session.dart';
 import '../telemetry/tracing.dart' as tracing;
@@ -1009,7 +1010,7 @@ int? latestPromptTokenCount({
       continue;
     }
     final int? found = _extractPromptTokenCount(event.usageMetadata);
-    if (found != null && found > 0) {
+    if (found != null) {
       final List<Event> trailingSlice = <Event>[
         ..._earlierCallsAnsweredBy(scopedEvents, i),
         ...scopedEvents.sublist(i),
@@ -1176,8 +1177,17 @@ Content? _toContent(Object? value) {
 }
 
 int? _extractPromptTokenCount(Object? usageMetadata) {
+  if (usageMetadata is GeminiUsageMetadata) {
+    return usageMetadata.initialPromptTokenCount ??
+        usageMetadata.promptTokenCount;
+  }
   if (usageMetadata is Map) {
+    // On multi-hop continuations, prompt_token_count totals input tokens across
+    // all hops; initial_prompt_token_count reports the first hop's prompt size
+    // and falls back to prompt_token_count on single-hop responses.
     final Object? raw =
+        usageMetadata['initialPromptTokenCount'] ??
+        usageMetadata['initial_prompt_token_count'] ??
         usageMetadata['promptTokenCount'] ??
         usageMetadata['prompt_token_count'];
     if (raw is int) {
