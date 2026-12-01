@@ -9,6 +9,7 @@ import '../../runners/runner.dart';
 import '../executor/a2a_agent_executor.dart';
 import '../protocol.dart';
 import 'agent_card_builder.dart';
+import 'bounded_task_store.dart';
 
 Future<AgentCard?> _loadAgentCard(Object? agentCard) async {
   if (agentCard == null) {
@@ -49,6 +50,11 @@ Future<AgentCard?> _loadAgentCard(Object? agentCard) async {
 ///
 /// When [agentCard] is not provided, this generates one from [agent] and the
 /// supplied network endpoint fields.
+///
+/// When neither [a2aTaskStore] nor [taskStore] is provided, creates a default
+/// [BoundedA2aTaskStore] that returns each task only to the user who created
+/// it, drops finished tasks an hour after they finish, and holds at most
+/// 10,000 tasks.
 Future<A2aApplication> toA2a(
   BaseAgent agent, {
   String host = 'localhost',
@@ -58,6 +64,7 @@ Future<A2aApplication> toA2a(
   Object? agentCard,
   Runner? runner,
   Map<String, A2aTask>? taskStore,
+  A2aTaskStore? a2aTaskStore,
   Object Function(Runner runner)? agentExecutorFactory,
   Map<String, A2aSecurityScheme>? securitySchemes,
   List<Map<String, List<String>>>? defaultSkillSecurity,
@@ -91,10 +98,16 @@ Future<A2aApplication> toA2a(
       ? agentExecutorFactory(resolvedRunner)
       : A2aAgentExecutor(runner: resolvedRunner);
 
+  final Map<String, A2aTask> backingTaskMap = taskStore ?? <String, A2aTask>{};
+  final A2aTaskStore resolvedTaskStore =
+      a2aTaskStore ??
+      BoundedA2aTaskStore(InMemoryA2aTaskStore(tasks: backingTaskMap));
+
   return A2aApplication(
     agentCard: finalCard,
     executor: executor,
-    taskStore: taskStore ?? <String, A2aTask>{},
+    taskStore: backingTaskMap,
+    a2aTaskStore: resolvedTaskStore,
     lifespan: lifespan,
   );
 }

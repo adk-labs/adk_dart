@@ -29,3 +29,4 @@ export 'src/a2a/logs/log_utils.dart';
 export 'src/a2a/protocol.dart';
 export 'src/a2a/utils/agent_card_builder.dart';
 export 'src/a2a/utils/agent_to_a2a.dart';
+export 'src/a2a/utils/bounded_task_store.dart';

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
@@ -11,6 +12,7 @@ import 'package:adk_dart/src/a2a/executor/a2a_agent_executor.dart';
 import 'package:meta/meta.dart';
 import 'package:adk_dart/src/a2a/protocol.dart';
 import 'package:adk_dart/src/a2a/utils/agent_card_builder.dart';
+import 'package:adk_dart/src/a2a/utils/bounded_task_store.dart';
 import 'package:adk_dart/src/agents/abort_signal.dart';
 import 'package:adk_dart/src/agents/base_agent.dart';
 import 'package:adk_dart/src/agents/live_request_queue.dart';
@@ -491,8 +493,17 @@ class _AdkDevWebContext {
     this.maxLiveMessageBytes = 16 * 1024 * 1024,
     this.liveKeepaliveTimeout = const Duration(seconds: 40),
     this.maxLiveSessions = 0,
+    double Function()? a2aTaskClock,
     Set<String>? runnersToClean,
-  }) : runnersToClean = runnersToClean ?? <String>{};
+  }) : a2aTaskClock = a2aTaskClock ?? _defaultA2aMonotonicClockSeconds,
+       runnersToClean = runnersToClean ?? <String>{};
+
+  static final Stopwatch _a2aMonotonicStopwatch = Stopwatch()..start();
+
+  static double _defaultA2aMonotonicClockSeconds() {
+    return _a2aMonotonicStopwatch.elapsedMicroseconds /
+        Duration.microsecondsPerSecond;
+  }
 
   final DevAgentRuntime runtime;
   final DevProjectConfig project;
@@ -533,6 +544,9 @@ class _AdkDevWebContext {
   final int maxLiveMessageBytes;
   final Duration liveKeepaliveTimeout;
   final int maxLiveSessions;
+  final int maxA2aTasks = BoundedA2aTaskStore.defaultMaxTasks;
+  final Duration terminalA2aTaskTtl = BoundedA2aTaskStore.defaultTerminalTaskTtl;
+  final double Function() a2aTaskClock;
   final Set<String> runnersToClean;
   int activeLiveSessions = 0;
 
@@ -551,6 +565,10 @@ class _AdkDevWebContext {
   _activeSessionRunFutures = <(String, String, String), List<Future<void>>>{};
   final Map<String, Map<String, Map<String, Object?>>> _a2aTasksByApp =
       <String, Map<String, Map<String, Object?>>>{};
+  final Map<String, LinkedHashMap<String, A2aUser>> _a2aTaskOwnersByApp =
+      <String, LinkedHashMap<String, A2aUser>>{};
+  final Map<String, LinkedHashMap<String, double>> _a2aTaskExpiriesByApp =
+      <String, LinkedHashMap<String, double>>{};
   final Map<String, Map<String, List<Map<String, Object?>>>>
   _a2aTaskUpdatesByApp = <String, Map<String, List<Map<String, Object?>>>>{};
   final Map<String, Map<String, Map<String, Object?>>> _a2aPushConfigsByApp =
@@ -1080,25 +1098,114 @@ class _AdkDevWebContext {
     }
     _runners.clear();
     _a2aTasksByApp.clear();
+    _a2aTaskOwnersByApp.clear();
+    _a2aTaskExpiriesByApp.clear();
     _a2aTaskUpdatesByApp.clear();
     _a2aPushConfigsByApp.clear();
     a2aPushQueue?.close();
     spanExporter?.shutdown();
   }
 
-  void upsertA2aTask(String appName, Map<String, Object?> task) {
+  static const Set<A2aTaskState> _terminalA2aStates = <A2aTaskState>{
+    A2aTaskState.completed,
+    A2aTaskState.failed,
+    A2aTaskState.canceled,
+    A2aTaskState.rejected,
+  };
+
+  A2aUser _effectiveA2aUser(A2aCallContext? callContext) {
+    final A2aUser? user = callContext?.user;
+    if (user != null && user.isAuthenticated) {
+      return user;
+    }
+    return A2aUser(userName: '', isAuthenticated: false);
+  }
+
+  bool _sameA2aOwner(A2aUser a, A2aUser b) {
+    return a.isAuthenticated == b.isAuthenticated && a.userName == b.userName;
+  }
+
+  void _evictA2aTasks(String appName) {
+    final LinkedHashMap<String, A2aUser>? owners = _a2aTaskOwnersByApp[appName];
+    if (owners == null) {
+      return;
+    }
+    final LinkedHashMap<String, double>? expiries =
+        _a2aTaskExpiriesByApp[appName];
+    final double now = a2aTaskClock();
+    while (expiries != null && expiries.isNotEmpty) {
+      final String firstId = expiries.keys.first;
+      if (expiries[firstId]! > now) {
+        break;
+      }
+      _dropA2aTask(appName, firstId);
+    }
+    final int limit = maxA2aTasks < 1 ? 1 : maxA2aTasks;
+    while (owners.length > limit) {
+      _dropA2aTask(appName, owners.keys.first);
+    }
+  }
+
+  void _dropA2aTask(String appName, String taskId) {
+    _a2aTaskOwnersByApp[appName]?.remove(taskId);
+    _a2aTaskExpiriesByApp[appName]?.remove(taskId);
+    _a2aTasksByApp[appName]?.remove(taskId);
+    _a2aTaskUpdatesByApp[appName]?.remove(taskId);
+    _a2aPushConfigsByApp[appName]?.remove(taskId);
+  }
+
+  void upsertA2aTask(
+    String appName,
+    Map<String, Object?> task, {
+    A2aCallContext? callContext,
+  }) {
     final String taskId = '${task['id'] ?? ''}'.trim();
     if (taskId.isEmpty) {
       return;
     }
+    final A2aUser caller = _effectiveA2aUser(callContext);
+    final LinkedHashMap<String, A2aUser> owners = _a2aTaskOwnersByApp
+        .putIfAbsent(appName, () => LinkedHashMap<String, A2aUser>());
+    final A2aUser? existingOwner = owners[taskId];
+    if (existingOwner != null && !_sameA2aOwner(existingOwner, caller)) {
+      return;
+    }
+    final A2aUser owner = existingOwner ?? caller;
+    owners.remove(taskId);
+    owners[taskId] = owner;
+
+    final LinkedHashMap<String, double> expiries = _a2aTaskExpiriesByApp
+        .putIfAbsent(appName, () => LinkedHashMap<String, double>());
+    expiries.remove(taskId);
+    final Object? statusObj = task['status'];
+    if (statusObj is Map) {
+      final A2aTaskState? state = A2aTaskState.tryParseWire(statusObj['state']);
+      if (state != null && _terminalA2aStates.contains(state)) {
+        final double ttlSeconds =
+            terminalA2aTaskTtl.inMicroseconds / Duration.microsecondsPerSecond;
+        expiries[taskId] = a2aTaskClock() + ttlSeconds;
+      }
+    }
+
     final Map<String, Map<String, Object?>> byTask = _a2aTasksByApp.putIfAbsent(
       appName,
       () => <String, Map<String, Object?>>{},
     );
     byTask[taskId] = Map<String, Object?>.from(task);
+    _evictA2aTasks(appName);
   }
 
-  Map<String, Object?>? readA2aTask(String appName, String taskId) {
+  Map<String, Object?>? readA2aTask(
+    String appName,
+    String taskId, {
+    A2aCallContext? callContext,
+  }) {
+    _evictA2aTasks(appName);
+    final A2aUser caller = _effectiveA2aUser(callContext);
+    final A2aUser? owner = _a2aTaskOwnersByApp[appName]?[taskId];
+    if (owner == null || !_sameA2aOwner(owner, caller)) {
+      return null;
+    }
     final Map<String, Map<String, Object?>>? byTask = _a2aTasksByApp[appName];
     final Map<String, Object?>? found = byTask?[taskId];
     if (found == null) {

@@ -724,5 +724,147 @@ void main() {
         },
       );
     });
+
+    group('Bounded & creator-scoped A2A task store (a4929329c)', () {
+      A2aTask makeTask(
+        String id, {
+        A2aTaskState state = A2aTaskState.submitted,
+      }) {
+        return A2aTask(
+          id: id,
+          contextId: 'ctx-$id',
+          status: A2aTaskStatus(state: state),
+        );
+      }
+
+      A2aCallContext authContext(String userName) => A2aCallContext(
+        user: A2aUser(userName: userName, isAuthenticated: true),
+      );
+
+      A2aCallContext unauthContext(String userName) => A2aCallContext(
+        user: A2aUser(userName: userName, isAuthenticated: false),
+      );
+
+      test('authenticated user can save, get, list, and delete own tasks', () async {
+        final BoundedA2aTaskStore store = BoundedA2aTaskStore(
+          InMemoryA2aTaskStore(),
+        );
+        final A2aCallContext alice = authContext('alice');
+        final A2aTask t1 = makeTask('t1');
+
+        await store.save(t1, context: alice);
+        expect((await store.get('t1', context: alice))?.id, 't1');
+        expect((await store.list(context: alice)).map((t) => t.id), <String>[
+          't1',
+        ]);
+
+        await store.delete('t1', context: alice);
+        expect(await store.get('t1', context: alice), isNull);
+        expect(await store.list(context: alice), isEmpty);
+      });
+
+      test('tasks are isolated across users and anonymous callers cannot spoof authenticated users', () async {
+        final BoundedA2aTaskStore store = BoundedA2aTaskStore(
+          InMemoryA2aTaskStore(),
+        );
+        final A2aCallContext alice = authContext('alice');
+        final A2aCallContext bob = authContext('bob');
+        final A2aCallContext spoofedAlice = unauthContext('alice');
+        final A2aCallContext anonOther = unauthContext('other');
+
+        await store.save(makeTask('alice-task'), context: alice);
+        await store.save(makeTask('anon-task'), context: null);
+
+        // Bob and unauthenticated callers (even with userName == 'alice') cannot see Alice's task.
+        expect(await store.get('alice-task', context: bob), isNull);
+        expect(await store.get('alice-task', context: spoofedAlice), isNull);
+        expect(await store.get('alice-task'), isNull);
+        expect(await store.list(context: bob), isEmpty);
+
+        // Bob cannot overwrite or delete Alice's task.
+        await store.save(
+          makeTask('alice-task', state: A2aTaskState.canceled),
+          context: bob,
+        );
+        expect(
+          (await store.get('alice-task', context: alice))?.status.state,
+          A2aTaskState.submitted,
+        );
+        await store.delete('alice-task', context: bob);
+        expect(await store.get('alice-task', context: alice), isNotNull);
+
+        // Unauthenticated callers share one anonymous scope.
+        expect((await store.get('anon-task', context: anonOther))?.id, 'anon-task');
+        expect((await store.list(context: spoofedAlice)).map((t) => t.id), <String>[
+          'anon-task',
+        ]);
+      });
+
+      test('terminal tasks expire after TTL while non-terminal tasks persist', () async {
+        double now = 100.0;
+        final BoundedA2aTaskStore store = BoundedA2aTaskStore(
+          InMemoryA2aTaskStore(),
+          clock: () => now,
+        );
+        final A2aCallContext alice = authContext('alice');
+
+        await store.save(
+          makeTask('done', state: A2aTaskState.completed),
+          context: alice,
+        );
+        await store.save(
+          makeTask('working', state: A2aTaskState.working),
+          context: alice,
+        );
+        await store.save(
+          makeTask('reopened', state: A2aTaskState.failed),
+          context: alice,
+        );
+        // Transitioning back to non-terminal clears expiry.
+        await store.save(
+          makeTask('reopened', state: A2aTaskState.working),
+          context: alice,
+        );
+
+        now += 3599.0;
+        expect(await store.get('done', context: alice), isNotNull);
+
+        now += 1.0; // Total 3600s elapsed.
+        expect(await store.get('done', context: alice), isNull);
+        expect(await store.get('working', context: alice), isNotNull);
+        expect(await store.get('reopened', context: alice), isNotNull);
+      });
+
+      test('evicts least-recently-saved task when exceeding maxTasks', () async {
+        final BoundedA2aTaskStore store = BoundedA2aTaskStore(
+          InMemoryA2aTaskStore(),
+          maxTasks: 2,
+        );
+        final A2aCallContext alice = authContext('alice');
+
+        await store.save(makeTask('t1'), context: alice);
+        await store.save(makeTask('t2'), context: alice);
+        // Refresh t1 so t2 becomes least-recently-saved.
+        await store.save(makeTask('t1'), context: alice);
+        await store.save(makeTask('t3'), context: alice);
+
+        expect(await store.get('t2', context: alice), isNull);
+        expect(await store.get('t1', context: alice), isNotNull);
+        expect(await store.get('t3', context: alice), isNotNull);
+      });
+
+      test('toA2a defaults to BoundedA2aTaskStore and preserves custom a2aTaskStore', () async {
+        final _EchoTestAgent agent = _EchoTestAgent();
+        final A2aApplication defaultApp = await toA2a(agent);
+        expect(defaultApp.a2aTaskStore, isA<BoundedA2aTaskStore>());
+
+        final InMemoryA2aTaskStore customStore = InMemoryA2aTaskStore();
+        final A2aApplication customApp = await toA2a(
+          agent,
+          a2aTaskStore: customStore,
+        );
+        expect(identical(customApp.a2aTaskStore, customStore), isTrue);
+      });
+    });
   });
 }

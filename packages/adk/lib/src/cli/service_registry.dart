@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:adk_dart/src/a2a/utils/bounded_task_store.dart';
 import 'package:adk_dart/src/artifacts/base_artifact_service.dart';
 import 'package:adk_dart/src/artifacts/file_artifact_service.dart';
 import 'package:adk_dart/src/artifacts/gcs_artifact_service.dart';
@@ -32,6 +33,8 @@ class ServiceRegistry {
       <String, ServiceFactory<BaseArtifactService>>{};
   final Map<String, ServiceFactory<BaseMemoryService>> _memoryFactories =
       <String, ServiceFactory<BaseMemoryService>>{};
+  final Map<String, ServiceFactory<A2aTaskStore>> _taskStoreFactories =
+      <String, ServiceFactory<A2aTaskStore>>{};
 
   /// Registers a session service [factory] for URI [scheme].
   void registerSessionService(
@@ -55,6 +58,14 @@ class ServiceRegistry {
     ServiceFactory<BaseMemoryService> factory,
   ) {
     _memoryFactories[scheme] = factory;
+  }
+
+  /// Registers an A2A task store [factory] for URI [scheme].
+  void registerTaskStoreService(
+    String scheme,
+    ServiceFactory<A2aTaskStore> factory,
+  ) {
+    _taskStoreFactories[scheme] = factory;
   }
 
   /// Creates a session service for [uri], or `null` when unregistered.
@@ -92,6 +103,19 @@ class ServiceRegistry {
   }) {
     final String scheme = _uriScheme(uri);
     final ServiceFactory<BaseMemoryService>? factory = _memoryFactories[scheme];
+    if (factory == null) {
+      return null;
+    }
+    return factory(uri, kwargs: kwargs);
+  }
+
+  /// Creates an A2A task store for [uri], or `null` when unregistered.
+  A2aTaskStore? createTaskStoreService(
+    String uri, {
+    Map<String, Object?>? kwargs,
+  }) {
+    final String scheme = _uriScheme(uri);
+    final ServiceFactory<A2aTaskStore>? factory = _taskStoreFactories[scheme];
     if (factory == null) {
       return null;
     }
@@ -289,6 +313,13 @@ extension on ServiceRegistry {
         location: params['location'] as String?,
         agentEngineId: params['agent_engine_id'] as String,
       );
+    });
+
+    registerTaskStoreService('memory', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      return BoundedA2aTaskStore(InMemoryA2aTaskStore());
     });
   }
 }

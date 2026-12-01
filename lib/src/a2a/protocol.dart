@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 
 import '../platform/time.dart';
+import 'utils/bounded_task_store.dart';
 
 /// HTTP header name for the A2A protocol version.
 const String a2aVersionHeader = 'A2A-Version';
@@ -865,8 +866,11 @@ class A2aApplication {
     required this.agentCard,
     required this.executor,
     required this.taskStore,
+    A2aTaskStore? a2aTaskStore,
     this.lifespan,
-  });
+  }) : a2aTaskStore =
+           a2aTaskStore ??
+           BoundedA2aTaskStore(InMemoryA2aTaskStore(tasks: taskStore));
 
   /// Agent card exposed to callers.
   AgentCard agentCard;
@@ -876,6 +880,9 @@ class A2aApplication {
 
   /// In-memory task store keyed by task ID.
   Map<String, A2aTask> taskStore;
+
+  /// Bounded, creator-scoped A2A task store interface.
+  A2aTaskStore a2aTaskStore;
 
   /// Optional lifecycle callbacks for host startup/shutdown hooks.
   A2aApplicationLifespan? lifespan;

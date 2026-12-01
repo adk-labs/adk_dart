@@ -77,6 +77,7 @@ export 'src/a2a/executor/task_result_aggregator.dart';
 export 'src/a2a/logs/log_utils.dart';
 export 'src/a2a/utils/agent_card_builder.dart';
 export 'src/a2a/utils/agent_to_a2a.dart';
+export 'src/a2a/utils/bounded_task_store.dart';
 export 'src/apps/app.dart';
 export 'src/apps/base_events_summarizer.dart';
 export 'src/apps/compaction.dart';

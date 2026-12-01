@@ -3,6 +3,7 @@ library;
 
 import 'dart:io';
 
+import 'package:adk_dart/src/a2a/utils/bounded_task_store.dart';
 import 'package:adk_dart/src/artifacts/base_artifact_service.dart';
 import 'package:adk_dart/src/artifacts/in_memory_artifact_service.dart';
 import 'package:adk_dart/src/memory/base_memory_service.dart';
@@ -310,4 +311,23 @@ BaseArtifactService createArtifactServiceFromOptions({
   } on FileSystemException {
     return InMemoryArtifactService();
   }
+}
+
+/// Creates an A2A task store from CLI/web options.
+///
+/// When [taskStoreUri] is omitted, returns a [BoundedA2aTaskStore] wrapping an
+/// [InMemoryA2aTaskStore] that scopes tasks to their creator, expires terminal
+/// tasks after 1 hour, and retains at most 10,000 tasks.
+A2aTaskStore createTaskStoreFromOptions({String? taskStoreUri}) {
+  final ServiceRegistry registry = getServiceRegistry();
+  if (taskStoreUri != null && taskStoreUri.isNotEmpty) {
+    final A2aTaskStore? store = registry.createTaskStoreService(taskStoreUri);
+    if (store == null) {
+      throw ArgumentError(
+        'Unsupported task store URI: ${redactUriForLog(taskStoreUri)}',
+      );
+    }
+    return store;
+  }
+  return BoundedA2aTaskStore(InMemoryA2aTaskStore());
 }
