@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 import '../agents/invocation_context.dart';
 import 'base_code_executor.dart';
 import 'code_execution_utils.dart';
@@ -64,6 +66,283 @@ abstract class GkeApiClient {
     required String jobName,
     required int timeoutSeconds,
   });
+}
+
+/// Pure-Dart Kubernetes Batch/v1 REST client implementing [GkeApiClient].
+class HttpGkeApiClient implements GkeApiClient {
+  /// Creates a Kubernetes REST client targeting [apiServer].
+  HttpGkeApiClient({
+    required String apiServer,
+    this.bearerToken,
+    this.bearerTokenProvider,
+    http.Client? httpClient,
+    this.pollInterval = const Duration(seconds: 2),
+  }) : apiServer = apiServer.endsWith('/')
+           ? apiServer.substring(0, apiServer.length - 1)
+           : apiServer,
+       _httpClient = httpClient;
+
+  /// Creates an [HttpGkeApiClient] from in-cluster Kubernetes environment
+  /// variables (`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`), or
+  /// returns `null` when not running inside a cluster.
+  static HttpGkeApiClient? fromEnvironment({
+    Map<String, String>? environment,
+    String serviceAccountTokenPath =
+        '/var/run/secrets/kubernetes.io/serviceaccount/token',
+    http.Client? httpClient,
+    Duration pollInterval = const Duration(seconds: 2),
+  }) {
+    final Map<String, String> env = environment ?? Platform.environment;
+    final String host = (env['KUBERNETES_SERVICE_HOST'] ?? '').trim();
+    final String port = (env['KUBERNETES_SERVICE_PORT'] ?? '').trim();
+    if (host.isEmpty || port.isEmpty) {
+      return null;
+    }
+    String? token = env['KUBERNETES_BEARER_TOKEN']?.trim();
+    if (token == null || token.isEmpty) {
+      final File tokenFile = File(serviceAccountTokenPath);
+      if (tokenFile.existsSync()) {
+        token = tokenFile.readAsStringSync().trim();
+      }
+    }
+    if (token == null || token.isEmpty) {
+      return null;
+    }
+    final String formattedHost = host.contains(':') ? '[$host]' : host;
+    return HttpGkeApiClient(
+      apiServer: 'https://$formattedHost:$port',
+      bearerToken: token,
+      httpClient: httpClient,
+      pollInterval: pollInterval,
+    );
+  }
+
+  /// Kubernetes API server base URL.
+  final String apiServer;
+
+  /// Optional static bearer token for Kubernetes API authentication.
+  final String? bearerToken;
+
+  /// Optional async bearer token provider.
+  final Future<String?> Function()? bearerTokenProvider;
+
+  /// Interval between job status polls in [watchJob].
+  final Duration pollInterval;
+
+  final http.Client? _httpClient;
+
+  Future<Map<String, String>> _buildHeaders({
+    String contentType = 'application/json',
+  }) async {
+    String? token = bearerToken?.trim();
+    if ((token == null || token.isEmpty) && bearerTokenProvider != null) {
+      token = (await bearerTokenProvider!())?.trim();
+    }
+    return <String, String>{
+      'Content-Type': contentType,
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
+  @override
+  Future<void> createCodeConfigMap({
+    required String namespace,
+    required Map<String, Object?> body,
+  }) async {
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final Uri uri = Uri.parse(
+        '$apiServer/api/v1/namespaces/${Uri.encodeComponent(namespace)}/configmaps',
+      );
+      final http.Response response = await client.post(
+        uri,
+        headers: await _buildHeaders(),
+        body: jsonEncode(body),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError(
+          'Kubernetes createCodeConfigMap failed (${response.statusCode}): '
+          '${response.body}',
+        );
+      }
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  @override
+  Future<Map<String, Object?>> createJob({
+    required String namespace,
+    required Map<String, Object?> body,
+  }) async {
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final Uri uri = Uri.parse(
+        '$apiServer/apis/batch/v1/namespaces/${Uri.encodeComponent(namespace)}/jobs',
+      );
+      final http.Response response = await client.post(
+        uri,
+        headers: await _buildHeaders(),
+        body: jsonEncode(body),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError(
+          'Kubernetes createJob failed (${response.statusCode}): '
+          '${response.body}',
+        );
+      }
+      final Object? decoded = jsonDecode(response.body);
+      return _asMap(decoded);
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  @override
+  Future<void> patchConfigMap({
+    required String namespace,
+    required String name,
+    required Map<String, Object?> body,
+  }) async {
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final Uri uri = Uri.parse(
+        '$apiServer/api/v1/namespaces/${Uri.encodeComponent(namespace)}'
+        '/configmaps/${Uri.encodeComponent(name)}',
+      );
+      final http.Response response = await client.patch(
+        uri,
+        headers: await _buildHeaders(
+          contentType: 'application/strategic-merge-patch+json',
+        ),
+        body: jsonEncode(body),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StateError(
+          'Kubernetes patchConfigMap failed (${response.statusCode}): '
+          '${response.body}',
+        );
+      }
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  @override
+  Future<GkeJobWatchResult> watchJob({
+    required String namespace,
+    required String jobName,
+    required int timeoutSeconds,
+  }) async {
+    final http.Client client = _httpClient ?? http.Client();
+    final DateTime deadline = DateTime.now().add(
+      Duration(seconds: timeoutSeconds),
+    );
+    try {
+      while (true) {
+        final Uri jobUri = Uri.parse(
+          '$apiServer/apis/batch/v1/namespaces/${Uri.encodeComponent(namespace)}'
+          '/jobs/${Uri.encodeComponent(jobName)}',
+        );
+        final http.Response jobResp = await client.get(
+          jobUri,
+          headers: await _buildHeaders(),
+        );
+        if (jobResp.statusCode < 200 || jobResp.statusCode >= 300) {
+          throw StateError(
+            'Kubernetes watchJob failed (${jobResp.statusCode}): '
+            '${jobResp.body}',
+          );
+        }
+        final Map<String, Object?> jobJson = _asMap(jsonDecode(jobResp.body));
+        final Map<String, Object?> status = _asMap(jobJson['status']);
+        final int succeeded = (status['succeeded'] as num?)?.toInt() ?? 0;
+        final int failed = (status['failed'] as num?)?.toInt() ?? 0;
+        if (succeeded >= 1) {
+          final String logs = await _fetchJobPodLogs(
+            client: client,
+            namespace: namespace,
+            jobName: jobName,
+          );
+          return GkeJobWatchResult(
+            status: GkeJobStatus.succeeded,
+            logs: logs,
+          );
+        }
+        if (failed >= 1) {
+          final String logs = await _fetchJobPodLogs(
+            client: client,
+            namespace: namespace,
+            jobName: jobName,
+          );
+          return GkeJobWatchResult(
+            status: GkeJobStatus.failed,
+            logs: logs,
+            errorMessage: 'GKE Job $jobName failed.',
+          );
+        }
+        if (!DateTime.now().isBefore(deadline)) {
+          return GkeJobWatchResult(
+            status: GkeJobStatus.timedOut,
+            errorMessage: 'Timed out waiting for GKE Job $jobName.',
+          );
+        }
+        await Future<void>.delayed(pollInterval);
+      }
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
+
+  Future<String> _fetchJobPodLogs({
+    required http.Client client,
+    required String namespace,
+    required String jobName,
+  }) async {
+    final Uri podsUri = Uri.parse(
+      '$apiServer/api/v1/namespaces/${Uri.encodeComponent(namespace)}/pods',
+    ).replace(
+      queryParameters: <String, String>{'labelSelector': 'job-name=$jobName'},
+    );
+    final http.Response podsResp = await client.get(
+      podsUri,
+      headers: await _buildHeaders(),
+    );
+    if (podsResp.statusCode < 200 || podsResp.statusCode >= 300) {
+      return '';
+    }
+    final Map<String, Object?> podsJson = _asMap(jsonDecode(podsResp.body));
+    final Object? rawItems = podsJson['items'];
+    if (rawItems is! List || rawItems.isEmpty) {
+      return '';
+    }
+    final Map<String, Object?> firstPod = _asMap(rawItems.first);
+    final Map<String, Object?> metadata = _asMap(firstPod['metadata']);
+    final String podName = _asString(metadata['name']);
+    if (podName.isEmpty) {
+      return '';
+    }
+    final Uri logUri = Uri.parse(
+      '$apiServer/api/v1/namespaces/${Uri.encodeComponent(namespace)}'
+      '/pods/${Uri.encodeComponent(podName)}/log',
+    );
+    final http.Response logResp = await client.get(
+      logUri,
+      headers: await _buildHeaders(),
+    );
+    if (logResp.statusCode < 200 || logResp.statusCode >= 300) {
+      return '';
+    }
+    return logResp.body;
+  }
 }
 
 /// Code executor that submits jobs to GKE or falls back locally.
