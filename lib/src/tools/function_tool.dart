@@ -7,6 +7,10 @@ import 'dart:developer' as developer;
 
 import '../features/_feature_registry.dart';
 import '../models/llm_request.dart';
+import '_function_reflection_stub.dart'
+    if (dart.library.mirrors) '_function_reflection_vm.dart'
+    as function_reflection;
+import '_function_reflection_types.dart';
 import 'base_tool.dart';
 import 'tool_context.dart';
 
@@ -38,10 +42,17 @@ class FunctionTool extends BaseTool {
     super.behavior,
     super.responseScheduling,
   }) : _cachedDeclaration = declaration,
+       _hasExplicitDeclaration = declaration != null,
        toolContextParamNames = _normalizeToolContextParamNames(
          toolContextParamNames,
        ),
-       super(name: name ?? 'function_tool', description: description ?? '');
+       super(
+         name:
+             name ??
+             function_reflection.reflectFunctionName(func) ??
+             'function_tool',
+         description: description ?? '',
+       );
 
   /// Target function invoked when the tool is called.
   final Function func;
@@ -55,16 +66,37 @@ class FunctionTool extends BaseTool {
   /// provided to align with user-defined function signatures.
   final List<String> toolContextParamNames;
 
+  final bool _hasExplicitDeclaration;
   FunctionDeclaration? _cachedDeclaration;
+  ReflectedFunctionSignature? _reflectedSignature;
+  bool _didReflectSignature = false;
 
-  /// Returns a simple declaration derived from [name] and [description].
+  ReflectedFunctionSignature? _ensureReflectedSignature() {
+    if (!_didReflectSignature) {
+      _didReflectSignature = true;
+      _reflectedSignature = function_reflection.reflectFunctionSignature(
+        func: func,
+        explicitName: name,
+        description: description,
+        toolContextParamNames: toolContextParamNames,
+      );
+    }
+    return _reflectedSignature;
+  }
+
+  /// Returns a declaration derived from `declaration` or VM signature reflection.
   @override
   FunctionDeclaration? getDeclaration() {
-    final FunctionDeclaration decl = _cachedDeclaration ??= FunctionDeclaration(
-      name: name,
-      description: description,
-    );
-    return decl.copyWith();
+    if (_cachedDeclaration == null) {
+      if (!_hasExplicitDeclaration) {
+        _cachedDeclaration = _ensureReflectedSignature()?.declaration;
+      }
+      _cachedDeclaration ??= FunctionDeclaration(
+        name: name,
+        description: description,
+      );
+    }
+    return _cachedDeclaration!.copyWith();
   }
 
   @override
@@ -194,6 +226,7 @@ class FunctionTool extends BaseTool {
     if (rawProps is! Map) {
       return args;
     }
+    final ReflectedFunctionSignature? reflected = _ensureReflectedSignature();
     final Map<String, dynamic> converted = Map<String, dynamic>.of(args);
     for (final MapEntry<Object?, Object?> entry in rawProps.entries) {
       final String paramName = entry.key.toString();
@@ -207,7 +240,9 @@ class FunctionTool extends BaseTool {
 
       final Object? type = propSchema['type'];
       final Object? value = converted[paramName];
-      final Object? rawEnum = propSchema['enumValues'] ?? propSchema['enum'];
+      final List<Enum>? reflectedEnum = reflected?.enumValueLookup[paramName];
+      final Object? rawEnum =
+          reflectedEnum ?? propSchema['enumValues'] ?? propSchema['enum'];
       if (rawEnum is List && value != null) {
         converted[paramName] = _coerceEnumValue(paramName, value, rawEnum);
         continue;
@@ -226,9 +261,11 @@ class FunctionTool extends BaseTool {
         }
       } else if (type == 'array') {
         final Object? items = propSchema['items'];
-        final Object? rawItemEnum = items is Map
-            ? (items['enumValues'] ?? items['enum'])
-            : null;
+        final List<Enum>? reflectedItemEnum =
+            reflected?.itemEnumValueLookup[paramName];
+        final Object? rawItemEnum =
+            reflectedItemEnum ??
+            (items is Map ? (items['enumValues'] ?? items['enum']) : null);
         if (rawItemEnum is List && value is Iterable) {
           final List<Object?> coercedItems = <Object?>[];
           final List<Object?> invalidItems = <Object?>[];
@@ -488,7 +525,13 @@ class FunctionTool extends BaseTool {
     final Object? activeStream = _extractActiveInputStream(toolContext);
     final List<Map<Symbol, Object?>> toolContextNamedVariants =
         _toolContextNamedVariants(toolContext);
+    final InvocationPlan? reflectedPlan = _buildReflectedInvocationPlan(
+      args: args,
+      toolContext: toolContext,
+      activeStream: activeStream,
+    );
     final List<InvocationPlan> plans = <InvocationPlan>[
+      ?reflectedPlan,
       if (activeStream != null) ...<InvocationPlan>[
         for (final Map<Symbol, Object?> variant in toolContextNamedVariants)
           InvocationPlan(
@@ -555,6 +598,68 @@ class FunctionTool extends BaseTool {
       'Failed to invoke function tool `$name` with args `$args`: '
       '$lastInvocationError',
     );
+  }
+
+  InvocationPlan? _buildReflectedInvocationPlan({
+    required Map<String, dynamic> args,
+    required ToolContext? toolContext,
+    required Object? activeStream,
+  }) {
+    final ReflectedFunctionSignature? reflected = _ensureReflectedSignature();
+    if (reflected == null) {
+      return null;
+    }
+    final List<Object?> positional = <Object?>[];
+    final Map<Symbol, Object?> named = <Symbol, Object?>{};
+    bool hitMissingOptionalPositional = false;
+
+    for (final ReflectedParameter param in reflected.parameters) {
+      if (param.isToolContext) {
+        if (param.isNamed) {
+          if (toolContext != null) {
+            named[Symbol(param.name)] = toolContext;
+          }
+        } else if (!hitMissingOptionalPositional) {
+          if (toolContext != null || !param.isRequired) {
+            positional.add(toolContext);
+          } else {
+            hitMissingOptionalPositional = true;
+          }
+        }
+        continue;
+      }
+
+      if (param.isInputStream) {
+        if (param.isNamed) {
+          if (activeStream != null) {
+            named[Symbol(param.name)] = activeStream;
+          }
+        } else if (!hitMissingOptionalPositional) {
+          if (activeStream != null) {
+            positional.add(activeStream);
+          } else if (!param.isRequired) {
+            hitMissingOptionalPositional = true;
+          }
+        }
+        continue;
+      }
+
+      if (param.isNamed) {
+        if (args.containsKey(param.name)) {
+          named[Symbol(param.name)] = args[param.name];
+        }
+      } else if (!hitMissingOptionalPositional) {
+        if (args.containsKey(param.name)) {
+          positional.add(args[param.name]);
+        } else if (!param.isRequired) {
+          hitMissingOptionalPositional = true;
+        } else {
+          positional.add(null);
+        }
+      }
+    }
+
+    return InvocationPlan(positional: positional, named: named);
   }
 
   Map<Symbol, Object?> _namedArgs(Map<String, dynamic> args) {

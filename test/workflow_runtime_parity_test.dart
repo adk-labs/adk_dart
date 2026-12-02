@@ -2955,7 +2955,7 @@ void main() {
       final FunctionTool tool = FunctionTool(
         name: 'needs_args',
         description: 'Requires map args.',
-        func: ({required String value}) => value,
+        func: ({required String value, required int count}) => '$value:$count',
       );
       final Workflow workflow = Workflow(
         name: 'tool_node_input',
