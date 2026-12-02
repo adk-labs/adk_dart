@@ -12,7 +12,7 @@ ADK Dart 코어 런타임을 위한 Flutter 파사드 패키지 및 완성형 UI
 - **완성형 UI Kit**: 대화창, 개발자 스튜디오, I/O 로거, 툴 인스펙터, 구조화 데이터 뷰어, 워크플로우 진행률 바, 음성 인터랙션 위젯 제공.
 - **플러그앤플레이 세션 영구화**: `SharedPreferences`, `FlutterSecureStorage`, SQLite, Hive 등과 2줄로 연동되는 `AdkStorageSessionService`.
 - **코어 런타임**:
-  - `Agent` / `LlmAgent` (Gemini `gemini-2.5-flash`, 로컬 `LiteLlm` Ollama/LM Studio)
+  - `Agent` / `LlmAgent` (Gemini `gemini-3.8-flash`, 로컬 `LiteLlm` Ollama/LM Studio)
   - 워크플로우: `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `ManagedAgent`
   - 도구(Tools): `FunctionTool`, `AgentTool`, `McpToolset` (Streamable HTTP), `SkillToolset`
   - 정보 검색: `UrlContextTool`, `VertexAiSearchTool`, `VertexRagRetrievalTool`
@@ -52,7 +52,7 @@ class MyApp extends StatelessWidget {
     // 1. AI 에이전트 정의
     final agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       instruction: '친절하고 똑똑한 Flutter 어시스턴트입니다.',
     );
 
@@ -250,8 +250,8 @@ AdkTheme(
 | **`AdkInterruptBanner`** | 도구 또는 워크플로우 승인/입력 대기 상태를 알리는 실시간 인터럽트 배너 | `AdkInterruptBanner(toolName: 'transfer_funds', onResume: ...);` |
 | **`AdkInterruptCard`** | 도구 인자 JSON, 입력 폼, 승인/거부/재개 액션을 제공하는 대화형 카드 | `AdkInterruptCard(toolName: 'verify_otp', requiresInput: true, onResume: ...);` |
 | **`AdkCascadeLiveBar`** | 실시간 음성/멀티모달 스트리밍 바 (오디오 파형 시각화, 마이크 토글, 끼어들기 감지) | `AdkCascadeLiveBar(isListening: true, partialTranscript: '...');` |
-| **`AdkModelConsultBadge`**| 상위 조언자 모델 자문 여부 및 잔여 턴 예산을 보여주는 컴팩트 칩 | `AdkModelConsultBadge(advisorModel: 'gemini-2.5-pro', turnCount: 2, turnBudget: 3);` |
-| **`AdkEscalationCard`** | 조언자 모델의 심층 분석 추론, 응답 내용, 예산 소진 게이지 확장 카드 | `AdkEscalationCard(advisorModel: 'gemini-2.5-pro', escalationReason: '...', turnCount: 2);` |
+| **`AdkModelConsultBadge`**| 상위 조언자 모델 자문 여부 및 잔여 턴 예산을 보여주는 컴팩트 칩 | `AdkModelConsultBadge(advisorModel: 'gemini-3.1-pro-preview', turnCount: 2, turnBudget: 3);` |
+| **`AdkEscalationCard`** | 조언자 모델의 심층 분석 추론, 응답 내용, 예산 소진 게이지 확장 카드 | `AdkEscalationCard(advisorModel: 'gemini-3.1-pro-preview', escalationReason: '...', turnCount: 2);` |
 | **`AdkClassifierCard`** | 분류 결정 라우트, 신뢰도 점수, 후보별 확률 분포를 표시하는 카드 | `AdkClassifierCard(selectedRoute: 'billing', confidence: 0.94, probabilities: {...});` |
 | **`AdkWorkflowGraphView`**| ADK `Workflow` 및 분기형 파이프라인의 DAG 실행 그래프/플로우차트 뷰어 | `AdkWorkflowGraphView(nodes: nodes, edges: edges, onNodeTap: ...);` |
 | **`AdkUsageMonitorCard`** | 세션/턴 토큰 사용량 대시보드 카드 (카테고리별 스택 바, 캐시 적중률, 지연 시간, USD 예상 비용) | `AdkUsageMonitorCard(usage: ctrl.sessionTokenUsage, turnCount: ctrl.turnCount);` |

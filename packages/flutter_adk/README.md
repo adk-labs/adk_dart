@@ -12,7 +12,7 @@ Flutter facade package and turnkey UI Kit for the ADK Dart core runtime.
 - **Turnkey UI Kit**: Complete suite of AI chat, developer studio, logger, tool inspectors, workflow progress bars, and voice interaction widgets.
 - **Pluggable Persistence**: 2-line storage adapters (`AdkStorageSessionService`) for `SharedPreferences`, `FlutterSecureStorage`, SQLite, and Hive.
 - **Core Runtime**:
-  - `Agent` / `LlmAgent` (Gemini `gemini-2.5-flash`, local `LiteLlm` Ollama/LM Studio)
+  - `Agent` / `LlmAgent` (Gemini `gemini-3.8-flash`, local `LiteLlm` Ollama/LM Studio)
   - Workflows: `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `ManagedAgent`
   - Tools: `FunctionTool`, `AgentTool`, `McpToolset` (Streamable HTTP), `SkillToolset`
   - Retrieval: `UrlContextTool`, `VertexAiSearchTool`, `VertexRagRetrievalTool`
@@ -52,7 +52,7 @@ class MyApp extends StatelessWidget {
     // 1. Define your AI Agent
     final agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.8-flash',
       instruction: 'You are a helpful and friendly Flutter assistant.',
     );
 
@@ -250,8 +250,8 @@ AdkTheme(
 | **`AdkInterruptBanner`** | Real-time notification banner indicating an agent tool or workflow pause requiring user review. | `AdkInterruptBanner(toolName: 'transfer_funds', onResume: ...);` |
 | **`AdkInterruptCard`** | Interactive card displaying tool arguments JSON, input field, and resume/cancel actions. | `AdkInterruptCard(toolName: 'verify_otp', requiresInput: true, onResume: ...);` |
 | **`AdkCascadeLiveBar`** | Real-time multimodal streaming bar with speech waveform visualizer, mic toggle, and barge-in badge. | `AdkCascadeLiveBar(isListening: true, partialTranscript: '...');` |
-| **`AdkModelConsultBadge`**| Compact chip indicating advisor model consultation and remaining turn budget. | `AdkModelConsultBadge(advisorModel: 'gemini-2.5-pro', turnCount: 2, turnBudget: 3);` |
-| **`AdkEscalationCard`** | Expandable card displaying advisor reasoning, response output, and budget progress bars. | `AdkEscalationCard(advisorModel: 'gemini-2.5-pro', escalationReason: '...', turnCount: 2);` |
+| **`AdkModelConsultBadge`**| Compact chip indicating advisor model consultation and remaining turn budget. | `AdkModelConsultBadge(advisorModel: 'gemini-3.1-pro-preview', turnCount: 2, turnBudget: 3);` |
+| **`AdkEscalationCard`** | Expandable card displaying advisor reasoning, response output, and budget progress bars. | `AdkEscalationCard(advisorModel: 'gemini-3.1-pro-preview', escalationReason: '...', turnCount: 2);` |
 | **`AdkClassifierCard`** | Decision breakdown card showing selected route, confidence score, and candidate probabilities. | `AdkClassifierCard(selectedRoute: 'billing', confidence: 0.94, probabilities: {...});` |
 | **`AdkWorkflowGraphView`**| Flowchart and DAG execution graph viewer for ADK `Workflow` and branching pipelines. | `AdkWorkflowGraphView(nodes: nodes, edges: edges, onNodeTap: ...);` |
 | **`AdkUsageMonitorCard`** | Session & turn token usage dashboard with stacked category bar, cache hit ratio, latency, and USD cost estimator. | `AdkUsageMonitorCard(usage: ctrl.sessionTokenUsage, turnCount: ctrl.turnCount);` |

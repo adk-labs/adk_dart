@@ -333,7 +333,7 @@ import 'package:adk_dart/adk_dart.dart';
 Future<void> main() async {
   final Agent agent = Agent(
     name: 'assistant',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     instruction: 'You are a concise, helpful assistant.',
   );
 
@@ -398,7 +398,7 @@ final FunctionTool weatherTool = FunctionTool(
 
 final Agent weatherAgent = Agent(
   name: 'weather_agent',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
   instruction: 'Use get_weather when the user asks about the weather.',
   tools: <Object>[weatherTool],
 );
@@ -435,14 +435,14 @@ import 'package:adk_dart/adk_dart.dart';
 
 final LlmAgent writer = LlmAgent(
   name: 'writer',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
   instruction: 'Draft a short paragraph on the requested topic.',
   outputKey: 'draft',
 );
 
 final LlmAgent reviewer = LlmAgent(
   name: 'reviewer',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
   instruction: 'Polish the following draft into 2 crisp bullets:\n{draft}',
 );
 
@@ -465,7 +465,7 @@ final McpToolset mcpToolset = McpToolset(
 
 final Agent mcpAgent = Agent(
   name: 'mcp_agent',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
   instruction: 'Use the connected MCP tools to help the user.',
   tools: <Object>[mcpToolset],
 );
