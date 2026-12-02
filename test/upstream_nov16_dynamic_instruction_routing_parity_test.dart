@@ -95,7 +95,7 @@ void main() {
       expect(
         getFeatureConfig(FeatureName.eventarcToolConfig),
         isA<FeatureConfig>()
-            .having((FeatureConfig c) => c.stage, 'stage', FeatureStage.experimental)
+            .having((FeatureConfig c) => c.stage, 'stage', FeatureStage.stable)
             .having((FeatureConfig c) => c.defaultOn, 'defaultOn', isTrue),
       );
       expect(

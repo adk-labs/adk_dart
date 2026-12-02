@@ -6,7 +6,6 @@ import 'dart:collection';
 import 'dart:io';
 
 import '../../agents/readonly_context.dart';
-import '../../features/_feature_registry.dart';
 import '../../platform/time.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
@@ -304,7 +303,6 @@ class EventarcToolset extends BaseToolset {
     EventarcToolConfig? toolConfig,
     this.publishInvoker,
   }) : toolConfig = toolConfig ?? const EventarcToolConfig() {
-    isFeatureEnabled(FeatureName.eventarcToolset);
     _tools.add(
       GoogleTool(
         func: message_tool.publishMessage,
@@ -350,8 +348,6 @@ class EventarcToolset extends BaseToolset {
 
   @override
   Future<List<BaseTool>> getTools({ReadonlyContext? readonlyContext}) async {
-    isFeatureEnabled(FeatureName.eventarcToolset);
-
     return _tools
         .where((GoogleTool tool) => isToolSelected(tool, readonlyContext))
         .toList();

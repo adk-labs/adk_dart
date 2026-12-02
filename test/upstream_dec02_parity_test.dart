@@ -175,5 +175,43 @@ void main() {
         },
       );
     });
+
+    group('EventarcToolset & EventarcToolConfig stable promotion (e35763142)', () {
+      test('feature registry marks eventarcToolConfig and eventarcToolset stable', () {
+        expect(
+          getFeatureConfig(FeatureName.eventarcToolConfig)?.stage,
+          FeatureStage.stable,
+        );
+        expect(
+          getFeatureConfig(FeatureName.eventarcToolConfig)?.defaultOn,
+          isTrue,
+        );
+        expect(
+          getFeatureConfig(FeatureName.eventarcToolset)?.stage,
+          FeatureStage.stable,
+        );
+        expect(
+          getFeatureConfig(FeatureName.eventarcToolset)?.defaultOn,
+          isTrue,
+        );
+      });
+
+      test('EventarcToolset and EventarcToolConfig work even when feature override is disabled', () async {
+        overrideFeatureEnabled(FeatureName.eventarcToolset, false);
+        overrideFeatureEnabled(FeatureName.eventarcToolConfig, false);
+        addTearDown(() {
+          overrideFeatureEnabled(FeatureName.eventarcToolset, true);
+          overrideFeatureEnabled(FeatureName.eventarcToolConfig, true);
+        });
+
+        const EventarcToolConfig config = EventarcToolConfig(
+          projectId: 'proj-1',
+        );
+        final EventarcToolset toolset = EventarcToolset(toolConfig: config);
+        final List<BaseTool> tools = await toolset.getTools();
+        expect(tools, isNotEmpty);
+        expect(tools.first.name, 'publish_message');
+      });
+    });
   });
 }

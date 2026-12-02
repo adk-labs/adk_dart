@@ -321,11 +321,11 @@ final Map<FeatureName, FeatureConfig> _featureRegistry =
         defaultOn: true,
       ),
       FeatureName.eventarcToolConfig: const FeatureConfig(
-        FeatureStage.experimental,
+        FeatureStage.stable,
         defaultOn: true,
       ),
       FeatureName.eventarcToolset: const FeatureConfig(
-        FeatureStage.experimental,
+        FeatureStage.stable,
         defaultOn: true,
       ),
       FeatureName.fallbackModel: const FeatureConfig(
