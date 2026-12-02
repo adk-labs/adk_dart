@@ -1,89 +1,243 @@
 # ADK Python Daily Change Report
 
-- Date (UTC): 2026-12-01
+- Date (UTC): 2026-12-02
 - Source: `google/adk-python`
-- Latest SHA: `30737fa45f087c4aaf4a1678b09bffd74779e278`
-- Previous SHA: `bee78e7ce1bc1bfd16cccb0d0f8190ca6d401871`
+- Latest SHA: `36873b39e918038814f7ad615868f471541d269d`
+- Previous SHA: `30737fa45f087c4aaf4a1678b09bffd74779e278`
 
 ## Summary
 
-- New commits: 9
+- New commits: 12
 
 ## Commits
 
-- [30737fa4](https://github.com/google/adk-python/commit/30737fa45f087c4aaf4a1678b09bffd74779e278) chore: Update dataclasses to be more consistent (Matthew Tang, 2026-11-30)
-- [6700fc9c](https://github.com/google/adk-python/commit/6700fc9cc2e3b017e585e9fb6cbd253d568d7c9f) fix(artifacts): preserve display names for URI-backed artifacts (Twiink, 2026-11-30)
-- [cd867daa](https://github.com/google/adk-python/commit/cd867daa9b817967f5276dbba51a61062ba2e2fc) fix: preserve empty-text signed thinking blocks in LiteLlm (George Weale, 2026-11-30)
-- [2ab3d63c](https://github.com/google/adk-python/commit/2ab3d63c878ef032d3450d5d9401ea6fe4e4e285) test(cli): stop deploy tests leaving a fake agentplatform in the shim (George Weale, 2026-11-30)
-- [9f0ed1f8](https://github.com/google/adk-python/commit/9f0ed1f8316627df29903ce64553f4ca8f0bfd2a) fix(compaction): use initial_prompt_token_count for token-threshold checks (Google Team Member, 2026-11-30)
-- [a4929329](https://github.com/google/adk-python/commit/a4929329cdcbb9d3a5224425cbe2aaf6dfd86ee1) fix: limit the default A2A task store and scope tasks to their creator (George Weale, 2026-11-30)
-- [ea8927ee](https://github.com/google/adk-python/commit/ea8927ee9b6d7987d26961f20b153404e40e43a4) test(telemetry): mock _fetch_project in _gcp_resource too (Jason Zhang, 2026-11-30)
-- [d1d78328](https://github.com/google/adk-python/commit/d1d7832839f922d411c1f61ef680970b93f6da8e) refactor(auth): use X | None, X | Y, and builtin generics in type hints (Yuhan Gao, 2026-11-29)
-- [0cbbe7ca](https://github.com/google/adk-python/commit/0cbbe7ca4bcfe4b91391e7a63e7d75855c25deca) fix(eval): stop detail printing from discarding the eval result (Vishal Bulbule, 2026-11-29)
+- [36873b39](https://github.com/google/adk-python/commit/36873b39e918038814f7ad615868f471541d269d) docs(skills): update the bigquery-ai-ml skill (Google Team Member, 2026-12-01)
+- [460288fc](https://github.com/google/adk-python/commit/460288fc1055a6fc806ee5f093ccbc44b1643ad7) refactor(live): use X | None, X | Y, and builtin generics in type hints (Yuhan Gao, 2026-12-01)
+- [e90308ed](https://github.com/google/adk-python/commit/e90308ed988bedcf4ba41742eac81886161ea9a5) refactor(integrations): use X | None, X | Y, and builtin generics in type hints (Yuhan Gao, 2026-12-01)
+- [b72f4669](https://github.com/google/adk-python/commit/b72f46698c41d43d4fa552e4ecf35aa85e72725b) fix: reject paths that escape remote sandbox workspaces (xxwtiancai, 2026-12-01)
+- [396291a7](https://github.com/google/adk-python/commit/396291a7af68f1e6cc97c74c7874b383c1db8da6) refactor(tools/openapi): align TypeHintHelper.get_type_hint() with builtin generics (Yuhan Gao, 2026-12-01)
+- [63fa9dea](https://github.com/google/adk-python/commit/63fa9dead3a2c4770c0fd659f993d5508224d12f) refactor(utils): drop leading underscore from shared _sync_runner and _callable_utils helpers (Yuhan Gao, 2026-12-01)
+- [a7a1f24f](https://github.com/google/adk-python/commit/a7a1f24f552fc036e0fc927a9179fb47abdf0e9c) refactor(events): rename _NodePathBuilder to NodePathBuilder (Yuhan Gao, 2026-12-01)
+- [0304f47c](https://github.com/google/adk-python/commit/0304f47c1b084fc893d5f630dfc72d3236f10224) refactor(tools): use X | None, X | Y, and builtin generics in type hints (Yuhan Gao, 2026-12-01)
+- [62a488d3](https://github.com/google/adk-python/commit/62a488d302aed614e82f39f1be036577191d2d27) feat(scripts): flag imports of another module's private names (Yuhan Gao, 2026-12-01)
+- [e3576314](https://github.com/google/adk-python/commit/e357631427bfe8b354a3a992dbe4233681b15714) feat(features): promote the Eventarc toolset and its config to stable (Xuan Yang, 2026-12-01)
+- [3b4c72e9](https://github.com/google/adk-python/commit/3b4c72e99f5c81638fd9204624e68f23b6d4adc0) fix: save each image of a code execution response as its own artifact (Atul Joshi, 2026-12-01)
+- [5a3f7931](https://github.com/google/adk-python/commit/5a3f7931c94d4198adda3f43ed86bab3c3f3242c) fix: clear strict mypy errors in auth and OpenAPI tools (George Weale, 2026-12-01)
 
 ## Changed Files
 
-- `M	docs/guides/a2a/utils/agent_to_a2a/index.md`
-- `M	docs/guides/cli/fast_api/index.md`
-- `A	src/google/adk/a2a/utils/_bounded_task_store.py`
-- `M	src/google/adk/a2a/utils/agent_to_a2a.py`
-- `M	src/google/adk/apps/compaction.py`
-- `M	src/google/adk/artifacts/gcs_artifact_service.py`
-- `M	src/google/adk/auth/auth_credential.py`
-- `M	src/google/adk/auth/auth_schemes.py`
-- `M	src/google/adk/auth/auth_tool.py`
+- `M	.agents/skills/adk-debug/references/failure-modes.md`
+- `M	.agents/skills/adk-style/SKILL.md`
+- `M	.agents/skills/adk-style/references/typing.md`
+- `M	docs/guides/features/feature_registry/index.md`
+- `M	docs/guides/integrations/daytona/daytona_environment/index.md`
+- `M	docs/guides/integrations/e2b/e2b_environment/index.md`
+- `M	docs/guides/integrations/vmaas/agent_engine_environment/index.md`
+- `M	scripts/compliance_checks.py`
+- `A	scripts/private_name_import_allowlist.txt`
+- `M	src/google/adk/a2a/executor/utils.py`
+- `M	src/google/adk/agents/_agent_router.py`
+- `M	src/google/adk/agents/base_agent.py`
+- `M	src/google/adk/agents/invocation_context.py`
+- `M	src/google/adk/auth/auth_handler.py`
 - `M	src/google/adk/auth/credential_manager.py`
-- `M	src/google/adk/auth/credential_service/base_credential_service.py`
 - `M	src/google/adk/auth/credential_service/in_memory_credential_service.py`
 - `M	src/google/adk/auth/credential_service/session_state_credential_service.py`
-- `M	src/google/adk/auth/exchanger/base_credential_exchanger.py`
-- `M	src/google/adk/auth/exchanger/credential_exchanger_registry.py`
-- `M	src/google/adk/auth/exchanger/oauth2_credential_exchanger.py`
-- `M	src/google/adk/auth/oauth2_credential_util.py`
-- `M	src/google/adk/auth/oauth2_discovery.py`
-- `M	src/google/adk/auth/refresher/base_credential_refresher.py`
-- `M	src/google/adk/auth/refresher/credential_refresher_registry.py`
-- `M	src/google/adk/auth/refresher/oauth2_credential_refresher.py`
-- `M	src/google/adk/cli/fast_api.py`
-- `M	src/google/adk/cli/service_registry.py`
-- `M	src/google/adk/cli/utils/service_factory.py`
-- `M	src/google/adk/code_executors/base_code_executor.py`
-- `M	src/google/adk/evaluation/agent_evaluator.py`
+- `M	src/google/adk/cli/agent_test_runner.py`
+- `M	src/google/adk/environment/_base_environment.py`
+- `M	src/google/adk/evaluation/custom_metric_evaluator.py`
+- `M	src/google/adk/evaluation/local_eval_service.py`
+- `M	src/google/adk/events/_node_path_builder.py`
 - `M	src/google/adk/events/event.py`
-- `M	src/google/adk/events/event_actions.py`
-- `M	src/google/adk/events/ui_widget.py`
-- `M	src/google/adk/integrations/fsspec/_backends.py`
+- `M	src/google/adk/features/_feature_registry.py`
+- `M	src/google/adk/flows/llm_flows/context/_contents.py`
+- `M	src/google/adk/flows/llm_flows/extensions/_code_execution.py`
+- `M	src/google/adk/flows/llm_flows/functions.py`
+- `M	src/google/adk/flows/llm_flows/tools/_thread_pool.py`
+- `M	src/google/adk/integrations/agent_identity/gcp_auth_provider_scheme.py`
+- `M	src/google/adk/integrations/agent_registry/agent_registry.py`
+- `M	src/google/adk/integrations/bigquery/_bigquery_tool.py`
+- `M	src/google/adk/integrations/bigquery/bigquery_toolset.py`
+- `M	src/google/adk/integrations/bigquery/client.py`
+- `M	src/google/adk/integrations/bigquery/config.py`
+- `M	src/google/adk/integrations/bigquery/query_tool.py`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/SKILL.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_agg.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_causal_effect.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_detect_anomalies.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_forecast.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_generate.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_generate_embedding.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_generate_table.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_key_drivers.md`
+- `A	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ai_predict.md`
+- `A	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/ml_describe_data.md`
+- `M	src/google/adk/integrations/bigquery/skills/bigquery-ai-ml/references/remote_models.md`
+- `M	src/google/adk/integrations/cloud_run/_cloud_run_sandbox_code_executor.py`
+- `M	src/google/adk/integrations/daytona/_daytona_environment.py`
+- `M	src/google/adk/integrations/e2b/_e2b_environment.py`
+- `M	src/google/adk/integrations/eleven_labs/_client.py`
+- `M	src/google/adk/integrations/eleven_labs/_stt.py`
+- `M	src/google/adk/integrations/eleven_labs/_tts.py`
+- `M	src/google/adk/integrations/eventarc/_config.py`
+- `M	src/google/adk/integrations/eventarc/_eventarc_toolset.py`
+- `M	src/google/adk/integrations/firestore/firestore_memory_service.py`
+- `M	src/google/adk/integrations/firestore/firestore_session_service.py`
 - `M	src/google/adk/integrations/fsspec/_fsspec_artifact_service.py`
-- `M	src/google/adk/models/cache_metadata.py`
-- `M	src/google/adk/models/lite_llm.py`
-- `M	src/google/adk/models/llm_response.py`
-- `M	src/google/adk/plugins/_callback_helpers.py`
-- `M	src/google/adk/plugins/auto_tracing_plugin.py`
-- `M	src/google/adk/plugins/base_plugin.py`
-- `M	src/google/adk/plugins/context_filter_plugin.py`
-- `M	src/google/adk/plugins/global_instruction_plugin.py`
-- `M	src/google/adk/plugins/logging_plugin.py`
-- `M	src/google/adk/plugins/multimodal_tool_results_plugin.py`
-- `M	src/google/adk/plugins/plugin_manager.py`
-- `M	src/google/adk/plugins/reflect_retry_tool_plugin.py`
-- `M	src/google/adk/plugins/save_files_as_artifacts_plugin.py`
-- `M	src/google/adk/sessions/session.py`
-- `M	src/google/adk/tools/tool_confirmation.py`
-- `M	tests/unittests/a2a/utils/test_agent_to_a2a.py`
-- `A	tests/unittests/a2a/utils/test_bounded_task_store.py`
-- `M	tests/unittests/apps/test_compaction.py`
-- `M	tests/unittests/artifacts/test_artifact_service.py`
-- `M	tests/unittests/auth/exchanger/test_credential_exchanger_registry.py`
-- `M	tests/unittests/auth/test_oauth2_credential_util.py`
-- `M	tests/unittests/auth/test_toolset_auth.py`
-- `M	tests/unittests/cli/test_service_registry.py`
-- `M	tests/unittests/cli/utils/test_cli_deploy.py`
-- `M	tests/unittests/cli/utils/test_cli_deploy_ignore.py`
-- `M	tests/unittests/cli/utils/test_service_factory.py`
-- `M	tests/unittests/evaluation/test_agent_evaluator.py`
+- `M	src/google/adk/integrations/langchain/langchain_tool.py`
+- `M	src/google/adk/integrations/livekit/_livekit_call.py`
+- `M	src/google/adk/integrations/livekit/_livekit_runner.py`
+- `M	src/google/adk/integrations/livekit/_livekit_toolset.py`
+- `M	src/google/adk/integrations/livekit/_transcripts.py`
+- `M	src/google/adk/integrations/model_armor/_config.py`
+- `M	src/google/adk/integrations/model_armor/_plugin.py`
+- `M	src/google/adk/integrations/oci/_oci_genai_llm.py`
+- `M	src/google/adk/integrations/openai/_openai_common.py`
+- `M	src/google/adk/integrations/opensandbox/_opensandbox_environment.py`
+- `M	src/google/adk/integrations/parameter_manager/parameter_client.py`
+- `M	src/google/adk/integrations/redis/_config.py`
+- `M	src/google/adk/integrations/redis/_redis_session_service.py`
+- `M	src/google/adk/integrations/secret_manager/secret_client.py`
+- `M	src/google/adk/integrations/vmaas/_agent_engine_environment.py`
+- `M	src/google/adk/integrations/vmaas/sandbox_client.py`
+- `M	src/google/adk/integrations/vmaas/sandbox_computer.py`
+- `M	src/google/adk/live/_active_background_tool.py`
+- `M	src/google/adk/live/_active_streaming_tool.py`
+- `M	src/google/adk/live/_cascade_live.py`
+- `M	src/google/adk/live/_cascade_live_connection.py`
+- `M	src/google/adk/live/_cascade_live_events.py`
+- `M	src/google/adk/live/_gemini_stt.py`
+- `M	src/google/adk/live/_gemini_tts.py`
+- `M	src/google/adk/live/_live_llm_flow.py`
+- `M	src/google/adk/live/_runner_utils.py`
+- `M	src/google/adk/live/live_request_queue.py`
+- `M	src/google/adk/skills/_utils.py`
+- `M	src/google/adk/skills/models.py`
+- `M	src/google/adk/skills/prompt.py`
+- `M	src/google/adk/tools/_automatic_function_calling_util.py`
+- `M	src/google/adk/tools/_forwarding_artifact_service.py`
+- `M	src/google/adk/tools/_function_tool_declarations.py`
+- `M	src/google/adk/tools/_gemini_schema_util.py`
+- `M	src/google/adk/tools/_google_credentials.py`
+- `M	src/google/adk/tools/_request_input_tool.py`
+- `M	src/google/adk/tools/agent_tool.py`
+- `M	src/google/adk/tools/apihub_tool/apihub_toolset.py`
+- `M	src/google/adk/tools/apihub_tool/clients/apihub_client.py`
+- `M	src/google/adk/tools/application_integration_tool/application_integration_toolset.py`
+- `M	src/google/adk/tools/application_integration_tool/clients/connections_client.py`
+- `M	src/google/adk/tools/application_integration_tool/integration_connector_tool.py`
+- `M	src/google/adk/tools/authenticated_function_tool.py`
+- `M	src/google/adk/tools/base_tool.py`
+- `M	src/google/adk/tools/base_toolset.py`
+- `M	src/google/adk/tools/bash_tool.py`
+- `M	src/google/adk/tools/bigtable/bigtable_toolset.py`
+- `M	src/google/adk/tools/bigtable/query_tool.py`
+- `M	src/google/adk/tools/computer_use/base_computer.py`
+- `M	src/google/adk/tools/computer_use/computer_use_toolset.py`
+- `M	src/google/adk/tools/data_agent/data_agent_toolset.py`
+- `M	src/google/adk/tools/discovery_engine_search_tool.py`
+- `M	src/google/adk/tools/environment/_edit_file_tool.py`
+- `M	src/google/adk/tools/environment/_environment_toolset.py`
+- `M	src/google/adk/tools/environment/_execute_tool.py`
+- `M	src/google/adk/tools/environment/_read_file_tool.py`
+- `M	src/google/adk/tools/environment/_write_file_tool.py`
+- `M	src/google/adk/tools/environment_simulation/environment_simulation_config.py`
+- `M	src/google/adk/tools/environment_simulation/environment_simulation_engine.py`
+- `M	src/google/adk/tools/environment_simulation/environment_simulation_factory.py`
+- `M	src/google/adk/tools/environment_simulation/environment_simulation_plugin.py`
+- `M	src/google/adk/tools/environment_simulation/strategies/base.py`
+- `M	src/google/adk/tools/environment_simulation/strategies/tool_spec_mock_strategy.py`
+- `M	src/google/adk/tools/environment_simulation/tool_connection_analyzer.py`
+- `M	src/google/adk/tools/environment_simulation/tool_connection_map.py`
+- `M	src/google/adk/tools/example_tool.py`
+- `M	src/google/adk/tools/function_tool.py`
+- `M	src/google/adk/tools/get_user_choice_tool.py`
+- `M	src/google/adk/tools/google_api_tool/google_api_tool.py`
+- `M	src/google/adk/tools/google_api_tool/google_api_toolset.py`
+- `M	src/google/adk/tools/google_api_tool/google_api_toolsets.py`
+- `M	src/google/adk/tools/google_api_tool/googleapi_to_openapi_converter.py`
+- `M	src/google/adk/tools/google_search_agent_tool.py`
+- `M	src/google/adk/tools/google_tool.py`
+- `M	src/google/adk/tools/long_running_tool.py`
+- `M	src/google/adk/tools/mcp_tool/_agent_to_mcp.py`
+- `M	src/google/adk/tools/mcp_tool/conversion_utils.py`
+- `M	src/google/adk/tools/mcp_tool/mcp_session_manager.py`
+- `M	src/google/adk/tools/mcp_tool/mcp_tool.py`
+- `M	src/google/adk/tools/mcp_tool/mcp_toolset.py`
+- `M	src/google/adk/tools/mcp_tool/session_context.py`
+- `M	src/google/adk/tools/openapi_tool/auth/auth_helpers.py`
+- `M	src/google/adk/tools/openapi_tool/auth/credential_exchangers/auto_auth_credential_exchanger.py`
+- `M	src/google/adk/tools/openapi_tool/auth/credential_exchangers/base_credential_exchanger.py`
+- `M	src/google/adk/tools/openapi_tool/auth/credential_exchangers/oauth2_exchanger.py`
+- `M	src/google/adk/tools/openapi_tool/auth/credential_exchangers/service_account_exchanger.py`
+- `M	src/google/adk/tools/openapi_tool/common/common.py`
+- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/openapi_spec_parser.py`
+- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/openapi_toolset.py`
+- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/operation_parser.py`
+- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/rest_api_tool.py`
+- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/tool_auth_handler.py`
+- `M	src/google/adk/tools/retrieval/files_retrieval.py`
+- `M	src/google/adk/tools/set_model_response_tool.py`
+- `M	src/google/adk/tools/skill_toolset.py`
+- `M	src/google/adk/tools/spanner/search_tool.py`
+- `M	src/google/adk/tools/spanner/spanner_toolset.py`
+- `M	src/google/adk/tools/spanner/utils.py`
+- `M	src/google/adk/tools/tool_configs.py`
+- `M	src/google/adk/tools/transfer_to_agent_tool.py`
+- `M	src/google/adk/tools/vertex_ai_search_tool.py`
+- `M	src/google/adk/utils/_callable_utils.py`
+- `M	src/google/adk/utils/_sync_runner.py`
+- `M	src/google/adk/workflow/_dynamic_node_scheduler.py`
+- `M	src/google/adk/workflow/_function_node.py`
+- `M	src/google/adk/workflow/_node_runner.py`
+- `M	src/google/adk/workflow/utils/_rehydration_utils.py`
+- `M	src/google/adk/workflow/utils/_replay_manager.py`
+- `M	tests/integration/integrations/openai/test_openai_llm.py`
+- `M	tests/unittests/auth/credential_service/test_in_memory_credential_service.py`
+- `M	tests/unittests/auth/credential_service/test_session_state_credential_service.py`
+- `M	tests/unittests/auth/test_auth_handler.py`
+- `M	tests/unittests/auth/test_credential_manager.py`
+- `M	tests/unittests/environment/test_base_environment.py`
+- `M	tests/unittests/events/test_node_path_builder.py`
+- `M	tests/unittests/flows/llm_flows/extensions/test_code_execution.py`
+- `M	tests/unittests/flows/llm_flows/tools/test_thread_pool.py`
+- `M	tests/unittests/integrations/bigquery/test_bigquery_query_tool.py`
+- `M	tests/unittests/integrations/daytona/test_daytona_environment.py`
+- `M	tests/unittests/integrations/e2b/test_e2b_environment.py`
+- `M	tests/unittests/integrations/eventarc/test_eventarc_toolset.py`
 - `M	tests/unittests/integrations/fsspec/test_fsspec_artifact_service.py`
-- `M	tests/unittests/models/test_litellm.py`
-- `M	tests/unittests/plugins/test_debug_logging_plugin.py`
-- `M	tests/unittests/plugins/test_logging_plugin.py`
-- `M	tests/unittests/plugins/test_notification_error_callbacks.py`
-- `M	tests/unittests/telemetry/test_google_cloud.py`
+- `M	tests/unittests/integrations/model_armor/test_model_armor_plugin.py`
+- `M	tests/unittests/integrations/opensandbox/test_opensandbox_environment.py`
+- `M	tests/unittests/integrations/vmaas/test_agent_engine_environment.py`
+- `M	tests/unittests/live/test_audio_transcriber.py`
+- `M	tests/unittests/live/test_cascade_live_connection.py`
+- `M	tests/unittests/live/test_cascade_live_connection_barge_in.py`
+- `M	tests/unittests/live/test_gemini_stt.py`
+- `M	tests/unittests/live/test_gemini_tts.py`
+- `M	tests/unittests/scripts/test_compliance_checks.py`
+- `M	tests/unittests/tools/application_integration_tool/test_integration_connector_tool.py`
+- `M	tests/unittests/tools/environment/test_edit_file_tool.py`
+- `M	tests/unittests/tools/environment/test_environment_utils.py`
+- `M	tests/unittests/tools/environment/test_read_file_tool.py`
+- `M	tests/unittests/tools/environment_simulation/test_tool_spec_mock_strategy.py`
+- `M	tests/unittests/tools/google_api_tool/test_google_api_toolset.py`
+- `M	tests/unittests/tools/mcp_tool/test_agent_to_mcp.py`
+- `M	tests/unittests/tools/openapi_tool/auth/credential_exchangers/test_auto_auth_credential_exchanger.py`
+- `M	tests/unittests/tools/openapi_tool/auth/credential_exchangers/test_base_auth_credential_exchanger.py`
+- `M	tests/unittests/tools/openapi_tool/auth/credential_exchangers/test_oauth2_exchanger.py`
+- `M	tests/unittests/tools/openapi_tool/auth/test_auth_helper.py`
+- `M	tests/unittests/tools/openapi_tool/common/test_common.py`
+- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_openapi_spec_parser.py`
+- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_openapi_toolset.py`
+- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_rest_api_tool.py`
+- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_tool_auth_handler.py`
+- `M	tests/unittests/tools/retrieval/test_llama_index_retrieval.py`
+- `M	tests/unittests/tools/retrieval/test_vertex_ai_rag_retrieval.py`
+- `M	tests/unittests/tools/test_agent_tool.py`
+- `M	tests/unittests/tools/test_base_google_credentials_manager.py`
+- `M	tests/unittests/tools/test_base_toolset.py`
+- `M	tests/unittests/tools/test_environment_toolset.py`
+- `M	tests/unittests/tools/test_function_tool.py`
+- `M	tests/unittests/utils/test_sync_runner.py`
+- `M	tests/unittests/workflow/test_function_node.py`
+- `M	tests/unittests/workflow/utils/test_replay_manager.py`

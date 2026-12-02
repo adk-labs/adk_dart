@@ -1,128 +1,238 @@
 # ADK JS Daily Change Report
 
-- Date (UTC): 2026-12-01
+- Date (UTC): 2026-12-02
 - Source: `google/adk-js`
-- Latest SHA: `d19b346aa24f952fe5d3fc2d499f8b190f6c3fd6`
-- Previous SHA: `a0522e55d450e42082e80b7ce74dcda54eb01351`
+- Latest SHA: `c52457b64179c10c3fdb1be272c3ee2c9b084174`
+- Previous SHA: `d19b346aa24f952fe5d3fc2d499f8b190f6c3fd6`
 
 ## Summary
 
-- New commits: 10
+- New commits: 20
 
 ## Commits
 
-- [d19b346](https://github.com/google/adk-js/commit/d19b346aa24f952fe5d3fc2d499f8b190f6c3fd6) fix(integrations): fix BigQuery SDK options and analytics part_attributes JSON (#1371) (Scott Mansfield, 2026-11-30)
-- [fe679c1](https://github.com/google/adk-js/commit/fe679c186c9527e6079aaa91ad7a1c865e33dacd) fix(agents): unwrap non-Struct AgentEngineClient outputs in deleteSession and queries (#1368) (Scott Mansfield, 2026-11-30)
-- [1f74aec](https://github.com/google/adk-js/commit/1f74aeca0598a2696937f76ae98c37801d63c704) feat(core): add classifiers and GeminiDecisionsClassifier (#1262) (Scott Mansfield, 2026-11-30)
-- [b800dd3](https://github.com/google/adk-js/commit/b800dd3efa5ff6e79378a0c10c03dd815dbc657c) fix(core): align pre-v2.5 SDK conversions, schema constraints, and plugin types (#1392) (Scott Mansfield, 2026-11-30)
-- [92eb54d](https://github.com/google/adk-js/commit/92eb54da7a2a69bff43b7a899fecdad15e98548d) fix(core): support Gemini 3.x actions in adaptComputerUseTool and Interactions computerUse config (#1391) (Scott Mansfield, 2026-11-30)
-- [6c7e433](https://github.com/google/adk-js/commit/6c7e4331af5533ceced5e2456a42277e01537b93) fix(integrations): remove coroutine and func runner fallbacks from LangchainTool (#1366) (Scott Mansfield, 2026-11-30)
-- [eb81429](https://github.com/google/adk-js/commit/eb814297ae364ad284f58e7d6c8a365489b405fd) fix(integrations): declare zod, test @langchain/core interop, and fix tool adapters (#1372) (Scott Mansfield, 2026-11-30)
-- [099dfb8](https://github.com/google/adk-js/commit/099dfb89b49ed52b2f18e2c7bec4c5e0659e27cb) fix(core): align pre-v2.5 options, error messages, JSDoc, and guides (#1376) (Scott Mansfield, 2026-11-30)
-- [b0914df](https://github.com/google/adk-js/commit/b0914df9c43a45f5319f5f88357a4cd582f4e2b7) fix(integrations): support async Anthropic SDK auth and language-tagged code fences (#1370) (Scott Mansfield, 2026-11-30)
-- [73d7158](https://github.com/google/adk-js/commit/73d71586c880742b4be2078b08c45362e257c6a4) fix(a2a): unify agent card building and address #1352 review feedback (#1379) (Scott Mansfield, 2026-11-30)
+- [c52457b](https://github.com/google/adk-js/commit/c52457b64179c10c3fdb1be272c3ee2c9b084174) fix(core): isolate security plugin and compaction state keys and block prototype bypass (#1454) (adk-foundry-bot, 2026-12-02)
+- [33afc47](https://github.com/google/adk-js/commit/33afc4735537739fbbd359acd9311472f85c5ba4) fix(auth): move auth and credential keys to internal state namespace (#1452) (adk-foundry-bot, 2026-12-01)
+- [5c1f637](https://github.com/google/adk-js/commit/5c1f63777b6ee3455c72fa12bd1d54bbcca557b4) fix(skills): isolate activated state and harden skill lookups and logs (#1456) (adk-foundry-bot, 2026-12-01)
+- [5a3fc60](https://github.com/google/adk-js/commit/5a3fc60568133af2c0601b973a9dd5112a4b1052) fix(security): enforce caller state boundaries and isolate internal state (#1455) (adk-foundry-bot, 2026-12-01)
+- [5be90cb](https://github.com/google/adk-js/commit/5be90cb6d043c7bcd19127fcf2b739b72fd25bc2) fix(core): isolate code executor state keys and harden prototype lookups (#1450) (adk-foundry-bot, 2026-12-01)
+- [d69c7da](https://github.com/google/adk-js/commit/d69c7dabca99c17f577fda7486c84e502bf183c8) feat(sessions): add internal session state namespace and trust boundaries (#1445) (adk-foundry-bot, 2026-12-01)
+- [96cbf11](https://github.com/google/adk-js/commit/96cbf115144efb12c8c4cbbd6fa68a11a58833e8) fix(core): harden A2A, agent, workflow, state, telemetry, and DB URI maps against prototype keys (#1444) (adk-foundry-bot, 2026-12-01)
+- [85c1554](https://github.com/google/adk-js/commit/85c1554b37c469ebcf6bdefda349dff0201f8fdb) fix(tools): harden openapi parser and tools against prototype pollution (#1443) (adk-foundry-bot, 2026-12-01)
+- [ee7f5c8](https://github.com/google/adk-js/commit/ee7f5c871e6006551e6bc903bab9fe437474eb44) fix(core): harden request, processor, and schema maps against prototype keys (#1442) (adk-foundry-bot, 2026-12-01)
+- [46feb21](https://github.com/google/adk-js/commit/46feb21b7dc708b109c117abf4494f1979153f56) fix: guard dev and integrations object maps against prototype keys (#1441) (adk-foundry-bot, 2026-12-01)
+- [1ef19ff](https://github.com/google/adk-js/commit/1ef19ffb76bd991dc5bc2b655bb6a8b5e5465a5a) fix(core): harden utils against prototype mutation and chain lookups (#1440) (adk-foundry-bot, 2026-12-01)
+- [47c8fa6](https://github.com/google/adk-js/commit/47c8fa6dd5e98c40159b0413b77e5f9ebeda21f6) fix(agents): keep stream fields when an afterModelCallback replaces a response (#1298) (ni, 2026-12-01)
+- [61262a6](https://github.com/google/adk-js/commit/61262a6df8b384ad446c0cf7f858dff904b9f9ab) fix(artifacts): reject reserved metadata filenames on save (#1150) (Kevin Dong, 2026-12-02)
+- [0f14efc](https://github.com/google/adk-js/commit/0f14efc635154c5208e3f1695bb4fde492d593e3) fix(sessions): apply initial shared state when creating sessions (#1151) (Kevin Dong, 2026-12-02)
+- [3e4453a](https://github.com/google/adk-js/commit/3e4453a1486993c0398a9e62680d9037cb114378) fix(code_executors): run code without an artifact service when it writes no files (#1256) (Ishkirat Singh, 2026-12-02)
+- [ceffd67](https://github.com/google/adk-js/commit/ceffd6790a193ad7727736f0b1d78bca90b789da) fix(models): clear resolved model cache after registry updates (#1402) (噜噜, 2026-12-02)
+- [bac033f](https://github.com/google/adk-js/commit/bac033f8a96e2db4d4f72d77f58d87f81fdcea32) fix(workflow): make JoinNode in a loop wait for each iteration's predecessors (#1247) (coder-abu, 2026-12-02)
+- [7cdeb71](https://github.com/google/adk-js/commit/7cdeb711fcff2c23a8b22be1a149e8390767d6f5) chore(core): add adk_typegen BEGIN/END_GENERATED_CODE tags to dataclass types (#1438) (Matthew Tang, 2026-12-01)
+- [50893e3](https://github.com/google/adk-js/commit/50893e3076b3956b12da455318081a534323b48b) test(integrations): remove stale LangchainTool func fallback test case (#1446) (Scott Mansfield, 2026-12-01)
+- [54d65dc](https://github.com/google/adk-js/commit/54d65dc812b8f1ea019a753316315d57bbe31e54) feat(utils): add Aclosing async generator cleanup helper (#1418) (adk-foundry-bot, 2026-11-30)
 
 ## Changed Files
 
-- `M	core/src/a2a/agent_card.ts`
+- `M	core/src/a2a/a2a_remote_agent_run_processor.ts`
 - `M	core/src/a2a/agent_executor.ts`
-- `M	core/src/a2a/agent_to_a2a.ts`
-- `M	core/src/a2a/index.ts`
-- `M	core/src/agents/agent_engine_client.ts`
-- `M	core/src/agents/base_agent.ts`
-- `M	core/src/agents/functions.ts`
-- `M	core/src/auth/credential_service/base_credential_service.ts`
-- `M	core/src/auth/oauth2/oauth2_credential_refresher.ts`
-- `M	core/src/auth/refresher/base_credential_refresher.ts`
-- `A	core/src/classifiers/base_classifier.ts`
-- `A	core/src/classifiers/classifier_node.ts`
-- `A	core/src/classifiers/gemini_decisions_classifier.ts`
-- `A	core/src/classifiers/llm_classifier.ts`
-- `A	core/src/classifiers/types.ts`
-- `M	core/src/cli/cli_eval.ts`
+- `M	core/src/agents/context.ts`
+- `M	core/src/agents/instructions.ts`
+- `M	core/src/agents/llm_agent.ts`
+- `M	core/src/agents/processors/code_execution_request_processor.ts`
+- `M	core/src/agents/processors/content_processor_utils.ts`
+- `M	core/src/agents/processors/request_confirmation_llm_request_processor.ts`
+- `M	core/src/agents/processors/request_input_llm_request_processor.ts`
+- `M	core/src/agents/processors/tool_filter_request_processor.ts`
+- `M	core/src/artifacts/file_artifact_service.ts`
+- `M	core/src/auth/auth_handler.ts`
+- `M	core/src/auth/auth_preprocessor.ts`
+- `M	core/src/auth/credential_service/session_state_credential_service.ts`
+- `M	core/src/classifiers/llm_classifier.ts`
+- `M	core/src/cli/utils/state.ts`
+- `M	core/src/code_executors/code_execution_utils.ts`
+- `M	core/src/code_executors/code_executor_context.ts`
+- `M	core/src/code_executors/container_code_executor.ts`
 - `M	core/src/common.ts`
+- `M	core/src/context/agent_controlled_context_compactor.ts`
+- `M	core/src/context/summarizers/llm_summarizer.ts`
+- `M	core/src/events/event.ts`
 - `M	core/src/events/event_actions.ts`
-- `M	core/src/features/feature_registry.ts`
-- `M	core/src/integrations/agent_registry/agent_registry.ts`
-- `M	core/src/memory/vertex_ai_memory_bank_service.ts`
+- `M	core/src/events/internal_metadata.ts`
+- `M	core/src/index.ts`
 - `M	core/src/models/interactions_utils.ts`
 - `M	core/src/models/llm_request.ts`
-- `M	core/src/plugins/_reflect_retry_utils.ts`
-- `M	core/src/plugins/base_plugin.ts`
-- `M	core/src/plugins/global_instruction_plugin.ts`
+- `M	core/src/models/llm_response.ts`
+- `M	core/src/models/registry.ts`
+- `M	core/src/plugins/debug_logging_plugin.ts`
 - `M	core/src/plugins/reflect_retry_model_plugin.ts`
-- `M	core/src/plugins/tool_call_integrity_plugin.ts`
+- `M	core/src/plugins/security_plugin.ts`
+- `M	core/src/runner/runner.ts`
+- `M	core/src/sessions/base_session_service.ts`
+- `M	core/src/sessions/database_session_service.ts`
+- `M	core/src/sessions/db/operations.ts`
+- `M	core/src/sessions/in_memory_session_service.ts`
+- `A	core/src/sessions/internal_state.ts`
+- `M	core/src/sessions/session.ts`
 - `M	core/src/sessions/state.ts`
 - `M	core/src/sessions/vertex_ai_session_service.ts`
 - `M	core/src/skills/loader.ts`
-- `M	core/src/tools/apihub_tool/clients/apihub_client.ts`
+- `M	core/src/telemetry/api/internal/common/provider_name.ts`
+- `M	core/src/tools/agent_tool.ts`
+- `M	core/src/tools/base_tool.ts`
+- `M	core/src/tools/built_in_tool.ts`
 - `M	core/src/tools/computer_use/computer_use_toolset.ts`
-- `M	core/src/tools/openapi_tool/auth/auth_helpers.ts`
-- `M	core/src/tools/openapi_tool/auth/credential_exchangers/base_auth_credential_exchanger.ts`
-- `M	core/src/tools/openapi_tool/auth/credential_exchangers/oauth2_exchanger.ts`
+- `M	core/src/tools/consolidate_context_tool.ts`
+- `M	core/src/tools/finish_task_tool.ts`
+- `M	core/src/tools/function_tool.ts`
 - `M	core/src/tools/openapi_tool/common/common.ts`
-- `M	core/src/utils/async_hooks_shim.ts`
-- `M	core/src/utils/client_labels.ts`
-- `M	core/src/utils/env_aware_utils.ts`
-- `M	core/src/utils/error_utils.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/openapi_spec_parser.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/operation_parser.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/tool_auth_handler.ts`
+- `M	core/src/tools/openapi_tool/rest_api_tool.ts`
+- `M	core/src/tools/skill/list_skills_tool.ts`
+- `M	core/src/tools/skill/load_skill_resource_tool.ts`
+- `M	core/src/tools/skill/load_skill_tool.ts`
+- `A	core/src/tools/skill/log_utils.ts`
+- `M	core/src/tools/skill/run_skill_inline_script_tool.ts`
+- `M	core/src/tools/skill/run_skill_script_tool.ts`
+- `M	core/src/tools/skill/search_skills_tool.ts`
+- `M	core/src/tools/skill/skill_toolset.ts`
+- `M	core/src/tools/tool_confirmation.ts`
+- `M	core/src/utils/case_utils.ts`
+- `A	core/src/utils/context_utils.ts`
+- `M	core/src/utils/failover_utils.ts`
+- `M	core/src/utils/file_extension_utils.ts`
 - `M	core/src/utils/gemini_schema_util.ts`
-- `M	core/src/utils/model_name.ts`
+- `M	core/src/utils/genai_schema_to_json.ts`
+- `M	core/src/utils/hash_utils.ts`
+- `M	core/src/utils/object_notation_utils.ts`
+- `M	core/src/utils/schema.ts`
 - `M	core/src/workflow/base_node.ts`
-- `M	core/src/workflow/errors.ts`
-- `M	core/src/workflow/index.ts`
-- `M	core/src/workflow/utils/graph_validation.ts`
-- `M	core/src/workflow/utils/workflow_graph_utils.ts`
-- `M	core/test/a2a/agent_card_test.ts`
+- `M	core/src/workflow/dynamic_node_scheduler.ts`
+- `M	core/src/workflow/node_context.ts`
+- `M	core/src/workflow/nodes/function_node.ts`
+- `M	core/src/workflow/nodes/join_node.ts`
+- `M	core/src/workflow/nodes/tool_node.ts`
+- `M	core/src/workflow/run_llm_agent_as_node.ts`
+- `M	core/src/workflow/workflow.ts`
+- `M	core/test/a2a/a2a_remote_agent_run_processor_test.ts`
 - `M	core/test/a2a/agent_executor_test.ts`
-- `M	core/test/a2a/agent_to_a2a_test.ts`
-- `M	core/test/agents/agent_engine_client_test.ts`
-- `M	core/test/agents/functions_test.ts`
-- `A	core/test/classifiers/base_classifier_test.ts`
-- `A	core/test/classifiers/classifier_node_test.ts`
-- `A	core/test/classifiers/gemini_decisions_classifier_test.ts`
-- `A	core/test/classifiers/llm_classifier_test.ts`
-- `A	core/test/classifiers/types_test.ts`
-- `M	core/test/cli/cli_eval_test.ts`
-- `M	core/test/memory/vertex_ai_memory_bank_service_test.ts`
-- `A	core/test/models/interactions_utils_sdk_alignment_test.ts`
+- `M	core/test/agents/context_test.ts`
+- `M	core/test/agents/instructions_test.ts`
+- `M	core/test/agents/llm_agent_test.ts`
+- `M	core/test/agents/processors/code_execution_request_processor_test.ts`
+- `M	core/test/agents/processors/content_processor_utils_test.ts`
+- `M	core/test/agents/processors/request_confirmation_llm_request_processor_test.ts`
+- `M	core/test/agents/processors/request_input_llm_request_processor_test.ts`
+- `M	core/test/agents/processors/tool_filter_request_processor_test.ts`
+- `M	core/test/artifacts/file_artifact_service_test.ts`
+- `M	core/test/auth/auth_handler_test.ts`
+- `M	core/test/auth/auth_preprocessor_test.ts`
+- `A	core/test/auth/auth_state_boundary_test.ts`
+- `M	core/test/auth/credential_manager_test.ts`
+- `M	core/test/auth/credential_response_binding_test.ts`
+- `M	core/test/auth/credential_service/session_state_credential_service_test.ts`
+- `M	core/test/classifiers/llm_classifier_test.ts`
+- `M	core/test/cli/utils/state_test.ts`
+- `M	core/test/code_executors/agent_engine_sandbox_code_executor_test.ts`
+- `M	core/test/code_executors/code_execution_utils_test.ts`
+- `M	core/test/code_executors/code_executor_context_test.ts`
+- `M	core/test/code_executors/container_code_executor_test.ts`
+- `M	core/test/context/agent_controlled_context_compactor_test.ts`
+- `M	core/test/context/summarizers/llm_summarizer_test.ts`
+- `M	core/test/events/internal_metadata_test.ts`
 - `M	core/test/models/interactions_utils_test.ts`
 - `M	core/test/models/llm_request_test.ts`
-- `M	core/test/plugins/global_instruction_plugin_test.ts`
+- `M	core/test/models/registry_test.ts`
+- `M	core/test/plugins/debug_logging_plugin_test.ts`
 - `M	core/test/plugins/reflect_retry_model_plugin_test.ts`
-- `M	core/test/plugins/reflect_retry_tool_plugin_test.ts`
+- `M	core/test/plugins/security_plugin_test.ts`
+- `M	core/test/runner/runner_test.ts`
+- `M	core/test/sessions/database_session_service_test.ts`
+- `M	core/test/sessions/db/operations_test.ts`
+- `M	core/test/sessions/in_memory_session_service_test.ts`
+- `A	core/test/sessions/internal_state_test.ts`
+- `M	core/test/sessions/state_test.ts`
+- `M	core/test/sessions/vertex_ai_session_service_test.ts`
 - `M	core/test/skills/loader_test.ts`
+- `A	core/test/telemetry/provider_name_test.ts`
+- `M	core/test/tools/agent_tool_state_test.ts`
+- `M	core/test/tools/agent_tool_test.ts`
+- `M	core/test/tools/base_tool_test.ts`
+- `M	core/test/tools/built_in_tool_test.ts`
 - `M	core/test/tools/computer_use/computer_use_toolset_test.ts`
-- `M	core/test/utils/client_labels_test.ts`
+- `M	core/test/tools/consolidate_context_tool_test.ts`
+- `A	core/test/tools/finish_task_tool_test.ts`
+- `M	core/test/tools/function_tool_test.ts`
+- `M	core/test/tools/mcp/mcp_tool_test.ts`
+- `M	core/test/tools/openapi_tool/common/common_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_spec_parser_test.ts`
+- `M	core/test/tools/openapi_tool/operation_parser_test.ts`
+- `M	core/test/tools/openapi_tool/rest_api_tool_test.ts`
+- `M	core/test/tools/openapi_tool/tool_auth_handler_test.ts`
+- `M	core/test/tools/skills/load_skill_resource_tool_test.ts`
+- `M	core/test/tools/skills/load_skill_tool_test.ts`
+- `A	core/test/tools/skills/log_utils_test.ts`
+- `M	core/test/tools/skills/run_skill_inline_script_tool_test.ts`
+- `M	core/test/tools/skills/run_skill_script_tool_test.ts`
+- `M	core/test/tools/skills/skill_registry_test.ts`
+- `M	core/test/tools/skills/skill_toolset_test.ts`
+- `M	core/test/utils/case_utils_test.ts`
+- `A	core/test/utils/context_utils_test.ts`
+- `M	core/test/utils/failover_utils_test.ts`
+- `M	core/test/utils/file_extension_utils_test.ts`
 - `M	core/test/utils/gemini_schema_util_test.ts`
-- `M	docs/guides/README.md`
-- `M	docs/guides/a2a/index.md`
-- `M	docs/guides/integrations/langchain/index.md`
-- `M	docs/guides/integrations/models/anthropic_llm/index.md`
-- `M	docs/guides/memory/index.md`
+- `A	core/test/utils/genai_schema_to_json_test.ts`
+- `M	core/test/utils/hash_utils_test.ts`
+- `M	core/test/utils/object_notation_utils_test.ts`
+- `M	core/test/utils/schema_test.ts`
+- `M	core/test/workflow/auth_gate_test.ts`
+- `M	core/test/workflow/base_node_test.ts`
+- `M	core/test/workflow/dynamic_resume_test.ts`
+- `M	core/test/workflow/function_node_test.ts`
+- `M	core/test/workflow/hitl_test.ts`
+- `A	core/test/workflow/join_node_test.ts`
+- `M	core/test/workflow/llm_agent_test.ts`
+- `M	core/test/workflow/resume_test.ts`
+- `M	core/test/workflow/task_mode_conversation_test.ts`
+- `M	core/test/workflow/tool_node_test.ts`
+- `M	core/test/workflow/workflow_test.ts`
+- `M	dev/src/cli/cli.ts`
+- `M	dev/src/cli/cli_run.ts`
+- `M	dev/src/server/adk_api_server.ts`
+- `M	dev/src/server/session_event_utils.ts`
+- `M	dev/src/server/structure_graph.ts`
+- `M	dev/src/utils/agent_loader.ts`
+- `M	dev/src/utils/telemetry_utils.ts`
+- `M	dev/test/cli/cli_run_test.ts`
+- `A	dev/test/server/adk_api_server_state_security_test.ts`
+- `M	dev/test/server/session_event_utils_test.ts`
+- `A	dev/test/server/structure_graph_test.ts`
+- `M	dev/test/utils/agent_loader_test.ts`
+- `M	dev/test/utils/telemetry_utils_test.ts`
+- `M	docs/guides/auth/index.md`
+- `M	docs/guides/integrations/bigquery/index.md`
+- `M	docs/guides/tools/index.md`
 - `M	docs/guides/tools/openapi_tool/index.md`
-- `M	integrations/package.json`
 - `M	integrations/src/bigquery/bigquery_credentials.ts`
-- `M	integrations/src/bigquery/client.ts`
 - `M	integrations/src/bigquery/query_tool.ts`
-- `M	integrations/src/bigquery_analytics/content_parser.ts`
-- `M	integrations/src/bigquery_analytics/python_json.ts`
-- `M	integrations/src/crewai/crewai_tool.ts`
-- `M	integrations/src/index.ts`
-- `M	integrations/src/index_web.ts`
-- `M	integrations/src/langchain/langchain_tool.ts`
-- `M	integrations/src/models/anthropic_utils.ts`
-- `A	integrations/src/utils/schema_clone.ts`
+- `M	integrations/src/bigquery_analytics/event_row.ts`
+- `M	integrations/src/bigquery_analytics/plugin.ts`
+- `M	integrations/src/bigquery_analytics/sanitize.ts`
+- `M	integrations/src/bigquery_analytics/writer_lifecycle.ts`
 - `M	integrations/test/bigquery/bigquery_credentials_test.ts`
 - `M	integrations/test/bigquery/bigquery_metadata_and_query_tool_test.ts`
-- `M	integrations/test/bigquery_analytics/content_parser_test.ts`
-- `M	integrations/test/bigquery_analytics/python_json_test.ts`
-- `M	integrations/test/crewai/crewai_tool_test.ts`
-- `A	integrations/test/langchain/langchain_core_interop_test.ts`
+- `M	integrations/test/bigquery_analytics/event_row_test.ts`
+- `M	integrations/test/bigquery_analytics/plugin_test.ts`
+- `M	integrations/test/bigquery_analytics/sanitize_test.ts`
+- `M	integrations/test/bigquery_analytics/writer_lifecycle_test.ts`
 - `M	integrations/test/langchain/langchain_tool_test.ts`
-- `M	integrations/test/models/anthropic_llm_test.ts`
-- `M	integrations/test/models/anthropic_utils_test.ts`
-- `M	package-lock.json`
-- `M	samples/code_execution/agent.ts`
-- `M	samples/tools/README.md`
-- `M	samples/tools/agent.ts`
-- `M	samples/tools/openapi_tool/README.md`
+- `M	samples/auth/README.md`
+- `M	samples/auth/agent.ts`
+- `M	tests/e2e/tools/agent_tool_e2e_test.ts`
+- `M	tests/integration/skills/inline/events_turn_2.json`
+- `M	tests/integration/skills/loader/events_turn_2.json`
+- `M	tests/integration/workflows/auth_api_key/agent.ts`
+- `M	tests/integration/workflows/auth_oauth/agent.ts`
+- `M	tests/integration/workflows/auth_workflow/auth_workflow_test.ts`
