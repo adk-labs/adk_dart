@@ -33,7 +33,9 @@ export 'src/cli/utils/__init__.dart';
 export 'src/cli/utils/dot_adk_folder.dart';
 export 'src/cli/utils/service_factory.dart';
 export 'src/cli/utils/state.dart';
-export 'src/dev/cli.dart' show runAdkCli, parseAdkCliArgs, adkUsage;
+export 'src/dev/cli.dart'
+    show runAdkCli, runAdkCliWithAgentFactories, parseAdkCliArgs, adkUsage;
+export 'src/dev/dart_agent_launcher.dart';
 export 'src/dev/project.dart';
 export 'src/dev/runtime.dart';
 export 'src/dev/web_server.dart';

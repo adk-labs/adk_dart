@@ -274,6 +274,11 @@ class AgentLoader extends BaseAgentLoader {
       }
       names.add(name);
     }
+    for (final String factoryName in _agentFactories.keys) {
+      if (factoryName.isNotEmpty && !names.contains(factoryName)) {
+        names.add(factoryName);
+      }
+    }
     names.sort();
     return names;
   }

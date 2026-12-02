@@ -130,7 +130,10 @@ Future<_RunCommandContext> _loadRunCommandContext(
     await requestedDir.resolveSymbolicLinks(),
   );
 
-  await _migrateLegacyProjectToRootAgentYaml(agentDir.path);
+  if (_activeDartAgentFactories == null ||
+      !_activeDartAgentFactories!.containsKey(projectDirName(agentDir.path))) {
+    await _migrateLegacyProjectToRootAgentYaml(agentDir.path);
+  }
 
   final String agentFolderName = projectDirName(agentDir.path);
   final Directory agentsParentDir = agentDir.parent.absolute;
@@ -140,6 +143,7 @@ Future<_RunCommandContext> _loadRunCommandContext(
       agentLoaderTestingOverride?.call(agentsParentDir.path) ??
       AgentLoader(
         agentsParentDir.path,
+        agentFactories: _activeDartAgentFactories,
         enableDevProjectFallback: false,
       );
   final AgentOrApp loaded = agentLoader.loadAgent(agentFolderName);
@@ -945,6 +949,12 @@ Future<int> _runWebCommand(
       runtime: runtime,
       project: config,
       agentsDir: agentsRootPath,
+      agentLoader: _activeDartAgentFactories != null
+          ? AgentLoader(
+              agentsRootPath,
+              agentFactories: _activeDartAgentFactories,
+            )
+          : null,
       port: command.port!,
       host: command.host!,
       allowOrigins: command.allowOrigins,

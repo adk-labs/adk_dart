@@ -1350,13 +1350,17 @@ Future<_LoadedCliAgent> _loadAgentForCli(String projectDirPath) async {
     await requestedDir.resolveSymbolicLinks(),
   );
 
-  await _migrateLegacyProjectToRootAgentYaml(agentDir.path);
+  if (_activeDartAgentFactories == null ||
+      !_activeDartAgentFactories!.containsKey(projectDirName(agentDir.path))) {
+    await _migrateLegacyProjectToRootAgentYaml(agentDir.path);
+  }
 
   final String agentFolderName = projectDirName(agentDir.path);
   final Directory agentsParentDir = agentDir.parent.absolute;
   loadServicesModule(agentDir.path);
   final AgentLoader agentLoader = AgentLoader(
     agentsParentDir.path,
+    agentFactories: _activeDartAgentFactories,
     enableDevProjectFallback: false,
   );
   final AgentOrApp loaded = agentLoader.loadAgent(agentFolderName);

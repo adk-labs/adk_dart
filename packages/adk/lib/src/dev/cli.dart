@@ -60,6 +60,7 @@ import 'package:adk_dart/src/utils/telemetry_config.dart';
 import 'package:adk_dart/src/utils/yaml_utils.dart';
 import '../system_info.dart';
 import '../version.dart';
+import 'dart_agent_launcher.dart';
 import 'project.dart';
 import 'runtime.dart';
 import 'web_server.dart';
@@ -540,6 +541,35 @@ void Function(bool consent)? writeTelemetryConsentTestingOverride;
 @visibleForTesting
 Future<int> Function(ParsedAdkCommand command)? runSubcommandTestingOverride;
 
+Map<String, AgentFactory>? _activeDartAgentFactories;
+
+/// Runs the ADK CLI with pre-bound Dart [agentFactories] (used by the
+/// `agent.dart` execution bridge).
+Future<int> runAdkCliWithAgentFactories(
+  List<String> args, {
+  required Map<String, AgentFactory> agentFactories,
+  IOSink? outSink,
+  IOSink? errSink,
+  Future<void>? stopSignal,
+  String? Function()? readLine,
+}) async {
+  final Map<String, AgentFactory>? previous = _activeDartAgentFactories;
+  _activeDartAgentFactories = Map<String, AgentFactory>.unmodifiable(
+    agentFactories,
+  );
+  try {
+    return await runAdkCli(
+      args,
+      outSink: outSink,
+      errSink: errSink,
+      stopSignal: stopSignal,
+      readLine: readLine,
+    );
+  } finally {
+    _activeDartAgentFactories = previous;
+  }
+}
+
 /// Runs the ADK CLI command handler and returns an exit code.
 ///
 /// Returns `0` for success, `64` for usage errors, and non-zero runtime exit
@@ -708,6 +738,24 @@ Future<int> runAdkCli(
 
     if (runSubcommandTestingOverride != null) {
       return await runSubcommandTestingOverride!(parsed);
+    }
+
+    if ((parsed.type == AdkCommandType.run ||
+            parsed.type == AdkCommandType.web) &&
+        _activeDartAgentFactories == null &&
+        agentLoaderTestingOverride == null &&
+        stopSignal == null &&
+        readLine == null) {
+      final int? bridgedExitCode = await tryLaunchDartAgentCli(
+        args: args,
+        targetDirPath: parsed.projectDir,
+        outSink: outSink,
+        errSink: errSink,
+        inheritStdio: outSink == null && errSink == null,
+      );
+      if (bridgedExitCode != null) {
+        return bridgedExitCode;
+      }
     }
 
     late final int exitCode;
