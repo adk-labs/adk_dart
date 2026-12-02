@@ -4,7 +4,7 @@ import 'package:adk_dart/adk_dart.dart';
 Future<void> main() async {
   final agent = LlmAgent(
     name: 'greeter',
-    model: 'gemini-3.8-flash',
+    model: 'gemini-4-hydrogen',
     instruction: 'You are a friendly greeting assistant.',
   );
 

@@ -95,7 +95,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-3.8-flash',
+      model: 'gemini-4-hydrogen',
       instruction: '親切で役立つFlutterアシスタントです。',
     );
 
