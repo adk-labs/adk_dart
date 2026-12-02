@@ -333,5 +333,167 @@ void main() {
         expect('${map['error']}', contains('Path escapes working directory'));
       });
     });
+
+    group('Auth & OpenAPI tool validation fixes (5a3f7931c)', () {
+      test('credential services reject empty credentialKey on save and return null on load', () async {
+        final InMemorySessionService sessionService = InMemorySessionService();
+        final Session session = await sessionService.createSession(
+          appName: 'app',
+          userId: 'u1',
+        );
+        final CallbackContext ctx = CallbackContext(
+          InvocationContext(
+            sessionService: sessionService,
+            invocationId: 'inv-1',
+            agent: LlmAgent(name: 'a', model: _TwoImageModel(const <Part>[])),
+            session: session,
+          ),
+        );
+        final AuthConfig emptyKeyConfig = AuthConfig(
+          authScheme: jsonEncode(const <String, Object?>{'type': 'apiKey'}),
+          credentialKey: '',
+          exchangedAuthCredential: AuthCredential(
+            authType: AuthCredentialType.apiKey,
+            apiKey: 'secret',
+          ),
+        );
+
+        final InMemoryCredentialService memSvc = InMemoryCredentialService();
+        expect(await memSvc.loadCredential(emptyKeyConfig, ctx), isNull);
+        await expectLater(
+          memSvc.saveCredential(emptyKeyConfig, ctx),
+          throwsArgumentError,
+        );
+
+        final SessionStateCredentialService stateSvc =
+            SessionStateCredentialService();
+        expect(await stateSvc.loadCredential(emptyKeyConfig, ctx), isNull);
+        await expectLater(
+          stateSvc.saveCredential(emptyKeyConfig, ctx),
+          throwsArgumentError,
+        );
+      });
+
+      test('RestApiTool and IntegrationConnectorTool parse JSON string auth and reject non-object JSON', () {
+        final RestApiTool tool = RestApiTool(
+          name: 'op',
+          description: 'desc',
+          endpoint: OperationEndpoint(
+            baseUrl: 'https://example.com',
+            path: '/items',
+            method: 'POST',
+          ),
+          operation: <String, Object?>{'operationId': 'items.create'},
+          authScheme: '',
+          authCredential: '',
+        );
+        expect(tool.authScheme, isNull);
+        expect(tool.authCredential, isNull);
+
+        tool.configureAuthScheme(
+          jsonEncode(<String, Object?>{
+            'type': 'apiKey',
+            'in': 'header',
+            'name': 'X-API-Key',
+          }),
+        );
+        expect(tool.authScheme, isA<SecurityScheme>());
+        tool.configureAuthScheme('');
+        expect(tool.authScheme, isNull);
+
+        expect(() => tool.configureAuthScheme('[]'), throwsArgumentError);
+
+        final IntegrationConnectorTool connector = IntegrationConnectorTool(
+          name: 'conn',
+          description: 'desc',
+          connectionName: 'c',
+          connectionHost: 'h',
+          connectionServiceName: 's',
+          restApiTool: tool,
+          authScheme: jsonEncode(<String, Object?>{
+            'type': 'http',
+            'scheme': 'bearer',
+          }),
+          authCredential: jsonEncode(<String, Object?>{
+            'authType': 'apiKey',
+            'apiKey': 'abc',
+          }),
+        );
+        expect(connector.authScheme, isA<SecurityScheme>());
+        expect(connector.authCredential?.apiKey, 'abc');
+
+        final IntegrationConnectorTool emptyConnector =
+            IntegrationConnectorTool(
+              name: 'conn_empty',
+              description: 'desc',
+              connectionName: 'c',
+              connectionHost: 'h',
+              connectionServiceName: 's',
+              restApiTool: tool,
+              authScheme: '',
+              authCredential: '',
+            );
+        expect(emptyConnector.authScheme, isNull);
+        expect(emptyConnector.authCredential, isNull);
+      });
+
+      test('RestApiTool rejects unresolved \$ref requestBody and handles schema-less requestBody', () {
+        final RestApiTool refBodyTool = RestApiTool(
+          name: 'ref_body',
+          description: 'desc',
+          endpoint: OperationEndpoint(
+            baseUrl: 'https://example.com',
+            path: '/items',
+            method: 'POST',
+          ),
+          operation: <String, Object?>{
+            'operationId': 'items.ref',
+            'requestBody': <String, Object?>{r'$ref': '#/components/requestBodies/Foo'},
+          },
+          shouldParseOperation: false,
+        );
+        expect(
+          () => refBodyTool.prepareRequestParams(
+            const <ApiParameter>[],
+            const <String, Object?>{},
+          ),
+          throwsArgumentError,
+        );
+
+        final RestApiTool schemalessBodyTool = RestApiTool(
+          name: 'schemaless',
+          description: 'desc',
+          endpoint: OperationEndpoint(
+            baseUrl: 'https://example.com',
+            path: '/items',
+            method: 'POST',
+          ),
+          operation: <String, Object?>{
+            'operationId': 'items.schemaless',
+            'requestBody': <String, Object?>{
+              'content': <String, Object?>{
+                'application/json': <String, Object?>{},
+              },
+            },
+          },
+          shouldParseOperation: false,
+        );
+        final Map<String, Object?> prepared = schemalessBodyTool
+            .prepareRequestParams(
+              <ApiParameter>[
+                ApiParameter(
+                  originalName: 'body',
+                  paramLocation: 'body',
+                  paramSchema: <String, Object?>{'type': 'object'},
+                  pyName: 'body',
+                ),
+              ],
+              <String, Object?>{
+                'body': <String, Object?>{'hello': 'world'},
+              },
+            );
+        expect(prepared['json'], <String, Object?>{'hello': 'world'});
+      });
+    });
   });
 }

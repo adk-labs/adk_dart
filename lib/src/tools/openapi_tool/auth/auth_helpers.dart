@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../../auth/auth_credential.dart';
+import '../../../auth/auth_resume.dart';
 import '../../../auth/auth_schemes.dart';
 import '../common/common.dart';
 
@@ -475,4 +476,38 @@ String? _readString(Object? value) {
   }
   final String text = '$value';
   return text.isEmpty ? null : text;
+}
+
+/// Parses a JSON security scheme; an empty string means no scheme.
+Object? jsonToAuthScheme(String data) {
+  if (data.isEmpty) {
+    return null;
+  }
+  final Object? parsed = jsonDecode(data);
+  if (parsed is! Map) {
+    throw ArgumentError(
+      'Expected a JSON object for security scheme, got ${parsed.runtimeType}.',
+    );
+  }
+  return dictToAuthScheme(
+    parsed.map((Object? key, Object? value) => MapEntry('$key', value)),
+  );
+}
+
+/// Parses a JSON auth credential; an empty string means no credential.
+AuthCredential? jsonToAuthCredential(String data) {
+  if (data.isEmpty) {
+    return null;
+  }
+  final Object? parsed = jsonDecode(data);
+  if (parsed is! Map) {
+    throw ArgumentError(
+      'Expected a JSON object for auth credential, got ${parsed.runtimeType}.',
+    );
+  }
+  final AuthCredential? credential = parseAuthCredentialPayload(parsed);
+  if (credential == null) {
+    throw ArgumentError('Invalid auth credential JSON.');
+  }
+  return credential;
 }

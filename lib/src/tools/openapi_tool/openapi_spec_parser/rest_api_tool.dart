@@ -194,6 +194,10 @@ class RestApiTool extends BaseTool {
 
   /// Configures the auth scheme used for this operation.
   void configureAuthScheme(Object? authScheme) {
+    if (authScheme is String) {
+      this.authScheme = jsonToAuthScheme(authScheme);
+      return;
+    }
     if (authScheme is Map<String, Object?>) {
       this.authScheme = dictToAuthScheme(authScheme);
       return;
@@ -371,11 +375,20 @@ class RestApiTool extends BaseTool {
 
     final Map<String, Object?> bodyKwargs = <String, Object?>{};
     final Map<String, Object?> requestBody = _readMap(operation['requestBody']);
+    if (requestBody.containsKey(r'$ref')) {
+      throw ArgumentError('Request body is an unresolved \$ref.');
+    }
     final Map<String, Object?> content = _readMap(requestBody['content']);
     if (content.isNotEmpty) {
       final String mimeType = content.keys.first;
       final Map<String, Object?> mediaTypeObject = _readMap(content[mimeType]);
-      final Map<String, Object?> schema = _readMap(mediaTypeObject['schema']);
+      final Object? rawMediaSchema = mediaTypeObject['schema'];
+      if (rawMediaSchema is Map && rawMediaSchema.containsKey(r'$ref')) {
+        throw ArgumentError(
+          "Request body media type '$mimeType' schema is an unresolved \$ref.",
+        );
+      }
+      final Map<String, Object?> schema = _readMap(rawMediaSchema);
 
       Object? bodyData;
       final String schemaType = (_readString(schema['type']) ?? '')

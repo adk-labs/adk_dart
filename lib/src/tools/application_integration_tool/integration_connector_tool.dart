@@ -6,6 +6,7 @@ import '../../features/_feature_registry.dart';
 import '../../models/llm_request.dart';
 import '../_gemini_schema_util.dart';
 import '../base_tool.dart';
+import '../openapi_tool/auth/auth_helpers.dart';
 import '../openapi_tool/openapi_spec_parser/rest_api_tool.dart';
 import '../openapi_tool/openapi_spec_parser/tool_auth_handler.dart';
 import '../tool_context.dart';
@@ -23,10 +24,16 @@ class IntegrationConnectorTool extends BaseTool {
     this.operation,
     this.action,
     required RestApiTool restApiTool,
-    this.authScheme,
-    this.authCredential,
+    Object? authScheme,
+    Object? authCredential,
     this.credentialKey,
-  }) : _restApiTool = restApiTool;
+  }) : _restApiTool = restApiTool,
+       authScheme = authScheme is String
+           ? jsonToAuthScheme(authScheme)
+           : authScheme,
+       authCredential = authCredential is String
+           ? jsonToAuthCredential(authCredential)
+           : authCredential as AuthCredential?;
 
   /// Declaration fields removed from model-facing schema.
   static const List<String> excludeFields = <String>[

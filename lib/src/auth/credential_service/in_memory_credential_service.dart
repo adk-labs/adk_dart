@@ -17,6 +17,9 @@ class InMemoryCredentialService extends BaseCredentialService {
     AuthConfig authConfig,
     CallbackContext callbackContext,
   ) async {
+    if (authConfig.credentialKey.isEmpty) {
+      return null;
+    }
     final Map<String, AuthCredential> bucket = _bucketFor(callbackContext);
     return bucket[authConfig.credentialKey]?.copyWith();
   }
@@ -27,6 +30,9 @@ class InMemoryCredentialService extends BaseCredentialService {
     AuthConfig authConfig,
     CallbackContext callbackContext,
   ) async {
+    if (authConfig.credentialKey.isEmpty) {
+      throw ArgumentError('credential_key is empty.');
+    }
     final Map<String, AuthCredential> bucket = _bucketFor(callbackContext);
     final AuthCredential? exchanged = authConfig.exchangedAuthCredential;
     if (exchanged == null) {

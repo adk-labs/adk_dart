@@ -22,6 +22,9 @@ class SessionStateCredentialService extends BaseCredentialService {
     AuthConfig authConfig,
     CallbackContext callbackContext,
   ) async {
+    if (authConfig.credentialKey.isEmpty) {
+      return null;
+    }
     final String key = '$statePrefix${authConfig.credentialKey}';
     final Object? raw = callbackContext.state[key];
     AuthCredential? stored;
@@ -47,6 +50,9 @@ class SessionStateCredentialService extends BaseCredentialService {
     AuthConfig authConfig,
     CallbackContext callbackContext,
   ) async {
+    if (authConfig.credentialKey.isEmpty) {
+      throw ArgumentError('credential_key is empty.');
+    }
     final String key = '$statePrefix${authConfig.credentialKey}';
     final AuthCredential? exchanged = authConfig.exchangedAuthCredential;
     if (exchanged == null) {
