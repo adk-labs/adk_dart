@@ -147,6 +147,156 @@ GOOGLE_CLOUD_LOCATION=us-central1
 GOOGLE_API_KEY=your_google_api_key
 ```
 
+## クイックスタート (Quick Start)
+
+環境変数または `.env` ファイルに `GOOGLE_API_KEY`（または `GEMINI_API_KEY`）を設定すると、以下のサンプルをすぐに実行できます。
+
+### 1. 基本的な Gemini エージェント (`Agent` + `InMemoryRunner`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+Future<void> main() async {
+  final Agent agent = Agent(
+    name: 'assistant',
+    model: 'gemini-2.5-flash',
+    instruction: 'You are a concise, helpful assistant.',
+  );
+
+  final InMemoryRunner runner = InMemoryRunner(agent: agent);
+  final Session session = await runner.sessionService.createSession(
+    appName: runner.appName,
+    userId: 'user_1',
+    sessionId: 'session_1',
+  );
+
+  await for (final Event event in runner.runAsync(
+    userId: 'user_1',
+    sessionId: session.id,
+    newMessage: Content.userText('Explain Dart isolates in one sentence.'),
+  )) {
+    if (event.isFinalResponse()) {
+      final String text = event.content?.parts
+              .where((Part p) => p.text != null && !p.thought)
+              .map((Part p) => p.text!)
+              .join() ??
+          '';
+      print(text);
+    }
+  }
+
+  await runner.close();
+}
+```
+
+### 2. カスタムツールの利用 (`FunctionTool`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+Map<String, Object?> getWeather({
+  required String city,
+  ToolContext? toolContext,
+}) {
+  toolContext?.state['last_city'] = city;
+  return <String, Object?>{'city': city, 'weather': 'Sunny', 'temp_c': 22};
+}
+
+final FunctionTool weatherTool = FunctionTool(
+  name: 'get_weather',
+  description: 'Gets the current weather for a city.',
+  func: getWeather,
+  declaration: FunctionDeclaration(
+    name: 'get_weather',
+    description: 'Gets the current weather for a city.',
+    parameters: <String, dynamic>{
+      'type': 'OBJECT',
+      'properties': <String, dynamic>{
+        'city': <String, dynamic>{
+          'type': 'STRING',
+          'description': 'City name, e.g. Seoul.',
+        },
+      },
+      'required': <String>['city'],
+    },
+  ),
+);
+
+final Agent weatherAgent = Agent(
+  name: 'weather_agent',
+  model: 'gemini-2.5-flash',
+  instruction: 'Use get_weather when the user asks about the weather.',
+  tools: <Object>[weatherTool],
+);
+```
+
+### 3. リアルタイム SSE ストリーミング (`RunConfig` + `StreamingMode.sse`)
+
+```dart
+import 'dart:io';
+import 'package:adk_dart/adk_dart.dart';
+
+// Inside an async function with an existing runner & session:
+await for (final Event event in runner.runAsync(
+  userId: 'user_1',
+  sessionId: session.id,
+  newMessage: Content.userText('Write a short haiku about Dart.'),
+  runConfig: RunConfig(streamingMode: StreamingMode.sse),
+)) {
+  if (event.partial == true) {
+    final String chunk = event.content?.parts
+            .where((Part p) => p.text != null && !p.thought)
+            .map((Part p) => p.text!)
+            .join() ??
+        '';
+    stdout.write(chunk);
+  }
+}
+```
+
+### 4. マルチエージェントパイプライン (`SequentialAgent` + セッション状態)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+final LlmAgent writer = LlmAgent(
+  name: 'writer',
+  model: 'gemini-2.5-flash',
+  instruction: 'Draft a short paragraph on the requested topic.',
+  outputKey: 'draft',
+);
+
+final LlmAgent reviewer = LlmAgent(
+  name: 'reviewer',
+  model: 'gemini-2.5-flash',
+  instruction: 'Polish the following draft into 2 crisp bullets:\n{draft}',
+);
+
+final SequentialAgent pipeline = SequentialAgent(
+  name: 'write_and_review',
+  subAgents: <BaseAgent>[writer, reviewer],
+);
+```
+
+### 5. MCP サーバーへの接続 (`McpToolset`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+final McpToolset mcpToolset = McpToolset(
+  connectionParams: StreamableHTTPConnectionParams(
+    url: 'http://localhost:3000/mcp',
+  ),
+);
+
+final Agent mcpAgent = Agent(
+  name: 'mcp_agent',
+  model: 'gemini-2.5-flash',
+  instruction: 'Use the connected MCP tools to help the user.',
+  tools: <Object>[mcpToolset],
+);
+```
+
 ## MCP (Model Context Protocol)
 
 ADK DartはMCPサポートを標準内蔵し、プロトコルプリミティブを専用パッケージとして提供します:

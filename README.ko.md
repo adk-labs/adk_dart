@@ -185,6 +185,156 @@ GOOGLE_CLOUD_LOCATION=us-central1
 GOOGLE_API_KEY=your_google_api_key
 ```
 
+## 빠른 시작 (Quick Start)
+
+환경 변수 또는 `.env` 파일에 `GOOGLE_API_KEY`(또는 `GEMINI_API_KEY`)를 설정한 뒤 아래 예제를 바로 실행할 수 있습니다.
+
+### 1. 기본 Gemini 에이전트 (`Agent` + `InMemoryRunner`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+Future<void> main() async {
+  final Agent agent = Agent(
+    name: 'assistant',
+    model: 'gemini-2.5-flash',
+    instruction: 'You are a concise, helpful assistant.',
+  );
+
+  final InMemoryRunner runner = InMemoryRunner(agent: agent);
+  final Session session = await runner.sessionService.createSession(
+    appName: runner.appName,
+    userId: 'user_1',
+    sessionId: 'session_1',
+  );
+
+  await for (final Event event in runner.runAsync(
+    userId: 'user_1',
+    sessionId: session.id,
+    newMessage: Content.userText('Explain Dart isolates in one sentence.'),
+  )) {
+    if (event.isFinalResponse()) {
+      final String text = event.content?.parts
+              .where((Part p) => p.text != null && !p.thought)
+              .map((Part p) => p.text!)
+              .join() ??
+          '';
+      print(text);
+    }
+  }
+
+  await runner.close();
+}
+```
+
+### 2. 커스텀 도구 연결 (`FunctionTool`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+Map<String, Object?> getWeather({
+  required String city,
+  ToolContext? toolContext,
+}) {
+  toolContext?.state['last_city'] = city;
+  return <String, Object?>{'city': city, 'weather': 'Sunny', 'temp_c': 22};
+}
+
+final FunctionTool weatherTool = FunctionTool(
+  name: 'get_weather',
+  description: 'Gets the current weather for a city.',
+  func: getWeather,
+  declaration: FunctionDeclaration(
+    name: 'get_weather',
+    description: 'Gets the current weather for a city.',
+    parameters: <String, dynamic>{
+      'type': 'OBJECT',
+      'properties': <String, dynamic>{
+        'city': <String, dynamic>{
+          'type': 'STRING',
+          'description': 'City name, e.g. Seoul.',
+        },
+      },
+      'required': <String>['city'],
+    },
+  ),
+);
+
+final Agent weatherAgent = Agent(
+  name: 'weather_agent',
+  model: 'gemini-2.5-flash',
+  instruction: 'Use get_weather when the user asks about the weather.',
+  tools: <Object>[weatherTool],
+);
+```
+
+### 3. 실시간 SSE 스트리밍 (`RunConfig` + `StreamingMode.sse`)
+
+```dart
+import 'dart:io';
+import 'package:adk_dart/adk_dart.dart';
+
+// Inside an async function with an existing runner & session:
+await for (final Event event in runner.runAsync(
+  userId: 'user_1',
+  sessionId: session.id,
+  newMessage: Content.userText('Write a short haiku about Dart.'),
+  runConfig: RunConfig(streamingMode: StreamingMode.sse),
+)) {
+  if (event.partial == true) {
+    final String chunk = event.content?.parts
+            .where((Part p) => p.text != null && !p.thought)
+            .map((Part p) => p.text!)
+            .join() ??
+        '';
+    stdout.write(chunk);
+  }
+}
+```
+
+### 4. 멀티 에이전트 파이프라인 (`SequentialAgent` + 세션 상태)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+final LlmAgent writer = LlmAgent(
+  name: 'writer',
+  model: 'gemini-2.5-flash',
+  instruction: 'Draft a short paragraph on the requested topic.',
+  outputKey: 'draft',
+);
+
+final LlmAgent reviewer = LlmAgent(
+  name: 'reviewer',
+  model: 'gemini-2.5-flash',
+  instruction: 'Polish the following draft into 2 crisp bullets:\n{draft}',
+);
+
+final SequentialAgent pipeline = SequentialAgent(
+  name: 'write_and_review',
+  subAgents: <BaseAgent>[writer, reviewer],
+);
+```
+
+### 5. MCP 서버 연결 (`McpToolset`)
+
+```dart
+import 'package:adk_dart/adk_dart.dart';
+
+final McpToolset mcpToolset = McpToolset(
+  connectionParams: StreamableHTTPConnectionParams(
+    url: 'http://localhost:3000/mcp',
+  ),
+);
+
+final Agent mcpAgent = Agent(
+  name: 'mcp_agent',
+  model: 'gemini-2.5-flash',
+  instruction: 'Use the connected MCP tools to help the user.',
+  tools: <Object>[mcpToolset],
+);
+```
+
 ## MCP (Model Context Protocol)
 
 ADK Dart는 MCP 지원을 기본 내장하며, 프로토콜 프리미티브를 별도 패키지로 제공합니다:
