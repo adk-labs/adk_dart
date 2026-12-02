@@ -1,17 +1,21 @@
 import 'package:adk_dart/adk_dart.dart' as adk;
 import 'package:collection/collection.dart';
-import 'package:litertlm/litertlm.dart' as litert;
+
+import 'litert_client.dart';
 
 /// Tracks the active LiteRT-LM conversation session and matches history for KV cache reuse.
 class ActiveLiteRtLmConversation {
   /// The currently active LiteRT-LM conversation session, if any.
-  litert.Conversation? conversation;
+  LiteRtLmConversationClient? conversation;
 
   /// The cached conversation history corresponding to [conversation].
   List<adk.Content>? history;
 
   /// Updates the active conversation and its history.
-  void update(litert.Conversation conversation, List<adk.Content> history) {
+  void update(
+    LiteRtLmConversationClient conversation,
+    List<adk.Content> history,
+  ) {
     this.conversation = conversation;
     this.history = history;
   }
@@ -23,10 +27,13 @@ class ActiveLiteRtLmConversation {
   }
 
   /// Closes the active conversation and clears the conversation history.
-  void clear() {
-    conversation?.dispose();
+  Future<void> clear() async {
+    final LiteRtLmConversationClient? active = conversation;
     conversation = null;
     history = null;
+    if (active != null) {
+      await active.close();
+    }
   }
 
   bool _isHistoryEqual(List<adk.Content> a, List<adk.Content> b) {

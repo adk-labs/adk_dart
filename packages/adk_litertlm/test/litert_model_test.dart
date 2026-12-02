@@ -4,29 +4,27 @@ import 'dart:typed_data';
 import 'package:adk_dart/adk_dart.dart' as adk;
 import 'package:adk_litertlm/adk_litertlm.dart';
 import 'package:adk_litertlm/src/active_litert_conversation.dart';
-import 'package:litertlm/litertlm.dart' as litert;
+import 'package:litertlm_dart/litertlm_dart.dart' as litert;
 import 'package:test/test.dart';
 
 void main() {
   group('LiteRtLmModel Tests', () {
-    late FakeEngine fakeEngine;
+    late FakeEngineClient fakeEngine;
 
     setUp(() {
-      fakeEngine = FakeEngine(
-        engineConfig: const litert.EngineConfig(modelPath: 'test_model.litertlm'),
-      );
+      fakeEngine = FakeEngineClient();
     });
 
     test('generateContent stream = false returns response and disposes', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
 
       final request = adk.LlmRequest(
         contents: [adk.Content.userText('Hello')],
       );
 
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
       fakeConv.sendMessageHandler = (msg) {
-        return litert.Message.modelText('Expected response text');
+        return litert.Message.model('Expected response text');
       };
       fakeEngine.nextConversation = fakeConv;
 
@@ -34,52 +32,64 @@ void main() {
 
       expect(responses.length, equals(1));
       expect(responses[0].content?.parts[0].text, equals('Expected response text'));
-      expect(fakeConv.disposeCallCount, equals(0));
+      expect(fakeConv.closeCallCount, equals(0));
 
       await model.close();
-      expect(fakeConv.disposeCallCount, equals(1));
+      expect(fakeConv.closeCallCount, equals(1));
     });
 
-    test('generateContent stream = true emits streaming responses', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
+    test('generateContent stream = true emits streaming responses and thought channel', () async {
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
 
       final request = adk.LlmRequest(
         contents: [adk.Content.userText('Hi')],
       );
 
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
       fakeConv.sendMessageStreamHandler = (msg) {
         return Stream.fromIterable([
-          litert.Message.modelText('Hello'),
-          litert.Message.modelText(' world'),
+          litert.Message(
+            role: litert.Role.model,
+            channels: const {'thought': 'Thinking...'},
+          ),
+          litert.Message.model('Hello'),
+          litert.Message.model(' world'),
         ]);
       };
       fakeEngine.nextConversation = fakeConv;
 
       final responses = await model.generateContent(request, stream: true).toList();
 
-      expect(responses.length, equals(3));
-      expect(responses[0].content?.parts[0].text, equals('Hello'));
+      expect(responses.length, equals(4));
+      expect(responses[0].content?.parts[0].thought, isTrue);
+      expect(responses[0].content?.parts[0].text, equals('Thinking...'));
       expect(responses[0].partial, isTrue);
 
-      expect(responses[1].content?.parts[0].text, equals(' world'));
+      expect(responses[1].content?.parts[0].text, equals('Hello'));
       expect(responses[1].partial, isTrue);
 
-      expect(responses[2].content?.parts[0].text, equals('Hello world'));
-      expect(responses[2].partial, isFalse);
+      expect(responses[2].content?.parts[0].text, equals(' world'));
+      expect(responses[2].partial, isTrue);
+
+      final finalParts = responses[3].content!.parts;
+      expect(finalParts[0].thought, isTrue);
+      expect(finalParts[0].text, equals('Thinking...'));
+      expect(finalParts[1].thought, isFalse);
+      expect(finalParts[1].text, equals('Hello world'));
+      expect(responses[3].partial, isFalse);
 
       await model.close();
-      expect(fakeConv.disposeCallCount, equals(1));
+      expect(fakeConv.closeCallCount, equals(1));
     });
 
     test('generateContent reuses conversation on cache hit', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
 
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
       var sendCount = 0;
       fakeConv.sendMessageHandler = (msg) {
         sendCount++;
-        return litert.Message.modelText('Response $sendCount');
+        return litert.Message.model('Response $sendCount');
       };
       fakeEngine.nextConversation = fakeConv;
 
@@ -105,17 +115,17 @@ void main() {
       expect(fakeConv.sendMessageCallCount, equals(2));
 
       await model.close();
-      expect(fakeConv.disposeCallCount, equals(1));
+      expect(fakeConv.closeCallCount, equals(1));
     });
 
-    test('generateContent disposes and recreates conversation on cache miss', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
+    test('generateContent closes and recreates conversation on cache miss', () async {
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
 
-      final fakeConv1 = FakeConversation();
-      fakeConv1.sendMessageHandler = (msg) => litert.Message.modelText('Response 1');
+      final fakeConv1 = FakeConversationClient();
+      fakeConv1.sendMessageHandler = (msg) => litert.Message.model('Response 1');
 
-      final fakeConv2 = FakeConversation();
-      fakeConv2.sendMessageHandler = (msg) => litert.Message.modelText('Response 2');
+      final fakeConv2 = FakeConversationClient();
+      fakeConv2.sendMessageHandler = (msg) => litert.Message.model('Response 2');
 
       fakeEngine.conversationsToReturn = [fakeConv1, fakeConv2];
 
@@ -138,21 +148,21 @@ void main() {
       expect(responses2[0].content?.parts[0].text, equals('Response 2'));
 
       expect(fakeEngine.createConversationCallCount, equals(2));
-      expect(fakeConv1.disposeCallCount, equals(1));
-      expect(fakeConv2.disposeCallCount, equals(0));
+      expect(fakeConv1.closeCallCount, equals(1));
+      expect(fakeConv2.closeCallCount, equals(0));
 
       await model.close();
-      expect(fakeConv2.disposeCallCount, equals(1));
+      expect(fakeConv2.closeCallCount, equals(1));
     });
 
-    test('generateContent with function response part maps to TOOL role', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
+    test('generateContent with function response part maps to TOOL role with id', () async {
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
 
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
       litert.Message? lastSentMessage;
       fakeConv.sendMessageHandler = (msg) {
         lastSentMessage = msg;
-        return litert.Message.modelText('Response text');
+        return litert.Message.model('Response text');
       };
       fakeEngine.nextConversation = fakeConv;
 
@@ -165,6 +175,7 @@ void main() {
                 functionResponse: adk.FunctionResponse(
                   name: 'test_func',
                   response: {'result': 'success'},
+                  id: 'call_42',
                 ),
               ),
             ],
@@ -176,12 +187,20 @@ void main() {
 
       expect(lastSentMessage, isNotNull);
       expect(lastSentMessage!.role, equals(litert.Role.tool));
+      final litert.ToolResponseContent tr =
+          lastSentMessage!.contents.single as litert.ToolResponseContent;
+      expect(tr.name, equals('test_func'));
+      expect(tr.id, equals('call_42'));
 
       await model.close();
     });
 
     test('generateContent error handling in unary and stream modes', () async {
-      final model = LiteRtLmModel(fakeEngine, ownsEngine: true, model: 'test-model');
+      final model = LiteRtLmModel.fromClient(
+        fakeEngine,
+        ownsEngine: true,
+        model: 'test-model',
+      );
 
       // Empty contents error
       final emptyReq = adk.LlmRequest(contents: []);
@@ -192,7 +211,7 @@ void main() {
       expect(emptyStreamRes.first.errorMessage, contains('Empty request contents'));
 
       // Stream error during sendMessageStream
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
       fakeConv.sendMessageStreamHandler = (msg) {
         throw StateError('Stream failure');
       };
@@ -203,7 +222,7 @@ void main() {
       expect(streamErrors.first.errorMessage, contains('Stream failure'));
 
       // Unary error during sendMessage
-      final fakeConvUnary = FakeConversation();
+      final fakeConvUnary = FakeConversationClient();
       fakeConvUnary.sendMessageHandler = (msg) {
         throw StateError('Unary failure');
       };
@@ -212,12 +231,12 @@ void main() {
       expect(unaryErrors.first.errorMessage, contains('Unary failure'));
 
       await model.dispose();
-      expect(fakeEngine.isInitialized, isFalse);
+      expect(fakeEngine.closeCallCount, equals(1));
     });
 
-    test('tools, system instructions, and manual tool execution', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
-      final fakeConv = FakeConversation();
+    test('tools, systemInstruction, samplerConfig, and maxOutputTokens mapping', () async {
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
+      final fakeConv = FakeConversationClient();
       fakeEngine.nextConversation = fakeConv;
 
       final toolDecl = adk.ToolDeclaration(
@@ -230,30 +249,35 @@ void main() {
         ],
       );
 
-      final manualTool = ManualLiteRtLmTool(toolDecl.functionDeclarations.first);
-      final desc = manualTool.getToolDescription();
-      expect(desc['type'], equals('function'));
-      expect((desc['function'] as Map)['name'], equals('calc'));
-      expect(() => manualTool.execute({}), throwsUnsupportedError);
-
       final req = adk.LlmRequest(
         contents: [adk.Content.userText('Calculate 2+2')],
         config: adk.GenerateContentConfig(
           systemInstruction: 'Be helpful.',
           tools: [toolDecl],
+          temperature: 0.25,
+          topK: 20,
+          topP: 0.9,
+          maxOutputTokens: 256,
         ),
       );
 
       await model.generateContent(req, stream: false).toList();
       expect(fakeEngine.lastConfig?.tools.length, equals(1));
-      expect(fakeEngine.lastConfig?.systemMessage, isNotNull);
+      expect(fakeEngine.lastConfig?.tools.first.name, equals('calc'));
+      expect(fakeEngine.lastConfig?.tools.first.execute, isNull);
+      expect(fakeEngine.lastConfig?.systemInstruction, equals('Be helpful.'));
+      expect(fakeEngine.lastConfig?.maxOutputTokens, equals(256));
+      expect(fakeEngine.lastConfig?.samplerConfig?.temperature, equals(0.25));
+      expect(fakeEngine.lastConfig?.samplerConfig?.topK, equals(20));
+      expect(fakeEngine.lastConfig?.samplerConfig?.topP, equals(0.9));
+      expect(fakeEngine.lastConfig?.automaticToolCalling, isFalse);
 
       await model.close();
     });
 
     test('message mapping across roles, tool calls, and multimodal parts', () async {
-      final model = LiteRtLmModel(fakeEngine, model: 'test-model');
-      final fakeConv = FakeConversation();
+      final model = LiteRtLmModel.fromClient(fakeEngine, model: 'test-model');
+      final fakeConv = FakeConversationClient();
       fakeEngine.nextConversation = fakeConv;
 
       final req = adk.LlmRequest(
@@ -264,7 +288,11 @@ void main() {
             role: 'model',
             parts: [
               adk.Part(
-                functionCall: adk.FunctionCall(name: 'search', args: {'q': 'dart'}),
+                functionCall: adk.FunctionCall(
+                  name: 'search',
+                  args: {'q': 'dart'},
+                  id: 'fc_1',
+                ),
               ),
             ],
           ),
@@ -296,16 +324,16 @@ void main() {
         return Stream.value(
           litert.Message(
             role: litert.Role.model,
-            contents: litert.Contents([
+            contents: [
               const litert.TextContent('Result: '),
               litert.ImageBytesContent(Uint8List.fromList([1])),
               const litert.ImageFileContent('/img.png'),
               litert.AudioBytesContent(Uint8List.fromList([2])),
               const litert.AudioFileContent('/audio.wav'),
-              const litert.ToolResponseContent(name: 'fn', response: {'res': 1}),
-            ]),
+              const litert.ToolResponseContent('fn', {'res': 1}),
+            ],
             toolCalls: [
-              const litert.ToolCall(name: 'done', arguments: {'status': 200}),
+              litert.ToolCall('done', const {'status': 200}, id: 'tc_99'),
             ],
           ),
         );
@@ -314,14 +342,17 @@ void main() {
       final responses = await model.generateContent(req, stream: true).toList();
       expect(responses.length, equals(2));
       final finalRes = responses.last;
-      expect(finalRes.content?.parts.any((p) => p.functionCall?.name == 'done'), isTrue);
+      final fcPart = finalRes.content?.parts.firstWhere(
+        (p) => p.functionCall?.name == 'done',
+      );
+      expect(fcPart?.functionCall?.id, equals('tc_99'));
 
       await model.close();
     });
 
     test('active conversation equality matching branches', () {
       final active = ActiveLiteRtLmConversation();
-      final fakeConv = FakeConversation();
+      final fakeConv = FakeConversationClient();
 
       final c1 = [
         adk.Content(
@@ -425,118 +456,61 @@ void main() {
   });
 }
 
-class FakeEngine implements litert.Engine {
-  @override
-  bool isInitialized = false;
-
+class FakeEngineClient implements LiteRtLmEngineClient {
   int createConversationCallCount = 0;
+  int closeCallCount = 0;
   litert.ConversationConfig? lastConfig;
 
-  FakeConversation? nextConversation;
-  List<FakeConversation> conversationsToReturn = [];
+  FakeConversationClient? nextConversation;
+  List<FakeConversationClient> conversationsToReturn = [];
 
   @override
-  final litert.EngineConfig engineConfig;
-
-  FakeEngine({required this.engineConfig});
-
-  @override
-  Future<void> initialize() async {
-    isInitialized = true;
-  }
-
-  @override
-  Future<litert.Conversation> createConversation([
-    litert.ConversationConfig conversationConfig = const litert.ConversationConfig(),
+  Future<LiteRtLmConversationClient> createConversation([
+    litert.ConversationConfig? config,
   ]) async {
     createConversationCallCount += 1;
-    lastConfig = conversationConfig;
+    lastConfig = config;
     if (conversationsToReturn.isNotEmpty) {
       return conversationsToReturn.removeAt(0);
     }
-    return nextConversation ?? FakeConversation();
+    return nextConversation ?? FakeConversationClient();
   }
 
   @override
-  Future<litert.Session> createSession([
-    litert.SessionConfig sessionConfig = const litert.SessionConfig(),
-  ]) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<void> dispose() async {
-    isInitialized = false;
+  Future<void> close() async {
+    closeCallCount += 1;
   }
 }
 
-class FakeConversation implements litert.Conversation {
+class FakeConversationClient implements LiteRtLmConversationClient {
   int sendMessageCallCount = 0;
   litert.Message? lastMessageSent;
   litert.Message Function(litert.Message)? sendMessageHandler;
   Stream<litert.Message> Function(litert.Message)? sendMessageStreamHandler;
-  int disposeCallCount = 0;
+  int closeCallCount = 0;
 
   @override
-  bool get isAlive => disposeCallCount == 0;
-
-  @override
-  Future<litert.Message> sendMessage(
-    litert.Message message, {
-    Map<String, Object?>? extraContext,
-    int? maxOutputTokens,
-  }) async {
+  Future<litert.Message> sendMessage(litert.Message message) async {
     sendMessageCallCount += 1;
     lastMessageSent = message;
     if (sendMessageHandler != null) {
       return sendMessageHandler!(message);
     }
-    return const litert.Message(role: litert.Role.model);
+    return litert.Message(role: litert.Role.model);
   }
 
   @override
-  Stream<litert.Message> sendMessageStream(
-    litert.Message message, {
-    Map<String, Object?>? extraContext,
-    int? maxOutputTokens,
-  }) {
+  Stream<litert.Message> sendMessageStream(litert.Message message) {
     sendMessageCallCount += 1;
     lastMessageSent = message;
     if (sendMessageStreamHandler != null) {
       return sendMessageStreamHandler!(message);
     }
-    return Stream.value(const litert.Message(role: litert.Role.model));
+    return Stream.value(litert.Message(role: litert.Role.model));
   }
 
   @override
-  Future<void> sendMessageWithCallback(
-    litert.Message message,
-    litert.MessageCallback callback, {
-    Map<String, Object?>? extraContext,
-    int? maxOutputTokens,
-  }) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<String> renderPreface() async => '';
-
-  @override
-  Future<int> getTokenCount() async => 0;
-
-  @override
-  Future<litert.BenchmarkInfo> getBenchmarkInfo() {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<String> renderMessageIntoString(litert.Message message) async => '';
-
-  @override
-  Future<void> cancel() async {}
-
-  @override
-  Future<void> dispose() async {
-    disposeCallCount += 1;
+  Future<void> close() async {
+    closeCallCount += 1;
   }
 }

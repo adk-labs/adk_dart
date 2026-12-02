@@ -11,12 +11,12 @@ topics:
   - llm
 
 environment:
-  sdk: ^3.11.0
+  sdk: ^3.12.0
 
 dependencies:
   adk_dart: ^2026.12.2
   collection: ^1.19.1
-  litertlm: '>=0.0.14 <0.1.0'
+  litertlm_dart: '>=0.20.0 <0.20.1'
 
 dev_dependencies:
   lints: ^6.1.0

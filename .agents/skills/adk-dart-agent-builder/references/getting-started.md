@@ -116,11 +116,11 @@ final Agent apigeeAgent = Agent(
   model: ApigeeLlm(model: 'apigee/gemini-4-hydrogen'),
 );
 
-// 5. On-device LiteRT-LM (`package:adk_litertlm/adk_litertlm.dart`)
+// 5. On-device LiteRT-LM (`package:adk_litertlm/adk_litertlm.dart`, pure Dart)
 // import 'package:adk_litertlm/adk_litertlm.dart';
-// import 'package:litertlm/litertlm.dart';
+// import 'package:litertlm_dart/litertlm_dart.dart';
 // final LiteRtLmModel onDeviceModel = LiteRtLmModel.fromConfig(
 //   EngineConfig(modelPath: '/path/to/model.litertlm'),
-//   model: 'gemma-3-1b',
+//   model: 'gemma-4-e2b',
 // );
 ```

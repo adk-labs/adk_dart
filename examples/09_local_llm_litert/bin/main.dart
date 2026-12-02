@@ -4,7 +4,7 @@ library;
 import 'dart:io';
 import 'package:adk_dart/adk_dart.dart' as adk;
 import 'package:adk_litertlm/adk_litertlm.dart';
-import 'package:litertlm/litertlm.dart' as litert;
+import 'package:litertlm_dart/litertlm_dart.dart' as litert;
 
 /// Loads a local Gemma LiteRT model and runs an on-device agent.
 Future<void> main() async {

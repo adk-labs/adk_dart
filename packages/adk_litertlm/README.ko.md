@@ -30,11 +30,11 @@ dependencies:
 ```dart
 import 'package:adk_dart/adk_dart.dart';
 import 'package:adk_litertlm/adk_litertlm.dart';
-import 'package:litertlm/litertlm.dart';
+import 'package:litertlm_dart/litertlm_dart.dart';
 
 final model = LiteRtLmModel.fromConfig(
   EngineConfig(modelPath: '/path/to/model.litertlm'),
-  model: 'gemma-3-1b',
+  model: 'gemma-4-e2b',
 );
 final agent = LlmAgent(
   name: 'local_agent',

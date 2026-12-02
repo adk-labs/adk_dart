@@ -2,16 +2,18 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:adk_dart/adk_dart.dart' as adk;
-import 'package:litertlm/litertlm.dart' as litert;
+import 'package:litertlm_dart/litertlm_dart.dart' as litert;
 
 import 'active_litert_conversation.dart';
+import 'litert_client.dart';
 
-/// A [adk.BaseLlm] implementation that uses the LiteRT-LM runtime to generate content.
+/// A [adk.BaseLlm] implementation that uses the pure-Dart `litertlm_dart`
+/// runtime to generate content on-device.
 ///
 /// ```dart
 /// final model = LiteRtLmModel.fromConfig(
 ///   litert.EngineConfig(modelPath: '/path/to/model.litertlm'),
-///   model: 'gemma-3-1b',
+///   model: 'gemma-4-e2b',
 /// );
 /// final agent = adk.LlmAgent(
 ///   name: 'on_device_agent',
@@ -21,31 +23,41 @@ import 'active_litert_conversation.dart';
 /// await model.close();
 /// ```
 class LiteRtLmModel extends adk.BaseLlm {
-  /// Creates a [LiteRtLmModel] instance with a pre-created [litert.Engine].
+  /// Creates a [LiteRtLmModel] instance wrapping a pre-created [litert.Engine].
   LiteRtLmModel(
-    this.engine, {
-    this.ownsEngine = false,
-    required super.model,
-  });
+    litert.Engine engine, {
+    bool ownsEngine = false,
+    required String model,
+  }) : this.fromClient(
+         DartLiteRtLmEngineClient(engine),
+         ownsEngine: ownsEngine,
+         model: model,
+       );
 
-  // coverage:ignore-start
-  /// Creates a [LiteRtLmModel] instance that owns the [litert.Engine].
+  /// Creates a [LiteRtLmModel] instance that lazily creates and owns a
+  /// [litert.Engine] from [config].
   factory LiteRtLmModel.fromConfig(
     litert.EngineConfig config, {
     required String model,
   }) {
-    return LiteRtLmModel(
-      litert.Engine(engineConfig: config),
+    return LiteRtLmModel.fromClient(
+      DartLiteRtLmEngineClient.fromConfig(config),
       ownsEngine: true,
       model: model,
     );
   }
-  // coverage:ignore-end
 
-  /// The underlying LiteRT-LM engine.
-  final litert.Engine engine;
+  /// Creates a [LiteRtLmModel] backed by a custom [LiteRtLmEngineClient].
+  LiteRtLmModel.fromClient(
+    this.client, {
+    this.ownsEngine = false,
+    required super.model,
+  });
 
-  /// Whether this model owns the engine and should dispose of it when closed.
+  /// The underlying LiteRT-LM engine client.
+  final LiteRtLmEngineClient client;
+
+  /// Whether this model owns [client] and should close it on [close].
   final bool ownsEngine;
 
   final ActiveLiteRtLmConversation _activeConversation =
@@ -57,7 +69,7 @@ class LiteRtLmModel extends adk.BaseLlm {
     bool stream = false,
   }) async* {
     if (stream) {
-      litert.Conversation conversation;
+      LiteRtLmConversationClient conversation;
       litert.Message lastMessage;
       try {
         final pair = await _getOrCreateConversation(request);
@@ -69,6 +81,7 @@ class LiteRtLmModel extends adk.BaseLlm {
       }
 
       final accumulatedText = StringBuffer();
+      final accumulatedThought = StringBuffer();
       adk.LlmResponse? lastResponse;
       var isCompleted = false;
 
@@ -80,7 +93,11 @@ class LiteRtLmModel extends adk.BaseLlm {
           if (response.content != null) {
             for (final part in response.content!.parts) {
               if (part.text != null) {
-                accumulatedText.write(part.text!);
+                if (part.thought) {
+                  accumulatedThought.write(part.text!);
+                } else {
+                  accumulatedText.write(part.text!);
+                }
               }
             }
           }
@@ -89,6 +106,11 @@ class LiteRtLmModel extends adk.BaseLlm {
         }
 
         final finalParts = <adk.Part>[];
+        if (accumulatedThought.isNotEmpty) {
+          finalParts.add(
+            adk.Part.text(accumulatedThought.toString(), thought: true),
+          );
+        }
         if (accumulatedText.isNotEmpty) {
           finalParts.add(adk.Part.text(accumulatedText.toString()));
         }
@@ -115,15 +137,15 @@ class LiteRtLmModel extends adk.BaseLlm {
         yield finalResponse;
         isCompleted = true;
       } catch (e) {
-        _activeConversation.clear();
+        await _activeConversation.clear();
         yield adk.LlmResponse(errorMessage: e.toString());
       } finally {
         if (!isCompleted) {
-          _activeConversation.clear();
+          await _activeConversation.clear();
         }
       }
     } else {
-      litert.Conversation conversation;
+      LiteRtLmConversationClient conversation;
       litert.Message lastMessage;
       try {
         final pair = await _getOrCreateConversation(request);
@@ -148,19 +170,15 @@ class LiteRtLmModel extends adk.BaseLlm {
         }
         yield response;
       } catch (e) {
-        _activeConversation.clear();
+        await _activeConversation.clear();
         yield adk.LlmResponse(errorMessage: e.toString());
       }
     }
   }
 
-  Future<(litert.Conversation, litert.Message)> _getOrCreateConversation(
+  Future<(LiteRtLmConversationClient, litert.Message)> _getOrCreateConversation(
     adk.LlmRequest request,
   ) async {
-    if (!engine.isInitialized) {
-      await engine.initialize();
-    }
-
     if (request.contents.isEmpty) {
       throw ArgumentError('Empty request contents');
     }
@@ -169,84 +187,72 @@ class LiteRtLmModel extends adk.BaseLlm {
     final lastMessage = request.contents.last;
     final liteRtLmLastMessage = _mapContentToMessage(lastMessage);
 
-    litert.Conversation conversation;
+    LiteRtLmConversationClient conversation;
     if (_activeConversation.matches(history)) {
       conversation = _activeConversation.conversation!;
     } else {
-      _activeConversation.clear();
+      await _activeConversation.clear();
 
       final tools = <litert.Tool>[];
       final reqTools = request.config.tools;
       if (reqTools != null) {
         for (final toolDecl in reqTools) {
           for (final decl in toolDecl.functionDeclarations) {
-            tools.add(ManualLiteRtLmTool(decl));
+            tools.add(
+              litert.Tool(
+                name: decl.name,
+                description: decl.description,
+                parameters: decl.parameters,
+              ),
+            );
           }
         }
       }
 
-      litert.Contents? systemInstruction;
       final systemInstStr = request.config.systemInstruction;
-      if (systemInstStr != null && systemInstStr.isNotEmpty) {
-        systemInstruction = litert.Contents([
-          litert.Content.text(systemInstStr),
-        ]);
-      }
+      final String? systemInstruction =
+          (systemInstStr != null && systemInstStr.isNotEmpty)
+          ? systemInstStr
+          : null;
 
       final initialMessages = history.map(_mapContentToMessage).toList();
 
+      litert.SamplerConfig? samplerConfig;
+      final adk.GenerateContentConfig cfg = request.config;
+      if (cfg.temperature != null || cfg.topK != null || cfg.topP != null) {
+        samplerConfig = litert.SamplerConfig(
+          topK: cfg.topK ?? 40,
+          topP: cfg.topP ?? 0.95,
+          temperature: cfg.temperature ?? 0.8,
+        );
+      }
+
       final conversationConfig = litert.ConversationConfig(
-        systemMessage: systemInstruction != null
-            ? litert.Message.systemContents(systemInstruction)
-            : null,
+        systemInstruction: systemInstruction,
         initialMessages: initialMessages,
         tools: tools,
+        samplerConfig: samplerConfig,
+        maxOutputTokens: cfg.maxOutputTokens,
         automaticToolCalling: false,
       );
 
-      conversation = await engine.createConversation(conversationConfig);
+      conversation = await client.createConversation(conversationConfig);
       _activeConversation.update(conversation, history);
     }
 
     return (conversation, liteRtLmLastMessage);
   }
 
-  /// Releases resources used by the model and its engine.
+  /// Releases resources used by the model and its engine client.
   Future<void> close() async {
-    _activeConversation.clear();
+    await _activeConversation.clear();
     if (ownsEngine) {
-      await engine.dispose();
+      await client.close();
     }
   }
 
   /// Releases resources (alias for [close] compatibility).
   Future<void> dispose() => close();
-}
-
-/// Adapter converting a manual ADK function declaration to a LiteRT-LM tool specification.
-class ManualLiteRtLmTool implements litert.Tool {
-  /// Creates a manual tool adapter.
-  ManualLiteRtLmTool(this.declaration);
-
-  /// The ADK function declaration.
-  final adk.FunctionDeclaration declaration;
-
-  @override
-  Map<String, Object?> getToolDescription() {
-    return {
-      'type': 'function',
-      'function': {
-        'name': declaration.name,
-        'description': declaration.description,
-        'parameters': declaration.parameters,
-      }
-    };
-  }
-
-  @override
-  FutureOr<Object?> execute(Map<String, Object?> arguments) {
-    throw UnsupportedError('Manual tool execution not supported');
-  }
 }
 
 // --- Mapping Helpers ---
@@ -269,26 +275,25 @@ litert.Message _mapContentToMessage(adk.Content adkContent) {
       .map(_mapPartToContent)
       .whereType<litert.Content>()
       .toList();
-  final contents = litert.Contents(parts);
 
-  return switch (role) {
-    litert.Role.user => litert.Message.userContents(contents),
-    litert.Role.system => litert.Message.systemContents(contents),
-    litert.Role.tool => litert.Message.tool(contents),
-    litert.Role.model => litert.Message.model(
-        contents: contents,
-        toolCalls: adkContent.parts
+  final toolCalls = role == litert.Role.model
+      ? adkContent.parts
             .map((part) {
               final fc = part.functionCall;
               if (fc != null) {
-                return litert.ToolCall(name: fc.name, arguments: fc.args);
+                return litert.ToolCall(fc.name, fc.args, id: fc.id);
               }
               return null;
             })
             .whereType<litert.ToolCall>()
-            .toList(),
-      ),
-  };
+            .toList()
+      : const <litert.ToolCall>[];
+
+  return litert.Message(
+    role: role,
+    contents: parts,
+    toolCalls: toolCalls,
+  );
 }
 
 litert.Content? _mapPartToContent(adk.Part part) {
@@ -320,8 +325,9 @@ litert.Content? _mapPartToContent(adk.Part part) {
   }
   if (functionResponse != null) {
     return litert.Content.toolResponse(
-      name: functionResponse.name,
-      response: functionResponse.response,
+      functionResponse.name,
+      functionResponse.response,
+      id: functionResponse.id,
     );
   }
   return null;
@@ -332,19 +338,25 @@ adk.LlmResponse _mapMessageToLlmResponse(
   bool partial = false,
 }) {
   final adkParts = <adk.Part>[];
-  for (final content in message.contents.values) {
-    if (content is litert.TextContent) {
-      adkParts.add(adk.Part.text(content.text));
-    } else if (content is litert.ImageBytesContent) {
-      adkParts.add(adk.Part.text('[Image Bytes]'));
-    } else if (content is litert.ImageFileContent) {
-      adkParts.add(adk.Part.text('[Image File: ${content.path}]'));
-    } else if (content is litert.AudioBytesContent) {
-      adkParts.add(adk.Part.text('[Audio Bytes]'));
-    } else if (content is litert.AudioFileContent) {
-      adkParts.add(adk.Part.text('[Audio File: ${content.path}]'));
-    } else if (content is litert.ToolResponseContent) {
-      adkParts.add(adk.Part.text('[Tool Response: ${content.name}]'));
+  final String? thought = message.channels['thought'];
+  if (thought != null && thought.isNotEmpty) {
+    adkParts.add(adk.Part.text(thought, thought: true));
+  }
+
+  for (final content in message.contents) {
+    switch (content) {
+      case litert.TextContent(:final text):
+        adkParts.add(adk.Part.text(text));
+      case litert.ImageBytesContent():
+        adkParts.add(adk.Part.text('[Image Bytes]'));
+      case litert.ImageFileContent(:final path):
+        adkParts.add(adk.Part.text('[Image File: $path]'));
+      case litert.AudioBytesContent():
+        adkParts.add(adk.Part.text('[Audio Bytes]'));
+      case litert.AudioFileContent(:final path):
+        adkParts.add(adk.Part.text('[Audio File: $path]'));
+      case litert.ToolResponseContent(:final name):
+        adkParts.add(adk.Part.text('[Tool Response: $name]'));
     }
   }
 
@@ -354,6 +366,7 @@ adk.LlmResponse _mapMessageToLlmResponse(
         functionCall: adk.FunctionCall(
           name: toolCall.name,
           args: toolCall.arguments,
+          id: toolCall.id,
         ),
       ),
     );
