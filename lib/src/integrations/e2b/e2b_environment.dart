@@ -457,19 +457,7 @@ class E2BEnvironment extends BaseEnvironment {
       _explicitWorkingDir?.path ?? e2bSandboxHome;
 
   String _resolvePath(Object path) {
-    final String rawPath = switch (path) {
-      File file => file.path,
-      Directory dir => dir.path,
-      Uri uri => uri.toFilePath(),
-      _ => '$path',
-    };
-    if (rawPath.startsWith('/')) {
-      return rawPath;
-    }
-    final String base = _sandboxWorkingDirPath.endsWith('/')
-        ? _sandboxWorkingDirPath.substring(0, _sandboxWorkingDirPath.length - 1)
-        : _sandboxWorkingDirPath;
-    return '$base/$rawPath';
+    return resolveSandboxPath(path, workspaceRoot: _sandboxWorkingDirPath);
   }
 
   Future<E2BSandboxClient> _ensureSandbox() async {
@@ -544,8 +532,8 @@ class E2BEnvironment extends BaseEnvironment {
 
   @override
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
-    final E2BSandboxClient sbx = await _ensureSandbox();
     final String resolved = _resolvePath(path);
+    final E2BSandboxClient sbx = await _ensureSandbox();
     return sbx.readFile(resolved);
   }
 
@@ -565,8 +553,8 @@ class E2BEnvironment extends BaseEnvironment {
         'content must be str or bytes, got ${content.runtimeType}',
       );
     }
-    final E2BSandboxClient sbx = await _ensureSandbox();
     final String resolved = _resolvePath(path);
+    final E2BSandboxClient sbx = await _ensureSandbox();
     final Uint8List data = encodeWriteFileContent(content);
     if (content is String) {
       await sbx.writeFile(resolved, content);
@@ -577,8 +565,8 @@ class E2BEnvironment extends BaseEnvironment {
 
   /// Writes raw [bytes] to [path] in the sandbox filesystem.
   Future<void> writeBytes(Object path, List<int> bytes, {Context? ctx}) async {
-    final E2BSandboxClient sbx = await _ensureSandbox();
     final String resolved = _resolvePath(path);
+    final E2BSandboxClient sbx = await _ensureSandbox();
     await sbx.writeBytes(resolved, bytes);
   }
 }

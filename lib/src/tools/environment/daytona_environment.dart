@@ -188,10 +188,14 @@ class DaytonaEnvironment extends BaseEnvironment {
     }
   }
 
+  String _resolvePath(Object path) {
+    return resolveSandboxPath(path, workspaceRoot: workingDirectory.path);
+  }
+
   @override
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
+    final String pathStr = _resolvePath(path);
     await initialize(ctx: ctx);
-    final String pathStr = path.toString();
     final http.Client client = _httpClient ?? http.Client();
     try {
       final http.Response response = await client.get(
@@ -212,8 +216,8 @@ class DaytonaEnvironment extends BaseEnvironment {
   @override
   Future<void> writeFile(Object path, Object content, {Context? ctx}) async {
     final List<int> bytes = encodeWriteFileContent(content);
+    final String pathStr = _resolvePath(path);
     await initialize(ctx: ctx);
-    final String pathStr = path.toString();
     final http.Client client = _httpClient ?? http.Client();
     try {
       final Map<String, dynamic> payload = <String, dynamic>{

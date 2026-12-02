@@ -480,12 +480,9 @@ class OpenSandboxEnvironment extends BaseEnvironment {
   }
 
   String _resolvePath(Object path) {
-    final String raw = path is FileSystemEntity ? path.path : '$path';
-    final String normalized = raw.replaceAll(r'\', '/');
-    if (normalized.startsWith('/')) {
-      return normalized;
-    }
-    final String base = workingDir.path.replaceAll(RegExp(r'/+$'), '');
-    return '$base/$normalized';
+    final Object normalizedInput = path is String
+        ? path.replaceAll(r'\', '/')
+        : path;
+    return resolveSandboxPath(normalizedInput, workspaceRoot: workingDir.path);
   }
 }

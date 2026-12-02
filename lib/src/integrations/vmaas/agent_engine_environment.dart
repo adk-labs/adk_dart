@@ -1052,8 +1052,8 @@ class AgentEngineEnvironment extends BaseEnvironment {
 
   @override
   Future<List<int>> readFile(Object path, {Context? ctx}) async {
-    _requireInitialized();
     final String resolved = _resolvePath(path);
+    _requireInitialized();
     final String sandboxName = _activeSandboxResourceName!;
     return _runWithRetry<List<int>>(
       sandboxName: sandboxName,
@@ -1077,8 +1077,8 @@ class AgentEngineEnvironment extends BaseEnvironment {
         '($maxWriteFileBytes bytes).',
       );
     }
-    _requireInitialized();
     final String resolved = _resolvePath(path);
+    _requireInitialized();
     final String sandboxName = _activeSandboxResourceName!;
     await _runWithRetry<void>(
       sandboxName: sandboxName,
@@ -1119,13 +1119,10 @@ class AgentEngineEnvironment extends BaseEnvironment {
   }
 
   String _resolvePath(Object path) {
-    final String raw = path is FileSystemEntity ? path.path : '$path';
-    final String normalized = raw.replaceAll(r'\', '/');
-    if (normalized.startsWith('/')) {
-      return normalized;
-    }
-    final String base = workingDir.path.replaceAll(RegExp(r'/+$'), '');
-    return '$base/$normalized';
+    final Object normalizedInput = path is String
+        ? path.replaceAll(r'\', '/')
+        : path;
+    return resolveSandboxPath(normalizedInput, workspaceRoot: workingDir.path);
   }
 
   static final RegExp _envVarKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');

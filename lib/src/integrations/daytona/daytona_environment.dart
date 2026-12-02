@@ -204,8 +204,8 @@ class DaytonaEnvironment extends BaseEnvironment {
 
   @override
   Future<Uint8List> readFile(Object path, {Context? ctx}) async {
-    _requireInitialized();
     final String pathStr = _resolvePath(path);
+    _requireInitialized();
     final http.Client client = _httpClient ?? http.Client();
     try {
       final Uri uri = Uri.parse(
@@ -235,9 +235,9 @@ class DaytonaEnvironment extends BaseEnvironment {
         'content must be str or bytes, got ${content.runtimeType}',
       );
     }
+    final String pathStr = _resolvePath(path);
     _requireInitialized();
     final Uint8List data = encodeWriteFileContent(content);
-    final String pathStr = _resolvePath(path);
     final http.Client client = _httpClient ?? http.Client();
     try {
       await _ensureParentDirs(client, pathStr);
@@ -305,13 +305,6 @@ class DaytonaEnvironment extends BaseEnvironment {
   }
 
   String _resolvePath(Object path) {
-    final String raw = path is FileSystemEntity ? path.path : path.toString();
-    if (raw.startsWith('/')) {
-      return raw;
-    }
-    final String root = workingDirectory.path.endsWith('/')
-        ? workingDirectory.path.substring(0, workingDirectory.path.length - 1)
-        : workingDirectory.path;
-    return '$root/$raw';
+    return resolveSandboxPath(path, workspaceRoot: workingDirectory.path);
   }
 }

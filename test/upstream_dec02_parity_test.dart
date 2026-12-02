@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:adk_dart/adk_dart.dart';
+import 'package:adk_dart/src/tools/environment/daytona_environment.dart'
+    as tools_daytona;
 import 'package:test/test.dart';
 
 class _TwoImageModel extends BaseLlm {
@@ -211,6 +214,123 @@ void main() {
         final List<BaseTool> tools = await toolset.getTools();
         expect(tools, isNotEmpty);
         expect(tools.first.name, 'publish_message');
+      });
+    });
+
+    group('Remote sandbox path escape rejection (b72f46698)', () {
+      test('resolveSandboxPath normalizes valid paths and rejects escapes', () {
+        expect(
+          resolveSandboxPath('sub/../file.txt', workspaceRoot: '/workspace'),
+          '/workspace/file.txt',
+        );
+        expect(
+          resolveSandboxPath('.', workspaceRoot: '/workspace'),
+          '/workspace',
+        );
+        expect(
+          resolveSandboxPath('/etc/hosts', workspaceRoot: '/workspace'),
+          '/etc/hosts',
+        );
+        expect(
+          resolveSandboxPath('//etc/hosts', workspaceRoot: '/workspace'),
+          '/etc/hosts',
+        );
+        expect(
+          resolveSandboxPath('/workspace2/file.txt', workspaceRoot: '/workspace'),
+          '/workspace2/file.txt',
+        );
+
+        for (final String escaping in <String>[
+          '../etc/passwd',
+          'sub/../../etc/passwd',
+          '/workspace/../../etc/passwd',
+          '//workspace/../../etc/passwd',
+        ]) {
+          expect(
+            () => resolveSandboxPath(escaping, workspaceRoot: '/workspace'),
+            throwsArgumentError,
+            reason: 'Expected $escaping to be rejected',
+          );
+        }
+      });
+
+      test('uninitialized remote environments reject escaping paths before sandbox I/O', () async {
+        final DaytonaEnvironment daytona = DaytonaEnvironment(
+          apiKey: 'test-key',
+          workingDir: Directory('/workspace'),
+        );
+        final tools_daytona.DaytonaEnvironment toolsDaytona =
+            tools_daytona.DaytonaEnvironment(
+              apiKey: 'test-key',
+              workingDir: Directory('/workspace'),
+            );
+        final E2BEnvironment e2b = E2BEnvironment(
+          apiKey: 'test-key',
+          workingDir: Directory('/workspace'),
+        );
+        final OpenSandboxEnvironment opensandbox = OpenSandboxEnvironment(
+          workingDir: Directory('/workspace'),
+        );
+        final AgentEngineEnvironment vmaas = AgentEngineEnvironment(
+          agentEngineResourceName:
+              'projects/p/locations/l/reasoningEngines/1/sandboxes/s',
+          workingDir: Directory('/workspace'),
+        );
+
+        for (final BaseEnvironment env in <BaseEnvironment>[
+          daytona,
+          toolsDaytona,
+          e2b,
+          opensandbox,
+          vmaas,
+        ]) {
+          await expectLater(
+            env.readFile('../etc/passwd'),
+            throwsArgumentError,
+          );
+          await expectLater(
+            env.readFileStream('//workspace/../../etc/passwd').toList(),
+            throwsArgumentError,
+          );
+          await expectLater(
+            env.writeFile('../escape.txt', 'data'),
+            throwsArgumentError,
+          );
+        }
+      });
+
+      test('EditFileTool returns error map instead of throwing on escaping path', () async {
+        final DaytonaEnvironment daytona = DaytonaEnvironment(
+          apiKey: 'test-key',
+          workingDir: Directory('/workspace'),
+        );
+        final EditFileTool tool = EditFileTool(daytona);
+        final InMemorySessionService sessionService = InMemorySessionService();
+        final Session session = await sessionService.createSession(
+          appName: 'app',
+          userId: 'u1',
+        );
+        final ToolContext toolContext = ToolContext(
+          InvocationContext(
+            sessionService: sessionService,
+            invocationId: 'inv-1',
+            agent: LlmAgent(name: 'a', model: _TwoImageModel(const <Part>[])),
+            session: session,
+          ),
+        );
+
+        final Object? result = await tool.run(
+          args: <String, dynamic>{
+            'path': '../etc/passwd',
+            'old_string': 'a',
+            'new_string': 'b',
+          },
+          toolContext: toolContext,
+        );
+        expect(result, isA<Map<String, Object?>>());
+        final Map<String, Object?> map = result as Map<String, Object?>;
+        expect(map['status'], 'error');
+        expect('${map['error']}', contains('Path escapes working directory'));
       });
     });
   });

@@ -422,7 +422,8 @@ export 'src/tools/agent_simulator/strategies/base.dart';
 export 'src/tools/agent_simulator/strategies/tool_spec_mock_strategy.dart';
 export 'src/tools/agent_simulator/tool_connection_analyzer.dart';
 export 'src/tools/agent_simulator/tool_connection_map.dart';
-export 'src/environment/base_environment.dart' show ExecutionResult;
+export 'src/environment/base_environment.dart'
+    show ExecutionResult, resolveSandboxPath;
 export 'src/tools/environment/environment.dart';
 export 'src/tools/environment/daytona_environment.dart';
 export 'src/tools/environment_simulation/environment_simulation.dart';

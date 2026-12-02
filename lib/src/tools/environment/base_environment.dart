@@ -128,6 +128,10 @@ abstract class BaseEnvironment {
   });
 
   /// Reads bytes from a file relative to [workingDirectory], optionally using [ctx].
+  ///
+  /// Throws an [ArgumentError] if the environment rejects the path, such as a
+  /// relative path or an absolute path under the working directory that escapes
+  /// it.
   Future<List<int>> readFile(Object path, {Context? ctx});
 
   /// Streams raw byte chunks from a file relative to [workingDirectory].
@@ -136,6 +140,10 @@ abstract class BaseEnvironment {
   /// and yields it as a single chunk when non-empty. Subclasses may override
   /// this to stream in fixed-size chunks without buffering the entire file in
   /// memory.
+  ///
+  /// Throws an [ArgumentError] if the environment rejects the path, such as a
+  /// relative path or an absolute path under the working directory that escapes
+  /// it.
   Stream<List<int>> readFileStream(Object path, {Context? ctx}) async* {
     final List<int> data = await readFile(path, ctx: ctx);
     if (data.isNotEmpty) {
@@ -144,5 +152,72 @@ abstract class BaseEnvironment {
   }
 
   /// Writes [content] (`String` or `List<int>`) to a file relative to [workingDirectory].
+  ///
+  /// Throws an [ArgumentError] if the environment rejects the path, such as a
+  /// relative path or an absolute path under the working directory that escapes
+  /// it.
   Future<void> writeFile(Object path, covariant Object content, {Context? ctx});
+}
+
+String _posixNormPath(String input) {
+  final bool isAbsolute = input.startsWith('/');
+  final List<String> stack = <String>[];
+  for (final String segment in input.split('/')) {
+    if (segment.isEmpty || segment == '.') {
+      continue;
+    }
+    if (segment == '..') {
+      if (stack.isNotEmpty && stack.last != '..') {
+        stack.removeLast();
+      } else if (!isAbsolute) {
+        stack.add('..');
+      }
+    } else {
+      stack.add(segment);
+    }
+  }
+  if (isAbsolute) {
+    return '/${stack.join('/')}';
+  }
+  return stack.isEmpty ? '.' : stack.join('/');
+}
+
+/// Resolves a file [path] against a remote sandbox [workspaceRoot].
+///
+/// Relative paths are anchored at [workspaceRoot] and normalized lexically;
+/// a relative path whose normalization escapes the root throws [ArgumentError],
+/// so model-supplied `..` segments cannot reach files outside the workspace.
+/// An absolute path passes through unchanged (with leading slashes
+/// canonicalized) unless it starts with [workspaceRoot]: such a path claims to
+/// be inside the workspace, so it is validated the same way and a `..`
+/// traversal spelled in absolute form is refused too.
+String resolveSandboxPath(Object path, {required String workspaceRoot}) {
+  final String raw = switch (path) {
+    FileSystemEntity entity => entity.path,
+    Uri uri => uri.toFilePath(),
+    _ => '$path',
+  };
+  final String normalizedRoot = _posixNormPath(workspaceRoot);
+  final String anchored;
+  if (raw.startsWith('/')) {
+    // Collapse multiple leading slashes (e.g. '//workspace/..') before
+    // checking whether the path lies under workspaceRoot.
+    final String absolute = '/${raw.replaceFirst(RegExp(r'^/+'), '')}';
+    if (absolute != normalizedRoot &&
+        !absolute.startsWith('$normalizedRoot/')) {
+      return absolute;
+    }
+    anchored = _posixNormPath(absolute);
+  } else {
+    anchored = _posixNormPath('$normalizedRoot/$raw');
+  }
+  final bool withinRoot =
+      anchored == normalizedRoot ||
+      (normalizedRoot == '/'
+          ? anchored.startsWith('/')
+          : anchored.startsWith('$normalizedRoot/'));
+  if (!withinRoot) {
+    throw ArgumentError('Path escapes working directory: $raw');
+  }
+  return anchored;
 }
