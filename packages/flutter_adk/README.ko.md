@@ -12,7 +12,7 @@ ADK Dart 코어 런타임을 위한 Flutter 파사드 패키지 및 완성형 UI
 - **완성형 UI Kit**: 대화창, 개발자 스튜디오, I/O 로거, 툴 인스펙터, 구조화 데이터 뷰어, 워크플로우 진행률 바, 음성 인터랙션 위젯 제공.
 - **플러그앤플레이 세션 영구화**: `SharedPreferences`, `FlutterSecureStorage`, SQLite, Hive 등과 2줄로 연동되는 `AdkStorageSessionService`.
 - **코어 런타임**:
-  - `Agent` / `LlmAgent` (기본 모델: `gemini-3.7-flash`, 로컬 `LiteLlm` Ollama/LM Studio)
+  - `Agent` / `LlmAgent` (Gemini `gemini-2.5-flash`, 로컬 `LiteLlm` Ollama/LM Studio)
   - 워크플로우: `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `ManagedAgent`
   - 도구(Tools): `FunctionTool`, `AgentTool`, `McpToolset` (Streamable HTTP), `SkillToolset`
   - 정보 검색: `UrlContextTool`, `VertexAiSearchTool`, `VertexRagRetrievalTool`
@@ -49,10 +49,10 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 1. AI 에이전트 정의 (기본 모델: gemini-3.7-flash)
+    // 1. AI 에이전트 정의
     final agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-3.7-flash',
+      model: 'gemini-2.5-flash',
       instruction: '친절하고 똑똑한 Flutter 어시스턴트입니다.',
     );
 

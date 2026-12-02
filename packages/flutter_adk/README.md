@@ -12,7 +12,7 @@ Flutter facade package and turnkey UI Kit for the ADK Dart core runtime.
 - **Turnkey UI Kit**: Complete suite of AI chat, developer studio, logger, tool inspectors, workflow progress bars, and voice interaction widgets.
 - **Pluggable Persistence**: 2-line storage adapters (`AdkStorageSessionService`) for `SharedPreferences`, `FlutterSecureStorage`, SQLite, and Hive.
 - **Core Runtime**:
-  - `Agent` / `LlmAgent` (Default: `gemini-3.7-flash`, local `LiteLlm` Ollama/LM Studio)
+  - `Agent` / `LlmAgent` (Gemini `gemini-2.5-flash`, local `LiteLlm` Ollama/LM Studio)
   - Workflows: `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `ManagedAgent`
   - Tools: `FunctionTool`, `AgentTool`, `McpToolset` (Streamable HTTP), `SkillToolset`
   - Retrieval: `UrlContextTool`, `VertexAiSearchTool`, `VertexRagRetrievalTool`
@@ -49,10 +49,10 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 1. Define your AI Agent (Default model is gemini-3.7-flash)
+    // 1. Define your AI Agent
     final agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-3.7-flash',
+      model: 'gemini-2.5-flash',
       instruction: 'You are a helpful and friendly Flutter assistant.',
     );
 

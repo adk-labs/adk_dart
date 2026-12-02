@@ -4,7 +4,7 @@
 
 ADK Dart パッケージ用の LiteRT-LM モデル統合パッケージです。
 
-このパッケージは、[LiteRT-LM](https://pub.dev/packages/litertlm) オンデバイスモデルを ADK Dart エージェントランタイムに接続する `LiteRtModel` 実装を提供し、完全なオフライン環境でのオンデバイス AI エージェントの実行を可能にします。
+このパッケージは、[LiteRT-LM](https://pub.dev/packages/litertlm) オンデバイスモデルを ADK Dart エージェントランタイムに接続する `LiteRtLmModel` 実装を提供し、完全なオフライン環境でのオンデバイス AI エージェントの実行を可能にします。
 
 ## 主な機能
 
@@ -28,10 +28,19 @@ dependencies:
 ## はじめに
 
 ```dart
+import 'package:adk_dart/adk_dart.dart';
 import 'package:adk_litertlm/adk_litertlm.dart';
+import 'package:litertlm/litertlm.dart';
 
-final model = LiteRtModel(modelPath: 'path/to/model.tflite');
-final agent = LlmAgent(name: 'local-agent', model: model);
+final model = LiteRtLmModel.fromConfig(
+  EngineConfig(modelPath: '/path/to/model.litertlm'),
+  model: 'gemma-3-1b',
+);
+final agent = LlmAgent(
+  name: 'local_agent',
+  model: model,
+  instruction: 'Help the user locally.',
+);
 ```
 
 ## ADK 2.0 互換性

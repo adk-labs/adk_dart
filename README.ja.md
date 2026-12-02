@@ -14,6 +14,11 @@ ADK Dartは、モジュール型ランタイムプリミティブ、ツールオ
 
 ## 最新アップデート
 
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
+  - **コード実行とアーティファクト**: `_uniqueFileName` による重複回避を追加し、コード実行時に生成された各画像を個別のアーティファクトとして保存。
+  - **Eventarc の Stable 昇格**: `EventarcToolset` と `EventarcToolConfig` を実験的ステージから `FeatureStage.stable` (`defaultOn: true`) へ昇格。
+  - **リモートサンドボックスのパス隔離**: `resolveSandboxPath` を追加・エクスポートし、Daytona、E2B、OpenSandbox、AgentEngine/VMaaS 環境で初期化・I/O 前にワークスペース外へのパス脱出をブロック。
+  - **認証および OpenAPI 検証**: `InMemoryCredentialService` / `SessionStateCredentialService` での空 `credentialKey` の安全な処理、`jsonToAuthScheme`/`jsonToAuthCredential` ヘルパーの追加、`RestApiTool` での未解決 `$ref` の拒否を実装。
 - **ADK Python `2.15.1` および `adk-web` 完全互換**:
   - **ランタイムおよびモデル**: 公式Gemini wire-formatシリアライズ用の `LlmRequest.toGenerateContentBody()`, `Event.acceptConvenienceKwargs`, `LlmAgent.rejectMisplacedGenerateContentKwargs` ガード, `AuthHandler.getAuthResponseAsync`, `FileArtifactService` 改行コード保持をサポート。
   - **ツール、MCP、ワークフロー**: `BaseTool.displayTitle` (`adk:tool_display_names` メタデータ), `FunctionTool` Enum確認ワイヤー値保持, MCPサーバー終了時のセッション自動再生成, `ReplayManager` `waitForOutput` 再開ガードを追加。
@@ -55,7 +60,7 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 | コード実行 | ⚠️ | ローカルプロセス, コンテナ/Docker, GKE, Vertex AI, Cloud Runサンドボックス | 実行ロジック実装済み。実環境のDocker/K8s/Vertex/Cloud Runに依存。 |
 | データ/クラウド統合 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Slack, Toolbox | ランタイムクライアントおよびファサード実装済み。 |
 | スキル (Skills) | ✅ | `Skill`, `SkillToolset`, インメモリ/GCSスキルソース, スキルプロンプト整形 | インラインおよびディレクトリ読み込み対応（ファイルシステムはFlutter Web未対応）。 |
-| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 20+ Turnkey M3 ウィジェット, 6種のリアクティブコントローラ, `AdkTheme`, WASM対応 | Flutter Web/WASM コンパイル検証済み (`flutter build web --wasm`)。`AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 6種のコントローラ, SSEストリーミングを標準提供。 |
+| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 ウィジェット, 7種のリアクティブコントローラ, `AdkTheme`, WASM対応 | Flutter Web/WASM コンパイル検証済み (`flutter build web --wasm`)。`AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7種のコントローラ, SSEストリーミングを標準提供。 |
 | OpenAPI 外部参照 (`$ref`) | ✅ | `OpenApiSpecParser`, `externalDocuments`, マルチファイルスキーマリゾルバ | ローカルポインタ、相対ファイルパス (`./`, `../`)、リモート HTTP/HTTPS `$ref` キャッシュおよび循環参照防止をサポート。 |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | Spanner PostgreSQL ダイアレクトの JSONB オプションに基づく近似最近傍 (ANN) ベクトル検索をサポート。 |
 | 音声テキスト変換ランタイム | ⚠️ | オーディオ音声認識(STT) ランタイム | 音声認識(STT) オーケストレーション提供。認識器のインスタンス登録が必要。 |
@@ -85,6 +90,21 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 | CLI (`adk create/run/web/api_server/deploy`) | Y | N | N | CLIはVM/ターミナル専用。 |
 | 開発Webサーバー + A2Aサービスエンドポイント | Y | N | N | サーバーホスティングはVM専用。 |
 | DB/ファイルベースサービス (SQLite/Postgres/MySQL, ファイルアーティファクト) | Y | Partial | N | IO/ネットワークプリミティブに依存。 |
+
+## プラットフォーム機能、制限および環境要件 (Platform Matrix & Limitations)
+
+| 機能領域 | Dart VM (Server/CLI/Desktop) | Flutter Mobile (iOS/Android) | Flutter Web / WASM | 制限事項および環境要件 |
+| :--- | :---: | :---: | :---: | :--- |
+| **マルチエージェント & ワークフロー 2.0** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | DAGグラフ、順次/並列/ループエージェント、HITL一時停止の全環境動作。 |
+| **Multi-LLM & SSE リアルタイムストリーミング** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | Gemini, Claude, OpenAI, Ollama, Groq トークン単位リアルタイムストリーミング。 |
+| **OpenAPI 仕様 & 外部 `$ref` 解決** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | インライン、相対パス、リモートHTTP/HTTPS `$ref` スキーマ解決と循環参照防止。 |
+| **Gemini 内蔵コード実行 (`BuiltIn`)** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | Google クラウドサンドボックスで実行。ローカルインフラ不要。 |
+| **ローカルコード実行 (`UnsafeLocal`)** | ✅ 完全対応 | ⚠️ 権限制限 | ❌ ブラウザ制限 | Dart, Python, Node, Shell サブプロセス実行。ブラウザのプロセス生成制限に準拠。 |
+| **コンテナ / K8s / Cloud Run サンドボックス** | ⚠️ インフラ要 | ⚠️ インフラ要 | ⚠️ インフラ要 | ホストの Docker デーモン、Kubernetes クラスタ、GCP 認証/IAM 権限が必要。 |
+| **MCP 連携 (Streamable HTTP)** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | 標準 HTTP/SSE ベース JSON-RPC 通信 (Web はサーバーの CORS 許可が必要)。 |
+| **MCP 連携 (Stdio パイプ)** | ✅ 完全対応 | ❌ プロセス制限 | ❌ サンドボックス制限 | `dart:io` `Process` パイプ通信 (Dart VM / Desktop / Server 専用)。 |
+| **GCP データ連携 (Spanner/BQ 等)** | ⚠️ 認証要 | ⚠️ 認証要 | ⚠️ 認証要 | クライアント SDK 実装完了。呼出時にサービスアカウント JSON または ADC が必要。 |
+| **音声会話 (STT / TTS)** | 🔌 デリゲート | 🔌 デリゲート | 🔌 デリゲート | 状態制御と波形 UI 完備。端末固有 STT (`speech_to_text`, Web Speech API) を注入。 |
 
 ## インストール
 
@@ -304,6 +324,18 @@ ADK DartはMCPサポートを標準内蔵し、プロトコルプリミティブ
 - `packages/adk_mcp`: Dart用MCPトランスポート/ライフサイクルコア
 - `adk_dart` MCP層: ADKツール/ランタイム統合 (`McpToolset`, `McpSessionManager`, `LoadMcpResourceTool`, `McpInstructionProvider`)
 
+## AI コーディングエージェントスキル (Antigravity, Claude Code, Codex, Gemini CLI)
+
+本リポジトリは、AI コーディングエージェントが ADK Dart および Flutter パッケージを即座に理解し正確なコードを生成できるよう、ルートコンテキストファイル（[`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`GEMINI.md`](GEMINI.md)）と [`.agents/skills/`](.agents/skills/)（`.claude/skills/` シンボリックリンク含む）配下の 5 種のスキルを提供しています:
+
+| スキル名 | パス | 主な役割 |
+| --- | --- | --- |
+| **`adk-dart-setup`** | [`.agents/skills/adk-dart-setup/SKILL.md`](.agents/skills/adk-dart-setup/SKILL.md) | パッケージ（`adk`, `adk_dart`, `flutter_adk`）およびドメインバレルの選択、API キー/Vertex AI 設定、`adk` CLI の使い方 |
+| **`adk-dart-agent-builder`** | [`.agents/skills/adk-dart-agent-builder/SKILL.md`](.agents/skills/adk-dart-agent-builder/SKILL.md) | `LlmAgent`, `FunctionTool`/`BaseTool`/`McpToolset`, ADK 2.0 `Workflow` DAG, マルチエージェント, セッション/状態, `pass@k`/`pass^k` 評価ガイド |
+| **`flutter-adk-ui-builder`** | [`.agents/skills/flutter-adk-ui-builder/SKILL.md`](.agents/skills/flutter-adk-ui-builder/SKILL.md) | Flutter ターンキービュー（`AdkChatView`, `AdkDevStudioView`）、7種コントローラ、専用ツール/評価カード、`AdkTheme` 連携ガイド |
+| **`adk-dart-architecture`** | [`.agents/skills/adk-dart-architecture/SKILL.md`](.agents/skills/adk-dart-architecture/SKILL.md) | ランタイム内部構造、Web-safe（`adk_core.dart`）と VM（`adk_dart.dart`）境界ルール、`adk-python`/`adk-web` 互換規約 |
+| **`adk-dart-debug`** | [`.agents/skills/adk-dart-debug/SKILL.md`](.agents/skills/adk-dart-debug/SKILL.md) | `Event` ストリーム検査、`DebugLoggingPlugin`、`adk web` トレース/実行エンドポイントを用いたデバッグガイド |
+
 ## 機能ハイライトコード例
 
 ### 単一エージェントの定義
@@ -413,19 +445,3 @@ dart analyze
 ## ライセンス
 
 本プロジェクトは Apache 2.0 ライセンスの下で配布されています。詳細は [LICENSE](LICENSE) ファイルをご参照ください。
-
-
-## プラットフォーム機能、制限および環境要件 (Platform Matrix & Limitations)
-
-| 機能領域 | Dart VM (Server/CLI/Desktop) | Flutter Mobile (iOS/Android) | Flutter Web / WASM | 制限事項および環境要件 |
-| :--- | :---: | :---: | :---: | :--- |
-| **マルチエージェント & ワークフロー 2.0** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | DAGグラフ、順次/並列/ループエージェント、HITL一時停止の全環境動作。 |
-| **Multi-LLM & SSE リアルタイムストリーミング** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | Gemini, Claude, OpenAI, Ollama, Groq トークン単位リアルタイムストリーミング。 |
-| **OpenAPI 仕様 & 外部 `$ref` 解決** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | インライン、相対パス、リモートHTTP/HTTPS `$ref` スキーマ解決と循環参照防止。 |
-| **Gemini 内蔵コード実行 (`BuiltIn`)** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | Google クラウドサンドボックスで実行。ローカルインフラ不要。 |
-| **ローカルコード実行 (`UnsafeLocal`)** | ✅ 完全対応 | ⚠️ 権限制限 | ❌ ブラウザ制限 | Dart, Python, Node, Shell サブプロセス実行。ブラウザのプロセス生成制限に準拠。 |
-| **コンテナ / K8s / Cloud Run サンドボックス** | ⚠️ インフラ要 | ⚠️ インフラ要 | ⚠️ インフラ要 | ホストの Docker デーモン、Kubernetes クラスタ、GCP 認証/IAM 権限が必要。 |
-| **MCP 連携 (Streamable HTTP)** | ✅ 完全対応 | ✅ 完全対応 | ✅ 完全対応 | 標準 HTTP/SSE ベース JSON-RPC 通信 (Web はサーバーの CORS 許可が必要)。 |
-| **MCP 連携 (Stdio パイプ)** | ✅ 完全対応 | ❌ プロセス制限 | ❌ サンドボックス制限 | `dart:io` `Process` パイプ通信 (Dart VM / Desktop / Server 専用)。 |
-| **GCP データ連携 (Spanner/BQ 等)** | ⚠️ 認証要 | ⚠️ 認証要 | ⚠️ 認証要 | クライアント SDK 実装完了。呼出時にサービスアカウント JSON または ADC が必要。 |
-| **音声会話 (STT / TTS)** | 🔌 デリゲート | 🔌 デリゲート | 🔌 デリゲート | 状態制御と波形 UI 完備。端末固有 STT (`speech_to_text`, Web Speech API) を注入。 |

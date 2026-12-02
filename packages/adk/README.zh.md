@@ -4,6 +4,10 @@
 
 `adk` 是 `adk_dart` 的官方 CLI 工具链及短包名门面（facade）包。
 
+## 最新更新
+
+- **2026.12.2 同步**：与 `adk_dart ^2026.12.2`（`adk-python` `30737fa45..36873b39e`、`adk-web` `v1.0.8` / `4b7d11542`）基线保持同步。
+
 ## 包定位
 
 - 短 import：`package:adk/adk.dart`

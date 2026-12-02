@@ -4,6 +4,10 @@
 
 `adk` は `adk_dart` を短い import 名で再公開する公式CLIツールチェーンおよび統合ファサードパッケージです。
 
+## 最新アップデート
+
+- **2026.12.2 同期**: `adk_dart ^2026.12.2`（`adk-python` `30737fa45..36873b39e`、`adk-web` `v1.0.8` / `4b7d11542`）ベースラインに準拠。
+
 ## 役割
 
 - Short import: `package:adk/adk.dart`

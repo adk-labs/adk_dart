@@ -14,6 +14,11 @@ ADK Dart는 모듈형 런타임 프리미티브, 도구 오케스트레이션 �
 
 ## 최신 업데이트
 
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
+  - **코드 실행 및 아티팩트**: `_uniqueFileName` 중복 방지 로직을 추가해 코드 실행 중 생성된 각 이미지를 개별 아티팩트로 저장.
+  - **Eventarc Stable 승격**: `EventarcToolset` 및 `EventarcToolConfig`를 실험적 단계에서 `FeatureStage.stable`(`defaultOn: true`)로 승격.
+  - **원격 샌드박스 경로 격리**: `resolveSandboxPath`를 추가·export하고 Daytona, E2B, OpenSandbox, AgentEngine/VMaaS 환경에서 초기화 및 I/O 전에 워크스페이스 탈출 경로 차단.
+  - **인증 및 OpenAPI 검증**: `InMemoryCredentialService` / `SessionStateCredentialService`의 빈 `credentialKey` 안전 처리, `jsonToAuthScheme`/`jsonToAuthCredential` 헬퍼 추가, `RestApiTool`의 미해결 `$ref` 차단.
 - **ADK Python `2.15.1` 및 `adk-web` 완벽 패리티**:
   - **런타임 및 모델**: 공식 Gemini wire-format 직렬화를 위한 `LlmRequest.toGenerateContentBody()`, `Event.acceptConvenienceKwargs`(`author`, `text`, `thought`, `functionCall`, `functionResponse`, `customMetadata`), `LlmAgent.rejectMisplacedGenerateContentKwargs` 검증 가드, `AuthHandler.getAuthResponseAsync` 비동기 토큰/상태 정리, `FileArtifactService` 줄바꿈 보존 지원.
   - **도구, MCP 및 워크플로우**: `BaseTool.displayTitle`(`adk:tool_display_names` 메타데이터 노출), `FunctionTool` Enum 확인 와이어 값 보존, MCP 서버 종료 시 세션 자동 재생성, `ReplayManager` `waitForOutput` 재개 가드 추가.
@@ -64,7 +69,7 @@ ADK Dart는 Dart 네이티브 정적 타입 시스템, 비동기 스트림(`Stre
 | 코드 실행기 | ⚠️ | 로컬 프로세스, 컨테이너/Docker, GKE, Vertex AI, Cloud Run 샌드박스 실행기 | 런타임 로직 구현 완료; 실제 실행은 로컬 Docker/K8s/Vertex/Cloud Run 환경에 의존. |
 | 데이터/클라우드 연동 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Skill Registry, Slack, Toolbox | 런타임 클라이언트 및 파사드 구현 완료; 실제 동작은 클라우드 자격증명 필요. |
 | 스킬 (Skills) | ✅ | `Skill`, `SkillToolset`, 로컬/In-Memory/GCS 스킬 소스, 스킬 프롬프트 포맷팅 | 인라인 및 디렉토리 기반 스킬 구현 완료. 파일시스템 기반 로딩은 Flutter Web 미지원. |
-| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 20+ Turnkey M3 위젯, 6종 리액티브 컨트롤러, `AdkTheme`, WASM 지원 | Flutter Web/WASM 컴파일 검증 완료(`flutter build web --wasm`). `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 6종 컨트롤러, SSE 실시간 스트리밍 제공. |
+| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 위젯, 7종 리액티브 컨트롤러, `AdkTheme`, WASM 지원 | Flutter Web/WASM 컴파일 검증 완료(`flutter build web --wasm`). `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7종 컨트롤러, SSE 실시간 스트리밍 제공. |
 | OpenAPI 외부 참조 (`$ref`) | ✅ | `OpenApiSpecParser`, `externalDocuments`, 멀티 파일 스키마 해석기 | 로컬 포인터, 상대 경로 파일 참조 (`./`, `../`), 원격 HTTP/HTTPS `$ref` 심층 캐싱 및 순환 참조 방지 지원. |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | Spanner PostgreSQL 방언(Dialect)의 JSONB 옵션 기반 근사 최근접 이웃(ANN) 벡터 검색 쿼리 완벽 지원. |
 | 음성 텍스트 변환 런타임 | ⚠️ | 오디오 음성 인식(STT) 런타임 | 음성 텍스트 변환(Speech-to-Text) 오케스트레이션 제공; 인스턴스별 인식기 전달 또는 기본 인식기 등록 필요. |
@@ -344,7 +349,7 @@ ADK Dart는 MCP 지원을 기본 내장하며, 프로토콜 프리미티브를 �
 
 ## AI 코딩 에이전트 스킬 (Antigravity, Claude Code, Codex, Gemini CLI)
 
-본 저장소는 AI 코딩 에이전트가 ADK Dart 및 Flutter 패키지를 즉시 이해하고 정확한 코드를 작성할 수 있도록 루트 컨텍스트 파일([`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`GEMINI.md`](GEMINI.md))과 [`.agents/skills/`](.agents/skills/)(`.claude/skills/` 심볼릭 링크 포함) 하위 4종의 스킬을 기본 제공합니다:
+본 저장소는 AI 코딩 에이전트가 ADK Dart 및 Flutter 패키지를 즉시 이해하고 정확한 코드를 작성할 수 있도록 루트 컨텍스트 파일([`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`GEMINI.md`](GEMINI.md))과 [`.agents/skills/`](.agents/skills/)(`.claude/skills/` 심볼릭 링크 포함) 하위 5종의 스킬을 기본 제공합니다:
 
 | 스킬 이름 | 경로 | 주요 역할 |
 | --- | --- | --- |
@@ -352,6 +357,7 @@ ADK Dart는 MCP 지원을 기본 내장하며, 프로토콜 프리미티브를 �
 | **`adk-dart-agent-builder`** | [`.agents/skills/adk-dart-agent-builder/SKILL.md`](.agents/skills/adk-dart-agent-builder/SKILL.md) | `LlmAgent`, `FunctionTool`/`BaseTool`/`McpToolset`, ADK 2.0 `Workflow` DAG, 멀티 에이전트, 세션/상태, 콜백/플러그인, `pass@k`/`pass^k` 평가 작성 가이드 |
 | **`flutter-adk-ui-builder`** | [`.agents/skills/flutter-adk-ui-builder/SKILL.md`](.agents/skills/flutter-adk-ui-builder/SKILL.md) | Flutter 완성형 뷰(`AdkChatView`, `AdkDevStudioView`), 7종 컨트롤러, 특화 도구/평가 카드, `AdkTheme` & `AdkCardStyle`, 세션 스토리지 연동 가이드 |
 | **`adk-dart-architecture`** | [`.agents/skills/adk-dart-architecture/SKILL.md`](.agents/skills/adk-dart-architecture/SKILL.md) | 런타임 내부 구조, Web-safe(`adk_core.dart`) vs VM(`adk_dart.dart`) 경계 규칙 및 `adk-python` / `adk-web` 패리티 컨벤션 |
+| **`adk-dart-debug`** | [`.agents/skills/adk-dart-debug/SKILL.md`](.agents/skills/adk-dart-debug/SKILL.md) | `Event` 스트림 검사, `DebugLoggingPlugin`, `adk web` 트레이스/실행 엔드포인트를 활용한 에이전트 및 워크플로우 디버깅 가이드 |
 
 ## 기능 하이라이트 코드 예제
 

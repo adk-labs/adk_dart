@@ -17,6 +17,11 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
+  - **Code Execution & Artifacts**: Deduplicate code execution image artifact names via `_uniqueFileName` so each generated image is saved as its own artifact.
+  - **Eventarc Stable Promotion**: Promoted `EventarcToolset` and `EventarcToolConfig` from experimental to `FeatureStage.stable` (`defaultOn: true`).
+  - **Remote Sandbox Containment**: Added and exported `resolveSandboxPath` and enforced workspace containment checks before sandbox initialization/I/O across Daytona, E2B, OpenSandbox, and AgentEngine/VMaaS environments.
+  - **Auth & OpenAPI Validation**: Added empty `credentialKey` handling in `InMemoryCredentialService` and `SessionStateCredentialService`, `jsonToAuthScheme`/`jsonToAuthCredential` helpers, and unresolved `$ref` rejection in `RestApiTool`.
 - **ADK Python `2.15.1` & `adk-web` Parity**:
   - **Runtime & Models**: Added `LlmRequest.toGenerateContentBody()` for official Gemini wire-format serialization, `Event.acceptConvenienceKwargs` (`author`, `text`, `thought`, `functionCall`, `functionResponse`, `customMetadata`), `LlmAgent.rejectMisplacedGenerateContentKwargs` guard, `AuthHandler.getAuthResponseAsync` async token/state cleanup, and `FileArtifactService` exact line-ending preservation.
   - **Tools, MCP & Workflows**: Added `BaseTool.displayTitle` (surfaced via `adk:tool_display_names` metadata), `FunctionTool` enum confirmation wire values, automatic MCP session recreation on server termination, and `ReplayManager` `waitForOutput` resume guard.
@@ -78,7 +83,7 @@ Status legend:
 | Code execution | ⚠️ | unsafe local, built-in, container/Docker, GKE, Vertex AI, Cloud Run sandbox code executor paths | Runtime behavior is implemented, but live execution depends on local process/Docker/Kubernetes/Vertex AI/Cloud Run availability and policy. |
 | Data/cloud integrations | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Skill Registry, Slack, Toolbox | Runtime clients and facades are implemented; live behavior depends on cloud credentials, service enablement, and environment configuration. |
 | Skills | ✅ | `Skill`, `SkillToolset`, local/in-memory/GCS skill sources, skill prompt formatting | Inline and directory-backed skills are implemented. Filesystem-backed loading is not available on Flutter Web. |
-| Flutter/Web-safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 20+ Turnkey M3 Widgets, 6 Reactive Controllers, `AdkTheme`, WASM Support | Fully Web/WASM compiled (`flutter build web --wasm` clean). Features `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, `AdkSplitPaneView`, 6 controllers, SSE real-time streaming, and customizable theme system. |
+| Flutter/Web-safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 Widgets, 7 Reactive Controllers, `AdkTheme`, WASM Support | Fully Web/WASM compiled (`flutter build web --wasm` clean). Features `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, `AdkSplitPaneView`, 7 controllers, SSE real-time streaming, and customizable theme system. |
 | OpenAPI external refs | ✅ | `OpenApiSpecParser`, `externalDocuments`, multi-file schema resolver | Supports local pointers, relative file imports (`./`, `../`), and remote HTTP/HTTPS `$ref` resolution with deep caching and circular ref prevention. |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | Approximate Nearest Neighbor vector search queries supported for Spanner PostgreSQL dialect via JSONB options. |
 | Speech transcription bootstrap | ⚠️ | audio transcription runtime | Transcription orchestration is present; a recognizer must be supplied per instance or through the default recognizer registration hook. |
@@ -487,6 +492,7 @@ This repository includes official agent instructions ([`AGENTS.md`](AGENTS.md), 
 | **`adk-dart-agent-builder`** | [`.agents/skills/adk-dart-agent-builder/SKILL.md`](.agents/skills/adk-dart-agent-builder/SKILL.md) | Building `LlmAgent`, `FunctionTool` / `BaseTool` / `McpToolset`, ADK 2.0 `Workflow` DAGs, multi-agent systems, sessions/state, callbacks/plugins, and `pass@k` / `pass^k` evaluations. |
 | **`flutter-adk-ui-builder`** | [`.agents/skills/flutter-adk-ui-builder/SKILL.md`](.agents/skills/flutter-adk-ui-builder/SKILL.md) | Building Flutter chat/studio UIs (`AdkChatView`, `AdkDevStudioView`), 7 controllers, specialized tool/eval cards, `AdkTheme` & `AdkCardStyle`, and `AdkStorageSessionService`. |
 | **`adk-dart-architecture`** | [`.agents/skills/adk-dart-architecture/SKILL.md`](.agents/skills/adk-dart-architecture/SKILL.md) | Runtime architecture, Web-safe (`adk_core.dart`) vs VM (`adk_dart.dart`) boundaries, and `adk-python` / `adk-web` parity conventions. |
+| **`adk-dart-debug`** | [`.agents/skills/adk-dart-debug/SKILL.md`](.agents/skills/adk-dart-debug/SKILL.md) | Diagnosing and fixing agent/workflow issues via `Event` stream inspection, `DebugLoggingPlugin`, and `adk web` trace/run endpoints. |
 
 ## Documentation
 
@@ -500,10 +506,10 @@ This repository includes official agent instructions ([`AGENTS.md`](AGENTS.md), 
 
 ## Feature Highlight
 
-Runnable feature-highlight sample (Google Search single agent + coordinator
-multi-agent):
+Runnable examples and 20+ sample projects:
 
-- `example/feature_highlight_agents.dart`
+- [`example/example.dart`](example/example.dart)
+- [`examples/README.md`](examples/README.md)
 
 ### Define a single agent
 
