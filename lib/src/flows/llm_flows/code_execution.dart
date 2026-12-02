@@ -406,11 +406,17 @@ Stream<Event> _saveImageArtifactsAndYield(
       if (invocationContext.artifactService == null) {
         throw StateError('Artifact service is not initialized.');
       }
-      final String fileName =
+      final String rawFileName =
           (inlineData.displayName != null &&
               inlineData.displayName!.isNotEmpty)
           ? inlineData.displayName!
           : _defaultImageArtifactFileName(inlineData.mimeType);
+      // Two images of one response can share a name; saving both under it
+      // would make the second a new version of the first.
+      final String fileName = _uniqueFileName(
+        rawFileName,
+        eventActions.artifactDelta.keys.toSet(),
+      );
       final int version = await invocationContext.saveArtifact(
         filename: fileName,
         artifact: Part.fromInlineData(
@@ -649,6 +655,28 @@ List<int> _getContentAsBytes(Object content) {
     }
   }
   return utf8.encode('$content');
+}
+
+String _uniqueFileName(String fileName, Set<String> taken) {
+  if (!taken.contains(fileName)) {
+    return fileName;
+  }
+  final int lastSlash = fileName.lastIndexOf('/');
+  final int lastDot = fileName.lastIndexOf('.');
+  final String stem;
+  final String extension;
+  if (lastDot <= lastSlash + 1) {
+    stem = fileName;
+    extension = '';
+  } else {
+    stem = fileName.substring(0, lastDot);
+    extension = fileName.substring(lastDot);
+  }
+  int number = 1;
+  while (taken.contains('${stem}_$number$extension')) {
+    number += 1;
+  }
+  return '${stem}_$number$extension';
 }
 
 String _defaultImageArtifactFileName(String mimeType) {

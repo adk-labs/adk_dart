@@ -1,0 +1,179 @@
+import 'dart:convert';
+
+import 'package:adk_dart/adk_dart.dart';
+import 'package:test/test.dart';
+
+class _TwoImageModel extends BaseLlm {
+  _TwoImageModel(this._parts) : super(model: 'gemini-2.5-flash');
+
+  final List<Part> _parts;
+  int calls = 0;
+
+  @override
+  Stream<LlmResponse> generateContent(
+    LlmRequest request, {
+    bool stream = false,
+  }) async* {
+    calls += 1;
+    if (calls == 1) {
+      yield LlmResponse(
+        content: Content(role: 'model', parts: _parts),
+        turnComplete: true,
+      );
+      return;
+    }
+    yield LlmResponse(
+      content: Content.modelText('done'),
+      turnComplete: true,
+    );
+  }
+}
+
+void main() {
+  group('Upstream 2026-12-02 parity', () {
+    group('Code execution image artifact naming (3b4c72e99)', () {
+      test(
+        'saves multiple unnamed images in one BuiltInCodeExecutor response as distinct artifacts',
+        () async {
+          final InMemoryArtifactService artifactService =
+              InMemoryArtifactService();
+          final InMemorySessionService sessionService =
+              InMemorySessionService();
+          final Session session = await sessionService.createSession(
+            appName: 'app',
+            userId: 'u1',
+          );
+          final LlmAgent agent = LlmAgent(
+            name: 'coder',
+            model: _TwoImageModel(<Part>[
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('png1'),
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('png2'),
+              ),
+            ]),
+            codeExecutor: BuiltInCodeExecutor(),
+          );
+          final Runner runner = Runner(
+            appName: 'app',
+            agent: agent,
+            sessionService: sessionService,
+            artifactService: artifactService,
+          );
+
+          final List<Event> events = await runner
+              .runAsync(
+                userId: 'u1',
+                sessionId: session.id,
+                newMessage: Content.userText('plot two charts'),
+              )
+              .toList();
+
+          final Map<String, int> savedDelta = <String, int>{};
+          for (final Event event in events) {
+            savedDelta.addAll(event.actions.artifactDelta);
+          }
+          expect(savedDelta.keys, hasLength(2));
+          for (final int version in savedDelta.values) {
+            expect(version, 0);
+          }
+
+          final List<String> keys = await artifactService.listArtifactKeys(
+            appName: 'app',
+            userId: 'u1',
+            sessionId: session.id,
+          );
+          expect(keys, hasLength(2));
+          final List<String> sortedKeys = List<String>.from(keys)..sort();
+          expect(sortedKeys[1], '${sortedKeys[0].replaceAll('.png', '')}_1.png');
+        },
+      );
+
+      test(
+        'numbers colliding displayNames before extension and handles extensionless/dotfile names',
+        () async {
+          final InMemoryArtifactService artifactService =
+              InMemoryArtifactService();
+          final InMemorySessionService sessionService =
+              InMemorySessionService();
+          final Session session = await sessionService.createSession(
+            appName: 'app',
+            userId: 'u1',
+          );
+          final LlmAgent agent = LlmAgent(
+            name: 'coder',
+            model: _TwoImageModel(<Part>[
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('c0'),
+                displayName: 'chart.png',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('c1'),
+                displayName: 'chart.png',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('c2'),
+                displayName: 'chart.png',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('p0'),
+                displayName: 'plot',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('p1'),
+                displayName: 'plot',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('h0'),
+                displayName: '.hidden',
+              ),
+              Part.fromInlineData(
+                mimeType: 'image/png',
+                data: utf8.encode('h1'),
+                displayName: '.hidden',
+              ),
+            ]),
+            codeExecutor: BuiltInCodeExecutor(),
+          );
+          final Runner runner = Runner(
+            appName: 'app',
+            agent: agent,
+            sessionService: sessionService,
+            artifactService: artifactService,
+          );
+
+          final List<Event> events = await runner
+              .runAsync(
+                userId: 'u1',
+                sessionId: session.id,
+                newMessage: Content.userText('plot'),
+              )
+              .toList();
+
+          final Map<String, int> savedDelta = <String, int>{};
+          for (final Event event in events) {
+            savedDelta.addAll(event.actions.artifactDelta);
+          }
+          expect(savedDelta, <String, int>{
+            'chart.png': 0,
+            'chart_1.png': 0,
+            'chart_2.png': 0,
+            'plot': 0,
+            'plot_1': 0,
+            '.hidden': 0,
+            '.hidden_1': 0,
+          });
+        },
+      );
+    });
+  });
+}
