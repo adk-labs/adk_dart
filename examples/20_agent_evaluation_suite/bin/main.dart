@@ -21,7 +21,7 @@ Future<void> main(List<String> args) async {
       exitCode = 1;
       return;
     }
-    model = Platform.environment['GEMINI_MODEL'] ?? 'gemini-2.5-flash';
+    model = Platform.environment['GEMINI_MODEL'] ?? 'gemini-4-hydrogen';
     print('Running evaluation in --live mode with model: $model');
   } else {
     model = DeterministicWeatherLlm();

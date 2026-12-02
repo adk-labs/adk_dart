@@ -6,7 +6,7 @@ import 'package:adk_dart/adk_dart.dart';
 
 /// Root agent configured with a [LocalEnvironment] toolset.
 final Agent rootAgent = Agent(
-  model: 'gemini-3.7-flash',
+  model: 'gemini-4-hydrogen',
   name: 'local_environment_agent',
   description: 'A simple agent that demonstrates local environment usage.',
   instruction: '''

@@ -19,7 +19,7 @@ class AdkModelConsultBadge extends StatelessWidget {
     this.padding,
   });
 
-  /// The model name consulted (e.g., `'gemini-2.5-pro'`).
+  /// The model name consulted (e.g., `'gemini-4-carbon'`).
   final String advisorModel;
 
   /// High-level rationale for why escalation was triggered.

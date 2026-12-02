@@ -159,7 +159,7 @@ Future<void> createDevProject({
   final String resolvedAppName = _normalizeName(appName ?? dirName);
   final String resolvedModel = (model != null && model.trim().isNotEmpty)
       ? model.trim()
-      : 'gemini-2.5-flash';
+      : 'gemini-4-hydrogen';
   final String normalizedType = (type ?? 'CODE').trim().toUpperCase();
   if (normalizedType != 'CODE' &&
       normalizedType != 'CONFIG' &&
@@ -269,7 +269,7 @@ String _joinPath(String left, String right) {
   return '$left${Platform.pathSeparator}$right';
 }
 
-String _agentTemplate({String model = 'gemini-2.5-flash'}) {
+String _agentTemplate({String model = 'gemini-4-hydrogen'}) {
   return '''
 import 'package:adk_dart/adk_dart.dart';
 
@@ -297,7 +297,7 @@ Future<void> main() async {
 ''';
 }
 
-String _rootAgentConfigTemplate({String model = 'gemini-2.5-flash'}) {
+String _rootAgentConfigTemplate({String model = 'gemini-4-hydrogen'}) {
   return '''
 # yaml-language-server: \$schema=https://raw.githubusercontent.com/google/adk-python/refs/heads/main/src/google/adk/agents/config_schemas/AgentConfig.json
 name: root_agent

@@ -6,7 +6,7 @@
 /// Future<void> main(List<String> args) async {
 ///   final agent = LlmAgent(
 ///     name: 'assistant',
-///     model: 'gemini-2.5-flash',
+///     model: 'gemini-4-hydrogen',
 ///     instruction: 'Answer user questions concisely.',
 ///   );
 ///   final runner = InMemoryRunner(agent: agent);

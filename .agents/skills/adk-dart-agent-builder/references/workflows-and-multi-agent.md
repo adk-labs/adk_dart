@@ -117,21 +117,21 @@ Give an `LlmAgent` a `subAgents` list and clear `description` strings on each ch
 ```dart
 final Agent billingAgent = Agent(
   name: 'billing_agent',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-4-hydrogen',
   description: 'Handles invoices, refunds, and subscription billing questions.',
   instruction: 'Resolve billing issues.',
 );
 
 final Agent supportAgent = Agent(
   name: 'tech_support_agent',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-4-hydrogen',
   description: 'Troubleshoots technical bugs and API errors.',
   instruction: 'Resolve technical issues.',
 );
 
 final Agent coordinator = Agent(
   name: 'coordinator',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-4-hydrogen',
   instruction: 'Route the user to billing_agent or tech_support_agent.',
   subAgents: <BaseAgent>[billingAgent, supportAgent],
 );
@@ -147,7 +147,7 @@ final Agent coordinator = Agent(
   ```dart
   final Agent auditorTask = Agent(
     name: 'security_auditor',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-4-hydrogen',
     description: 'Audits a code snippet and returns structured findings.',
     instruction: 'Audit the input and call finish_task when done.',
     mode: 'task',

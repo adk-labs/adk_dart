@@ -238,7 +238,7 @@ Future<void> _migrateLegacyProjectToRootAgentYaml(String projectDirPath) async {
 name: $escapedName
 description: $escapedDescription
 instruction: Answer user questions to the best of your knowledge
-model: gemini-2.5-flash
+model: gemini-4-hydrogen
 ''');
 }
 

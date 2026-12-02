@@ -228,7 +228,7 @@ BaseAgent _loadRootAgentFromDirectory(
         name: resolvedName,
         description: resolvedDescription,
         instruction: resolvedInstruction,
-        model: 'gemini-2.5-flash',
+        model: 'gemini-4-hydrogen',
       );
     }
     rethrow;

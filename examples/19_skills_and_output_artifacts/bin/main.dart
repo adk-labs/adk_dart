@@ -54,7 +54,7 @@ Future<void> main() async {
 
   final Agent agent = Agent(
     name: 'wizard_agent',
-    model: 'gemini-3.7-flash',
+    model: 'gemini-4-hydrogen',
     instruction:
         r'Wizard {mage_name} (shell ${IGNORED_ENV}), inspect {artifact.spellbook.bin}',
     tools: <Object>[skillToolset],

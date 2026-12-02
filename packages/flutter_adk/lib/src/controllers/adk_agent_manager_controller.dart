@@ -89,7 +89,7 @@ class AdkAgentManagerController extends ChangeNotifier {
 
     int toolsCount = 0;
     int subAgentsCount = 0;
-    String detectedModel = model ?? 'gemini-3.7-flash';
+    String detectedModel = model ?? 'gemini-4-hydrogen';
     String detectedInstruction = instruction ?? '';
 
     if (agent is adk.LlmAgent) {

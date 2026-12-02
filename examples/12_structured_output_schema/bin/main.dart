@@ -18,7 +18,7 @@ Future<void> main() async {
   final Agent agent = Agent(
     name: 'recipe_chef',
     model: Gemini(
-      model: 'gemini-3.7-flash',
+      model: 'gemini-4-hydrogen',
       environment: <String, String>{'GEMINI_API_KEY': apiKey},
     ),
     outputSchema: const <String, dynamic>{

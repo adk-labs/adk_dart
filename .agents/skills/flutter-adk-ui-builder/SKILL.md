@@ -42,7 +42,7 @@ class AgentChatScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final Agent agent = LlmAgent(
       name: 'assistant',
-      model: 'gemini-2.5-flash',
+      model: 'gemini-4-hydrogen',
       instruction: 'You are a helpful Flutter assistant.',
     );
 

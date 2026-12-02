@@ -8,7 +8,7 @@ import 'package:adk_dart/adk_dart.dart';
 Future<void> main() async {
   final Agent agent = Agent(
     name: 'helpful_assistant',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-4-hydrogen',
     description: 'Answers general questions concisely.',
     instruction: 'You are a helpful assistant. Greet {user_name?} politely.',
   );
@@ -87,7 +87,7 @@ Useful `Event` properties:
 // 1. Gemini (by model name string or explicit Gemini instance)
 final Agent geminiAgent = Agent(
   name: 'gemini_agent',
-  model: Gemini(model: 'gemini-2.5-pro'),
+  model: Gemini(model: 'gemini-4-carbon'),
 );
 
 // 2. Anthropic Claude
@@ -113,7 +113,7 @@ final Agent gemmaAgent = Agent(
 
 final Agent apigeeAgent = Agent(
   name: 'apigee_agent',
-  model: ApigeeLlm(model: 'apigee/gemini-2.5-flash'),
+  model: ApigeeLlm(model: 'apigee/gemini-4-hydrogen'),
 );
 
 // 5. On-device LiteRT-LM (`package:adk_litertlm/adk_litertlm.dart`)

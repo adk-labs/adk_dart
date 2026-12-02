@@ -182,7 +182,10 @@ void main() {
         replies: <String>['expected reply', 'completely wrong'],
       );
       LLMRegistry.register(
-        supportedModels: <RegExp>[RegExp(r'gemini-2\.5-flash')],
+        supportedModels: <RegExp>[
+          RegExp(r'gemini-4-hydrogen'),
+          RegExp(r'gemini-2\.5-flash'),
+        ],
         factory: (String _) => sequencedModel,
       );
       addTearDown(LLMRegistry.clear);

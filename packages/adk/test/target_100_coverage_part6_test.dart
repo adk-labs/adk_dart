@@ -41,6 +41,7 @@ void main() {
     LLMRegistry.register(
       supportedModels: <RegExp>[
         RegExp(r'^part6-stub-model$'),
+        RegExp(r'^gemini-4-hydrogen$'),
         RegExp(r'^gemini-2\.5-flash$'),
       ],
       factory: (String m) => _Part6StubModel(),

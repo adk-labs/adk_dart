@@ -1530,7 +1530,7 @@ ${responseLanguageInstruction(language)}
 
   static Gemini _createGeminiModel(String apiKey) {
     return Gemini(
-      model: 'gemini-3.7-flash',
+      model: 'gemini-4-hydrogen',
       environment: <String, String>{'GEMINI_API_KEY': apiKey},
     );
   }

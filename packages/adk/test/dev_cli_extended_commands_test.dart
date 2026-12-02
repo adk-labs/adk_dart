@@ -135,7 +135,10 @@ void main() {
   setUpAll(() {
     LLMRegistry.clear();
     LLMRegistry.register(
-      supportedModels: <RegExp>[RegExp(r'gemini-2\.5-flash')],
+      supportedModels: <RegExp>[
+        RegExp(r'gemini-4-hydrogen'),
+        RegExp(r'gemini-2\.5-flash'),
+      ],
       factory: (String model) => _StubGeminiModel(model: model),
     );
   });

@@ -7,7 +7,7 @@ import 'package:adk_dart/adk_dart.dart';
 // 1. Define agents that will be called dynamically
 final Agent generateHeadline = Agent(
   name: 'generate_headline',
-  model: 'gemini-3.7-flash',
+  model: 'gemini-4-hydrogen',
   instruction: '''
 Write a short, engaging news headline about the given topic.
 If feedback is provided, improve the headline to resolve it.
@@ -18,7 +18,7 @@ Feedback: {feedback?}
 
 final Agent evaluateHeadline = Agent(
   name: 'evaluate_headline',
-  model: 'gemini-3.7-flash',
+  model: 'gemini-4-hydrogen',
   instruction: '''
 Grade whether the given headline is related to technology or software engineering.
 Respond with a JSON object conforming to the schema:

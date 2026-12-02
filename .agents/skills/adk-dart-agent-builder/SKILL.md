@@ -37,7 +37,7 @@ Read only the reference file that matches the task at hand to keep context lean:
 
 | `adk-python` | `adk_dart` (`package:adk_dart/adk_dart.dart` or `package:adk/adk.dart`) |
 | --- | --- |
-| `Agent(name="...", model="gemini-2.5-flash", instruction="...")` | `Agent(name: '...', model: 'gemini-2.5-flash', instruction: '...')` |
+| `Agent(name="...", model="gemini-4-hydrogen", instruction="...")` | `Agent(name: '...', model: 'gemini-4-hydrogen', instruction: '...')` |
 | `FunctionTool(my_fn, require_confirmation=True)` | `FunctionTool(func: myFn, requireConfirmation: true)` |
 | `tool_context.state["k"] = v` | `toolContext.state['k'] = v;` |
 | `runner.run_async(user_id=..., session_id=..., new_message=...)` | `runner.runAsync(userId: ..., sessionId: ..., newMessage: Content.userText('...'))` (`Stream<Event>`) |

@@ -24,7 +24,7 @@ Future<void> main() async {
   // Define an agent with Gemini 3.7 Flash
   final Agent agent = Agent(
     name: 'weather_agent',
-    model: 'gemini-3.7-flash',
+    model: 'gemini-4-hydrogen',
     tools: <Object>[
       FunctionTool(
         func: getWeather,

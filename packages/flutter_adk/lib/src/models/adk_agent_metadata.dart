@@ -74,7 +74,7 @@ class AdkAgentMetadata {
     required this.name,
     required this.agent,
     this.description = '',
-    this.model = 'gemini-3.7-flash',
+    this.model = 'gemini-4-hydrogen',
     this.instruction = '',
     this.status = .idle,
     this.isEnabled = true,
