@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.2
+
+- Release version sync for `2026.12.2`.
+
 ## 2026.12.1
 
 - Bumped package version to `2026.12.1`.

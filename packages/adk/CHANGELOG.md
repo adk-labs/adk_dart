@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.2
+
+- Synced with `adk_dart: ^2026.12.2` and upstream `adk-python` parity (`30737fa45..36873b39e`).
+
 ## 2026.12.1
 
 - Bumped package version to `2026.12.1` and dependency `adk_dart: ^2026.12.1`.

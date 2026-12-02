@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.2
+
+- Updated `adk_dart` dependency to `^2026.12.2`.
+
 ## 2026.12.1
 
 - Bumped package version to `2026.12.1` and dependency `adk_dart: ^2026.12.1`.

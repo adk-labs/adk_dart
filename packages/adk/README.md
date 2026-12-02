@@ -108,7 +108,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.1
+  adk: ^2026.12.2
 ```
 
 For local repository development:

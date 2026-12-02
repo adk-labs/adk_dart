@@ -75,7 +75,7 @@ flutter pub add flutter_adk
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.1
+  flutter_adk: ^2026.12.2
 ```
 
 ## クイックスタート (ターンキーチャットUI)

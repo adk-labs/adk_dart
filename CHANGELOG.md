@@ -1,3 +1,20 @@
+## 2026.12.2
+
+- **Upstream sync baseline (2026-12-02)**:
+  - Ported upstream `adk-python` commits `30737fa45..36873b39e` (12 commits); `adk-web` remains at `v1.0.8` (`4b7d11542`, no new upstream commits).
+- **Code execution artifact naming (`3b4c72e99`)**:
+  - Updated `lib/src/flows/llm_flows/code_execution.dart` (`_saveImageArtifactsAndYield` / `_uniqueFileName`) so each code execution image is saved as its own artifact with unique filename deduplication (`<stem>_1<ext>`, `<stem>_2<ext>`, etc.).
+- **Eventarc feature promotion (`e35763142`)**:
+  - Promoted `FeatureName.eventarcToolset` and `FeatureName.eventarcToolConfig` from `FeatureStage.experimental` to `FeatureStage.stable` (`defaultOn: true`) in `lib/src/features/_feature_registry.dart` and removed experimental feature gates from `EventarcToolset`.
+- **Remote sandbox workspace containment (`b72f46698`)**:
+  - Added and exported `resolveSandboxPath` in `lib/src/tools/environment/base_environment.dart` (`lib/adk_dart.dart`, `lib/tools.dart`) and validated paths before sandbox initialization/I/O across Daytona (`integrations/daytona` & `tools/environment`), E2B, OpenSandbox, and AgentEngine/VMaaS environments.
+- **Auth & OpenAPI validation (`5a3f7931c`)**:
+  - Updated `InMemoryCredentialService` and `SessionStateCredentialService` so empty `credentialKey` returns `null` on `loadCredential` and throws `ArgumentError` on `saveCredential`.
+  - Added `jsonToAuthScheme` and `jsonToAuthCredential` helpers in `lib/src/tools/openapi_tool/auth/auth_helpers.dart`, wired JSON auth parsing into `RestApiTool` and `IntegrationConnectorTool`, and rejected unresolved `$ref` in `RestApiTool` `requestBody` and `mediaTypeObject['schema']`.
+- **Tests & package sync**:
+  - Added regression coverage in `test/upstream_dec02_parity_test.dart` and updated Eventarc stage assertions.
+  - Bumped all workspace packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.2`.
+
 ## 2026.12.1
 
 - **Upstream `adk-python` Parity (`bee78e7ce..30737fa45`)**:

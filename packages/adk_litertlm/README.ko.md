@@ -22,7 +22,7 @@ dart pub add adk_litertlm
 
 ```yaml
 dependencies:
-  adk_litertlm: ^2026.12.1
+  adk_litertlm: ^2026.12.2
 ```
 
 ## 시작하기
