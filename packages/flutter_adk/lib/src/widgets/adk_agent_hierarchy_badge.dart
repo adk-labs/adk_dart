@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A breadcrumb / badge widget displaying the active agent in a multi-agent hierarchy.
 class AdkAgentHierarchyBadge extends StatelessWidget {

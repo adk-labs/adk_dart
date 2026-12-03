@@ -5,7 +5,7 @@
 /// ready-to-use Flutter UI widgets and controllers.
 ///
 /// ```dart
-/// import 'package:flutter/material.dart';
+/// import 'package:material_ui/material_ui.dart';
 /// import 'package:flutter_adk/flutter_adk.dart';
 ///
 /// class ChatScreen extends StatelessWidget {

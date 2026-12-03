@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'adk_voice_widgets.dart';
 
 /// An animated badge indicating that the agent was interrupted by user speech

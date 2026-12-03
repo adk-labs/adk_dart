@@ -1,5 +1,5 @@
 import 'package:adk_dart/adk_core.dart' as adk;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A reactive widget builder that listens to an ADK [Stream<adk.Event>] and
 /// updates the UI as events and state changes arrive.

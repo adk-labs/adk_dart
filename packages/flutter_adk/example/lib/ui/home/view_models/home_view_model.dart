@@ -5,8 +5,7 @@ import 'package:flutter_adk_example/domain/models/app_language.dart';
 import 'package:flutter_adk_example/domain/models/app_settings.dart';
 
 class HomeViewModel extends ChangeNotifier {
-  HomeViewModel({required SettingsRepository settingsRepository})
-    : _settingsRepository = settingsRepository;
+  HomeViewModel({required this._settingsRepository});
 
   final SettingsRepository _settingsRepository;
 

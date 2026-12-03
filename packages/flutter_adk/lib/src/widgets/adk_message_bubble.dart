@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/adk_attachment_model.dart';
 import '../models/adk_chat_message.dart';

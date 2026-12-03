@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A chip badge indicating that a message or reasoning step was escalated to
 /// an advisor model (via `ModelConsultTool` or `ForceEscalationPlugin`).

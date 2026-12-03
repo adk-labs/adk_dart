@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A card widget displayed in the chat stream when an agent requests user
 /// authorization or confirmation for an action (Human-in-the-Loop checkpoint).

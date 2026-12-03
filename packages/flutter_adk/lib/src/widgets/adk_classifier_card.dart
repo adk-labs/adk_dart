@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A card widget displaying the decision, confidence score, and probability
 /// distribution breakdown produced by an ADK `ClassifierNode`.

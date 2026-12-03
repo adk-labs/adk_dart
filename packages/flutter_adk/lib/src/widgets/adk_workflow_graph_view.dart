@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Execution lifecycle state for an ADK Workflow graph node.
 enum AdkGraphNodeStatus {

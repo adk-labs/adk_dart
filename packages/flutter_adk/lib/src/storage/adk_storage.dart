@@ -45,14 +45,11 @@ class AdkMemoryStorage implements AdkKeyValueStorage {
 class AdkCustomStorage implements AdkKeyValueStorage {
   /// Creates an [AdkCustomStorage] with delegate callbacks.
   AdkCustomStorage({
-    required FutureOr<String?> Function(String key) read,
-    required FutureOr<void> Function(String key, String value) write,
-    required FutureOr<void> Function(String key) delete,
-    required FutureOr<List<String>> Function({String prefix}) getKeys,
-  })  : _read = read,
-        _write = write,
-        _delete = delete,
-        _getKeys = getKeys;
+    required this._read,
+    required this._write,
+    required this._delete,
+    required this._getKeys,
+  });
 
   final FutureOr<String?> Function(String key) _read;
   final FutureOr<void> Function(String key, String value) _write;

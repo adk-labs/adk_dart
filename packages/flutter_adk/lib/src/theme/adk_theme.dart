@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Reusable visual style configuration for ADK cards, badges, banners, and meters.
 @immutable

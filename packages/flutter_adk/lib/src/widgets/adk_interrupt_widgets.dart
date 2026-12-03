@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A notification banner indicating that an ADK agent or workflow execution
 /// is paused on a long-running tool interrupt waiting for user resolution.

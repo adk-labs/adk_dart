@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// An animated typing / thinking indicator displayed while an agent generates responses.
 class AdkTypingIndicator extends StatefulWidget {

@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:adk_dart/adk_dart.dart' as core;
+import 'package:material_ui/material_ui.dart';
+import 'package:adk_dart/adk_core.dart' as core;
 
 import '../models/adk_token_usage_model.dart';
 import '../models/adk_tool_call_info.dart';

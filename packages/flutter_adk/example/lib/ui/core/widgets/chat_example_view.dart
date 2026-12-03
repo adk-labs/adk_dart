@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1008,12 +1008,10 @@ class _ChatExampleViewState extends State<ChatExampleView> {
       return SelectableText(message.text);
     }
 
-    final MarkdownStyleSheet base = MarkdownStyleSheet.fromTheme(
-      Theme.of(context),
-    );
-    final Color codeBlockColor = Theme.of(
-      context,
-    ).colorScheme.surfaceContainerHighest;
+    final ThemeData theme = Theme.of(context);
+    final TextTheme textTheme = theme.textTheme;
+    final ColorScheme colorScheme = theme.colorScheme;
+    final Color codeBlockColor = colorScheme.surfaceContainerHighest;
 
     return MarkdownBody(
       data: message.text,
@@ -1023,12 +1021,25 @@ class _ChatExampleViewState extends State<ChatExampleView> {
       onTapLink: (String text, String? href, String title) {
         unawaited(_onTapMarkdownLink(href, text: text, title: title));
       },
-      styleSheet: base.copyWith(
-        p: Theme.of(context).textTheme.bodyMedium,
-        code: Theme.of(context).textTheme.bodySmall?.copyWith(
+      styleSheet: MarkdownStyleSheet(
+        a: TextStyle(color: colorScheme.primary),
+        p: textTheme.bodyMedium,
+        code: textTheme.bodySmall?.copyWith(
           fontFamily: 'monospace',
           backgroundColor: codeBlockColor,
         ),
+        h1: textTheme.headlineSmall,
+        h2: textTheme.titleLarge,
+        h3: textTheme.titleMedium,
+        h4: textTheme.bodyLarge,
+        h5: textTheme.bodyLarge,
+        h6: textTheme.bodyLarge,
+        em: const TextStyle(fontStyle: FontStyle.italic),
+        strong: const TextStyle(fontWeight: FontWeight.bold),
+        del: const TextStyle(decoration: TextDecoration.lineThrough),
+        blockquote: textTheme.bodyMedium,
+        listBullet: textTheme.bodyMedium,
+        codeblockPadding: const EdgeInsets.all(8),
         codeblockDecoration: BoxDecoration(
           color: codeBlockColor,
           borderRadius: BorderRadius.circular(8),

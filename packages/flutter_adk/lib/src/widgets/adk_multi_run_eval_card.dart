@@ -1,5 +1,5 @@
-import 'package:adk_dart/adk_dart.dart' as core;
-import 'package:flutter/material.dart';
+import 'package:adk_dart/adk_core.dart' as core;
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';
 
@@ -193,10 +193,10 @@ class AdkMultiRunCaseSummary {
     this.crashedRuns = 0,
     this.notEvaluatedRuns = 0,
     this.runStatusStrip,
-    double? passRateOverride,
+    this._passRateOverride,
     this.metrics = const <AdkMultiRunMetricSummary>[],
     this.crossRunCriteria = const <AdkMultiRunCriterionSummary>[],
-  }) : _passRateOverride = passRateOverride;
+  });
 
   /// Converts an ADK [core.MultiRunCaseResult] into an [AdkMultiRunCaseSummary].
   factory AdkMultiRunCaseSummary.fromCore(core.MultiRunCaseResult result) {

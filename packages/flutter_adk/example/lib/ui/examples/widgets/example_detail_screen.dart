@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_adk_example/data/services/agent_service.dart';
 import 'package:flutter_adk_example/domain/models/app_language.dart';

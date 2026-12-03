@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:adk_dart/adk_core.dart' as adk;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../controllers/adk_chat_controller.dart';
 import '../models/adk_chat_message.dart';

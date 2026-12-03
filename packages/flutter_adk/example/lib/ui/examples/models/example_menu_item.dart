@@ -1,7 +1,7 @@
 /// Data models representing interactive agent examples and navigation menu items.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_adk_example/data/services/agent_service.dart';
 

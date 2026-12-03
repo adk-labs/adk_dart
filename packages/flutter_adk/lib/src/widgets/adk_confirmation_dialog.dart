@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// A Human-in-the-Loop (HITL) confirmation banner displayed inline when an agent
 /// requests user permission before executing an action.

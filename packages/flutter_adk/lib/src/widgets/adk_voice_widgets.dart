@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// An animated audio waveform visualizer that reacts to audio streaming.
 class AdkAudioWaveVisualizer extends StatefulWidget {
