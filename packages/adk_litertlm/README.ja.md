@@ -4,7 +4,7 @@
 
 ADK Dart パッケージ用の LiteRT-LM モデル統合パッケージです。
 
-このパッケージは、[LiteRT-LM](https://pub.dev/packages/litertlm) オンデバイスモデルを ADK Dart エージェントランタイムに接続する `LiteRtLmModel` 実装を提供し、完全なオフライン環境でのオンデバイス AI エージェントの実行を可能にします。
+このパッケージは、Flutter 非依存の Pure-Dart 版 [litertlm_dart](https://pub.dev/packages/litertlm_dart) オンデバイスモデルを ADK Dart エージェントランタイムに接続する `LiteRtLmModel` 実装を提供し、完全なオフライン環境でのオンデバイス AI エージェントの実行を可能にします。
 
 ## 主な機能
 

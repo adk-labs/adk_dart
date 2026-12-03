@@ -4,7 +4,7 @@ English | [한국어](README.ko.md) | [日本語](README.ja.md) | [中文](READM
 
 LiteRT-LM model integration for ADK Dart packages.
 
-This package provides a `LiteRtLmModel` implementation that connects [LiteRT-LM](https://pub.dev/packages/litertlm) on-device models to the ADK Dart agent runtime, enabling fully offline, on-device AI agent execution.
+This package provides a pure-Dart (no Flutter dependency) `LiteRtLmModel` implementation that connects [litertlm_dart](https://pub.dev/packages/litertlm_dart) on-device models to the ADK Dart agent runtime, enabling fully offline, on-device AI agent execution.
 
 ## Features
 

@@ -14,7 +14,11 @@ ADK Dart는 모듈형 런타임 프리미티브, 도구 오케스트레이션 �
 
 ## 최신 업데이트
 
-- **2026.12.3 (`adk-python` `30737fa45..36873b39e`)**:
+- **2026.12.3 (Web/WASM, Pure-Dart 런타임 & `flutter_adk` 마이그레이션)**:
+  - **Web & WASM 호환성 (`adk_core.dart`)**: `adk_core.dart`, 평가 모델, 텔레메트리 및 플랫폼 헬퍼의 `dart:io` 의존성을 조건부 `_io.dart` / `_stub.dart` export와 `package:http`로 전환 (`dart compile wasm` 지원).
+  - **Pure-Dart 런타임 및 클라우드 클라이언트**: `adk_litertlm`을 Flutter 비의존 `litertlm_dart`로 전환; `HttpA2aClient` & `DefaultA2aClientFactory` (HTTP JSON-RPC 2.0 `message/send` + SSE `message/stream`, VM/Web 분리), `GoogleCloudSpeechRestRecognizer` (`AudioTranscriber.withGoogleCloudSpeech`), `HttpGkeApiClient` (Kubernetes ConfigMap/Job/Pod 로그 REST), `RestVertexAiRagClient.uploadFile` (`multipart/related`), Pure-Dart GCS V4 Signed URL (`generateGcsV4SignedUrl` / `RsaPrivateKey` + IAM `signBlob` 폴백), Google Maps 리전 Secret Manager REST + `http.Client` 주입, `FunctionTool` VM 조건부 리플렉션 스키마 추론 및 혼합 파라미터 호출, `adk run` / `adk web` Dart `agent.dart` 실행 브리지 구현.
+  - **`flutter_adk` & 패키징**: `flutter_adk`를 `package:material_ui/material_ui.dart` (`^1.12.0`, Dart `^3.13.0`, Flutter `>=3.47.0`)로 마이그레이션, `.pubignore` 루트 앵커링 수정, `mysql_client_plus` (`>=0.1.3 <0.3.0`) 범위 확장, 예제/템플릿 Gemini 4 (`gemini-4-hydrogen`, `gemini-4-carbon`) 반영.
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
   - **코드 실행 및 아티팩트**: `_uniqueFileName` 중복 방지 로직을 추가해 코드 실행 중 생성된 각 이미지를 개별 아티팩트로 저장.
   - **Eventarc Stable 승격**: `EventarcToolset` 및 `EventarcToolConfig`를 실험적 단계에서 `FeatureStage.stable`(`defaultOn: true`)로 승격.
   - **원격 샌드박스 경로 격리**: `resolveSandboxPath`를 추가·export하고 Daytona, E2B, OpenSandbox, AgentEngine/VMaaS 환경에서 초기화 및 I/O 전에 워크스페이스 탈출 경로 차단.
@@ -57,7 +61,7 @@ ADK Dart는 Dart 네이티브 정적 타입 시스템, 비동기 스트림(`Stre
 | 워크플로우 런타임 | ✅ | `Workflow`, `BaseNode`, 함수/도구/LLM-Agent 노드, `NodeTool`(도구화된 워크플로우), 조인, 라우트, 동적 노드, 리플레이 헬퍼 | 재시도, 타임아웃, 입력 요청/HITL, 병렬 워커, 워크플로우 리플레이 및 상태 복원(State Restoration), START 라우팅 가드, 완료 태스크 배칭, 엄격한 입력 스키마 검증, 그래프 직렬화, DOT 시각화 포팅 완료. |
 | 이벤트 및 컨텐츠 변환 | ✅ | `Event`, `EventActions`, 컨텐츠/파트 모델, 노드 경로 헬퍼 | 구조화 이벤트 액션, 노드 경로 빌더, 함수/도구 응답 변환, A2A 메타데이터 보존 포함. |
 | 세션 및 상태 | ✅ | In-Memory, SQLite, Database, Vertex AI 세션 서비스, 마이그레이션 헬퍼 | 로컬 및 원격 세션 API 구현 완료; 네트워크/클라우드 백엔드는 적절한 자격증명 및 엔드포인트 필요. |
-| 메모리 및 아티팩트 | ✅ | In-Memory 메모리, Vertex AI 메모리/RAG, In-Memory/파일/GCS 아티팩트 | GCS/Vertex 경로는 HTTP/인증 프로바이더 연동을 사용하며 실제 클라우드 호출 시 환경 설정 필요. |
+| 메모리 및 아티팩트 | ✅ | In-Memory 메모리, Vertex AI 메모리/RAG, In-Memory/파일/GCS 아티팩트 | Pure-Dart GCS V4 Signed URL (`generateGcsV4SignedUrl`, 로컬 RSA-SHA256 + IAM `signBlob`) 및 `RestVertexAiRagClient.uploadFile` 내장; 실제 클라우드 호출 시 자격증명 필요. |
 | 도구 및 툴셋 | ✅ | 함수 도구, 에이전트 도구, OpenAPI 도구, Google API 도구, 검색/검색증강 도구, 환경 도구, 데이터 도구 | Google 검색, URL 컨텍스트, 코드 실행, 컴퓨터 사용, Google Maps, 엔터프라이즈 웹 검색, Vertex AI 검색, Vertex RAG 내장 지원. |
 | MCP 통합 | ⚠️ | `adk_mcp`, `McpToolset`, `McpSessionManager`, `StreamableHTTPConnectionParams`, `StdioConnectionParams` | Streamable HTTP는 HTTP/CORS가 허용되는 VM/Flutter/Web 전반에서 동작. Stdio는 로컬 프로세스 실행이 필요하여 VM 전용. |
 | 모델/제공자 | ✅ | Gemini REST/Live SSE, Anthropic Claude (`AnthropicLlm`), LiteLLM/OpenAI (`LiteLlm` for GPT-4o, o3-mini, Ollama, DeepSeek, Groq), Gemma, Apigee, Chat Completions, `LLMRegistry` | 모든 프로바이더에 걸쳐 SSE 실시간 토큰 스트리밍 및 동적 모델 라우팅 제공. |
@@ -65,14 +69,14 @@ ADK Dart는 Dart 네이티브 정적 타입 시스템, 비동기 스트림(`Stre
 | 평가 및 시뮬레이션 | ✅ | 평가 매니저/서비스, 지표 평가기, LLM-as-a-judge, 사용자 시뮬레이터 | 로컬/GCS 평가 세트 매니저, 궤적/최종응답/루브릭/안전성 지표, 시뮬레이터 기반 응답 생성 구현. |
 | 플러그인 및 텔레메트리 | ✅ | 플러그인 매니저, 디버그/글로벌/반추/아티팩트저장 플러그인, OpenTelemetry/SQLite/클라우드 텔레메트리 | SQLite 트레이스 영속화, 메트릭스 계측, 자동 트레이싱 및 플러그인 생명주기 훅 지원. |
 | CLI, 개발 서버, 배포 | ✅ | `adk create/run/web/api_server/deploy/eval/eval_set/conformance/migrate` | Dart CLI 환경에 맞춰 포팅 완료. |
-| A2A 프로토콜 | ✅ | A2A 변환기, 실행기, 에이전트 카드, JSON-RPC/REST 태스크 라우트, 원격 A2A 에이전트 | 스트리밍, 태스크 재개/취소/재구독, 푸시 알림 설정, 메타데이터 전파 및 SQLite 기반 영속 푸시 큐 지원. |
-| 코드 실행기 | ⚠️ | 로컬 프로세스, 컨테이너/Docker, GKE, Vertex AI, Cloud Run 샌드박스 실행기 | 런타임 로직 구현 완료; 실제 실행은 로컬 Docker/K8s/Vertex/Cloud Run 환경에 의존. |
-| 데이터/클라우드 연동 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Skill Registry, Slack, Toolbox | 런타임 클라이언트 및 파사드 구현 완료; 실제 동작은 클라우드 자격증명 필요. |
+| A2A 프로토콜 | ✅ | A2A 변환기, 실행기, 에이전트 카드, `HttpA2aClient`, JSON-RPC/REST 태스크 라우트, `RemoteA2aAgent` | Pure-Dart `HttpA2aClient` (`message/send`, SSE `message/stream`, VM/Web) 내장, 태스크 재개/취소/재구독, 푸시 알림 및 SQLite 기반 영속 푸시 큐 지원. |
+| 코드 실행기 | ⚠️ | `BuiltInCodeExecutor`, `UnsafeLocalCodeExecutor`, `ContainerCodeExecutor`, `GkeCodeExecutor`, `CloudRunSandboxCodeExecutor`, `AgentEngineSandboxCodeExecutor`, `VertexAiCodeExecutor` | LLM 플로우(`code_execution.dart`) + 로컬(Python/Dart/Node/shell), Docker, GKE(`HttpGkeApiClient`), Cloud Run 샌드박스, Gemini 내장 실행 즉시 동작; `AgentEngineSandboxCodeExecutor` 및 deprecated `VertexAiCodeExecutor`는 클라이언트 주입 필요; 실제 실행은 환경/정책에 의존. |
+| 데이터/클라우드 연동 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Skill Registry, Slack, Toolbox | 런타임 클라이언트 및 파사드 구현 완료(리전 Secret Manager REST 포함); 실제 동작은 클라우드 자격증명 필요. |
 | 스킬 (Skills) | ✅ | `Skill`, `SkillToolset`, 로컬/In-Memory/GCS 스킬 소스, 스킬 프롬프트 포맷팅 | 인라인 및 디렉토리 기반 스킬 구현 완료. 파일시스템 기반 로딩은 Flutter Web 미지원. |
-| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 위젯, 7종 리액티브 컨트롤러, `AdkTheme`, WASM 지원 | Flutter Web/WASM 컴파일 검증 완료(`flutter build web --wasm`). `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7종 컨트롤러, SSE 실시간 스트리밍 제공. |
+| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk` (`material_ui`), 40+ Turnkey M3 위젯, 7종 리액티브 컨트롤러, `AdkTheme`, WASM 지원 | Flutter Web/WASM 컴파일 검증 완료(`flutter build web --wasm`). `package:material_ui` (`^1.12.0`) 마이그레이션 완료; `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7종 컨트롤러 및 SSE 스트리밍 제공. |
 | OpenAPI 외부 참조 (`$ref`) | ✅ | `OpenApiSpecParser`, `externalDocuments`, 멀티 파일 스키마 해석기 | 로컬 포인터, 상대 경로 파일 참조 (`./`, `../`), 원격 HTTP/HTTPS `$ref` 심층 캐싱 및 순환 참조 방지 지원. |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | Spanner PostgreSQL 방언(Dialect)의 JSONB 옵션 기반 근사 최근접 이웃(ANN) 벡터 검색 쿼리 완벽 지원. |
-| 음성 텍스트 변환 런타임 | ⚠️ | 오디오 음성 인식(STT) 런타임 | 음성 텍스트 변환(Speech-to-Text) 오케스트레이션 제공; 인스턴스별 인식기 전달 또는 기본 인식기 등록 필요. |
+| 음성 텍스트 변환 런타임 | ✅ | `AudioTranscriber`, `GoogleCloudSpeechRestRecognizer` | Pure-Dart Google Cloud Speech REST 인식기 (`AudioTranscriber.withGoogleCloudSpeech`) 기본 내장 및 커스텀 인식기 훅 지원. |
 | Python 샘플 트리 커버리지 | 🚧 | 예제, `flutter_adk/example`, 문서 | 대표적인 Dart/Flutter 예제 제공; Python 전체 샘플 트리는 점진적 확장 중. |
 
 ## 생태계 아키텍처 및 패키지 선택 가이드

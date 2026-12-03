@@ -14,7 +14,11 @@ ADK Dart 是一个开源的代码优先（Code-First）Dart 工程框架，用�
 
 ## 最新更新
 
-- **2026.12.3 (`adk-python` `30737fa45..36873b39e`)**：
+- **2026.12.3 (Web/WASM、Pure-Dart 运行时与 `flutter_adk` 迁移)**：
+  - **Web & WASM 兼容 (`adk_core.dart`)**：将 `adk_core.dart`、评估模型、遥测及平台辅助模块中的 `dart:io` 替换为条件导出 `_io.dart` / `_stub.dart` 与 `package:http`（支持 `dart compile wasm`）。
+  - **Pure-Dart 运行时与云客户端**：`adk_litertlm` 迁移至纯 Dart `litertlm_dart`（无 Flutter 依赖）；新增 `HttpA2aClient` & `DefaultA2aClientFactory`（HTTP JSON-RPC 2.0 `message/send` + SSE `message/stream`，VM/Web 拆分）、`GoogleCloudSpeechRestRecognizer`（`AudioTranscriber.withGoogleCloudSpeech`）、`HttpGkeApiClient`（Kubernetes ConfigMap/Job/Pod 日志 REST）、`RestVertexAiRagClient.uploadFile`（`multipart/related`）、纯 Dart GCS V4 签名 URL（`generateGcsV4SignedUrl` / `RsaPrivateKey` + IAM `signBlob` 回退）、Google Maps 区域 Secret Manager REST + `http.Client` 注入、`FunctionTool` VM 条件反射 Schema 推导与混合参数调用，以及 `adk run` / `adk web` Dart `agent.dart` 执行桥接。
+  - **`flutter_adk` 与打包发布**：`flutter_adk` 迁移至 `package:material_ui/material_ui.dart`（`^1.12.0`，Dart `^3.13.0`，Flutter `>=3.47.0`），修复 `.pubignore` 根目录锚点，放宽 `mysql_client_plus`（`>=0.1.3 <0.3.0`）约束，并将示例/模板更新为 Gemini 4（`gemini-4-hydrogen`、`gemini-4-carbon`）。
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**：
   - **代码执行与制品**：通过 `_uniqueFileName` 去重命名，将代码执行生成的每张图像保存为独立制品。
   - **Eventarc 晋升稳定版**：将 `EventarcToolset` 和 `EventarcToolConfig` 从实验阶段晋升为 `FeatureStage.stable`（`defaultOn: true`）。
   - **远程沙箱工作区隔离**：新增并导出 `resolveSandboxPath`，在 Daytona、E2B、OpenSandbox 与 AgentEngine/VMaaS 环境中于初始化及 I/O 前拦截越界路径。
@@ -57,7 +61,7 @@ ADK Dart 旨在表现与 `adk-python` 一致的行为，同时遵循 Dart 原生
 | 工作流运行时 | ✅ | `Workflow`, `BaseNode`, 函数/工具/LLM 节点, `NodeTool`, 合并, 路由, 动态节点, 回放 | 重试、超时、输入请求/HITL、并行工作器、工作流回放与状态恢复 (State Restoration)、图序列化及 DOT 可视化均已实现。 |
 | 事件与内容转换 | ✅ | `Event`, `EventActions`, 内容/Part 模型, 节点路径构建器 | 包括结构化事件动作、节点路径、函数/工具响应转换与 A2A 元数据保留。 |
 | 会话与状态 | ✅ | In-Memory, SQLite, Database, Vertex AI 会话服务, 迁移工具 | 本地及远程会话 API 均已实现。 |
-| 内存与制品 | ✅ | In-Memory 内存, Vertex AI 内存/RAG, In-Memory/文件/GCS 制品 | GCS/Vertex 路径依赖 HTTP/Auth 提供者及真实云环境配置。 |
+| 内存与制品 | ✅ | In-Memory 内存, Vertex AI 内存/RAG, In-Memory/文件/GCS 制品 | 内置纯 Dart GCS V4 签名 URL (`generateGcsV4SignedUrl`、本地 RSA-SHA256 + IAM `signBlob`) 及 `RestVertexAiRagClient.uploadFile`；真实云调用需配置凭据。 |
 | 工具与工具集 | ✅ | Function 工具, Agent 工具, OpenAPI 工具, Google API 工具, 检索工具, 环境工具, 数据工具 | 内置对 Google Search、URL Context、代码执行、Computer Use、Google Maps、Vertex AI Search 与 Vertex RAG 的支持。 |
 | MCP 集成 | ⚠️ | `adk_mcp`, `McpToolset`, `McpSessionManager`, `StreamableHTTPConnectionParams`, `StdioConnectionParams` | Streamable HTTP 在 VM/Flutter/Web 均可用。Stdio 需本地进程执行，仅限 VM。 |
 | 模型/供应商 | ✅ | Gemini REST/Live SSE, Anthropic Claude (`AnthropicLlm`), LiteLLM/OpenAI (`LiteLlm` - GPT-4o, o3-mini, Ollama, DeepSeek, Groq), Gemma, Apigee, Chat Completions, `LLMRegistry` | 全供应商支持 SSE 实时 Token 流式传输与动态模型路由。 |
@@ -65,14 +69,14 @@ ADK Dart 旨在表现与 `adk-python` 一致的行为，同时遵循 Dart 原生
 | 评估与模拟 | ✅ | 评估管理器/服务, 指标评估器, LLM-as-a-judge, 用户模拟器 | 本地/GCS 评估集管理器、多维度指标与模拟器生成均已实现。 |
 | 插件与遥测 | ✅ | 插件管理器, 调试/全局/反思/制品保存插件, OpenTelemetry/SQLite | SQLite Trace 持久化、指标度量、自动追踪及生命周期钩子均已就绪。 |
 | CLI, 开发服务器, 部署 | ✅ | `adk create/run/web/api_server/deploy/eval/eval_set/conformance/migrate` | 适配 Dart CLI 环境。 |
-| A2A 协议 | ✅ | A2A 转换器, 执行器, Agent 卡片, JSON-RPC/REST 任务路由, 远程 A2A Agent | 流式传输、任务恢复/取消/重新订阅、推送配置及 SQLite 持久化队列。 |
-| 代码执行器 | ⚠️ | 本地进程, 容器/Docker, GKE, Vertex AI, Cloud Run 沙箱 | 运行时逻辑已完成，依赖外部 Docker/K8s/Vertex/Cloud Run 环境。 |
-| 数据/云集成 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Slack, Toolbox | 运行时客户端与门面均已就绪。 |
+| A2A 协议 | ✅ | A2A 转换器, 执行器, Agent 卡片, `HttpA2aClient`, JSON-RPC/REST 任务路由, `RemoteA2aAgent` | 内置纯 Dart `HttpA2aClient`（`message/send`、SSE `message/stream`、VM & Web），支持流式传输、任务恢复/取消/重新订阅及 SQLite 持久化推送队列。 |
+| 代码执行器 | ⚠️ | `BuiltInCodeExecutor`, `UnsafeLocalCodeExecutor`, `ContainerCodeExecutor`, `GkeCodeExecutor`, `CloudRunSandboxCodeExecutor`, `AgentEngineSandboxCodeExecutor`, `VertexAiCodeExecutor` | LLM 流程(`code_execution.dart`) + 本地(Python/Dart/Node/shell)、Docker、GKE(`HttpGkeApiClient`)、Cloud Run 沙箱及 Gemini 内置执行开箱即用；`AgentEngineSandboxCodeExecutor` 与已弃用的 `VertexAiCodeExecutor` 需注入客户端。 |
+| 数据/云集成 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Slack, Toolbox | 运行时客户端与门面均已就绪（含区域 Secret Manager REST）。 |
 | 技能 (Skills) | ✅ | `Skill`, `SkillToolset`, 本地/内存/GCS 技能源, 技能提示词格式化 | 支持内联与目录加载（文件系统加载不支持 Flutter Web）。 |
-| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 组件, 7 种响应式控制器, `AdkTheme`, WASM 支持 | Flutter Web/WASM 编译验证完成 (`flutter build web --wasm`)。提供 `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7 种控制器, SSE 实时流式传输。 |
+| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk` (`material_ui`), 40+ Turnkey M3 组件, 7 种响应式控制器, `AdkTheme`, WASM 支持 | Flutter Web/WASM 编译验证完成 (`flutter build web --wasm`)。已迁移至 `package:material_ui` (`^1.12.0`)，提供 `AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7 种控制器与 SSE 实时流式传输。 |
 | OpenAPI 外部引用 (`$ref`) | ✅ | `OpenApiSpecParser`, `externalDocuments`, 多文件 Schema 解析器 | 支持本地指针、相对文件路径 (`./`, `../`)、远程 HTTP/HTTPS `$ref` 深度缓存与循环引用防护。 |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | 支持基于 JSONB 选项的 Spanner PostgreSQL 方言近似最近邻 (ANN) 向量检索查询。 |
-| 语音文本转换运行时 | ⚠️ | 音频语音识别 (STT) 运行时 | 提供语音识别编排运行时，需注入平台特定的识别器实例。 |
+| 语音文本转换运行时 | ✅ | `AudioTranscriber`, `GoogleCloudSpeechRestRecognizer` | 内置纯 Dart Google Cloud Speech REST 识别器 (`AudioTranscriber.withGoogleCloudSpeech`) 及自定义识别器注册钩子。 |
 | Python 示例树覆盖 | 🚧 | 示例代码, `flutter_adk/example`, 文档 | 提供代表性 Dart/Flutter 示例，Python 全量示例树持续扩充中。 |
 
 ## 我该选用哪个 Package？

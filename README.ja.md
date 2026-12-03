@@ -14,7 +14,11 @@ ADK Dartは、モジュール型ランタイムプリミティブ、ツールオ
 
 ## 最新アップデート
 
-- **2026.12.3 (`adk-python` `30737fa45..36873b39e`)**:
+- **2026.12.3 (Web/WASM, Pure-Dart ランタイム & `flutter_adk` 移行)**:
+  - **Web & WASM 対応 (`adk_core.dart`)**: `adk_core.dart`、評価モデル、テレメトリ、プラットフォームヘルパーの `dart:io` 依存を条件付き `_io.dart` / `_stub.dart` エクスポートと `package:http` に置き換え（`dart compile wasm` 対応）。
+  - **Pure-Dart ランタイム & クラウドクライアント**: `adk_litertlm` を Pure-Dart `litertlm_dart`（Flutter 非依存）へ移行；`HttpA2aClient` & `DefaultA2aClientFactory`（HTTP JSON-RPC 2.0 `message/send` + SSE `message/stream`、VM/Web 分離）、`GoogleCloudSpeechRestRecognizer`（`AudioTranscriber.withGoogleCloudSpeech`）、`HttpGkeApiClient`（Kubernetes ConfigMap/Job/Pod ログ REST）、`RestVertexAiRagClient.uploadFile`（`multipart/related`）、Pure-Dart GCS V4 Signed URL（`generateGcsV4SignedUrl` / `RsaPrivateKey` + IAM `signBlob` フォールバック）、Google Maps リージョナル Secret Manager REST + `http.Client` 注入、`FunctionTool` VM 条件付きリフレクションスキーマ推論、`adk run` / `adk web` Dart `agent.dart` 実行ブリッジを実装。
+  - **`flutter_adk` & パッケージング**: `flutter_adk` を `package:material_ui/material_ui.dart`（`^1.12.0`、Dart `^3.13.0`、Flutter `>=3.47.0`）へ移行、`.pubignore` のルート固定修正、`mysql_client_plus`（`>=0.1.3 <0.3.0`）緩和、サンプル/テンプレートを Gemini 4（`gemini-4-hydrogen`, `gemini-4-carbon`）に更新。
+- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
   - **コード実行とアーティファクト**: `_uniqueFileName` による重複回避を追加し、コード実行時に生成された各画像を個別のアーティファクトとして保存。
   - **Eventarc の Stable 昇格**: `EventarcToolset` と `EventarcToolConfig` を実験的ステージから `FeatureStage.stable` (`defaultOn: true`) へ昇格。
   - **リモートサンドボックスのパス隔離**: `resolveSandboxPath` を追加・エクスポートし、Daytona、E2B、OpenSandbox、AgentEngine/VMaaS 環境で初期化・I/O 前にワークスペース外へのパス脱出をブロック。
@@ -48,7 +52,7 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 | ワークフローランタイム | ✅ | `Workflow`, `BaseNode`, 関数/ツール/LLMノード, `NodeTool`, ジョイン, ルーティング, 動的ノード, リプレイ | リトライ、タイムアウト、入力要求/HITL、並列ワーカー、ワークフローリプレイおよび状態復元 (State Restoration)、グラフシリアライズ、DOT可視化。 |
 | イベントおよびコンテンツ変換 | ✅ | `Event`, `EventActions`, コンテンツ/パートモデル, ノードパスヘルパー | 構造化イベントアクション、ノードパス構築、関数/ツール応答変換、A2Aメタデータ保持。 |
 | セッションおよび状態 | ✅ | In-Memory, SQLite, Database, Vertex AI セッションサービス, 移行ヘルパー | ローカルおよびリモートセッションAPI実装完了。 |
-| メモリおよびアーティファクト | ✅ | In-Memoryメモリ, Vertex AI メモリ/RAG, In-Memory/ファイル/GCSアーティファクト | GCS/Vertexパスは環境設定およびクレデンシャルに依存。 |
+| メモリおよびアーティファクト | ✅ | In-Memoryメモリ, Vertex AI メモリ/RAG, In-Memory/ファイル/GCSアーティファクト | Pure-Dart GCS V4 Signed URL (`generateGcsV4SignedUrl`, ローカル RSA-SHA256 + IAM `signBlob`) および `RestVertexAiRagClient.uploadFile` を内蔵。 |
 | ツールおよびツールセット | ✅ | 関数ツール, エージェントツール, OpenAPIツール, Google APIツール, 検索/RAGツール, データツール | Google検索、URL Context、コード実行、Computer Use、Google Maps、Vertex AI Search、Vertex RAG対応。 |
 | MCP 統合 | ⚠️ | `adk_mcp`, `McpToolset`, `McpSessionManager`, `StreamableHTTPConnectionParams`, `StdioConnectionParams` | Streamable HTTPはVM/Flutter/Webで動作。Stdioはプロセス実行が必要なためVM専用。 |
 | モデル/プロバイダ | ✅ | Gemini REST/Live SSE, Anthropic Claude (`AnthropicLlm`), LiteLLM/OpenAI (`LiteLlm` - GPT-4o, o3-mini, Ollama, DeepSeek, Groq), Gemma, Apigee, Chat Completions, `LLMRegistry` | 全プロバイダでSSEリアルタイムトークンストリーミングおよび動的モデルルーティングを提供。 |
@@ -56,14 +60,14 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 | 評価およびシミュレーション | ✅ | 評価マネージャ/サービス, メトリクス評価器, LLM-as-a-judge, ユーザーシミュレータ | 軌跡/最終応答/ルーブリック/安全性メトリクス、シミュレータ生成を実装。 |
 | プラグインおよびテレメトリ | ✅ | プラグインマネージャ, デバッグ/グローバル/リフレクション/アーティファクト保存, OpenTelemetry/SQLite | SQLiteトレース永続化、メトリクス計測、自動トレース、プラグインライフサイクルフック。 |
 | CLI, 開発サーバー, デプロイ | ✅ | `adk create/run/web/api_server/deploy/eval/eval_set/conformance/migrate` | Dart CLI環境向けに移植完了。 |
-| A2A プロトコル | ✅ | A2Aコンバータ, エグゼキュータ, エージェントカード, JSON-RPC/RESTタスクルート, リモートA2Aエージェント | ストリーミング、タスク再開/キャンセル/再購読、プッシュ通知設定、SQLite永続プッシュキュー。 |
-| コード実行 | ⚠️ | ローカルプロセス, コンテナ/Docker, GKE, Vertex AI, Cloud Runサンドボックス | 実行ロジック実装済み。実環境のDocker/K8s/Vertex/Cloud Runに依存。 |
-| データ/クラウド統合 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Slack, Toolbox | ランタイムクライアントおよびファサード実装済み。 |
+| A2A プロトコル | ✅ | A2Aコンバータ, エグゼキュータ, エージェントカード, `HttpA2aClient`, JSON-RPC/RESTタスクルート, `RemoteA2aAgent` | Pure-Dart `HttpA2aClient`（`message/send`, SSE `message/stream`, VM/Web）内蔵。ストリーミング、タスク再開/キャンセル/再購読、プッシュ通知、SQLite永続プッシュキュー。 |
+| コード実行 | ⚠️ | `BuiltInCodeExecutor`, `UnsafeLocalCodeExecutor`, `ContainerCodeExecutor`, `GkeCodeExecutor`, `CloudRunSandboxCodeExecutor`, `AgentEngineSandboxCodeExecutor`, `VertexAiCodeExecutor` | LLMフロー(`code_execution.dart`) + ローカル(Python/Dart/Node/shell)、Docker、GKE(`HttpGkeApiClient`)、Cloud Runサンドボックス、Gemini内蔵実行は即利用可能。`AgentEngineSandboxCodeExecutor`と非推奨`VertexAiCodeExecutor`はクライアント注入が必要。 |
+| データ/クラウド統合 | ⚠️ | BigQuery, Bigtable, Spanner, Pub/Sub, Secret Manager, Agent Registry, Skill Registry, Slack, Toolbox | ランタイムクライアントおよびファサード実装済み（リージョナル Secret Manager REST 含む）。 |
 | スキル (Skills) | ✅ | `Skill`, `SkillToolset`, インメモリ/GCSスキルソース, スキルプロンプト整形 | インラインおよびディレクトリ読み込み対応（ファイルシステムはFlutter Web未対応）。 |
-| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk`, 40+ Turnkey M3 ウィジェット, 7種のリアクティブコントローラ, `AdkTheme`, WASM対応 | Flutter Web/WASM コンパイル検証済み (`flutter build web --wasm`)。`AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7種のコントローラ, SSEストリーミングを標準提供。 |
+| Flutter/Web-Safe API & UI Kit | ✅ | `adk_core`, `flutter_adk` (`material_ui`), 40+ Turnkey M3 ウィジェット, 7種のリアクティブコントローラ, `AdkTheme`, WASM対応 | Flutter Web/WASM コンパイル検証済み (`flutter build web --wasm`)。`package:material_ui` (`^1.12.0`) 移行済み；`AdkChatView`, `AdkDevStudioView`, `AdkAgentManagementView`, 7種のコントローラ, SSEストリーミングを標準提供。 |
 | OpenAPI 外部参照 (`$ref`) | ✅ | `OpenApiSpecParser`, `externalDocuments`, マルチファイルスキーマリゾルバ | ローカルポインタ、相対ファイルパス (`./`, `../`)、リモート HTTP/HTTPS `$ref` キャッシュおよび循環参照防止をサポート。 |
 | Spanner PostgreSQL ANN | ✅ | `spanner.approx_cosine_distance`, `approx_euclidean_distance`, `approx_dot_product` | Spanner PostgreSQL ダイアレクトの JSONB オプションに基づく近似最近傍 (ANN) ベクトル検索をサポート。 |
-| 音声テキスト変換ランタイム | ⚠️ | オーディオ音声認識(STT) ランタイム | 音声認識(STT) オーケストレーション提供。認識器のインスタンス登録が必要。 |
+| 音声テキスト変換ランタイム | ✅ | `AudioTranscriber`, `GoogleCloudSpeechRestRecognizer` | Pure-Dart Google Cloud Speech REST 認識器 (`AudioTranscriber.withGoogleCloudSpeech`) 内蔵およびカスタム認識器フック対応。 |
 | Python サンプルツリー網羅 | 🚧 | サンプルコード, `flutter_adk/example`, ドキュメント | 代表的なDart/Flutterサンプルを提供。Python全サンプルツリーは順次拡充中。 |
 
 ## どのパッケージを使うべきか？

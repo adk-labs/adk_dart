@@ -4,7 +4,7 @@
 
 ADK Dart 패키지용 LiteRT-LM 모델 통합 패키지입니다.
 
-이 패키지는 [LiteRT-LM](https://pub.dev/packages/litertlm) 온디바이스 모델을 ADK Dart 에이전트 런타임에 연결하는 `LiteRtLmModel` 구현을 제공하여 완전한 오프라인 온디바이스 AI 에이전트 실행을 가능하게 합니다.
+이 패키지는 Flutter 의존성 없는 Pure-Dart 기반 [litertlm_dart](https://pub.dev/packages/litertlm_dart) 온디바이스 모델을 ADK Dart 에이전트 런타임에 연결하는 `LiteRtLmModel` 구현을 제공하여 완전한 오프라인 온디바이스 AI 에이전트 실행을 가능하게 합니다.
 
 ## 주요 기능
 
