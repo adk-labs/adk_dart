@@ -1,7 +1,7 @@
 /// Vertex AI Agent Engine telemetry context propagation and span helpers.
 library;
 
-import 'dart:io';
+import '../utils/system_environment/system_environment.dart';
 
 import '_agent_engine_metric_exporter.dart';
 import 'setup.dart';
@@ -305,7 +305,7 @@ AgentEngineTelemetryContext getPropagatedContext(
   AgentEngineTelemetryContext? baseContext,
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   AgentEngineTelemetryContext ctx =
       baseContext ?? AgentEngineTelemetryContext.empty();
 
@@ -469,7 +469,7 @@ Map<String, String>? telemetryUserAgentHeaders({
   String agentPlatformVersion = '0.1.0',
   String? otlpExporterVersion,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String? enabled = env[googleCloudAgentEngineEnableTelemetryEnvVar];
   if (enabled == null || enabled.isEmpty) {
     return null;
@@ -489,7 +489,7 @@ MetricsState? getAgentEngineMetricsSetup({
   Object? exporter,
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   if ((env[googleCloudAgentEngineIdEnvVar] ?? '').isEmpty) {
     return null;
   }

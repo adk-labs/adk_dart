@@ -2,7 +2,7 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
+import '../utils/platform_io/file_io.dart';
 import 'dart:math' as math;
 
 import '../errors/session_not_found_error.dart';
@@ -283,15 +283,6 @@ bool _shouldRetry(RetryConfig retry, Object failure, int failedAttempts) {
       if (entry == Error && failure is Error) {
         return true;
       }
-      if (entry == IOException && failure is IOException) {
-        return true;
-      }
-      if (entry == SocketException && failure is SocketException) {
-        return true;
-      }
-      if (entry == HttpException && failure is HttpException) {
-        return true;
-      }
       if (entry == TimeoutException && failure is TimeoutException) {
         return true;
       }
@@ -304,7 +295,7 @@ bool _shouldRetry(RetryConfig retry, Object failure, int failedAttempts) {
       if (entry == FormatException && failure is FormatException) {
         return true;
       }
-      if (entry == FileSystemException && failure is FileSystemException) {
+      if (matchesIoRetryableFailure(entry, failure)) {
         return true;
       }
     } else if (entry is String) {
@@ -315,15 +306,6 @@ bool _shouldRetry(RetryConfig retry, Object failure, int failedAttempts) {
         return true;
       }
       if (entry == 'Error' && failure is Error) {
-        return true;
-      }
-      if (entry == 'IOException' && failure is IOException) {
-        return true;
-      }
-      if (entry == 'SocketException' && failure is SocketException) {
-        return true;
-      }
-      if (entry == 'HttpException' && failure is HttpException) {
         return true;
       }
       if (entry == 'TimeoutException' && failure is TimeoutException) {
@@ -338,7 +320,7 @@ bool _shouldRetry(RetryConfig retry, Object failure, int failedAttempts) {
       if (entry == 'FormatException' && failure is FormatException) {
         return true;
       }
-      if (entry == 'FileSystemException' && failure is FileSystemException) {
+      if (matchesIoRetryableFailure(entry, failure)) {
         return true;
       }
     }

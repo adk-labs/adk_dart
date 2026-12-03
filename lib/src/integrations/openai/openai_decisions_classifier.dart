@@ -3,13 +3,14 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
 import '../../labs/classifiers/classifiers.dart';
 import '../../types/content.dart';
 import '../../utils/client_labels_utils.dart';
+import '../../utils/platform_io/file_io.dart';
+import '../../utils/system_environment/system_environment.dart';
 import 'openai.dart' show OpenAiApiKeyProvider;
 
 const String _defaultDecisionsModel = 'gpt-6-luna';
@@ -83,7 +84,7 @@ class OpenAIDecisionsClassifier extends BaseClassifier {
   @override
   String get clientLabelKind => 'openai';
 
-  Map<String, String> get _env => _environment ?? Platform.environment;
+  Map<String, String> get _env => _environment ?? readSystemEnvironment();
 
   Future<String> _resolveApiKey() async {
     if (apiKeyProvider != null) {
@@ -198,7 +199,7 @@ class OpenAIDecisionsClassifier extends BaseClassifier {
           )
           .timeout(requestTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
+        throwHttpTransportError(
           'OpenAI /decisions failed (${response.statusCode}): ${response.body}',
           uri: uri,
         );

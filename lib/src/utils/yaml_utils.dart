@@ -2,17 +2,16 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+
+import 'platform_io/file_io.dart';
 
 /// Loads a YAML (or JSON) file from [filePath].
 ///
-/// Throws a [FileSystemException] when the file does not exist.
+/// Throws a `FileSystemException` when the file does not exist on VM platforms.
 Object? loadYamlFile(String filePath) {
-  final File file = File(filePath);
-  if (!file.existsSync()) {
-    throw FileSystemException('YAML file not found', filePath);
-  }
-  return _decodeYamlOrJson(file.readAsStringSync());
+  return _decodeYamlOrJson(
+    readFileAsStringOrThrowSync(filePath, notFoundMessage: 'YAML file not found'),
+  );
 }
 
 /// Serializes [model] to YAML and writes it to [filePath].
@@ -40,9 +39,8 @@ void dumpPydanticToYaml(
   if (excludeNone) {
     map.removeWhere((String _, Object? value) => value == null);
   }
-  final File output = File(filePath);
-  output.parent.createSync(recursive: true);
-  output.writeAsStringSync(
+  writeFileAsStringSync(
+    filePath,
     _YamlEncoder(indent: indent, sortKeys: sortKeys).encode(map),
   );
   // Kept for API parity with Python signature.

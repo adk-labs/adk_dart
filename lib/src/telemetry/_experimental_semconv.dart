@@ -2,7 +2,7 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+import '../utils/system_environment/system_environment.dart';
 
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -78,7 +78,7 @@ const String functionToolDefinitionType = 'function';
 
 /// Whether experimental GenAI semantic conventions are enabled.
 bool isExperimentalSemconv({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String? optIns = env[otelSemconvStabilityOptIn];
   if (optIns == null || optIns.isEmpty) {
     return false;
@@ -94,7 +94,7 @@ bool isExperimentalSemconv({Map<String, String>? environment}) {
 
 /// Content capture mode resolved from environment.
 String getContentCapturingMode({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String raw = (env[otelInstrumentationGenaiCaptureMessageContent] ?? '')
       .trim();
   final String lowered = raw.toLowerCase();

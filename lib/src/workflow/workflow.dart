@@ -4,7 +4,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -37,6 +36,7 @@ import '../tools/base_tool.dart';
 import '../tools/node_tool.dart';
 import '../tools/tool_confirmation.dart';
 import '../types/content.dart';
+import '../utils/platform_io/file_io.dart';
 import 'edges_builder.dart';
 import 'replay_manager.dart';
 import 'workflow_tool.dart';

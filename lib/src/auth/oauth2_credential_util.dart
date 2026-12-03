@@ -2,7 +2,8 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import 'auth_credential.dart';
 import 'auth_schemes.dart';
@@ -208,8 +209,8 @@ Future<Map<String, Object?>> defaultOAuth2TokenPost({
   final Uri uri = Uri.parse(tokenEndpoint);
   final Map<String, String> body = Map<String, String>.from(formParams);
   final Map<String, String> headers = <String, String>{
-    HttpHeaders.contentTypeHeader: 'application/x-www-form-urlencoded',
-    HttpHeaders.acceptHeader: 'application/json',
+    'content-type': 'application/x-www-form-urlencoded',
+    'accept': 'application/json',
   };
 
   final String effectiveMethod = (clientSecret == null || clientSecret.isEmpty)
@@ -219,7 +220,7 @@ Future<Map<String, Object?>> defaultOAuth2TokenPost({
     final String credentials = base64Encode(
       utf8.encode('$clientId:${clientSecret ?? ''}'),
     );
-    headers[HttpHeaders.authorizationHeader] = 'Basic $credentials';
+    headers['authorization'] = 'Basic $credentials';
   } else if (effectiveMethod == 'client_secret_post') {
     body['client_id'] = clientId;
     if (clientSecret != null && clientSecret.isNotEmpty) {
@@ -229,19 +230,13 @@ Future<Map<String, Object?>> defaultOAuth2TokenPost({
     body['client_id'] = clientId;
   }
 
-  final HttpClient client = HttpClient()..connectionTimeout = timeout;
+  final http.Client client = http.Client();
   try {
-    final HttpClientRequest request = await client
-        .postUrl(uri)
-        .timeout(timeout);
-    headers.forEach(request.headers.set);
     final String encodedBody = Uri(queryParameters: body).query;
-    request.write(encodedBody);
-    final HttpClientResponse response = await request.close().timeout(timeout);
-    final String rawBody = await utf8.decoder
-        .bind(response)
-        .join()
+    final http.Response response = await client
+        .post(uri, headers: headers, body: encodedBody)
         .timeout(timeout);
+    final String rawBody = response.body;
     final Object? decoded = rawBody.trim().isEmpty
         ? const <String, Object?>{}
         : jsonDecode(rawBody);
@@ -264,7 +259,7 @@ Future<Map<String, Object?>> defaultOAuth2TokenPost({
     }
     return map;
   } finally {
-    client.close(force: true);
+    client.close();
   }
 }
 

@@ -2,7 +2,7 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+import '../utils/platform_io/file_io.dart';
 
 import '../agents/common_configs.dart';
 import 'constants.dart';
@@ -779,9 +779,9 @@ final EvalConfig _defaultEvalConfig = EvalConfig(
 /// Loads evaluation config from [evalConfigFilePath] or returns defaults.
 EvalConfig getEvaluationCriteriaOrDefault(String? evalConfigFilePath) {
   if (evalConfigFilePath != null && evalConfigFilePath.isNotEmpty) {
-    final File file = File(evalConfigFilePath);
-    if (file.existsSync()) {
-      final Object? decoded = jsonDecode(file.readAsStringSync());
+    final String? content = readFileAsStringIfExistsSync(evalConfigFilePath);
+    if (content != null) {
+      final Object? decoded = jsonDecode(content);
       if (decoded is Map) {
         return EvalConfig.fromJson(_castJsonMap(decoded));
       }

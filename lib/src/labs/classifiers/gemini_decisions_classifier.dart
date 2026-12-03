@@ -3,13 +3,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 
 import '../../types/content.dart';
 import '../../utils/google_client_headers.dart';
+import '../../utils/platform_io/file_io.dart';
 import '../../utils/system_environment/system_environment.dart';
 import 'base_classifier.dart';
 import 'types.dart';
@@ -468,8 +467,8 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Seconds to wait for each request. Defaults to [defaultTimeoutSeconds].
   final double? timeout;
 
-  /// Optional [SecurityContext] for mTLS connections.
-  final SecurityContext? securityContext;
+  /// Optional `SecurityContext` for mTLS connections on VM platforms.
+  final Object? securityContext;
 
   /// Optional PEM client certificate path for mTLS connections.
   final String? clientCertificatePath;
@@ -488,20 +487,12 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   @override
   String get clientLabelKind => 'gemini';
 
-  SecurityContext? _resolveSecurityContext() {
-    if (securityContext != null) {
-      return securityContext;
-    }
-    if (clientCertificatePath != null &&
-        clientCertificatePath!.isNotEmpty &&
-        clientKeyPath != null &&
-        clientKeyPath!.isNotEmpty) {
-      final SecurityContext ctx = SecurityContext(withTrustedRoots: true);
-      ctx.useCertificateChain(clientCertificatePath!);
-      ctx.usePrivateKey(clientKeyPath!);
-      return ctx;
-    }
-    return null;
+  bool _hasMtlsConfig() {
+    return hasMtlsConfig(
+      securityContext: securityContext,
+      clientCertificatePath: clientCertificatePath,
+      clientKeyPath: clientKeyPath,
+    );
   }
 
   bool _shouldUseMtlsEndpoint(Map<String, String> env) {
@@ -513,7 +504,7 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     if (endpointMode == 'never') {
       return false;
     }
-    final bool hasCert = _resolveSecurityContext() != null;
+    final bool hasCert = _hasMtlsConfig();
     if (endpointMode == 'always') {
       return true;
     }
@@ -533,11 +524,11 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     if (_httpClientFactory != null) {
       return _defaultHttpClient ??= _httpClientFactory();
     }
-    final SecurityContext? ctx = _resolveSecurityContext();
-    if (ctx != null) {
-      return _defaultHttpClient ??= IOClient(HttpClient(context: ctx));
-    }
-    return _defaultHttpClient ??= http.Client();
+    return _defaultHttpClient ??= createMtlsHttpClient(
+      securityContext: securityContext,
+      clientCertificatePath: clientCertificatePath,
+      clientKeyPath: clientKeyPath,
+    );
   }
 
   Uri _buildUrl() {

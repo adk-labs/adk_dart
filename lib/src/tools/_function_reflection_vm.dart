@@ -7,6 +7,7 @@
 /// Dart VM `dart:mirrors` implementation for `FunctionTool` signature reflection.
 library;
 
+// ignore: deprecated_member_use
 import 'dart:mirrors';
 
 import '../agents/live_request_queue.dart';

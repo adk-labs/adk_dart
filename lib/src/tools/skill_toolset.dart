@@ -3,7 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:developer' as developer;
-import 'dart:io' show Directory, FileSystemException;
+import '../utils/platform_io/file_io.dart';
 import 'dart:math' show Random;
 import 'dart:typed_data';
 
@@ -21,7 +21,7 @@ import 'base_tool.dart';
 import 'base_toolset.dart';
 import 'environment/base_environment.dart';
 import 'environment/environment_toolset.dart'
-    show closeIfInitialized, ensureInitialized, workingDirOrNone;
+    show closeIfInitialized, ensureInitialized, workingDirPathOrNone;
 import 'tool_context.dart';
 
 const int _defaultScriptTimeout = 300;
@@ -1857,9 +1857,9 @@ class SkillToolset extends BaseToolset {
     }
     final BaseEnvironment? env = environment;
     if (env != null) {
-      final Directory? workingDir = workingDirOrNone(env);
-      if (workingDir != null) {
-        final String base = workingDir.path
+      final String? workingDirPath = workingDirPathOrNone(env);
+      if (workingDirPath != null) {
+        final String base = workingDirPath
             .replaceAll(r'\', '/')
             .replaceAll(RegExp(r'/+$'), '');
         return base.isEmpty ? '/skills' : '$base/skills';
@@ -1927,9 +1927,12 @@ class SkillToolset extends BaseToolset {
       List<int>? marker;
       try {
         marker = await env.readFile(markerPath, ctx: ctx);
-      } on FileSystemException {
-        marker = null;
       } on StateError {
+        marker = null;
+      } catch (error) {
+        if (!isFileSystemException(error)) {
+          rethrow;
+        }
         marker = null;
       }
 
@@ -1951,9 +1954,12 @@ class SkillToolset extends BaseToolset {
             ctx: ctx,
           );
           scriptExists = true;
-        } on FileSystemException {
-          scriptExists = false;
         } on StateError {
+          scriptExists = false;
+        } catch (error) {
+          if (!isFileSystemException(error)) {
+            rethrow;
+          }
           scriptExists = false;
         }
         stale = !scriptExists;

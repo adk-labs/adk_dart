@@ -3,7 +3,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import '../utils/platform_io/file_io.dart';
 
 /// Authorization server metadata discovered from well-known endpoints.
 class AuthorizationServerMetadata {
@@ -176,10 +179,13 @@ class OAuth2DiscoveryManager {
         continue;
       } on FormatException {
         continue;
-      } on SocketException {
+      } on http.ClientException {
         continue;
-      } on HttpException {
-        continue;
+      } catch (error) {
+        if (isIoNetworkException(error)) {
+          continue;
+        }
+        rethrow;
       }
     }
 
@@ -232,10 +238,13 @@ class OAuth2DiscoveryManager {
       return null;
     } on FormatException {
       return null;
-    } on SocketException {
+    } on http.ClientException {
       return null;
-    } on HttpException {
-      return null;
+    } catch (error) {
+      if (isIoNetworkException(error)) {
+        return null;
+      }
+      rethrow;
     }
 
     return null;
@@ -243,21 +252,12 @@ class OAuth2DiscoveryManager {
 }
 
 Future<({int statusCode, String body})> _defaultHttpGet(Uri uri) async {
-  final HttpClient client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 5);
+  final http.Client client = http.Client();
   try {
-    final HttpClientRequest request = await client
-        .getUrl(uri)
+    final http.Response response = await client
+        .get(uri, headers: const <String, String>{'accept': 'application/json'})
         .timeout(const Duration(seconds: 5));
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    final HttpClientResponse response = await request.close().timeout(
-      const Duration(seconds: 5),
-    );
-    final String body = await utf8.decoder
-        .bind(response)
-        .join()
-        .timeout(const Duration(seconds: 5));
-    return (statusCode: response.statusCode, body: body);
+    return (statusCode: response.statusCode, body: response.body);
   } finally {
     client.close();
   }

@@ -2,7 +2,7 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
+import '../utils/platform_io/file_io.dart';
 
 import '../models/base_llm.dart';
 import '../models/llm_request.dart';
@@ -395,7 +395,7 @@ class AgentConfigResolvers {
 
 /// Builds a root [BaseAgent] from a config file at [configPath].
 BaseAgent fromConfig(String configPath, {AgentConfigResolvers? resolvers}) {
-  final String absPath = File(configPath).absolute.path;
+  final String absPath = absoluteFilePath(configPath);
   final AgentConfig config = _loadConfigFromPath(absPath);
   final AgentConfigResolvers resolvedResolvers =
       resolvers ?? AgentConfigResolvers();
@@ -403,12 +403,10 @@ BaseAgent fromConfig(String configPath, {AgentConfigResolvers? resolvers}) {
 }
 
 AgentConfig _loadConfigFromPath(String configPath) {
-  final File file = File(configPath);
-  if (!file.existsSync()) {
-    throw FileSystemException('Config file not found', configPath);
-  }
-
-  final String content = file.readAsStringSync();
+  final String content = readFileAsStringOrThrowSync(
+    configPath,
+    notFoundMessage: 'Config file not found',
+  );
   final Object? decoded = _decodeConfigDocument(content);
   if (decoded is! Map) {
     throw ArgumentError('Agent config must decode into a mapping.');
@@ -451,7 +449,7 @@ BaseAgent resolveAgentReference(
     final String targetPath = _isAbsolutePath(configuredPath)
         ? configuredPath
         : _joinPath(
-            File(referencingAgentConfigAbsPath).parent.path,
+            parentDirPath(referencingAgentConfigAbsPath),
             configuredPath,
           );
     return fromConfig(targetPath, resolvers: resolvers);
@@ -994,17 +992,17 @@ Object? _decodeConfigDocument(String content) {
 }
 
 bool _isAbsolutePath(String path) {
-  if (path.startsWith(Platform.pathSeparator)) {
+  if (path.startsWith(platformPathSeparator)) {
     return true;
   }
   return RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path);
 }
 
 String _joinPath(String left, String right) {
-  if (left.endsWith(Platform.pathSeparator)) {
+  if (left.endsWith(platformPathSeparator)) {
     return '$left$right';
   }
-  return '$left${Platform.pathSeparator}$right';
+  return '$left$platformPathSeparator$right';
 }
 
 class _SimpleYamlDecoder {

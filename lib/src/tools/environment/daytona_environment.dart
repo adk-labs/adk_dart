@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 
 import '../../agents/context.dart';
 import '../../features/_feature_registry.dart';
-import 'base_environment.dart';
+import 'base_environment_io.dart';
 
 /// Default home directory inside Daytona sandboxes.
 const String _daytonaSandboxHome = '/workspaces';

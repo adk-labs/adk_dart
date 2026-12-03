@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import '../utils/system_environment/system_environment.dart';
 
 import '../agents/base_agent.dart';
 import '../agents/invocation_context.dart';
@@ -815,7 +815,7 @@ bool _isExperimentalTelemetryOptedIn(
   String feature, {
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final List<String?> rawValues = <String?>[
     env['ADK_EXPERIMENTAL_TELEMETRY_OPT_IN'],
     env['adk_experimental_telemetry_opt_in'],
@@ -2232,7 +2232,7 @@ String safeJsonSerialize(Object? value) {
 String _safeJsonSerialize(Object? value) => safeJsonSerialize(value);
 
 bool _shouldAddRequestResponseToSpans({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String raw = (env[adkCaptureMessageContentInSpans] ?? 'true')
       .toLowerCase();
   final bool disabled = raw == 'false' || raw == '0';
@@ -2615,7 +2615,7 @@ bool genaiInstrumentorRecordsInference(
   if (!_instrumentedWithOpenTelemetryInstrumentationGoogleGenai()) {
     return false;
   }
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String ignoreRunConfig =
       (env['ADK_TELEMETRY_IGNORE_RUN_CONFIG'] ?? '').trim().toLowerCase();
   final bool ignorePerRequest =
@@ -2675,7 +2675,7 @@ const Set<String> _resourceCollectionSegments = <String>{
 };
 
 String _guessGeminiSystemName({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String value = (env['GOOGLE_GENAI_USE_VERTEXAI'] ?? '').toLowerCase();
   if (value == 'true' || value == '1') {
     return 'vertex_ai';
@@ -2893,7 +2893,7 @@ class TelemetryConfig {
   final Set<String>? experimentalFeaturesOptIn;
 
   bool _isIgnorePerRequest({Map<String, String>? environment}) {
-    final Map<String, String> env = environment ?? Platform.environment;
+    final Map<String, String> env = environment ?? readSystemEnvironment();
     final String ignoreRunConfig =
         (env['ADK_TELEMETRY_IGNORE_RUN_CONFIG'] ?? '').trim().toLowerCase();
     return ignoreRunConfig == '1' || ignoreRunConfig == 'true';
@@ -2992,7 +2992,7 @@ class TelemetryConfig {
   /// Resolves whether experimental GenAI semantic conventions apply for this
   /// configuration under [environment].
   bool shouldUseExperimentalGenAiSemconv({Map<String, String>? environment}) {
-    final Map<String, String> env = environment ?? Platform.environment;
+    final Map<String, String> env = environment ?? readSystemEnvironment();
     if (!_isIgnorePerRequest(environment: env)) {
       if (genaiSemconvStabilityOptIn != null) {
         final Set<String> tokens = genaiSemconvStabilityOptIn!

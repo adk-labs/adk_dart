@@ -3,7 +3,8 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../models/llm_request.dart';
 import '_google_access_token.dart';
@@ -627,35 +628,22 @@ Future<DiscoveryEngineSearchHttpResponse>
 _defaultDiscoveryEngineHttpRequestProvider(
   DiscoveryEngineSearchHttpRequest request,
 ) async {
-  final HttpClient client = HttpClient();
+  final http.Client client = http.Client();
   try {
-    final HttpClientRequest httpRequest = await client.openUrl(
-      request.method,
-      request.uri,
-    );
-    request.headers.forEach(httpRequest.headers.set);
+    final http.Request httpRequest = http.Request(request.method, request.uri);
+    httpRequest.headers.addAll(request.headers);
     if (request.bodyBytes.isNotEmpty) {
-      httpRequest.add(request.bodyBytes);
+      httpRequest.bodyBytes = request.bodyBytes;
     }
-    final HttpClientResponse response = await httpRequest.close();
-    final List<int> bodyBytes = await response.fold<List<int>>(<int>[], (
-      List<int> data,
-      List<int> chunk,
-    ) {
-      data.addAll(chunk);
-      return data;
-    });
-    final Map<String, String> headers = <String, String>{};
-    response.headers.forEach((String name, List<String> values) {
-      headers[name] = values.join(', ');
-    });
+    final http.StreamedResponse streamed = await client.send(httpRequest);
+    final http.Response response = await http.Response.fromStream(streamed);
     return DiscoveryEngineSearchHttpResponse(
       statusCode: response.statusCode,
-      headers: headers,
-      bodyBytes: bodyBytes,
+      headers: response.headers,
+      bodyBytes: response.bodyBytes,
     );
   } finally {
-    client.close(force: true);
+    client.close();
   }
 }
 

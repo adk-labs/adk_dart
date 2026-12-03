@@ -305,6 +305,9 @@ class DaytonaEnvironment extends BaseEnvironment {
   }
 
   String _resolvePath(Object path) {
-    return resolveSandboxPath(path, workspaceRoot: workingDirectory.path);
+    return resolveSandboxPath(
+      path,
+      workspaceRoot: (workingDirectory as Directory).path,
+    );
   }
 }

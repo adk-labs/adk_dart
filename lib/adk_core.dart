@@ -62,6 +62,12 @@ export 'src/errors/session_persistence_error.dart';
 export 'src/errors/stale_session_error.dart';
 export 'src/errors/tool_execution_error.dart';
 
+export 'src/evaluation/eval_case_result_multi_run_aggregator.dart';
+export 'src/evaluation/eval_config.dart';
+export 'src/evaluation/eval_metric.dart';
+export 'src/evaluation/eval_metrics.dart';
+export 'src/evaluation/eval_result.dart';
+
 export 'src/events/abort_events.dart';
 export 'src/events/event.dart';
 export 'src/events/event_actions.dart';

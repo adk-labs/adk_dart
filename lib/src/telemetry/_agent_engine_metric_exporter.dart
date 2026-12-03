@@ -2,7 +2,7 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
+import '../utils/system_environment/system_environment.dart';
 
 import 'setup.dart';
 
@@ -26,7 +26,7 @@ double _readEnvDouble(
   double defaultValue, {
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final String? raw = env[name];
   if (raw == null || raw.trim().isEmpty) {
     return defaultValue;

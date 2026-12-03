@@ -1,7 +1,7 @@
 /// Runtime plugin that replays recorded conformance tool interactions.
 library;
 
-import 'dart:io';
+import 'package:adk_dart/src/utils/platform_io/file_io.dart';
 
 import 'package:adk_dart/src/agents/callback_context.dart';
 import 'package:adk_dart/src/agents/context.dart';
@@ -150,7 +150,7 @@ class ConformanceReplayPlugin extends BasePlugin {
     }
 
     final String recordingsPath = '$caseDir/${_recordingsFileName(config)}';
-    if (!File(recordingsPath).existsSync()) {
+    if (!fileExistsSync(recordingsPath)) {
       throw ReplayConfigError('Recordings file not found: $recordingsPath');
     }
     final Object? decoded = loadYamlFile(recordingsPath);

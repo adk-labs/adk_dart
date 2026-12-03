@@ -1,7 +1,7 @@
 /// Runtime configuration models used by agent runs.
 library;
 
-import 'dart:io';
+import '../utils/system_environment/system_environment.dart';
 
 import '../sessions/base_session_service.dart';
 import '../types/content.dart';
@@ -70,7 +70,7 @@ final BigInt _pythonSysMaxSize = BigInt.parse('9223372036854775807');
 const int _defaultMaxLlmCallsValue = 500;
 
 int _defaultMaxLlmCalls() {
-  final String? envVal = Platform.environment['ADK_MAX_LLM_CALLS'];
+  final String? envVal = readSystemEnvironment()['ADK_MAX_LLM_CALLS'];
   if (envVal != null && envVal.isNotEmpty) {
     try {
       return int.parse(envVal);

@@ -2,7 +2,7 @@
 library;
 
 import 'dart:convert';
-import 'dart:io' show Platform;
+import '../../utils/system_environment/system_environment.dart';
 
 import '../../agents/readonly_context.dart';
 import '../../auth/auth_credential.dart';
@@ -112,7 +112,7 @@ class McpToolset extends BaseToolset {
         config.stdioConnectionParams ?? config.stdioServerParams;
     if (stdioParams != null) {
       final String allow =
-          (Platform.environment['ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS'] ?? '')
+          (readSystemEnvironment()['ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS'] ?? '')
               .trim()
               .toLowerCase();
       if (allow != 'true' && allow != '1') {

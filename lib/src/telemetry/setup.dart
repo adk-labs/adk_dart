@@ -3,7 +3,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
+import '../utils/system_environment/system_environment.dart';
 
 /// Environment key for the base OTLP endpoint.
 const String otelExporterOtlpEndpoint = 'OTEL_EXPORTER_OTLP_ENDPOINT';
@@ -38,18 +41,17 @@ Future<void> _defaultOtlpHttpPost(
   Map<String, String> headers,
   List<int> body,
 ) async {
-  final HttpClient client = HttpClient();
+  final http.Client client = http.Client();
   try {
-    final HttpClientRequest request = await client.postUrl(uri);
-    headers.forEach(request.headers.set);
-    request.headers.contentType = ContentType.json;
-    request.add(body);
-    final HttpClientResponse response = await request.close();
-    await response.drain<void>();
+    final Map<String, String> resolvedHeaders = <String, String>{
+      ...headers,
+      'content-type': 'application/json',
+    };
+    await client.post(uri, headers: resolvedHeaders, body: body);
   } catch (_) {
     // Telemetry export is best-effort and must not fail agent execution.
   } finally {
-    client.close(force: false);
+    client.close();
   }
 }
 
@@ -440,7 +442,7 @@ void maybeSetOtelProviders({
 OTelResource detectOtelResourceFromEnvironment({
   Map<String, String>? environment,
 }) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   final Map<String, Object?> attributes = <String, Object?>{};
 
   final String? serviceName = env[otelServiceName];
@@ -469,7 +471,7 @@ OTelResource detectOtelResourceFromEnvironment({
 
 /// Detects OTLP exporter hooks from environment variables.
 OTelHooks getOtelExporters({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
 
   final bool hasTraceExporter =
       _hasValue(env, otelExporterOtlpEndpoint) ||
@@ -519,7 +521,7 @@ String? _resolveSignalEndpoint(
 
 /// Default OTLP span exporter hook.
 SpanProcessor getOtelSpanExporter({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   return BatchSpanProcessor(
     OtlpSpanExporter(
       endpoint: _resolveSignalEndpoint(
@@ -533,7 +535,7 @@ SpanProcessor getOtelSpanExporter({Map<String, String>? environment}) {
 
 /// Default OTLP metric exporter hook.
 MetricReader getOtelMetricsExporter({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   return PeriodicExportingMetricReader(
     OtlpMetricExporter(
       endpoint: _resolveSignalEndpoint(
@@ -547,7 +549,7 @@ MetricReader getOtelMetricsExporter({Map<String, String>? environment}) {
 
 /// Default OTLP log exporter hook.
 LogRecordProcessor getOtelLogsExporter({Map<String, String>? environment}) {
-  final Map<String, String> env = environment ?? Platform.environment;
+  final Map<String, String> env = environment ?? readSystemEnvironment();
   return BatchLogRecordProcessor(
     OtlpLogExporter(
       endpoint: _resolveSignalEndpoint(
