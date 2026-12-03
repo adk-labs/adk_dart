@@ -1,146 +1,70 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-02
+- Date (UTC): 2026-12-03
 - Source: `google/adk-go`
-- Latest SHA: `51d57ab694fedbef0a86ef81ab40de91d373db46`
-- Previous SHA: `c605dab7a9f4812164b342fd4dc5802b4aa0e8ba`
+- Latest SHA: `b7491dac1f7b73f57224297198669759ffcb4685`
+- Previous SHA: `51d57ab694fedbef0a86ef81ab40de91d373db46`
 
 ## Summary
 
-- New commits: 11
+- New commits: 7
 
 ## Commits
 
-- [51d57ab](https://github.com/google/adk-go/commit/51d57ab694fedbef0a86ef81ab40de91d373db46) feat(telemetry): report cache writes on the inference span and add token accounting (#2698) (argaj, 2026-12-02)
-- [91a12ac](https://github.com/google/adk-go/commit/91a12ac75320a26beb1de06155b88e9fbe2c23c2) chore(release): remove bump-minor-pre-major cap for plugin/agentanalytics (#2721) (Haiyuan Cao, 2026-12-01)
-- [ff5e338](https://github.com/google/adk-go/commit/ff5e3380c9ee6d7c3ca43c2ff3bcc75de8d80ef3) ci(security): honor go.mod version in nightly vulncheck (#2726) (Haiyuan Cao, 2026-12-01)
-- [a0a6abd](https://github.com/google/adk-go/commit/a0a6abd46ee69724d972cb8afd5c95bf606d9d1a) test(telemetry): report usage from the mock model and collect metric points in goldens (#2697) (argaj, 2026-12-01)
-- [3bba275](https://github.com/google/adk-go/commit/3bba2754daebe937561b87c60f5aed79df428ba9) docs(agentanalytics): add package README for plugin/agentanalytics (#2720) (Haiyuan Cao, 2026-12-01)
-- [78f5517](https://github.com/google/adk-go/commit/78f551743110105eeaa25a60bfb11f5a8e27dd0e) docs(agentanalytics): align OTel span and error callback docs with runner (#2719) (Haiyuan Cao, 2026-12-01)
-- [03f7d46](https://github.com/google/adk-go/commit/03f7d4687727fd8d38e849d6c59bbc3ae9135caa) ci(deps): monitor plugin/agentanalytics in dependabot (#2718) (Haiyuan Cao, 2026-12-01)
-- [e787c3f](https://github.com/google/adk-go/commit/e787c3f2fbead8c0b47c18838d90b7cc5354add9) fix(workflow): serialize activations of the same node (#2491) (João Westerberg, 2026-12-01)
-- [b15b94b](https://github.com/google/adk-go/commit/b15b94b7a6cbab5fdb47e215fdf6f889efbac0c7) fix(deps): bump Go to 1.26.11 and agentanalytics x/net to v0.62.0 (#2717) (Haiyuan Cao, 2026-12-01)
-- [f84db98](https://github.com/google/adk-go/commit/f84db98a31d05f9828c71cdf44a530e53f586e0b) fix(session): tolerate concurrent schema creation during migration (#2565) (Louis, 2026-12-01)
-- [0649cc3](https://github.com/google/adk-go/commit/0649cc3cdaadfa8efb36a92e37186776a42b1251) chore(main): release 2.9.0 (#2382) (ADK Go Bot, 2026-12-01)
+- [b7491da](https://github.com/google/adk-go/commit/b7491dac1f7b73f57224297198669759ffcb4685) test(anthropicmodel): trim key-order tests to what pins the fix (#2695) (wolo, 2026-12-03)
+- [b046b62](https://github.com/google/adk-go/commit/b046b629f1994cafd63fd5067c953c7f47773ed9) feat(telemetry): resolve gen_ai.provider.name from the model (#2761) (argaj, 2026-12-03)
+- [bd5c6e6](https://github.com/google/adk-go/commit/bd5c6e6f3f351c0cc51acc07f0fbe6141957e4cd) fix(agentengine): require user_id on session and query methods (#2770) (ocharrez, 2026-12-03)
+- [4550311](https://github.com/google/adk-go/commit/45503112d243a08ed1161b9d344d7601bdaeb2b6) chore: add typegen markers to session, model and toolconfirmation types (#2727) (Matthew Tang, 2026-12-02)
+- [086cc11](https://github.com/google/adk-go/commit/086cc113b8cb7fab8f4fe5f285bfdbb0d899b2f8) feat(agentanalytics): require adk/v2 v2.9.0 and adopt plugin.FromContext (#2758) (Haiyuan Cao, 2026-12-02)
+- [736713e](https://github.com/google/adk-go/commit/736713ee1bd80d8846e04a9e848b865e53e0a920) fix(adkrest): stamp a timestamp on create-session events sent without one (#2387) (msteiner-google, 2026-12-02)
+- [db3673f](https://github.com/google/adk-go/commit/db3673f308dd834a51b5b7b204585686c3045a63) fix(toolsearch): keep search from ending the turn (#1946) (Leon Lei, 2026-12-02)
 
 ## Changed Files
 
-- `M	.github/.release-please-manifest.json`
-- `M	.github/dependabot.yml`
-- `M	.github/release-please-config.json`
-- `M	.github/workflows/nightly.yml`
-- `M	CHANGELOG.md`
-- `M	README.md`
-- `M	go.mod`
-- `A	internal/modelmetadata/modelmetadata.go`
-- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/common.go`
-- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/delegation.go`
-- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/dynamicworkflow.go`
-- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/streaming.go`
-- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/toolcall.go`
-- `M	internal/telemetry/functionaltest/telemetry_schema_test.go`
-- `M	internal/telemetry/functionaltest/testdata/delegation/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/dynamic-node-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/static-node-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_only-otel_semconv_1_44.json`
+- `M	exp/fallbackmodel/fallbackmodel.go`
+- `M	exp/fallbackmodel/fallbackmodel_test.go`
+- `M	internal/llminternal/base_flow.go`
+- `M	internal/llminternal/base_flow_telemetry_test.go`
+- `M	internal/telemetry/experimental_semconv.go`
+- `A	internal/telemetry/genaiprovider/genaiprovider.go`
+- `A	internal/telemetry/genaiprovider/resolve.go`
+- `A	internal/telemetry/genaiprovider/resolve_test.go`
+- `M	internal/telemetry/inference.go`
+- `D	internal/telemetry/inference_test.go`
+- `M	internal/telemetry/logger.go`
+- `M	internal/telemetry/logger_test.go`
 - `M	internal/telemetry/telemetry.go`
-- `M	internal/telemetry/telemetry_test.go`
-- `M	internal/telemetry/telemetrytest/doc.go`
-- `A	internal/telemetry/telemetrytest/metric_digest.go`
-- `A	internal/telemetry/telemetrytest/metric_digest_test.go`
-- `M	internal/telemetry/telemetrytest/span_digest.go`
-- `M	internal/telemetry/telemetrytest/span_digest_test.go`
-- `A	internal/telemetry/tokenusage/tokenusage.go`
-- `A	internal/telemetry/tokenusage/tokenusage_test.go`
-- `M	internal/testutil/test_agent_runner.go`
-- `M	internal/version/version.go`
-- `M	model/anthropicmodel/response.go`
-- `A	plugin/agentanalytics/README.md`
+- `M	model/anthropicmodel/anthropicmodel.go`
+- `D	model/anthropicmodel/tools_bench_test.go`
+- `M	model/anthropicmodel/tools_test.go`
+- `M	model/llm.go`
+- `M	model/openaimodel/internal/completions/model.go`
+- `M	model/openaimodel/internal/responses/model.go`
+- `M	model/openaimodel/openaimodel.go`
+- `M	model/openaimodel/openaimodel_test.go`
+- `M	plugin/agentanalytics/bigquery_agent_analytics_plugin_test.go`
 - `M	plugin/agentanalytics/doc.go`
 - `M	plugin/agentanalytics/doc_test.go`
+- `M	plugin/agentanalytics/events_test.go`
 - `M	plugin/agentanalytics/go.mod`
 - `M	plugin/agentanalytics/go.sum`
 - `M	plugin/agentanalytics/trace_manager.go`
 - `M	plugin/agentanalytics/trace_manager_test.go`
-- `A	session/database/migration.go`
-- `A	session/database/migration_batch_test.go`
-- `A	session/database/migration_test.go`
-- `M	session/database/service.go`
-- `M	workflow/scheduler.go`
-- `A	workflow/serialize_node_runs_test.go`
+- `M	server/adkrest/controllers/sessions.go`
+- `M	server/adkrest/controllers/sessions_test.go`
+- `M	server/adkrest/sessions_integration_test.go`
+- `M	server/agentengine/controllers/agent_engine.go`
+- `A	server/agentengine/controllers/agent_engine_test.go`
+- `M	server/agentengine/controllers/method/create_session.go`
+- `M	server/agentengine/controllers/method/delete_session.go`
+- `M	server/agentengine/controllers/method/get_session.go`
+- `M	server/agentengine/controllers/method/list_sessions.go`
+- `M	server/agentengine/controllers/method/method.go`
+- `M	server/agentengine/controllers/method/stream_query.go`
+- `M	server/agentengine/controllers/method/streaming_agent_run_with_events.go`
+- `A	server/agentengine/controllers/method/user_id_test.go`
+- `A	server/agentengine/internal/helper/errors.go`
+- `M	session/session.go`
+- `M	tool/toolconfirmation/tool_confirmation.go`
+- `M	tool/toolsearch/toolsearch.go`
+- `M	tool/toolsearch/toolsearch_test.go`
