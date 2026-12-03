@@ -3,7 +3,8 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../../memory/vertex_ai_rag_memory_service.dart'
     show
@@ -324,14 +325,45 @@ VertexAiRagClient _defaultVertexAiRagClientFactory({
   String? project,
   String? location,
 }) {
-  return _RestVertexAiRagClient(project: project, location: location);
+  return RestVertexAiRagClient(project: project, location: location);
 }
 
-class _RestVertexAiRagClient implements VertexAiRagClient {
-  _RestVertexAiRagClient({this.project, this.location});
+/// Pure-Dart REST implementation of [VertexAiRagClient].
+class RestVertexAiRagClient implements VertexAiRagClient {
+  /// Creates a REST-backed Vertex AI RAG client.
+  RestVertexAiRagClient({
+    this.project,
+    this.location,
+    Uri? apiBaseUri,
+    Future<String> Function()? accessTokenProvider,
+    http.Client? httpClient,
+  }) : _apiBaseUri = apiBaseUri,
+       _accessTokenProvider = accessTokenProvider,
+       _httpClient = httpClient;
 
+  /// Google Cloud project ID used for retrieval queries.
   final String? project;
+
+  /// Google Cloud location (defaults to `'us-central1'`).
   final String? location;
+  final Uri? _apiBaseUri;
+  final Future<String> Function()? _accessTokenProvider;
+  final http.Client? _httpClient;
+
+  Future<String> _resolveAccessToken() {
+    final Future<String> Function()? provider = _accessTokenProvider;
+    if (provider != null) {
+      return provider();
+    }
+    return resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+  }
+
+  Uri _baseUriForLocation(String resolvedLocation) {
+    return _apiBaseUri ??
+        Uri.parse('https://$resolvedLocation-aiplatform.googleapis.com');
+  }
 
   @override
   Future<VertexAiRagRetrievalResponse> retrievalQuery({
@@ -342,19 +374,19 @@ class _RestVertexAiRagClient implements VertexAiRagClient {
     double? vectorDistanceThreshold,
   }) async {
     final String resolvedProject = project ?? '';
-    final String resolvedLocation = location ?? 'us-central1';
+    final String resolvedLocation = (location != null && location!.isNotEmpty)
+        ? location!
+        : 'us-central1';
     if (resolvedProject.isEmpty) {
       throw StateError(
         'GOOGLE_CLOUD_PROJECT or a fully-qualified ragCorpora/ragResources '
         'path is required for VertexAiRagRetrieval.',
       );
     }
-    final String token = await resolveDefaultGoogleAccessToken(
-      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
-    );
-    final Uri uri = Uri.parse(
-      'https://$resolvedLocation-aiplatform.googleapis.com/v1beta1/'
-      'projects/$resolvedProject/locations/$resolvedLocation:retrieveContexts',
+    final String token = await _resolveAccessToken();
+    final Uri baseUri = _baseUriForLocation(resolvedLocation);
+    final Uri uri = baseUri.resolve(
+      '/v1beta1/projects/$resolvedProject/locations/$resolvedLocation:retrieveContexts',
     );
     final Map<String, Object?> payload = <String, Object?>{
       'vertex_rag_store': <String, Object?>{
@@ -374,22 +406,24 @@ class _RestVertexAiRagClient implements VertexAiRagClient {
         'similarity_top_k': ?similarityTopK,
       },
     };
-    final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 30);
+    final bool ownsClient = _httpClient == null;
+    final http.Client client = _httpClient ?? http.Client();
     try {
-      final HttpClientRequest request = await client
-          .postUrl(uri)
+      final http.Response response = await client
+          .post(
+            uri,
+            headers: <String, String>{
+              'authorization': 'Bearer $token',
+              'content-type': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
           .timeout(const Duration(seconds: 30));
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(payload));
-      final HttpClientResponse response = await request.close().timeout(
-        const Duration(seconds: 30),
-      );
-      final String body = await utf8.decodeStream(response);
+      final String body = response.body;
       if (response.statusCode >= 400) {
-        throw HttpException(
+        throw http.ClientException(
           'Vertex AI RAG retrieval failed (${response.statusCode}): $body',
+          uri,
         );
       }
       final Object? decoded = jsonDecode(body);
@@ -416,7 +450,9 @@ class _RestVertexAiRagClient implements VertexAiRagClient {
       }
       return VertexAiRagRetrievalResponse(contexts: contexts);
     } finally {
-      client.close(force: true);
+      if (ownsClient) {
+        client.close();
+      }
     }
   }
 
@@ -425,9 +461,69 @@ class _RestVertexAiRagClient implements VertexAiRagClient {
     required String corpusName,
     required String displayName,
     required String text,
-  }) {
-    throw UnimplementedError(
-      'uploadFile is not supported by VertexAiRagRetrieval default client.',
-    );
+  }) async {
+    final String normalizedCorpus = corpusName.trim().startsWith('/')
+        ? corpusName.trim().substring(1)
+        : corpusName.trim();
+    if (normalizedCorpus.isEmpty) {
+      throw ArgumentError('corpusName must not be empty.');
+    }
+
+    String resolvedLocation = (location != null && location!.isNotEmpty)
+        ? location!
+        : 'us-central1';
+    final List<String> segments = normalizedCorpus.split('/');
+    if (segments.length >= 4 &&
+        segments[0] == 'projects' &&
+        segments[2] == 'locations' &&
+        segments[3].isNotEmpty) {
+      resolvedLocation = segments[3];
+    }
+
+    final String token = await _resolveAccessToken();
+    final Uri baseUri = _baseUriForLocation(resolvedLocation);
+    final Uri uri = baseUri
+        .resolve('/upload/v1beta1/$normalizedCorpus/ragFiles:upload')
+        .replace(queryParameters: <String, String>{'uploadType': 'multipart'});
+
+    final String boundary =
+        'adk_dart_rag_upload_${DateTime.now().microsecondsSinceEpoch}';
+    final String metadataJson = jsonEncode(<String, Object?>{
+      'rag_file': <String, Object?>{'display_name': displayName},
+    });
+    final String multipartBody =
+        '--$boundary\r\n'
+        'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+        '$metadataJson\r\n'
+        '--$boundary\r\n'
+        'Content-Type: text/plain; charset=UTF-8\r\n\r\n'
+        '$text\r\n'
+        '--$boundary--\r\n';
+
+    final bool ownsClient = _httpClient == null;
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final http.Response response = await client
+          .post(
+            uri,
+            headers: <String, String>{
+              'authorization': 'Bearer $token',
+              'content-type': 'multipart/related; boundary=$boundary',
+            },
+            body: utf8.encode(multipartBody),
+          )
+          .timeout(const Duration(seconds: 30));
+      final String body = response.body;
+      if (response.statusCode >= 400) {
+        throw http.ClientException(
+          'Vertex AI RAG uploadFile failed (${response.statusCode}): $body',
+          uri,
+        );
+      }
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
   }
 }

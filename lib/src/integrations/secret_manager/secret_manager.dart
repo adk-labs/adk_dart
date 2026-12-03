@@ -29,13 +29,13 @@ export '../../tools/apihub_tool/clients/secret_client.dart'
 class SecretManagerClient extends apihub_secret.SecretManagerClient {
   /// Creates a Secret Manager client.
   SecretManagerClient({
-    String? serviceAccountJson,
-    String? authToken,
+    super.serviceAccountJson,
+    super.authToken,
     this.location,
-  }) : super(serviceAccountJson: serviceAccountJson, authToken: authToken) {
-    final bool hasServiceAccount =
-        serviceAccountJson != null && serviceAccountJson.isNotEmpty;
-    final bool hasAuthToken = authToken != null && authToken.isNotEmpty;
+    super.httpClient,
+  }) {
+    final bool hasServiceAccount = serviceAccountJson?.isNotEmpty == true;
+    final bool hasAuthToken = authToken?.isNotEmpty == true;
     if (hasServiceAccount && hasAuthToken) {
       throw ArgumentError(
         'Cannot provide both serviceAccountJson and authToken. Please provide '

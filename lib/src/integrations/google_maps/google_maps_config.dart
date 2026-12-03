@@ -223,17 +223,23 @@ class GoogleMapsConfig {
     final String? agentEngineId = cleanGoogleMapsEnv(
       _env['GOOGLE_CLOUD_AGENT_ENGINE_ID'],
     );
-    final GoogleMapsSecretFetcher fetcher =
-        _secretFetcher ??
-        _customGoogleMapsSecretFetcher ??
-        _defaultSecretManagerFetcher;
+    final GoogleMapsSecretFetcher? customFetcher =
+        _secretFetcher ?? _customGoogleMapsSecretFetcher;
 
     try {
-      final String? rawSecret = await fetcher(
-        resourceName: secretRes,
-        serviceAccountEmail: saEmail,
-        agentEngineId: agentEngineId,
-      );
+      final String? rawSecret = customFetcher != null
+          ? await customFetcher(
+              resourceName: secretRes,
+              serviceAccountEmail: saEmail,
+              agentEngineId: agentEngineId,
+            )
+          : await _defaultSecretManagerFetcher(
+              resourceName: secretRes,
+              serviceAccountEmail: saEmail,
+              agentEngineId: agentEngineId,
+              environment: _env,
+              httpClient: httpClient,
+            );
       final String? key = cleanGoogleMapsEnv(rawSecret);
       if (key != null) {
         _cachedApiKey = key;
@@ -271,14 +277,46 @@ class GoogleMapsConfig {
   }
 }
 
+String? _extractSecretManagerLocation(String resourceName) {
+  final List<String> segments = resourceName
+      .split('/')
+      .where((String s) => s.isNotEmpty)
+      .toList(growable: false);
+  if (segments.length >= 4 &&
+      segments[0] == 'projects' &&
+      segments[2] == 'locations' &&
+      segments[3].isNotEmpty) {
+    return segments[3];
+  }
+  return null;
+}
+
+String? _envAccessToken(Map<String, String> environment) {
+  for (final String key in const <String>[
+    'GOOGLE_OAUTH_ACCESS_TOKEN',
+    'GOOGLE_ACCESS_TOKEN',
+    'ACCESS_TOKEN',
+  ]) {
+    final String? value = environment[key]?.trim();
+    if (value != null && value.isNotEmpty) {
+      return value;
+    }
+  }
+  return null;
+}
+
 Future<String?> _defaultSecretManagerFetcher({
   required String resourceName,
   String? serviceAccountEmail,
   String? agentEngineId,
+  Map<String, String>? environment,
+  http.Client? httpClient,
 }) async {
-  String accessToken = await resolveDefaultGoogleAccessToken(
-    scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
-  );
+  String accessToken =
+      (environment != null ? _envAccessToken(environment) : null) ??
+      await resolveDefaultGoogleAccessToken(
+        scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+      );
 
   if (serviceAccountEmail != null &&
       serviceAccountEmail.isNotEmpty &&
@@ -286,57 +324,76 @@ Future<String?> _defaultSecretManagerFetcher({
     accessToken = await _impersonateServiceAccountToken(
       sourceAccessToken: accessToken,
       targetServiceAccountEmail: serviceAccountEmail,
+      httpClient: httpClient,
     );
   }
 
-  final SecretManagerClient client = SecretManagerClient(authToken: accessToken);
+  final SecretManagerClient client = SecretManagerClient(
+    authToken: accessToken,
+    location: _extractSecretManagerLocation(resourceName),
+    httpClient: httpClient,
+  );
   return client.getSecret(resourceName);
 }
 
 Future<String> _impersonateServiceAccountToken({
   required String sourceAccessToken,
   required String targetServiceAccountEmail,
+  http.Client? httpClient,
 }) async {
   final Uri uri = Uri.parse(
     'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/'
     '${Uri.encodeComponent(targetServiceAccountEmail)}:generateAccessToken',
   );
-  final HttpClient client = HttpClient();
-  try {
-    final HttpClientRequest request = await client.postUrl(uri);
-    request.headers.set(
-      HttpHeaders.authorizationHeader,
-      'Bearer $sourceAccessToken',
+  final Map<String, Object?> requestPayload = <String, Object?>{
+    'scope': const <String>['https://www.googleapis.com/auth/cloud-platform'],
+  };
+
+  final int statusCode;
+  final String body;
+  if (httpClient != null) {
+    final http.Response response = await httpClient.post(
+      uri,
+      headers: <String, String>{
+        HttpHeaders.authorizationHeader: 'Bearer $sourceAccessToken',
+        HttpHeaders.contentTypeHeader: 'application/json',
+      },
+      body: jsonEncode(requestPayload),
     );
-    request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-    request.add(
-      utf8.encode(
-        jsonEncode(<String, Object?>{
-          'scope': const <String>[
-            'https://www.googleapis.com/auth/cloud-platform',
-          ],
-        }),
-      ),
-    );
-    final HttpClientResponse response = await request.close();
-    final String body = await utf8.decodeStream(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpException(
-        'IAM Service Account impersonation failed (${response.statusCode})',
-        uri: uri,
+    statusCode = response.statusCode;
+    body = response.body;
+  } else {
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest request = await client.postUrl(uri);
+      request.headers.set(
+        HttpHeaders.authorizationHeader,
+        'Bearer $sourceAccessToken',
       );
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      request.add(utf8.encode(jsonEncode(requestPayload)));
+      final HttpClientResponse response = await request.close();
+      statusCode = response.statusCode;
+      body = await utf8.decodeStream(response);
+    } finally {
+      client.close(force: true);
     }
-    final Object? decoded = jsonDecode(body);
-    if (decoded is Map && decoded['accessToken'] is String) {
-      final String token = (decoded['accessToken'] as String).trim();
-      if (token.isNotEmpty) {
-        return token;
-      }
-    }
-    throw StateError('IAM generateAccessToken returned an empty accessToken.');
-  } finally {
-    client.close(force: true);
   }
+
+  if (statusCode < 200 || statusCode >= 300) {
+    throw HttpException(
+      'IAM Service Account impersonation failed ($statusCode)',
+      uri: uri,
+    );
+  }
+  final Object? decoded = jsonDecode(body);
+  if (decoded is Map && decoded['accessToken'] is String) {
+    final String token = (decoded['accessToken'] as String).trim();
+    if (token.isNotEmpty) {
+      return token;
+    }
+  }
+  throw StateError('IAM generateAccessToken returned an empty accessToken.');
 }
 
 /// Default shared [GoogleMapsConfig] instance.

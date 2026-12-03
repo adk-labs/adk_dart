@@ -7,8 +7,12 @@ import 'dart:io';
 import '../errors/input_validation_error.dart';
 import '../types/content.dart';
 import '../tools/_google_access_token.dart';
+import '_gcs_v4_signer.dart';
 import 'artifact_util.dart';
 import 'base_artifact_service.dart';
+
+export '_gcs_v4_signer.dart'
+    show GcsV4SignBytes, RsaPrivateKey, generateGcsV4SignedUrl;
 
 /// Runtime mode for [GcsArtifactService].
 enum GcsArtifactMode {
@@ -100,6 +104,10 @@ class GcsArtifactService extends BaseArtifactService {
     GcsSignedUrlGenerator? signedUrlGenerator,
     Uri? apiBaseUri,
     Uri? uploadApiBaseUri,
+    String? serviceAccountJson,
+    String? serviceAccountEmail,
+    Uri? iamCredentialsBaseUri,
+    DateTime Function()? clock,
   }) : bucketName = _normalizeBucketName(bucketName),
        _mode = mode,
        _httpRequestProvider = mode == GcsArtifactMode.live
@@ -111,23 +119,38 @@ class GcsArtifactService extends BaseArtifactService {
        _signedUrlGenerator = signedUrlGenerator,
        _apiBaseUri = apiBaseUri ?? Uri.parse(_defaultApiBaseUri),
        _uploadApiBaseUri =
-           uploadApiBaseUri ?? Uri.parse(_defaultUploadApiBaseUri);
+           uploadApiBaseUri ?? Uri.parse(_defaultUploadApiBaseUri),
+       _serviceAccountJson = serviceAccountJson,
+       _serviceAccountEmail = serviceAccountEmail,
+       _iamCredentialsBaseUri =
+           iamCredentialsBaseUri ?? Uri.parse(_defaultIamCredentialsBaseUri),
+       _clock = clock;
 
   /// Creates an in-memory test-mode GCS artifact service.
   factory GcsArtifactService.inMemory(
     String bucketName, {
     GcsSignedUrlGenerator? signedUrlGenerator,
+    String? serviceAccountJson,
+    String? serviceAccountEmail,
+    Uri? iamCredentialsBaseUri,
+    DateTime Function()? clock,
   }) {
     return GcsArtifactService(
       bucketName,
       mode: GcsArtifactMode.inMemory,
       signedUrlGenerator: signedUrlGenerator,
+      serviceAccountJson: serviceAccountJson,
+      serviceAccountEmail: serviceAccountEmail,
+      iamCredentialsBaseUri: iamCredentialsBaseUri,
+      clock: clock,
     );
   }
 
   static const String _defaultApiBaseUri = 'https://storage.googleapis.com';
   static const String _defaultUploadApiBaseUri =
       'https://storage.googleapis.com/upload/storage/v1';
+  static const String _defaultIamCredentialsBaseUri =
+      'https://iamcredentials.googleapis.com';
   static const String _displayNameMetadataKey = 'adkDisplayName';
   static const String _isTextMetadataKey = 'adkIsText';
   static const String _fileUriMetadataKey = 'adkFileUri';
@@ -159,6 +182,10 @@ class GcsArtifactService extends BaseArtifactService {
   final GcsSignedUrlGenerator? _signedUrlGenerator;
   final Uri _apiBaseUri;
   final Uri _uploadApiBaseUri;
+  final String? _serviceAccountJson;
+  final String? _serviceAccountEmail;
+  final Uri _iamCredentialsBaseUri;
+  final DateTime Function()? _clock;
   final Map<String, _GcsBlob> _blobs = <String, _GcsBlob>{};
 
   String? _normalizeMimeType(String? value) {
@@ -1386,20 +1413,246 @@ class GcsArtifactService extends BaseArtifactService {
       return null;
     }
 
+    final Duration effectiveExpiration =
+        expiration ?? const Duration(hours: 1);
     final GcsSignedUrlGenerator? generator = _signedUrlGenerator;
-    if (generator == null) {
-      throw UnsupportedError(
-        'GcsArtifactService.getSignedUrl requires a signedUrlGenerator.',
+    if (generator != null) {
+      return generator(
+        bucketName: bucketName,
+        blobName: blobName,
+        expiration: effectiveExpiration,
+        method: method,
+        signingVersion: signingVersion,
+        extraOptions: extraSigningOptions,
       );
     }
-    return generator(
-      bucketName: bucketName,
-      blobName: blobName,
-      expiration: expiration ?? const Duration(hours: 1),
-      method: method,
-      signingVersion: signingVersion,
-      extraOptions: extraSigningOptions,
+
+    if (signingVersion != null && signingVersion.toLowerCase() != 'v4') {
+      throw UnsupportedError(
+        'Built-in GCS signing only supports v4; got $signingVersion.',
+      );
+    }
+
+    final Map<String, String>? extraHeaders =
+        extraSigningOptions?['headers'] is Map
+        ? (extraSigningOptions!['headers'] as Map).map(
+            (Object? k, Object? v) => MapEntry('$k', '$v'),
+          )
+        : null;
+    final Map<String, String>? extraQuery =
+        extraSigningOptions?['query_parameters'] is Map
+        ? (extraSigningOptions!['query_parameters'] as Map).map(
+            (Object? k, Object? v) => MapEntry('$k', '$v'),
+          )
+        : null;
+    final String? contentType = extraSigningOptions?['content_type'] as String?;
+    final DateTime now = (_clock ?? DateTime.now)();
+    final String storageHost = _apiBaseUri.host.isEmpty
+        ? 'storage.googleapis.com'
+        : _apiBaseUri.host;
+
+    final ({String clientEmail, RsaPrivateKey privateKey})? localCredentials =
+        await _resolveLocalServiceAccountKey(extraSigningOptions);
+    if (localCredentials != null) {
+      return generateGcsV4SignedUrl(
+        bucketName: bucketName,
+        blobName: blobName,
+        serviceAccountEmail: localCredentials.clientEmail,
+        signBytes: (List<int> data) async =>
+            localCredentials.privateKey.signSha256(data),
+        expiration: effectiveExpiration,
+        method: method,
+        now: now,
+        storageHost: storageHost,
+        contentType: contentType,
+        headers: extraHeaders,
+        queryParameters: extraQuery,
+      );
+    }
+
+    final String? iamEmail = await _resolveIamSignerEmail(extraSigningOptions);
+    if (iamEmail != null) {
+      final String accessToken = await _resolveIamAccessToken(
+        extraSigningOptions,
+      );
+      return generateGcsV4SignedUrl(
+        bucketName: bucketName,
+        blobName: blobName,
+        serviceAccountEmail: iamEmail,
+        signBytes: (List<int> data) => _signBlobViaIam(
+          serviceAccountEmail: iamEmail,
+          accessToken: accessToken,
+          payloadBytes: data,
+        ),
+        expiration: effectiveExpiration,
+        method: method,
+        now: now,
+        storageHost: storageHost,
+        contentType: contentType,
+        headers: extraHeaders,
+        queryParameters: extraQuery,
+      );
+    }
+
+    throw UnsupportedError(
+      'GcsArtifactService.getSignedUrl requires a signedUrlGenerator, '
+      'serviceAccountJson / GOOGLE_APPLICATION_CREDENTIALS, or '
+      'serviceAccountEmail with Google credentials.',
     );
+  }
+
+  Future<({String clientEmail, RsaPrivateKey privateKey})?>
+  _resolveLocalServiceAccountKey(
+    Map<String, Object?>? extraSigningOptions,
+  ) async {
+    final List<String?> candidates = <String?>[
+      extraSigningOptions?['service_account_json'] as String?,
+      _serviceAccountJson,
+    ];
+    final String? credPath =
+        Platform.environment['GOOGLE_APPLICATION_CREDENTIALS']?.trim();
+    if (credPath != null && credPath.isNotEmpty) {
+      final File file = File(credPath);
+      if (await file.exists()) {
+        candidates.add(await file.readAsString());
+      }
+    }
+
+    for (final String? rawJson in candidates) {
+      if (rawJson == null || rawJson.trim().isEmpty) {
+        continue;
+      }
+      final Object? decoded = jsonDecode(rawJson);
+      if (decoded is! Map) {
+        continue;
+      }
+      final String? type = decoded['type'] as String?;
+      if (type != null && type != 'service_account') {
+        continue;
+      }
+      final String? clientEmail = (decoded['client_email'] as String?)?.trim();
+      final String? privateKeyPem = decoded['private_key'] as String?;
+      if (clientEmail != null &&
+          clientEmail.isNotEmpty &&
+          privateKeyPem != null &&
+          privateKeyPem.isNotEmpty) {
+        return (
+          clientEmail: clientEmail,
+          privateKey: RsaPrivateKey.fromPem(privateKeyPem),
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _resolveIamSignerEmail(
+    Map<String, Object?>? extraSigningOptions,
+  ) async {
+    final List<String?> candidates = <String?>[
+      extraSigningOptions?['service_account_email'] as String?,
+      _serviceAccountEmail,
+      Platform.environment['GOOGLE_SA_EMAIL'],
+    ];
+    for (final String? candidate in candidates) {
+      final String? trimmed = candidate?.trim();
+      if (trimmed != null && trimmed.isNotEmpty) {
+        return trimmed;
+      }
+    }
+    return _fetchMetadataServiceAccountEmail();
+  }
+
+  Future<String?> _fetchMetadataServiceAccountEmail() async {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 1);
+    try {
+      final Uri uri = Uri.parse(
+        'http://metadata.google.internal/computeMetadata/v1/instance/'
+        'service-accounts/default/email',
+      );
+      final HttpClientRequest request = await client
+          .getUrl(uri)
+          .timeout(const Duration(seconds: 1));
+      request.headers.set('Metadata-Flavor', 'Google');
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 1),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return null;
+      }
+      final String email = (await utf8.decoder.bind(response).join()).trim();
+      return email.isEmpty ? null : email;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<String> _resolveIamAccessToken(
+    Map<String, Object?>? extraSigningOptions,
+  ) async {
+    final String? explicit = (extraSigningOptions?['access_token'] as String?)
+        ?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    final GcsArtifactAuthHeadersProvider? authProvider = _authHeadersProvider;
+    if (authProvider != null) {
+      final Map<String, String> headers = await authProvider();
+      final String? authHeader =
+          headers[HttpHeaders.authorizationHeader] ?? headers['Authorization'];
+      if (authHeader != null) {
+        final String stripped = authHeader.replaceFirst(
+          RegExp(r'^Bearer\s+', caseSensitive: false),
+          '',
+        ).trim();
+        if (stripped.isNotEmpty) {
+          return stripped;
+        }
+      }
+    }
+    return resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/iam'],
+    );
+  }
+
+  Future<List<int>> _signBlobViaIam({
+    required String serviceAccountEmail,
+    required String accessToken,
+    required List<int> payloadBytes,
+  }) async {
+    final GcsArtifactHttpRequestProvider provider =
+        _httpRequestProvider ?? _defaultGcsArtifactHttpRequestProvider;
+    final Uri uri = _iamCredentialsBaseUri.resolve(
+      '/v1/projects/-/serviceAccounts/'
+      '${Uri.encodeComponent(serviceAccountEmail)}:signBlob',
+    );
+    final GcsArtifactHttpResponse response = await provider(
+      GcsArtifactHttpRequest(
+        method: 'POST',
+        uri: uri,
+        headers: <String, String>{
+          HttpHeaders.authorizationHeader: 'Bearer $accessToken',
+          HttpHeaders.contentTypeHeader: ContentType.json.mimeType,
+        },
+        bodyBytes: utf8.encode(
+          jsonEncode(<String, Object?>{'payload': base64Encode(payloadBytes)}),
+        ),
+      ),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(
+        'IAM signBlob failed (${response.statusCode}): '
+        '${utf8.decode(response.bodyBytes, allowMalformed: true)}',
+      );
+    }
+    final Map<String, Object?> decoded = _decodeJsonObject(response.bodyBytes);
+    final String? signedBlob = decoded['signedBlob'] as String?;
+    if (signedBlob == null || signedBlob.isEmpty) {
+      throw StateError('IAM signBlob response missing signedBlob.');
+    }
+    return base64Decode(signedBlob);
   }
 
   Future<List<String>> _listObjectNames({required String prefix}) async {

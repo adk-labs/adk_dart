@@ -33,7 +33,11 @@ void resetSecretManagerSecretFetcher() {
 /// Small client for resolving Secret Manager secret values.
 class SecretManagerClient {
   /// Creates a secret manager client.
-  SecretManagerClient({this.serviceAccountJson, this.authToken}) {
+  SecretManagerClient({
+    this.serviceAccountJson,
+    this.authToken,
+    this.httpClient,
+  }) {
     if (serviceAccountJson != null && serviceAccountJson!.isNotEmpty) {
       try {
         jsonDecode(serviceAccountJson!);
@@ -49,15 +53,28 @@ class SecretManagerClient {
   /// Optional pre-resolved auth token.
   final String? authToken;
 
+  /// Optional injected HTTP client used for Secret Manager REST requests.
+  final http.Client? httpClient;
+
   /// Resolves the secret text stored at [resourceName].
   Future<String> getSecret(String resourceName, {String? apiEndpoint}) async {
     final String resolvedAuthToken = await _resolveAuthToken(
       serviceAccountJson: serviceAccountJson,
       authToken: authToken,
     );
-    if (apiEndpoint == null ||
-        apiEndpoint == 'https://secretmanager.googleapis.com' ||
+    if ((apiEndpoint == null ||
+            apiEndpoint == 'https://secretmanager.googleapis.com') &&
+        httpClient == null &&
         _secretManagerSecretFetcher != _defaultSecretManagerSecretFetcher) {
+      return _secretManagerSecretFetcher(
+        resourceName: resourceName,
+        serviceAccountJson: serviceAccountJson,
+        authToken: resolvedAuthToken,
+      );
+    }
+    if (apiEndpoint == null &&
+        httpClient == null &&
+        _secretManagerSecretFetcher == _defaultSecretManagerSecretFetcher) {
       return _secretManagerSecretFetcher(
         resourceName: resourceName,
         serviceAccountJson: serviceAccountJson,
@@ -68,7 +85,8 @@ class SecretManagerClient {
       resourceName: resourceName,
       serviceAccountJson: serviceAccountJson,
       authToken: resolvedAuthToken,
-      apiEndpoint: apiEndpoint,
+      apiEndpoint: apiEndpoint ?? 'https://secretmanager.googleapis.com',
+      httpClient: httpClient,
     );
   }
 }
@@ -78,6 +96,7 @@ Future<String> _defaultSecretManagerSecretFetcher({
   String? serviceAccountJson,
   String? authToken,
   String apiEndpoint = 'https://secretmanager.googleapis.com',
+  http.Client? httpClient,
 }) async {
   final String token = await _resolveAuthToken(
     serviceAccountJson: serviceAccountJson,
@@ -93,36 +112,53 @@ Future<String> _defaultSecretManagerSecretFetcher({
     '$base/v1/$normalizedResourceName:access',
   );
 
-  final HttpClient client = HttpClient();
-  try {
-    final HttpClientRequest request = await client.getUrl(uri);
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-
-    final HttpClientResponse response = await request.close();
-    final String body = await utf8.decodeStream(response);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw HttpException(
-        'Secret Manager access failed (${response.statusCode}): $body',
-      );
-    }
-
-    final Object? decoded = body.isEmpty ? null : jsonDecode(body);
-    if (decoded is! Map) {
-      throw StateError('Secret Manager response is malformed.');
-    }
-    final Map<String, Object?> payload = _readMap(decoded['payload']);
-    final String encoded = _readString(payload['data']) ?? '';
-    if (encoded.isEmpty) {
-      return '';
-    }
+  final int statusCode;
+  final String body;
+  if (httpClient != null) {
+    final http.Response response = await httpClient.get(
+      uri,
+      headers: <String, String>{
+        HttpHeaders.authorizationHeader: 'Bearer $token',
+        HttpHeaders.acceptHeader: 'application/json',
+      },
+    );
+    statusCode = response.statusCode;
+    body = response.body;
+  } else {
+    final HttpClient client = HttpClient();
     try {
-      return utf8.decode(base64Decode(encoded));
-    } on FormatException catch (error) {
-      throw StateError('Secret Manager payload is not valid base64: $error');
+      final HttpClientRequest request = await client.getUrl(uri);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+
+      final HttpClientResponse response = await request.close();
+      statusCode = response.statusCode;
+      body = await utf8.decodeStream(response);
+    } finally {
+      client.close(force: true);
     }
-  } finally {
-    client.close(force: true);
+  }
+
+  if (statusCode < 200 || statusCode >= 300) {
+    throw HttpException(
+      'Secret Manager access failed ($statusCode): $body',
+      uri: uri,
+    );
+  }
+
+  final Object? decoded = body.isEmpty ? null : jsonDecode(body);
+  if (decoded is! Map) {
+    throw StateError('Secret Manager response is malformed.');
+  }
+  final Map<String, Object?> payload = _readMap(decoded['payload']);
+  final String encoded = _readString(payload['data']) ?? '';
+  if (encoded.isEmpty) {
+    return '';
+  }
+  try {
+    return utf8.decode(base64Decode(encoded));
+  } on FormatException catch (error) {
+    throw StateError('Secret Manager payload is not valid base64: $error');
   }
 }
 
