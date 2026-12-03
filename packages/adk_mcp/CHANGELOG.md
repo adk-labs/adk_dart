@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.3
+
+- Added `example/example.dart` demonstrating `McpRemoteClient` usage.
+- Release version sync for `2026.12.3`.
+
 ## 2026.12.2
 
 - Release version sync for `2026.12.2`.

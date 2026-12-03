@@ -14,7 +14,7 @@ ADK Dartは、モジュール型ランタイムプリミティブ、ツールオ
 
 ## 最新アップデート
 
-- **2026.12.2 (`adk-python` `30737fa45..36873b39e`)**:
+- **2026.12.3 (`adk-python` `30737fa45..36873b39e`)**:
   - **コード実行とアーティファクト**: `_uniqueFileName` による重複回避を追加し、コード実行時に生成された各画像を個別のアーティファクトとして保存。
   - **Eventarc の Stable 昇格**: `EventarcToolset` と `EventarcToolConfig` を実験的ステージから `FeatureStage.stable` (`defaultOn: true`) へ昇格。
   - **リモートサンドボックスのパス隔離**: `resolveSandboxPath` を追加・エクスポートし、Daytona、E2B、OpenSandbox、AgentEngine/VMaaS 環境で初期化・I/O 前にワークスペース外へのパス脱出をブロック。
@@ -42,7 +42,7 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 
 | `adk-python` 領域 | Dart ステータス | Dart 実装 API およびインターフェース | 備考 |
 | --- | --- | --- | --- |
-| パッケージ/バージョン基準 | ✅ | `adkVersion`, パッケージバージョン | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 最新(`2026.12.2`)アライメント完了; ADK基準は `2.15.1`。 |
+| パッケージ/バージョン基準 | ✅ | `adkVersion`, パッケージバージョン | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 最新(`2026.12.3`)アライメント完了; ADK基準は `2.15.1`。 |
 | エージェントおよびランナー | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | 呼び出し、フォールバック、セッションロールバック/リワインド（Rewind）、セッション状態、コールバック、Agent Transfer実装完了。 |
 | LLM フロープロセッサ | ✅ | `flows/llm_flows` 配下の要求/応答プロセッサ | 指示、ID、コンテンツ、トークンコンパクション、コンテキストキャッシュ、コード実行、出力スキーマ、ツール確認（HITL）、エージェント移行。 |
 | ワークフローランタイム | ✅ | `Workflow`, `BaseNode`, 関数/ツール/LLMノード, `NodeTool`, ジョイン, ルーティング, 動的ノード, リプレイ | リトライ、タイムアウト、入力要求/HITL、並列ワーカー、ワークフローリプレイおよび状態復元 (State Restoration)、グラフシリアライズ、DOT可視化。 |
@@ -118,9 +118,9 @@ dart pub add adk_dart
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.2
+  adk_dart: ^2026.12.3
   # または統合CLIファサードパッケージ:
-  # adk: ^2026.12.2
+  # adk: ^2026.12.3
 ```
 
 短いimportパッケージ（`adk`）を使用する場合:

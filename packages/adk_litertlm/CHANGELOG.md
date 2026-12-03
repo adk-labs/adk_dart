@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.3
+
+- Migrated to pure-Dart `litertlm_dart` (`>=0.20.0 <0.20.1`).
+- Added `example/example.dart` demonstrating `LiteRtLmModel` with `LlmAgent`.
+- Updated `adk_dart` dependency to `^2026.12.3`.
+
 ## 2026.12.2
 
 - Updated `adk_dart` dependency to `^2026.12.2`.

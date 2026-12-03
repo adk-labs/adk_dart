@@ -75,7 +75,7 @@ flutter pub add flutter_adk
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.2
+  flutter_adk: ^2026.12.3
 ```
 
 ## クイックスタート (ターンキーチャットUI)
@@ -83,7 +83,7 @@ dependencies:
 わずか数行のコードでFlutterアプリに対話型AIエージェントチャット画面を即座に導入できます:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const MyApp());

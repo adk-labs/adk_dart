@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.3
+
+- Synced with `adk_dart: ^2026.12.3` and `adk_mcp: ^2026.12.3`.
+- Added Dart `agent.dart` execution bridge for `adk run` and `adk web`.
+- Cleaned up redundant test imports to resolve static analysis infos.
+
 ## 2026.12.2
 
 - Synced with `adk_dart: ^2026.12.2` and upstream `adk-python` parity (`30737fa45..36873b39e`).

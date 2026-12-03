@@ -29,7 +29,7 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.2
+  flutter_adk: ^2026.12.3
 ```
 
 ---
@@ -39,7 +39,7 @@ dependencies:
 Drop an interactive AI agent chat screen into your Flutter app with just a few lines of code:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const MyApp());
@@ -77,7 +77,7 @@ class MyApp extends StatelessWidget {
 Run AI agents completely offline on local models without cloud API keys:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const LocalAiApp());

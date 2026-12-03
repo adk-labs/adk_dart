@@ -29,7 +29,7 @@ flutter pub add flutter_adk
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.2
+  flutter_adk: ^2026.12.3
 ```
 
 ---
@@ -39,7 +39,7 @@ dependencies:
 단 몇 줄의 코드로 Flutter 앱에 대화형 AI 에이전트 챗 화면을 즉시 배치할 수 있습니다:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const MyApp());
@@ -77,7 +77,7 @@ class MyApp extends StatelessWidget {
 클라우드 API 키 없이 완전히 오프라인으로 로컬 모델 기반 AI 에이전트를 구동할 수 있습니다:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const LocalAiApp());

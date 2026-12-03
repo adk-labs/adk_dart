@@ -1,3 +1,18 @@
+## 2026.12.3
+
+- **Packaging & pub.dev fixes**:
+  - Anchored root-only patterns in `.pubignore` (`/examples/`, `/docs/`, etc.) so `lib/src/examples/` is included in published archives.
+  - Widened `mysql_client_plus` dependency constraint to `'>=0.1.3 <0.3.0'` for `0.2.0` compatibility.
+- **Web & WASM compatibility (`adk_core.dart`)**:
+  - Replaced `dart:io` usage in `adk_core.dart` and evaluation models (`eval_config.dart`, `eval_metrics.dart`, `eval_result.dart`, `eval_case_result_multi_run_aggregator.dart`) with conditional `_stub.dart` / `_io.dart` exports and `package:http` transport, enabling clean `dart compile wasm` compilation.
+- **Runtime & tooling updates**:
+  - Added VM conditional reflection schema inference and mixed-parameter invocation to `FunctionTool`, pure-Dart Google Cloud Speech REST recognizer, and Kubernetes GKE REST client.
+  - Added pure-Dart A2A HTTP JSON-RPC 2.0 & SSE client (`HttpA2aClient`, `DefaultA2aClientFactory`, VM/Web conditional split).
+  - Added pure-Dart Vertex AI RAG `RestVertexAiRagClient.uploadFile` (`multipart/related`).
+  - Added pure-Dart GCS V4 Signed URL generator (`generateGcsV4SignedUrl`, `RsaPrivateKey`, local RSA-SHA256 + IAM `signBlob` fallback).
+  - Added Google Maps Secret Manager regional endpoint auto-detection (`projects/*/locations/{loc}/secrets/...`) and `http.Client` injection.
+  - Bumped all workspace packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.3`.
+
 ## 2026.12.2
 
 - **Upstream sync baseline (2026-12-02)**:

@@ -5,9 +5,6 @@ import 'dart:typed_data';
 
 import 'package:adk/adk.dart';
 import 'package:adk/src/cli/cli_tools_click.dart' as click_cli;
-import 'package:adk/src/cli/plugins/conformance_recordings_plugin.dart';
-import 'package:adk/src/cli/plugins/conformance_recordings_schema.dart';
-import 'package:adk/src/cli/plugins/conformance_replay_plugin.dart';
 import 'package:adk/src/dev/a2a_push_delivery_queue.dart';
 import 'package:test/test.dart';
 

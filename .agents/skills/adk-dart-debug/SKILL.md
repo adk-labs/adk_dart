@@ -13,7 +13,7 @@ description: >-
 
 # ADK Dart Debugging & Failure Modes
 
-Checked against `adk_dart` `2026.12.2` (`adk-python` `2.15.1` baseline).
+Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
 
 ## 1. Enable Structured Debug Logging (`DebugLoggingPlugin`)
 

@@ -5,9 +5,6 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'package:adk/adk.dart';
-import 'package:adk/src/cli/plugins/conformance_recordings_plugin.dart';
-import 'package:adk/src/cli/plugins/conformance_recordings_schema.dart';
-import 'package:adk/src/cli/plugins/conformance_replay_plugin.dart';
 
 class _NoToJsonObject {
   @override

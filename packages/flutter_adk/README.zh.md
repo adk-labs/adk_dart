@@ -74,7 +74,7 @@ flutter pub add flutter_adk
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.2
+  flutter_adk: ^2026.12.3
 ```
 
 ## 快速上手 (开箱即用的聊天 UI)
@@ -82,7 +82,7 @@ dependencies:
 只需几行代码即可在 Flutter 应用中直接嵌入 AI 智能体对话界面：
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_adk/flutter_adk.dart';
 
 void main() => runApp(const MyApp());

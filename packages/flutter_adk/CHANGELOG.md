@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.3
+
+- Migrated from deprecated `package:flutter/material.dart` to `package:material_ui/material_ui.dart` (`^1.12.0`, Dart `^3.13.0`, Flutter `>=3.47.0`).
+- Enabled full Web/WASM compatibility via `package:adk_dart/adk_core.dart` (including web-safe evaluation models).
+- Updated `adk_dart` dependency to `^2026.12.3`.
+
 ## 2026.12.2
 
 - Updated `adk_dart` dependency to `^2026.12.2`.
