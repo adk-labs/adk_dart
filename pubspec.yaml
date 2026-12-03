@@ -30,3 +30,6 @@ dependencies:
   mysql_client_plus: '>=0.1.3 <0.3.0'
   sqlite3: ^3.9.0
   archive: ^4.6.0
+
+false_secrets:
+  - /test/pure_dart_cloud_clients_test.dart
