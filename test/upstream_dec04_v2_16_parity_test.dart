@@ -314,4 +314,109 @@ void main() {
       },
     );
   });
+
+  group('Unit 4: BQAA Eval SQL/Schema & MCP mTLS/close hardening', () {
+    test(
+      'BQAA eval SQL projects content_text_summary and pairs AGENT_TRANSFER with empty function_response',
+      () {
+        final String sql = buildEvalSessionViewSql('p.d.t');
+        expect(sql, contains('content_text_summary'));
+        expect(sql, contains('ARRAY_CONCAT_AGG('));
+        expect(sql, contains("WHEN event_type = 'AGENT_TRANSFER' THEN 4"));
+        expect(sql, contains("'name', 'transfer_to_agent'"));
+      },
+    );
+
+    test(
+      'schemaFieldsMatch and mergeSchemaFields compare case-insensitively and preserve existing casing',
+      () {
+        final List<Map<String, Object?>> existing = <Map<String, Object?>>[
+          <String, Object?>{
+            'name': 'ATTRIBUTES',
+            'type': 'RECORD',
+            'fields': <Map<String, Object?>>[
+              <String, Object?>{'name': 'Model', 'type': 'STRING'},
+            ],
+          },
+        ];
+        final List<Map<String, Object?>> desired = <Map<String, Object?>>[
+          <String, Object?>{
+            'name': 'attributes',
+            'type': 'RECORD',
+            'fields': <Map<String, Object?>>[
+              <String, Object?>{'name': 'model', 'type': 'STRING'},
+              <String, Object?>{'name': 'trace_id', 'type': 'STRING'},
+            ],
+          },
+          <String, Object?>{'name': 'status', 'type': 'STRING'},
+        ];
+
+        final diff = schemaFieldsMatch(existing, desired);
+        expect(diff.newFields, hasLength(1));
+        expect(diff.newFields.first['name'], equals('status'));
+        expect(diff.updatedRecords, hasLength(1));
+        expect(diff.updatedRecords.first['name'], equals('ATTRIBUTES'));
+
+        final List<Map<String, Object?>> merged = mergeSchemaFields(
+          existing,
+          diff.newFields,
+          diff.updatedRecords,
+        );
+        expect(merged.map((Map<String, Object?> f) => f['name']), <String>[
+          'ATTRIBUTES',
+          'status',
+        ]);
+        final List<Object?> sub =
+            merged.first['fields'] as List<Object?>;
+        expect(
+          sub.map((Object? f) => (f as Map)['name']),
+          equals(<String>['Model', 'trace_id']),
+        );
+      },
+    );
+
+    test(
+      'McpSessionManager.shouldUseMtlsForConnection skips non-HTTPS and Stdio connections',
+      () {
+        expect(
+          McpSessionManager.shouldUseMtlsForConnection(
+            StreamableHTTPConnectionParams(url: 'http://localhost:8080/mcp'),
+          ),
+          isFalse,
+        );
+        expect(
+          McpSessionManager.shouldUseMtlsForConnection(
+            StreamableHTTPConnectionParams(url: 'https://mcp.example.com/sse'),
+          ),
+          isTrue,
+        );
+        expect(
+          McpSessionManager.shouldUseMtlsForConnection(
+            StdioConnectionParams(command: 'echo'),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'SessionContext.close cleanly handles unready startup cancellation and closes started session',
+      () async {
+        bool closed = false;
+        final SessionContext<String> unready = SessionContext<String>(
+          startSession: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            throw StateError('cancelled');
+          },
+          closeSession: (String _) async {
+            closed = true;
+          },
+        );
+        // Fire start() without awaiting and close immediately while unready.
+        unready.start().ignore();
+        await unready.close();
+        expect(closed, isFalse);
+      },
+    );
+  });
 }

@@ -548,8 +548,10 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
           body: encodedPayload,
         );
         if (response.statusCode >= 400) {
-          throw HttpException(
-            'BigQuery insertAll failed (${response.statusCode}): ${response.body}',
+          throw _BigQueryInsertHttpException(
+            statusCode: response.statusCode,
+            message:
+                'BigQuery insertAll failed (${response.statusCode}): ${response.body}',
           );
         }
 
@@ -566,16 +568,27 @@ class BigQueryInsertAllEventSink implements BigQueryEventSink {
         );
         final Object? insertErrors = map['insertErrors'];
         if (insertErrors is List && insertErrors.isNotEmpty) {
-          throw StateError(
+          throw _RetryableWriteResponseError(
             'BigQuery insertAll returned insert errors: $insertErrors',
           );
         }
         return;
       } catch (error) {
-        if (attempt >= retryConfig.maxRetries) {
+        if (!_isRetryableBigQueryWriteError(error) ||
+            attempt >= retryConfig.maxRetries) {
+          developer.log(
+            'BigQuery Batch Dropped after ${attempt + 1} attempts. '
+            'Last error: ${error.runtimeType}: $error.',
+            name: 'adk_dart.bigquery_agent_analytics',
+          );
           rethrow;
         }
         attempt += 1;
+        developer.log(
+          'BigQuery write failed (Attempt $attempt), retrying... '
+          'Error: ${error.runtimeType}: $error',
+          name: 'adk_dart.bigquery_agent_analytics',
+        );
         final double boundedDelay = delaySeconds > retryConfig.maxDelay
             ? retryConfig.maxDelay
             : delaySeconds;
@@ -1405,4 +1418,127 @@ class _TruncateResult {
 
   final Object? value;
   final bool isTruncated;
+}
+
+class _BigQueryInsertHttpException extends HttpException {
+  _BigQueryInsertHttpException({
+    required this.statusCode,
+    required String message,
+  }) : super(message);
+
+  final int statusCode;
+}
+
+class _RetryableWriteResponseError implements Exception {
+  _RetryableWriteResponseError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'RetryableWriteResponseError: $message';
+}
+
+bool _isRetryableBigQueryWriteError(Object error) {
+  if (error is _RetryableWriteResponseError || error is TimeoutException) {
+    return true;
+  }
+  if (error is _BigQueryInsertHttpException) {
+    return error.statusCode == 409 ||
+        error.statusCode == 429 ||
+        error.statusCode == 500 ||
+        error.statusCode == 503 ||
+        error.statusCode == 504;
+  }
+  return false;
+}
+
+/// Compares [existing] and [desired] BigQuery schema field descriptors
+/// case-insensitively, returning `(newFields, updatedRecords)`.
+({
+  List<Map<String, Object?>> newFields,
+  List<Map<String, Object?>> updatedRecords,
+})
+schemaFieldsMatch(
+  List<Map<String, Object?>> existing,
+  List<Map<String, Object?>> desired,
+) {
+  final Map<String, Map<String, Object?>> existingByName =
+      <String, Map<String, Object?>>{
+        for (final Map<String, Object?> field in existing)
+          if (field['name'] is String)
+            (field['name'] as String).toLowerCase(): field,
+      };
+  final List<Map<String, Object?>> newFields = <Map<String, Object?>>[];
+  final List<Map<String, Object?>> updatedRecords = <Map<String, Object?>>[];
+
+  for (final Map<String, Object?> desiredField in desired) {
+    final String? name = desiredField['name'] as String?;
+    if (name == null) {
+      continue;
+    }
+    final Map<String, Object?>? existingField = existingByName[name.toLowerCase()];
+    if (existingField == null) {
+      newFields.add(Map<String, Object?>.from(desiredField));
+      continue;
+    }
+
+    final Object? desiredSubRaw = desiredField['fields'];
+    final Object? existingSubRaw = existingField['fields'];
+    if (desiredSubRaw is List && existingSubRaw is List) {
+      final List<Map<String, Object?>> desiredSub = desiredSubRaw
+          .whereType<Map>()
+          .map((Map m) => m.map((Object? k, Object? v) => MapEntry('$k', v)))
+          .toList(growable: false);
+      final List<Map<String, Object?>> existingSub = existingSubRaw
+          .whereType<Map>()
+          .map((Map m) => m.map((Object? k, Object? v) => MapEntry('$k', v)))
+          .toList(growable: false);
+      final ({
+        List<Map<String, Object?>> newFields,
+        List<Map<String, Object?>> updatedRecords,
+      })
+      subDiff = schemaFieldsMatch(existingSub, desiredSub);
+      if (subDiff.newFields.isNotEmpty || subDiff.updatedRecords.isNotEmpty) {
+        final Map<String, Map<String, Object?>> subUpdatedByName =
+            <String, Map<String, Object?>>{
+              for (final Map<String, Object?> u in subDiff.updatedRecords)
+                if (u['name'] is String)
+                  (u['name'] as String).toLowerCase(): u,
+            };
+        final List<Map<String, Object?>> mergedSub = <Map<String, Object?>>[
+          for (final Map<String, Object?> f in existingSub)
+            subUpdatedByName['${f['name'] ?? ''}'.toLowerCase()] ??
+                Map<String, Object?>.from(f),
+          ...subDiff.newFields,
+        ];
+        final Map<String, Object?> rebuilt = Map<String, Object?>.from(
+          existingField,
+        );
+        rebuilt['fields'] = mergedSub;
+        updatedRecords.add(rebuilt);
+      }
+    }
+  }
+
+  return (newFields: newFields, updatedRecords: updatedRecords);
+}
+
+/// Merges [existing] BigQuery schema fields with [newFields] and
+/// [updatedRecords] case-insensitively while preserving existing column casing.
+List<Map<String, Object?>> mergeSchemaFields(
+  List<Map<String, Object?>> existing,
+  List<Map<String, Object?>> newFields,
+  List<Map<String, Object?>> updatedRecords,
+) {
+  final Map<String, Map<String, Object?>> updatedByName =
+      <String, Map<String, Object?>>{
+        for (final Map<String, Object?> u in updatedRecords)
+          if (u['name'] is String) (u['name'] as String).toLowerCase(): u,
+      };
+  return <Map<String, Object?>>[
+    for (final Map<String, Object?> f in existing)
+      updatedByName['${f['name'] ?? ''}'.toLowerCase()] ??
+          Map<String, Object?>.from(f),
+    ...newFields.map((Map<String, Object?> f) => Map<String, Object?>.from(f)),
+  ];
 }

@@ -337,10 +337,16 @@ const String _evalViewCtesTemplate = r'''WITH
   -- sessions created by nested AgentTool calls (which carry
   -- attributes.adk.parent_session_id and already appear as tool calls inside
   -- their parent session's trace).  Rows without that field, or from tables
-  -- that withhold attributes, evaluate to NULL and are kept.
+  -- that withhold attributes, evaluate to NULL and are kept.  Each event also
+  -- gets content_text_summary, read once for the later steps: the
+  -- text_summary of its JSON content, else the content when it is a scalar,
+  -- else ''.
   SessionEvents AS (
     SELECT
-      *
+      *,
+      COALESCE(
+        JSON_VALUE(content, '$.text_summary'), JSON_VALUE(content, '$'), ''
+      ) AS content_text_summary
     FROM
       RawEvents
     WHERE
@@ -368,54 +374,106 @@ const String _evalViewCtesTemplate = r'''WITH
         'adk_request_input'
       ) AS is_framework_tool,
       TO_JSON_STRING(JSON_QUERY(content, '$.args')) AS tool_args_json,
-      CASE
-        WHEN event_type != 'USER_MESSAGE_RECEIVED' THEN NULL
-        WHEN COALESCE(ARRAY_LENGTH(content_parts), 0) > 0 THEN (
-          SELECT
-            STRING_AGG(p.text, '\n' ORDER BY p.part_index)
-          FROM
-            UNNEST(content_parts) AS p
-          WHERE
-            p.mime_type = 'text/plain'
-            AND COALESCE(p.storage_mode, 'INLINE') = 'INLINE'
-            AND COALESCE(
-              p.part_attributes, TO_JSON_STRING(JSON_OBJECT())
-            ) = TO_JSON_STRING(JSON_OBJECT())
-            AND p.text IS NOT NULL
-            AND p.text NOT IN ('', '[BINARY DATA]', '[UPLOAD FAILED]')
-        )
-        WHEN NOT REGEXP_CONTAINS(
+      IF(
+        event_type = 'USER_MESSAGE_RECEIVED',
+        NULLIF(
           COALESCE(
-            JSON_VALUE(content, '$.text_summary'),
-            JSON_VALUE(content, '$'),
-            ''
-          ),
-          r'^Function response: '
-        ) THEN NULLIF(
-          COALESCE(
-            JSON_VALUE(content, '$.text_summary'), JSON_VALUE(content, '$')
+            (
+              SELECT
+                COALESCE(
+                  STRING_AGG(
+                    IF(
+                      TRIM(p.text) IN (
+                        '[BINARY DATA]',
+                        '[UPLOAD FAILED]',
+                        '[MEDIA OFFLOADED]',
+                        '[FORMATTER_FAILED]',
+                        '[FORMATTING FAILED]',
+                        '[REDACTED]',
+                        '[CONTENT_PARSE_FAILED]',
+                        '[UNPARSEABLE_JSON_BLOB]',
+                        '[UNSUPPORTED_OBJECT]',
+                        '[REDACTED_SENSITIVE_TEXT]'
+                      ),
+                      NULL,
+                      p.text
+                    ),
+                    '\n'
+                    ORDER BY p.part_index
+                  ),
+                  IF(COUNT(*) > 0, '', NULL)
+                )
+              FROM
+                UNNEST(content_parts) AS p
+              WHERE
+                p.mime_type = 'text/plain'
+                AND COALESCE(p.storage_mode, 'INLINE') = 'INLINE'
+                AND (
+                  p.part_attributes IS NULL
+                  OR TRIM(p.part_attributes) IN (
+                    '', TO_JSON_STRING(JSON_OBJECT())
+                  )
+                )
+                AND p.text IS NOT NULL
+                AND TRIM(p.text) != ''
+            ),
+            IF(
+              EXISTS(
+                SELECT 1
+                FROM UNNEST(content_parts) AS p
+                WHERE
+                  JSON_QUERY(p.part_attributes, '$.function_response')
+                  IS NOT NULL
+                  OR JSON_QUERY(p.part_attributes, '$.executable_code')
+                  IS NOT NULL
+                  OR JSON_QUERY(p.part_attributes, '$.code_execution_result')
+                  IS NOT NULL
+              )
+              OR REGEXP_CONTAINS(
+                content_text_summary,
+                r'(?:^| [|] )(?:Function response: |Executable code \(|Code execution result \()'
+              )
+              OR NOT EXISTS(
+                SELECT 1
+                FROM UNNEST(SPLIT(content_text_summary, ' | ')) AS seg
+                WHERE
+                  TRIM(seg) NOT IN (
+                    '',
+                    '[BINARY DATA]',
+                    '[UPLOAD FAILED]',
+                    '[MEDIA OFFLOADED]',
+                    '[FORMATTER_FAILED]',
+                    '[FORMATTING FAILED]',
+                    '[REDACTED]',
+                    '[CONTENT_PARSE_FAILED]',
+                    '[UNPARSEABLE_JSON_BLOB]',
+                    '[UNSUPPORTED_OBJECT]',
+                    '[REDACTED_SENSITIVE_TEXT]'
+                  )
+              ),
+              NULL,
+              content_text_summary
+            )
           ),
           ''
-        )
-        ELSE NULL
-      END AS message_text,
+        ),
+        NULL
+      ) AS message_text,
       (
         event_type = 'USER_MESSAGE_RECEIVED'
         AND (
-          REGEXP_CONTAINS(
-            COALESCE(
-              JSON_VALUE(content, '$.text_summary'),
-              JSON_VALUE(content, '$'),
-              ''
-            ),
-            r'^Function response: '
-          )
-          OR EXISTS(
+          EXISTS(
             SELECT 1
             FROM UNNEST(content_parts) AS p
             WHERE
               JSON_QUERY(p.part_attributes, '$.function_response')
               IS NOT NULL
+          )
+          OR (
+            COALESCE(ARRAY_LENGTH(content_parts), 0) = 0
+            AND REGEXP_CONTAINS(
+              content_text_summary, r'(?:^| [|] )Function response: '
+            )
           )
         )
       ) AS is_function_response,
@@ -640,7 +698,9 @@ const String _evalViewCtesTemplate = r'''WITH
       usage_completion,
       total_ms,
       -- Orders the events that share a timestamp: the user message, a call, a
-      -- transfer, a response, and then the rest.
+      -- response, a transfer, and then the rest.  A transfer adds its call
+      -- and its paired response together, so it must not sort between another
+      -- tool's call and its response.
       CASE
         WHEN event_type = 'USER_MESSAGE_RECEIVED' THEN 1
         WHEN
@@ -651,7 +711,6 @@ const String _evalViewCtesTemplate = r'''WITH
             'HITL_INPUT_REQUEST'
           )
           THEN 2
-        WHEN event_type = 'AGENT_TRANSFER' THEN 3
         WHEN
           event_type IN (
             'TOOL_COMPLETED',
@@ -660,7 +719,8 @@ const String _evalViewCtesTemplate = r'''WITH
             'HITL_CONFIRMATION_REQUEST_COMPLETED',
             'HITL_INPUT_REQUEST_COMPLETED'
           )
-          THEN 4
+          THEN 3
+        WHEN event_type = 'AGENT_TRANSFER' THEN 4
         ELSE 5
       END AS event_seq,
       CASE event_type
@@ -669,6 +729,7 @@ const String _evalViewCtesTemplate = r'''WITH
           THEN COALESCE(JSON_VALUE(content, '$.from_agent'), author)
         ELSE author
       END AS event_author,
+      FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', timestamp) AS event_time,
       CASE
         WHEN event_type = 'USER_MESSAGE_RECEIVED' AND message_text IS NOT NULL
           THEN JSON_OBJECT(
@@ -854,18 +915,40 @@ const String _evalViewCtesTemplate = r'''WITH
       ) AS has_user_message,
       COALESCE(LOGICAL_OR(is_function_response), FALSE)
         AS has_function_response,
-      ARRAY_AGG(
-        IF(
-          event_content IS NULL,
-          NULL,
-          JSON_OBJECT(
-            'author', event_author,
-            'content', event_content,
-            'event_time',
-            FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', timestamp)
-          )
-        )
-        IGNORE NULLS
+      ARRAY_CONCAT_AGG(
+        CASE
+          WHEN event_content IS NULL THEN NULL
+          WHEN event_type = 'AGENT_TRANSFER'
+            THEN ARRAY<JSON>[
+              JSON_OBJECT(
+                'author', event_author,
+                'content', event_content,
+                'event_time', event_time
+              ),
+              JSON_OBJECT(
+                'author', event_author,
+                'content', JSON_OBJECT(
+                  'role', 'user',
+                  'parts', JSON_ARRAY(
+                    JSON_OBJECT(
+                      'function_response', JSON_OBJECT(
+                        'name', 'transfer_to_agent',
+                        'response', JSON_OBJECT()
+                      )
+                    )
+                  )
+                ),
+                'event_time', event_time
+              )
+            ]
+          ELSE ARRAY<JSON>[
+            JSON_OBJECT(
+              'author', event_author,
+              'content', event_content,
+              'event_time', event_time
+            )
+          ]
+        END
         ORDER BY timestamp, event_seq, event_id
       ) AS events
     FROM

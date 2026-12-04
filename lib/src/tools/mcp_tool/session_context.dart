@@ -63,12 +63,27 @@ class SessionContext<T> {
   }
 
   /// Closes the started session and marks this context as closed.
-  Future<void> close() async {
+  Future<void> close({Duration? timeout}) async {
     _closed = true;
-    final T? created = _session;
-    if (created != null && _closeSession != null) {
-      await _closeSession(created);
+    final Future<T>? pendingStart = _starting;
+    if (pendingStart != null && _session == null) {
+      // Unready startup cleanup: swallow errors from an abandoned start task.
+      try {
+        await (timeout != null ? pendingStart.timeout(timeout) : pendingStart);
+      } on TimeoutException {
+        // Best-effort bounded wait for unready startup.
+      } catch (_) {
+        // Absorb startup cancellation/errors when closing an unready session.
+      }
     }
-    _session = null;
+    final T? created = _session;
+    try {
+      if (created != null && _closeSession != null) {
+        final Future<void> closing = _closeSession(created);
+        await (timeout != null ? closing.timeout(timeout) : closing);
+      }
+    } finally {
+      _session = null;
+    }
   }
 }

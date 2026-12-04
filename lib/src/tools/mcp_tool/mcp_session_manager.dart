@@ -548,6 +548,16 @@ class McpSessionManager {
     return result;
   }
 
+  /// Returns `true` when [connectionParams] uses an `https://` remote MCP
+  /// endpoint eligible for client-certificate mTLS transport.
+  static bool shouldUseMtlsForConnection(McpConnectionParams connectionParams) {
+    if (connectionParams is! StreamableHTTPConnectionParams) {
+      return false;
+    }
+    final Uri? parsed = Uri.tryParse(connectionParams.url.trim());
+    return parsed != null && parsed.scheme.toLowerCase() == 'https';
+  }
+
   static const Set<String> _trackingHeaderNames = <String>{
     'user-agent',
     'x-goog-api-client',
