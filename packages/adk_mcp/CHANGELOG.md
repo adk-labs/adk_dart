@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.4
+
+- Release version sync for `2026.12.4` (`adk-python` `v2.16.0`).
+
 ## 2026.12.3
 
 - Added `example/example.dart` demonstrating `McpRemoteClient` usage.

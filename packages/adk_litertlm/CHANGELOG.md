@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.4
+
+- Updated `adk_dart` dependency to `^2026.12.4` (`adk-python` `v2.16.0`).
+
 ## 2026.12.3
 
 - Migrated to pure-Dart `litertlm_dart` (`>=0.20.0 <0.20.1`).

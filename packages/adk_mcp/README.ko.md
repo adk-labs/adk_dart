@@ -42,7 +42,7 @@ dart pub add adk_mcp
 
 ```yaml
 dependencies:
-  adk_mcp: ^2026.12.3
+  adk_mcp: ^2026.12.4
 ```
 
 ## 참고

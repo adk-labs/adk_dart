@@ -17,6 +17,10 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.4 (`adk-python` `v2.16.0` Parity Sync, `36873b39e..84e103b79`)**:
+  - **Telemetry & Workflow**: Stamped `gcp.vertex.agent.invocation_id` on workflow/node OpenTelemetry spans; cleared failed attempt state (`state.route = null` and failed `completed`/`sequence` replay entries) on workflow resume.
+  - **Evaluation & Models**: Added Unicode character-level fallback in `_UnicodeAwareTokenizer` for unspaced scripts (Thai/Lao/Khmer/Myanmar), tightened LLM-as-a-judge verdict parsing (`_extractLabelValue`, `parseCritique`), and hardened Gemini Interactions streaming (`InteractionsStreamState.hasParseError`) against malformed or non-object function-call arguments.
+  - **GroundingPlugin, BQAA & MCP**: Added session/turn scoped facts (`FactScope`, `registerFact`, `deleteFact`, `clearFacts`) and `agentNames` filtering to `GroundingPlugin`; updated BigQuery Agent Analytics eval SQL (`content_text_summary`, paired `transfer_to_agent` `function_response`, case-insensitive schema matching, write retry hardening); restricted MCP mTLS to HTTPS URLs (`shouldUseMtlsForConnection`) and guarded `SessionContext.close({Duration? timeout})`.
 - **2026.12.3 (Web/WASM, Pure-Dart Runtime & `flutter_adk` Migration)**:
   - **Web & WASM Compatibility (`adk_core.dart`)**: Replaced `dart:io` usage across `adk_core.dart`, evaluation models, telemetry, and platform helpers with conditional `_io.dart` / `_stub.dart` exports and `package:http` transport (`dart compile wasm` clean).
   - **Pure-Dart Runtime & Cloud Clients**: Migrated `adk_litertlm` to pure-Dart `litertlm_dart` (no Flutter dependency); added `HttpA2aClient` & `DefaultA2aClientFactory` (HTTP JSON-RPC 2.0 `message/send` + SSE `message/stream`, VM/Web split), `GoogleCloudSpeechRestRecognizer` (`AudioTranscriber.withGoogleCloudSpeech`), `HttpGkeApiClient` (Kubernetes ConfigMap/Job/Pod logs REST), `RestVertexAiRagClient.uploadFile` (`multipart/related`), pure-Dart GCS V4 Signed URL (`generateGcsV4SignedUrl` / `RsaPrivateKey` + IAM `signBlob` fallback), Google Maps regional Secret Manager REST + `http.Client` injection, `FunctionTool` VM conditional reflection schema inference & mixed-parameter invocation, and `adk run` / `adk web` Dart `agent.dart` execution bridge.
@@ -59,7 +63,7 @@ developer ergonomics.
 
 ADK Dart is intended to behave like `adk-python` while using Dart-native
 types, async streams, package structure, and platform constraints. The current
-release baseline tracks `adk-python` `2.15.1`.
+release baseline tracks `adk-python` `2.16.0`.
 
 Status legend:
 
@@ -69,7 +73,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.3`; exported ADK baseline is `2.15.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.4`; exported ADK baseline is `2.16.0`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -261,9 +265,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.3
+  adk_dart: ^2026.12.4
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.3
+  # adk: ^2026.12.4
 ```
 
 If you prefer a shorter import path, use the facade package:

@@ -135,7 +135,7 @@ description: |
     });
 
     test('version constant matches python baseline', () {
-      expect(adkVersion, '2.15.1');
+      expect(adkVersion, '2.16.0');
     });
   });
 }

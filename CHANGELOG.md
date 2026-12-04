@@ -1,3 +1,24 @@
+## 2026.12.4
+
+- **Upstream sync baseline (2026-12-04)**:
+  - Ported upstream `adk-python` `v2.16.0` (`36873b39e..84e103b79`, 15 commits); `adk-web` remains at `v1.0.8` (`4b7d11542`, no new upstream commits).
+  - Bumped `adkVersion` to `'2.16.0'`, aligned `adk_mcp` dependency to `^2026.12.4`, and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.4`.
+- **Telemetry & Workflow**:
+  - Stamped `gcp.vertex.agent.invocation_id` on workflow/node OpenTelemetry spans (`lib/src/telemetry/node_tracing.dart`, re-exported via `lib/src/telemetry/_instrumentation.dart`).
+  - Cleared failed attempt results on workflow resume (`state.route = null` on direct errors in `lib/src/workflow/workflow_execution_helpers.dart`, and evicting failed `completed`/`sequence` entries gated on `eventPathBuilder == childPath` in `lib/src/workflow/replay_manager.dart`).
+- **Evaluation & Models**:
+  - Fixed ROUGE-1 tokenization for unspaced scripts (Thai, Lao, Khmer, Myanmar) via Unicode character-level fallback in `_UnicodeAwareTokenizer.tokenize` (`lib/src/evaluation/final_response_match_v1.dart`).
+  - Tightened LLM-as-a-judge verdict parsing (`_extractLabelValue`, `parseCritique`) to support `Verdict`/`Valid`/`Invalid` headers, markdown bold/italic formatting, and last-match extraction (`lib/src/evaluation/final_response_match_v2.dart`).
+  - Hardened Gemini Interactions streaming against malformed or non-object streamed function-call JSON arguments via `InteractionsStreamState.hasParseError` (`lib/src/models/interactions_utils.dart`).
+- **Integrations (`GroundingPlugin`)**:
+  - Added session/turn scoped facts (`FactScope`, `_FactStore`, `registerFact`, `deleteFact`, `clearFacts`) and `agentNames` filtering to `GroundingPlugin` (`lib/src/integrations/discovery_engine/`).
+- **Plugins (BigQuery Agent Analytics) & MCP**:
+  - Updated BQAA eval SQL (`lib/src/plugins/_bigquery_agent_analytics_eval_sql.dart`) with `content_text_summary`, inline sentinel filtering, `AGENT_TRANSFER` ordering (`event_seq = 4`), and paired empty `transfer_to_agent` `function_response` via `ARRAY_CONCAT_AGG`.
+  - Added case-insensitive schema field comparison/merging (`schemaFieldsMatch`, `mergeSchemaFields`) and write retry/error logging hardening (`409`/`429`/`500`/`503`/`504`, `TimeoutException`, `runtimeType`) in `lib/src/plugins/bigquery_agent_analytics_models.dart` and `bigquery_agent_analytics_plugin.dart`.
+  - Restricted MCP mTLS to HTTPS URLs (`McpSessionManager.shouldUseMtlsForConnection`) and guarded `SessionContext.close({Duration? timeout})` against hanging or failing teardown.
+- **Tests**:
+  - Added `test/upstream_dec04_v2_16_parity_test.dart` covering all `v2.16.0` parity units.
+
 ## 2026.12.3
 
 - **Packaging & pub.dev fixes**:

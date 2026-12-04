@@ -6,7 +6,7 @@
 
 ## 最新アップデート
 
-- **2026.12.3 同期**: `adk_dart ^2026.12.3`、`adk_mcp ^2026.12.3`（`adk-python` `30737fa45..36873b39e`、`adk-web` `v1.0.8` / `4b7d11542`）に準拠し、`adk run` / `adk web` 向け Dart `agent.dart` 実行ブリッジと Gemini 4 デフォルトテンプレートを追加。
+- **2026.12.4 同期**: `adk_dart ^2026.12.4`、`adk_mcp ^2026.12.4`（`adk-python` `v2.16.0` / `36873b39e..84e103b79`、`adk-web` `v1.0.8` / `4b7d11542`）に準拠し、`adk run` / `adk web` 向け Dart `agent.dart` 実行ブリッジと Gemini 4 デフォルトテンプレートを同梱。
 
 ## 役割
 
@@ -67,7 +67,7 @@ dart pub add adk
 
 ```yaml
 dependencies:
-  adk: ^2026.12.3
+  adk: ^2026.12.4
 ```
 
 ## Links

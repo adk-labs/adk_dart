@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.4
+
+- Updated `adk_dart` dependency to `^2026.12.4` (`adk-python` `v2.16.0`).
+
 ## 2026.12.3
 
 - Migrated from deprecated `package:flutter/material.dart` to `package:material_ui/material_ui.dart` (`^1.12.0`, Dart `^3.13.0`, Flutter `>=3.47.0`).

@@ -14,6 +14,10 @@ ADK Dartは、モジュール型ランタイムプリミティブ、ツールオ
 
 ## 最新アップデート
 
+- **2026.12.4 (`adk-python` `v2.16.0` パリティ同期, `36873b39e..84e103b79`)**:
+  - **テレメトリ & ワークフロー**: ワークフロー/ノードの OpenTelemetry スパンに `gcp.vertex.agent.invocation_id` を記録；ワークフロー再開時に失敗した試行状態（`state.route = null` および失敗した `completed`/`sequence` リプレイエントリ）をクリア。
+  - **評価 & モデル**: 分かち書きのないスクリプト（タイ語/ラオ語/クメール語/ミャンマー語）向けに `_UnicodeAwareTokenizer` の Unicode 文字単位フォールバックを追加、LLM-as-a-judge 判定パース（`_extractLabelValue`、`parseCritique`）を強化、Gemini Interactions ストリーミングの不正な関数呼び出し引数をガード（`InteractionsStreamState.hasParseError`）。
+  - **GroundingPlugin、BQAA & MCP**: `GroundingPlugin` にセッション/ターンスコープのファクト（`FactScope`、`registerFact`、`deleteFact`、`clearFacts`）と `agentNames` フィルタを追加；BigQuery Agent Analytics 評価 SQL（`content_text_summary`、ペア化された `transfer_to_agent` `function_response`、大文字小文字を区別しないスキーマ照合、書き込みリトライ強化）を更新；MCP mTLS を HTTPS URL に制限（`shouldUseMtlsForConnection`）し `SessionContext.close({Duration? timeout})` を保護。
 - **2026.12.3 (Web/WASM, Pure-Dart ランタイム & `flutter_adk` 移行)**:
   - **Web & WASM 対応 (`adk_core.dart`)**: `adk_core.dart`、評価モデル、テレメトリ、プラットフォームヘルパーの `dart:io` 依存を条件付き `_io.dart` / `_stub.dart` エクスポートと `package:http` に置き換え（`dart compile wasm` 対応）。
   - **Pure-Dart ランタイム & クラウドクライアント**: `adk_litertlm` を Pure-Dart `litertlm_dart`（Flutter 非依存）へ移行；`HttpA2aClient` & `DefaultA2aClientFactory`（HTTP JSON-RPC 2.0 `message/send` + SSE `message/stream`、VM/Web 分離）、`GoogleCloudSpeechRestRecognizer`（`AudioTranscriber.withGoogleCloudSpeech`）、`HttpGkeApiClient`（Kubernetes ConfigMap/Job/Pod ログ REST）、`RestVertexAiRagClient.uploadFile`（`multipart/related`）、Pure-Dart GCS V4 Signed URL（`generateGcsV4SignedUrl` / `RsaPrivateKey` + IAM `signBlob` フォールバック）、Google Maps リージョナル Secret Manager REST + `http.Client` 注入、`FunctionTool` VM 条件付きリフレクションスキーマ推論、`adk run` / `adk web` Dart `agent.dart` 実行ブリッジを実装。
@@ -36,7 +40,7 @@ ADK Dartは、モジュール型ランタイムプリミティブ、ツールオ
 
 ## ADK Python 互換性ステータス
 
-ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<Event>`）、パッケージ構造、プラットフォーム制約を尊重しながら、`adk-python`と同様に動作するように設計されています。現在のリリースベースラインは`adk-python` `2.15.1`に準拠しています。
+ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<Event>`）、パッケージ構造、プラットフォーム制約を尊重しながら、`adk-python`と同様に動作するように設計されています。現在のリリースベースラインは`adk-python` `2.16.0`に準拠しています。
 
 ステータス凡例:
 
@@ -46,7 +50,7 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 
 | `adk-python` 領域 | Dart ステータス | Dart 実装 API およびインターフェース | 備考 |
 | --- | --- | --- | --- |
-| パッケージ/バージョン基準 | ✅ | `adkVersion`, パッケージバージョン | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 最新(`2026.12.3`)アライメント完了; ADK基準は `2.15.1`。 |
+| パッケージ/バージョン基準 | ✅ | `adkVersion`, パッケージバージョン | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 最新(`2026.12.4`)アライメント完了; ADK基準は `2.16.0`。 |
 | エージェントおよびランナー | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | 呼び出し、フォールバック、セッションロールバック/リワインド（Rewind）、セッション状態、コールバック、Agent Transfer実装完了。 |
 | LLM フロープロセッサ | ✅ | `flows/llm_flows` 配下の要求/応答プロセッサ | 指示、ID、コンテンツ、トークンコンパクション、コンテキストキャッシュ、コード実行、出力スキーマ、ツール確認（HITL）、エージェント移行。 |
 | ワークフローランタイム | ✅ | `Workflow`, `BaseNode`, 関数/ツール/LLMノード, `NodeTool`, ジョイン, ルーティング, 動的ノード, リプレイ | リトライ、タイムアウト、入力要求/HITL、並列ワーカー、ワークフローリプレイおよび状態復元 (State Restoration)、グラフシリアライズ、DOT可視化。 |
@@ -122,9 +126,9 @@ dart pub add adk_dart
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.3
+  adk_dart: ^2026.12.4
   # または統合CLIファサードパッケージ:
-  # adk: ^2026.12.3
+  # adk: ^2026.12.4
 ```
 
 短いimportパッケージ（`adk`）を使用する場合:
