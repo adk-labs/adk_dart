@@ -1,70 +1,100 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-03
+- Date (UTC): 2026-12-04
 - Source: `google/adk-go`
-- Latest SHA: `b7491dac1f7b73f57224297198669759ffcb4685`
-- Previous SHA: `51d57ab694fedbef0a86ef81ab40de91d373db46`
+- Latest SHA: `ba8e3db31a9cf81f69c8d8969671a528423eefd9`
+- Previous SHA: `b7491dac1f7b73f57224297198669759ffcb4685`
 
 ## Summary
 
-- New commits: 7
+- New commits: 19
 
 ## Commits
 
-- [b7491da](https://github.com/google/adk-go/commit/b7491dac1f7b73f57224297198669759ffcb4685) test(anthropicmodel): trim key-order tests to what pins the fix (#2695) (wolo, 2026-12-03)
-- [b046b62](https://github.com/google/adk-go/commit/b046b629f1994cafd63fd5067c953c7f47773ed9) feat(telemetry): resolve gen_ai.provider.name from the model (#2761) (argaj, 2026-12-03)
-- [bd5c6e6](https://github.com/google/adk-go/commit/bd5c6e6f3f351c0cc51acc07f0fbe6141957e4cd) fix(agentengine): require user_id on session and query methods (#2770) (ocharrez, 2026-12-03)
-- [4550311](https://github.com/google/adk-go/commit/45503112d243a08ed1161b9d344d7601bdaeb2b6) chore: add typegen markers to session, model and toolconfirmation types (#2727) (Matthew Tang, 2026-12-02)
-- [086cc11](https://github.com/google/adk-go/commit/086cc113b8cb7fab8f4fe5f285bfdbb0d899b2f8) feat(agentanalytics): require adk/v2 v2.9.0 and adopt plugin.FromContext (#2758) (Haiyuan Cao, 2026-12-02)
-- [736713e](https://github.com/google/adk-go/commit/736713ee1bd80d8846e04a9e848b865e53e0a920) fix(adkrest): stamp a timestamp on create-session events sent without one (#2387) (msteiner-google, 2026-12-02)
-- [db3673f](https://github.com/google/adk-go/commit/db3673f308dd834a51b5b7b204585686c3045a63) fix(toolsearch): keep search from ending the turn (#1946) (Leon Lei, 2026-12-02)
+- [ba8e3db](https://github.com/google/adk-go/commit/ba8e3db31a9cf81f69c8d8969671a528423eefd9) fix(mcptoolset): show the body of a 401 or 403 response to the model (#2713) (João Westerberg, 2026-12-04)
+- [df7f02d](https://github.com/google/adk-go/commit/df7f02ddbb91a79305d1b8b2e08b9dab04bdd476) fix(adka2a)!: take the ADK user ID only from an authenticated A2A caller (#2766) (Tejaswi Suresh, 2026-12-04)
+- [657024a](https://github.com/google/adk-go/commit/657024af08f9d43928ebdfce22352e08ce0a620c) fix(skilltoolset): reject symlinks in skill resource paths (#1776) (zahra, 2026-12-04)
+- [8aa22e4](https://github.com/google/adk-go/commit/8aa22e4e638e260b15fa49acd3bf75db10e98312) fix(sqlitememory): normalize Python content during search (#2593) (wangshun, 2026-12-04)
+- [ca97c13](https://github.com/google/adk-go/commit/ca97c1394ebc11ea10d4ed7c8a2faf0bb9cd14ac) fix(workflow): normalize dependentRequired property order in canonical schema JSON (#2731) (噜噜, 2026-12-04)
+- [5e164dd](https://github.com/google/adk-go/commit/5e164dd7a7243e3beb06c0954b31bc4267fa1dfa) fix(remoteagent): use configured UUID provider for A2A message ID (#2496) (Harsh Arora, 2026-12-04)
+- [6b69042](https://github.com/google/adk-go/commit/6b69042c2a7a2835d5923d37323ba18e98fd649f) fix(agentanalytics): keep a second worker under its launcher (#2552) (wangshun, 2026-12-04)
+- [dee1a0d](https://github.com/google/adk-go/commit/dee1a0dc0e64b247d026f248b191cd02028b5100) fix(llminternal): copy time.Time by value when cloning a config (#2586) (Anton Chernov, 2026-12-04)
+- [f01c9ff](https://github.com/google/adk-go/commit/f01c9ffdaf7e4cffef158a9c185c07eb6606d610) fix(configurable): omit raw values from MCP config errors (#2594) (ktsoator, 2026-12-04)
+- [33587c7](https://github.com/google/adk-go/commit/33587c74970ec76cbb7a3fc696e8d77f351891b9) fix(anthropicmodel): keep only latest thinking when merging assistant turns (#1997) (NingLin Liu, 2026-12-04)
+- [fd82b3d](https://github.com/google/adk-go/commit/fd82b3d88a2479c042d7d505ca0c4676ab098f0a) feat(tool/bigquerytoolset): add write mode and KMS key (#2449) (Gangavarapu Vivek, 2026-12-04)
+- [9113a92](https://github.com/google/adk-go/commit/9113a92d67e90caefdf0f854e07dbb0077e9d3ce) fix(apigee): report the proxy's Google backend (#2590) (Gangavarapu Vivek, 2026-12-04)
+- [179139b](https://github.com/google/adk-go/commit/179139bd9ba8fe66284aa2542dcd547a5b70c83a) fix(anthropicmodel): replay empty-text thinking blocks as thinking, not redacted_thinking (#2488) (Hafiar, 2026-12-04)
+- [a65fcd6](https://github.com/google/adk-go/commit/a65fcd67fbf8e909c0a2abb036ca72363c98583f) fix(session): apply After before NumRecentEvents in in-memory Get (#2514) (rishabh, 2026-12-04)
+- [6efbcf2](https://github.com/google/adk-go/commit/6efbcf27df716ee7cdea4100ae7ffc6e55ba21c9) fix(adka2a): collect long-running calls only from complete events (#2584) (Karthik Thota, 2026-12-04)
+- [f526ae7](https://github.com/google/adk-go/commit/f526ae7f189ad134f570a603ea1c22ca2a3c840e) fix(workflow): keep tool panic text out of run errors (#2187) (PratikDhanave, 2026-12-04)
+- [027a3f5](https://github.com/google/adk-go/commit/027a3f53973af8e695985677902662580e952a2a) fix(model/anthropicmodel): mark failed tool calls as is_error in tool_result (#2441) (Karthik Thota, 2026-12-04)
+- [95086b3](https://github.com/google/adk-go/commit/95086b3656383f5a22b03f47e2c2eef103ef5558) fix(llminternal): run the tool callbacks for streaming tools (#2485) (Sandeep Vijayarao, 2026-12-04)
+- [f28d6cf](https://github.com/google/adk-go/commit/f28d6cff60f436297043782471b14ccc07aa93eb) fix(llminternal): close a streamed function call on its end chunk (#2462) (Payal Lenka, 2026-12-04)
 
 ## Changed Files
 
-- `M	exp/fallbackmodel/fallbackmodel.go`
-- `M	exp/fallbackmodel/fallbackmodel_test.go`
+- `M	agent/llmagent/llmagent_test.go`
+- `M	agent/remoteagent/v2/a2a_agent.go`
+- `M	agent/remoteagent/v2/a2a_agent_run_processor.go`
+- `M	agent/remoteagent/v2/a2a_agent_run_processor_test.go`
+- `M	agent/remoteagent/v2/utils_test.go`
+- `M	client/agentengine/jsonl.go`
+- `M	internal/configurable/configurable_utils.go`
+- `M	internal/configurable/configurable_utils_test.go`
+- `A	internal/genaijson/content.go`
 - `M	internal/llminternal/base_flow.go`
-- `M	internal/llminternal/base_flow_telemetry_test.go`
-- `M	internal/telemetry/experimental_semconv.go`
-- `A	internal/telemetry/genaiprovider/genaiprovider.go`
-- `A	internal/telemetry/genaiprovider/resolve.go`
-- `A	internal/telemetry/genaiprovider/resolve_test.go`
-- `M	internal/telemetry/inference.go`
-- `D	internal/telemetry/inference_test.go`
-- `M	internal/telemetry/logger.go`
-- `M	internal/telemetry/logger_test.go`
-- `M	internal/telemetry/telemetry.go`
-- `M	model/anthropicmodel/anthropicmodel.go`
-- `D	model/anthropicmodel/tools_bench_test.go`
-- `M	model/anthropicmodel/tools_test.go`
-- `M	model/llm.go`
-- `M	model/openaimodel/internal/completions/model.go`
-- `M	model/openaimodel/internal/responses/model.go`
-- `M	model/openaimodel/openaimodel.go`
-- `M	model/openaimodel/openaimodel_test.go`
-- `M	plugin/agentanalytics/bigquery_agent_analytics_plugin_test.go`
-- `M	plugin/agentanalytics/doc.go`
-- `M	plugin/agentanalytics/doc_test.go`
-- `M	plugin/agentanalytics/events_test.go`
-- `M	plugin/agentanalytics/go.mod`
-- `M	plugin/agentanalytics/go.sum`
+- `M	internal/llminternal/basic_processor.go`
+- `M	internal/llminternal/clone_test.go`
+- `M	internal/llminternal/copy_equivalence_test.go`
+- `M	internal/llminternal/stream_aggregator.go`
+- `M	internal/llminternal/stream_aggregator_test.go`
+- `M	internal/llminternal/streaming_tool_test.go`
+- `M	internal/telemetry/node_tracing.go`
+- `M	internal/telemetry/telemetry_test.go`
+- `M	internal/toolinternal/tool.go`
+- `M	internal/toolinternal/tool_test.go`
+- `M	internal/utils/schema_canonical.go`
+- `A	internal/utils/schema_dependency_test.go`
+- `M	memory/sqlitememory/search.go`
+- `M	memory/sqlitememory/search_test.go`
+- `M	model/anthropicmodel/anthropicmodel_test.go`
+- `M	model/anthropicmodel/doc.go`
+- `M	model/anthropicmodel/request.go`
+- `M	model/anthropicmodel/response.go`
+- `A	model/anthropicmodel/tool_result_is_error_test.go`
+- `M	model/apigee/apigee.go`
+- `M	model/apigee/apigee_test.go`
+- `M	model/gemini/context_cache.go`
+- `M	model/gemini/context_cache_test.go`
+- `M	model/gemini/gemini.go`
+- `M	model/gemini/gemini_test.go`
 - `M	plugin/agentanalytics/trace_manager.go`
 - `M	plugin/agentanalytics/trace_manager_test.go`
-- `M	server/adkrest/controllers/sessions.go`
-- `M	server/adkrest/controllers/sessions_test.go`
-- `M	server/adkrest/sessions_integration_test.go`
-- `M	server/agentengine/controllers/agent_engine.go`
-- `A	server/agentengine/controllers/agent_engine_test.go`
-- `M	server/agentengine/controllers/method/create_session.go`
-- `M	server/agentengine/controllers/method/delete_session.go`
-- `M	server/agentengine/controllers/method/get_session.go`
-- `M	server/agentengine/controllers/method/list_sessions.go`
-- `M	server/agentengine/controllers/method/method.go`
-- `M	server/agentengine/controllers/method/stream_query.go`
-- `M	server/agentengine/controllers/method/streaming_agent_run_with_events.go`
-- `A	server/agentengine/controllers/method/user_id_test.go`
-- `A	server/agentengine/internal/helper/errors.go`
-- `M	session/session.go`
-- `M	tool/toolconfirmation/tool_confirmation.go`
-- `M	tool/toolsearch/toolsearch.go`
-- `M	tool/toolsearch/toolsearch_test.go`
+- `M	server/adka2a/v2/executor_context.go`
+- `M	server/adka2a/v2/input_required.go`
+- `M	server/adka2a/v2/metadata.go`
+- `M	server/adka2a/v2/processor_test.go`
+- `A	server/adka2a/v2/user_id_test.go`
+- `M	session/inmemory.go`
+- `M	session/inmemory_internal_test.go`
+- `M	session/inmemory_test.go`
+- `A	session/vertexai/part_metadata_persistence_test.go`
+- `M	session/vertexai/vertexai_client.go`
+- `M	tool/bigquerytoolset/config.go`
+- `A	tool/bigquerytoolset/descriptions/execute_sql_write_mode.txt`
+- `M	tool/bigquerytoolset/doc.go`
+- `M	tool/bigquerytoolset/query.go`
+- `M	tool/bigquerytoolset/query_test.go`
+- `M	tool/bigquerytoolset/toolset.go`
+- `M	tool/mcptoolset/client.go`
+- `A	tool/mcptoolset/httpstatus.go`
+- `A	tool/mcptoolset/httpstatus_test.go`
+- `M	tool/mcptoolset/set.go`
+- `M	tool/mcptoolset/transport_config_test.go`
+- `M	tool/skilltoolset/skill/filesystem_source.go`
+- `M	tool/skilltoolset/skill/filesystem_source_test.go`
+- `M	workflow/node_span.go`
+- `M	workflow/scheduler.go`
+- `M	workflow/scheduler_test.go`
+- `M	workflow/tool_node.go`
+- `M	workflow/tool_node_test.go`
