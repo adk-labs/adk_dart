@@ -8,6 +8,12 @@ import '_hallucination.dart';
 import 'metrics.dart';
 import 'tracing.dart';
 
+export 'node_tracing.dart'
+    show
+        gcpVertexAgentInvocationId,
+        setCurrentWorkflowInvocationId,
+        setInvocationId;
+
 /// Zone key for active [ToolScope].
 final Object _toolScopeZoneKey = Object();
 

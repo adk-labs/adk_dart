@@ -13,10 +13,40 @@ const String genAiWorkflowNested = 'gen_ai.workflow.nested';
 const String gcpVertexAgentAssociatedEventIds =
     'gcp.vertex.agent.associated_event_ids';
 
+/// Span attribute recording the ADK invocation ID on workflow/node spans.
+const String gcpVertexAgentInvocationId = 'gcp.vertex.agent.invocation_id';
+
 final Object _inWorkflowZoneKey = Object();
+final Object _workflowSpanZoneKey = Object();
 
 /// Whether execution is currently inside an active workflow span.
 bool isInsideWorkflowSpan() => Zone.current[_inWorkflowZoneKey] == true;
+
+/// Stamps [invocationId] on [span] when non-empty.
+void setInvocationId(TraceSpanRecord? span, String invocationId) {
+  if (span == null || invocationId.isEmpty) {
+    return;
+  }
+  span.setAttribute(gcpVertexAgentInvocationId, invocationId);
+}
+
+/// Stamps [invocationId] on the active workflow span in the current Zone, if
+/// the active tracer span belongs to that workflow scope.
+void setCurrentWorkflowInvocationId(String invocationId) {
+  if (invocationId.isEmpty) {
+    return;
+  }
+  final TraceSpanRecord? workflowSpan =
+      Zone.current[_workflowSpanZoneKey] as TraceSpanRecord?;
+  if (workflowSpan == null) {
+    return;
+  }
+  final TraceSpanRecord? current = tracer.currentSpan;
+  if (current != null && !identical(current, workflowSpan)) {
+    return;
+  }
+  workflowSpan.setAttribute(gcpVertexAgentInvocationId, invocationId);
+}
 
 /// Attaches [associatedEventIds] to [span] when non-empty.
 void maybeSetAssociatedEvents(
@@ -37,6 +67,7 @@ void maybeSetAssociatedEvents(
 Future<T> startAsCurrentNodeSpan<T>(
   String nodeName,
   Future<T> Function(TraceSpanRecord span) run, {
+  String? invocationId,
   List<String>? associatedEventIds,
   Map<String, Object?>? attributes,
   AdkMetricsRecorder? recorder,
@@ -53,6 +84,9 @@ Future<T> startAsCurrentNodeSpan<T>(
       if (nodeName.isNotEmpty) {
         span.setAttribute('gen_ai.workflow.name', nodeName);
       }
+      if (invocationId != null && invocationId.isNotEmpty) {
+        span.setAttribute(gcpVertexAgentInvocationId, invocationId);
+      }
       if (nested) {
         span.setAttribute(genAiWorkflowNested, true);
       }
@@ -64,7 +98,10 @@ Future<T> startAsCurrentNodeSpan<T>(
       }
       return await runZoned<Future<T>>(
         () => run(span),
-        zoneValues: <Object?, Object?>{_inWorkflowZoneKey: true},
+        zoneValues: <Object?, Object?>{
+          _inWorkflowZoneKey: true,
+          _workflowSpanZoneKey: span,
+        },
       );
     });
   } catch (error) {

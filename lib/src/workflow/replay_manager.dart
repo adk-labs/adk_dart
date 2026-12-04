@@ -381,7 +381,8 @@ class ReplayManager {
           }
         }
         if (event.errorCode != null && !hasResult && !isInterrupt) {
-          if (sequence.contains(segment) && !completed.contains(segment)) {
+          if (eventPathBuilder == childPath) {
+            completed.remove(segment);
             sequence.remove(segment);
           }
           continue;

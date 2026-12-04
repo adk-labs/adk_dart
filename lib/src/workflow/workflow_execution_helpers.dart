@@ -974,6 +974,7 @@ WorkflowResult _workflowResultFromEvents(
     } else if (hasError) {
       state.status = NodeStatus.failed;
       state.error = event.errorMessage ?? event.errorCode;
+      state.route = null;
       outputs.remove(owner.key);
       resumedWaitingNodes.remove(owner.key);
     }
