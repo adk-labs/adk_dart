@@ -789,6 +789,9 @@ class InteractionsStreamState {
 
   /// Latest usage metadata reported by `step.delta` events.
   Map<String, Object?>? totalUsage;
+
+  /// Whether a streamed function-call argument parse error occurred.
+  bool hasParseError = false;
 }
 
 Part? _resolveStreamingFunctionCallPart(
@@ -814,6 +817,10 @@ LlmResponse? convertInteractionEventToLlmResponse(
   Map<int, Part>? fcPartsByIndex,
   InteractionsStreamState? streamState,
 }) {
+  if (streamState?.hasParseError == true) {
+    return null;
+  }
+
   final List<Part> targetParts = streamState?.parts ?? aggregatedParts;
   final Map<int, Part>? targetFcMap =
       streamState?.fcPartsByIndex ?? fcPartsByIndex;
@@ -1020,17 +1027,27 @@ LlmResponse? convertInteractionEventToLlmResponse(
             .join();
         Map<String, dynamic> args = <String, dynamic>{};
         if (argStr.isNotEmpty) {
+          String? parseError;
           try {
             final Object? decoded = jsonDecode(argStr);
             if (decoded is Map) {
               args = Map<String, dynamic>.from(decoded);
+            } else {
+              parseError =
+                  'expected JSON object, got ${decoded.runtimeType}';
             }
           } catch (e) {
+            parseError = '$e';
+          }
+          if (parseError != null) {
             developer.log(
-              'Failed to parse function call args: $e. arg_str: $argStr',
+              'Failed to parse function call args: $parseError. arg_str: $argStr',
             );
-            fc.args = args;
-            fc.partialArgs = null;
+            targetParts.removeWhere((Part p) => identical(p, targetPart));
+            targetFcMap?.removeWhere(
+              (int _, Part p) => identical(p, targetPart),
+            );
+            streamState?.hasParseError = true;
             return LlmResponse(
               modelVersion: fallbackModelVersion,
               errorCode: 'JSON_PARSE_ERROR',

@@ -155,12 +155,17 @@ class _UnicodeAwareTokenizer {
   List<String> tokenize(String text) {
     final String normalized = unorm.nfkc(text).toLowerCase();
     final StringBuffer buffer = StringBuffer();
+    bool prevWasNonSpaced = false;
     for (final int rune in normalized.runes) {
       final String char = String.fromCharCode(rune);
-      if (_isCjk(rune)) {
+      if (!_isWordChar(char)) {
+        buffer.write(' ');
+        prevWasNonSpaced = false;
+      } else if (_isCjk(rune)) {
         buffer.write(' ');
         buffer.write(char);
         buffer.write(' ');
+        prevWasNonSpaced = false;
       } else if (_isNonSpacedScript(rune)) {
         if (_isCombiningMark(char)) {
           buffer.write(char);
@@ -168,10 +173,15 @@ class _UnicodeAwareTokenizer {
           buffer.write(' ');
           buffer.write(char);
         }
-      } else if (_isWordChar(char)) {
-        buffer.write(char);
+        prevWasNonSpaced = true;
       } else {
-        buffer.write(' ');
+        if (!_isCombiningMark(char) && prevWasNonSpaced) {
+          // A cluster only gets a space before it, so a letter or digit of
+          // another script would otherwise join the cluster it follows.
+          buffer.write(' ');
+        }
+        buffer.write(char);
+        prevWasNonSpaced = false;
       }
     }
 

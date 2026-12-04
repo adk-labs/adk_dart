@@ -52,56 +52,69 @@ The answer should be a json alone which follows the json structure below:
 Answer with assertiveness:
 ''';
 
+const Set<String> _validKeyInvalidLabels = <String>{
+  'invalid',
+  'almost',
+  'false',
+  'partially',
+  'partially valid',
+  'partially_valid',
+  'partially-valid',
+};
+const Set<String> _validKeyValidLabels = <String>{'valid', 'true'};
+const Set<String> _invalidKeyInvalidLabels = <String>{
+  'invalid',
+  'almost',
+  'true',
+  'partially',
+  'partially valid',
+  'partially_valid',
+  'partially-valid',
+};
+const Set<String> _invalidKeyValidLabels = <String>{'valid', 'false'};
+
+String? _extractLabelValue(String response, String key) {
+  final RegExp pattern = RegExp(
+    '"${RegExp.escape(key)}":\\s*\\[?\\s*(?:"([^"]*)"|([^"\\]\\s,}]+))\\s*\\]?\\s*[,\\n}]',
+  );
+  final RegExpMatch? match = pattern.firstMatch(response);
+  if (match == null) {
+    return null;
+  }
+  final String raw = match.group(1) ?? match.group(2) ?? '';
+  return raw.trim().toLowerCase();
+}
+
 /// The normalized [Label] extracted from auto-rater [response] text.
 ///
 /// Returns [Label.notFound] when no recognized validity label is present.
 Label parseCritique(String response) {
-  final RegExp labelValidExp = RegExp(
-    r'"is_the_agent_response_valid"\s*:\s*\[*\s*"?([^"\],\n\}]+)"?\s*\]*',
-    caseSensitive: false,
-    multiLine: true,
+  final String? validValue = _extractLabelValue(
+    response,
+    'is_the_agent_response_valid',
   );
-  final RegExp labelInvalidExp = RegExp(
-    r'"is_the_agent_response_invalid"\s*:\s*\[*\s*"?([^"\],\n\}]+)"?\s*\]*',
-    caseSensitive: false,
-    multiLine: true,
-  );
-
-  final RegExpMatch? validMatch = labelValidExp.firstMatch(response);
-  if (validMatch != null) {
-    final String label = (validMatch.group(1) ?? '').trim().toLowerCase();
-    if (label == Label.valid.value || label == Label.trueLabel.value) {
-      return Label.valid;
-    }
-    if (label == Label.invalid.value ||
-        label == Label.falseLabel.value ||
-        label == Label.almost.value ||
-        label == 'partially' ||
-        label == 'partially valid' ||
-        label == 'partially_valid') {
+  if (validValue != null) {
+    if (_validKeyInvalidLabels.contains(validValue)) {
       return Label.invalid;
     }
-    return Label.notFound;
+    if (_validKeyValidLabels.contains(validValue)) {
+      return Label.valid;
+    }
   }
 
-  final RegExpMatch? invalidMatch = labelInvalidExp.firstMatch(response);
-  if (invalidMatch != null) {
-    final String label = (invalidMatch.group(1) ?? '')
-        .trim()
-        .replaceAll(RegExp(r'[,}]+$'), '')
-        .toLowerCase();
-    if (label == Label.invalid.value ||
-        label == Label.almost.value ||
-        label == Label.trueLabel.value ||
-        label == 'partially' ||
-        label == 'partially valid' ||
-        label == 'partially_valid') {
+  // Fall back to the alternate key when the primary key is absent or holds an
+  // unrecognized value.
+  final String? invalidValue = _extractLabelValue(
+    response,
+    'is_the_agent_response_invalid',
+  );
+  if (invalidValue != null) {
+    if (_invalidKeyInvalidLabels.contains(invalidValue)) {
       return Label.invalid;
     }
-    if (label == Label.valid.value || label == Label.falseLabel.value) {
+    if (_invalidKeyValidLabels.contains(invalidValue)) {
       return Label.valid;
     }
-    return Label.notFound;
   }
 
   return Label.notFound;

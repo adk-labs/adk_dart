@@ -66,4 +66,138 @@ void main() {
       },
     );
   });
+
+  group('Unit 2: Eval tokenization, judge verdicts & interactions parsing', () {
+    test(
+      'RougeEvaluator tokenizes Thai, Lao, Khmer, Myanmar digits/punctuation accurately',
+      () async {
+        final RougeEvaluator evaluator = RougeEvaluator(
+          EvalMetricSpec(metricName: 'response_match_score', threshold: 0.8),
+        );
+        final List<(String, String)> pairs = <(String, String)>[
+          ('ราคา100', 'ราคา 100'),
+          ('ซื้อiPhone', 'ซื้อ iPhone'),
+          ('ລາຄາ100', 'ລາຄາ 100'),
+          ('តម្លៃ100', 'តម្លៃ 100'),
+          ('ဈေးနှုန်း100', 'ဈေးနှုန်း 100'),
+          ('ទេ។', 'ទេ'),
+          ('฿100', '100'),
+        ];
+        for (final (String cand, String ref) in pairs) {
+          final EvaluationResult res = await evaluator.evaluateInvocations(
+            actualInvocations: <Invocation>[
+              Invocation(
+                userContent: <String, Object?>{'parts': <Object?>[]},
+                finalResponse: <String, Object?>{
+                  'role': 'model',
+                  'parts': <Object?>[
+                    <String, Object?>{'text': cand},
+                  ],
+                },
+              ),
+            ],
+            expectedInvocations: <Invocation>[
+              Invocation(
+                userContent: <String, Object?>{'parts': <Object?>[]},
+                finalResponse: <String, Object?>{
+                  'role': 'model',
+                  'parts': <Object?>[
+                    <String, Object?>{'text': ref},
+                  ],
+                },
+              ),
+            ],
+          );
+          expect(res.overallScore, equals(1.0), reason: '$cand vs $ref');
+        }
+      },
+    );
+
+    test(
+      'FinalResponseMatchV2 parseCritique handles capitalized, multi-word, and fallback keys',
+      () {
+        expect(
+          parseCritique('{\n"is_the_agent_response_valid": "Valid"\n}'),
+          equals(Label.valid),
+        );
+        expect(
+          parseCritique('{\n"is_the_agent_response_valid": "True"\n}'),
+          equals(Label.valid),
+        );
+        expect(
+          parseCritique('{\n"is_the_agent_response_valid": "Invalid"\n}'),
+          equals(Label.invalid),
+        );
+        expect(
+          parseCritique(
+            '{\n"is_the_agent_response_valid": "partially valid"\n}',
+          ),
+          equals(Label.invalid),
+        );
+        expect(
+          parseCritique(
+            '{\n"is_the_agent_response_valid": "unknown",\n'
+            '"is_the_agent_response_invalid": "False"\n}',
+          ),
+          equals(Label.valid),
+        );
+      },
+    );
+
+    test(
+      'convertInteractionEventToLlmResponse drops malformed/non-object streamed function calls and halts stream',
+      () {
+        final InteractionsStreamState state = InteractionsStreamState();
+        convertInteractionEventToLlmResponse(
+          <String, Object?>{
+            'event_type': 'step.start',
+            'index': 0,
+            'step': <String, Object?>{
+              'type': 'function_call',
+              'name': 'my_tool',
+              'id': 'fc_1',
+            },
+          },
+          state.parts,
+          interactionId: 'int_1',
+          streamState: state,
+        );
+        convertInteractionEventToLlmResponse(
+          <String, Object?>{
+            'event_type': 'step.delta',
+            'index': 0,
+            'delta': <String, Object?>{
+              'type': 'arguments_delta',
+              'arguments': '[1, 2]',
+            },
+          },
+          state.parts,
+          interactionId: 'int_1',
+          streamState: state,
+        );
+        final LlmResponse? errResp = convertInteractionEventToLlmResponse(
+          <String, Object?>{'event_type': 'step.stop', 'index': 0},
+          state.parts,
+          interactionId: 'int_1',
+          streamState: state,
+        );
+
+        expect(errResp?.errorCode, equals('JSON_PARSE_ERROR'));
+        expect(state.hasParseError, isTrue);
+        expect(state.parts, isEmpty);
+        expect(state.fcPartsByIndex, isEmpty);
+
+        final LlmResponse? subsequent = convertInteractionEventToLlmResponse(
+          <String, Object?>{
+            'event_type': 'interaction.complete',
+            'interaction': <String, Object?>{'status': 'completed'},
+          },
+          state.parts,
+          interactionId: 'int_1',
+          streamState: state,
+        );
+        expect(subsequent, isNull);
+      },
+    );
+  });
 }
