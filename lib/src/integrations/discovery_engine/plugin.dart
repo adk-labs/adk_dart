@@ -7,9 +7,11 @@ import 'dart:developer' as developer;
 import 'dart:math' as math;
 
 import '../../agents/callback_context.dart';
+import '../../agents/context.dart';
 import '../../models/llm_response.dart';
 import '../../plugins/base_plugin.dart';
 import '../../types/content.dart';
+import '_fact_store.dart';
 import 'check_grounding_client.dart';
 import 'types.dart';
 
@@ -66,11 +68,15 @@ class GroundingPlugin extends BasePlugin {
     GroundingClient? client,
     Iterable<Fact> facts = const <Fact>[],
     OnResult? onResult,
+    Iterable<String>? agentNames,
     super.name = 'grounding_plugin',
     Map<String, String>? environment,
   }) : _ownsClient = client == null,
        _client = client ?? CheckGroundingClient(environment: environment),
-       _onResult = onResult {
+       _onResult = onResult,
+       _agentNames = agentNames == null
+           ? null
+           : Set<String>.unmodifiable(agentNames) {
     final GroundingLimits limits = _client.limits;
     final Map<String, Fact> byId = <String, Fact>{
       for (final Fact fact in facts) fact.id: fact,
@@ -91,7 +97,83 @@ class GroundingPlugin extends BasePlugin {
   final bool _ownsClient;
   final GroundingClient _client;
   final OnResult? _onResult;
+  final Set<String>? _agentNames;
   late final List<FactChunk> _chunks;
+
+  /// Registers [fact] for one session ([FactScope.session]) or one invocation
+  /// ([FactScope.turn]).
+  void registerFact(
+    Fact fact, {
+    required Context context,
+    FactScope scope = FactScope.session,
+  }) {
+    final GroundingLimits limits = _client.limits;
+    final List<FactChunk> chunks = _toChunks(fact, limits.maxFactChars);
+    if (chunks.length > limits.maxFacts) {
+      throw ArgumentError(
+        'Fact needs ${chunks.length} chunks, more than max_facts '
+        '(${limits.maxFacts}).',
+      );
+    }
+    final StoredFact stored = StoredFact.fromFact(fact, chunks);
+    addFact(context.state, scope, stored, limits.maxFacts);
+  }
+
+  /// Deletes [factId] from session and turn facts in [context].
+  bool deleteFact(String factId, {required Context context}) {
+    final bool removedSession = removeFact(
+      context.state,
+      FactScope.session,
+      factId,
+    );
+    final bool removedTurn = removeFact(context.state, FactScope.turn, factId);
+    return removedSession || removedTurn;
+  }
+
+  /// Deletes every fact in [scope] of [context].
+  void clearFacts(FactScope scope, {required Context context}) {
+    clearStoredFacts(context.state, scope);
+  }
+
+  List<FactChunk> _factsInScope(Context context) {
+    final List<FactChunk> scoped = <FactChunk>[
+      for (final FactScope scope in const <FactScope>[
+        FactScope.turn,
+        FactScope.session,
+      ])
+        for (final StoredFact stored in loadFacts(
+          context.state,
+          scope,
+        ).reversed)
+          ...stored.toChunks(),
+    ];
+    final List<FactChunk> chunks = <FactChunk>[];
+    final Set<String> seen = <String>{};
+    for (final FactChunk chunk in <FactChunk>[...scoped, ..._chunks]) {
+      final List<String> sortedKeys = chunk.attributes.keys.toList()..sort();
+      final Map<String, String> sortedAttrs = <String, String>{
+        for (final String k in sortedKeys) k: chunk.attributes[k]!,
+      };
+      final String dedupKey = <String>[
+        chunk.text,
+        chunk.title ?? '',
+        chunk.link ?? '',
+        jsonEncode(sortedAttrs),
+      ].join('\x00');
+      if (seen.add(dedupKey)) {
+        chunks.add(chunk);
+      }
+    }
+    final int maxFacts = _client.limits.maxFacts;
+    if (chunks.length > maxFacts) {
+      developer.log(
+        'Sending the first $maxFacts of ${chunks.length} fact chunks in scope.',
+        name: 'adk_dart.discovery_engine',
+      );
+      return chunks.sublist(0, maxFacts);
+    }
+    return chunks;
+  }
 
   /// Checks a final text response and attaches its citations.
   @override
@@ -99,6 +181,10 @@ class GroundingPlugin extends BasePlugin {
     required CallbackContext callbackContext,
     required LlmResponse llmResponse,
   }) async {
+    if (_agentNames != null &&
+        !_agentNames.contains(callbackContext.agentName)) {
+      return null;
+    }
     // Streamed partial responses would yield offsets into incomplete text.
     if ((llmResponse.partial ?? false) || llmResponse.content == null) {
       return null;
@@ -125,8 +211,9 @@ class GroundingPlugin extends BasePlugin {
       return null;
     }
 
-    final GroundingResult rawResult = _chunks.isNotEmpty
-        ? await _check(answer, _chunks)
+    final List<FactChunk> factsInScope = _factsInScope(callbackContext);
+    final GroundingResult rawResult = factsInScope.isNotEmpty
+        ? await _check(answer, factsInScope)
         : const GroundingResult(
             status: GroundingStatus.skippedNoFacts,
             numFactsEvaluated: 0,

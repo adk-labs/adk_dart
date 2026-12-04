@@ -11,4 +11,10 @@ export 'check_grounding_client.dart'
         checkGroundingUserAgent;
 export 'plugin.dart' show GroundingClient, GroundingPlugin, OnResult;
 export 'types.dart'
-    show Fact, FactChunk, GroundingLimits, GroundingResult, GroundingStatus;
+    show
+        Fact,
+        FactChunk,
+        FactScope,
+        GroundingLimits,
+        GroundingResult,
+        GroundingStatus;

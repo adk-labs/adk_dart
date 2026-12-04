@@ -1,6 +1,31 @@
 import 'package:adk_dart/adk_dart.dart';
 import 'package:test/test.dart';
 
+class _FakeGroundingClient implements GroundingClient {
+  _FakeGroundingClient({GroundingLimits? limits})
+    : limits = limits ?? GroundingLimits();
+
+  @override
+  final GroundingLimits limits;
+
+  final List<List<FactChunk>> recordedFacts = <List<FactChunk>>[];
+
+  @override
+  Future<GroundingResult> checkGroundingAsync({
+    required String answerCandidate,
+    required List<FactChunk> facts,
+  }) async {
+    recordedFacts.add(List<FactChunk>.from(facts));
+    return GroundingResult(
+      status: GroundingStatus.ok,
+      numFactsEvaluated: facts.length,
+    );
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
 void main() {
   group('Unit 1: Telemetry invocation_id & workflow resume error clearing', () {
     test(
@@ -197,6 +222,95 @@ void main() {
           streamState: state,
         );
         expect(subsequent, isNull);
+      },
+    );
+  });
+
+  group('Unit 3: GroundingPlugin scoped facts & agentNames', () {
+    test(
+      'registerFact, deleteFact, clearFacts, deduplication, eviction, and agentNames filtering',
+      () async {
+        final _FakeGroundingClient client = _FakeGroundingClient(
+          limits: GroundingLimits(maxFacts: 3, maxFactChars: 100),
+        );
+        final GroundingPlugin plugin = GroundingPlugin(
+          client: client,
+          facts: <Fact>[Fact(id: 'ctor_1', text: 'Constructor fact')],
+          agentNames: const <String>['checked_agent'],
+        );
+
+        final Session session = Session(id: 's_g', appName: 'app', userId: 'u');
+        final InvocationContext checkedCtx = InvocationContext(
+          invocationId: 'inv_g',
+          session: session,
+          agent: LlmAgent(name: 'checked_agent'),
+          sessionService: InMemorySessionService(),
+        );
+        final Context ctx = Context(checkedCtx);
+
+        plugin.registerFact(
+          Fact(id: 'sess_old', text: 'Old session fact'),
+          context: ctx,
+          scope: FactScope.session,
+        );
+        plugin.registerFact(
+          Fact(id: 'sess_new', text: 'New session fact'),
+          context: ctx,
+          scope: FactScope.session,
+        );
+        plugin.registerFact(
+          Fact(id: 'turn_1', text: 'Turn fact'),
+          context: ctx,
+          scope: FactScope.turn,
+        );
+        // Duplicate text in turn scope should be deduplicated against session/ctor
+        plugin.registerFact(
+          Fact(id: 'turn_dup', text: 'Constructor fact'),
+          context: ctx,
+          scope: FactScope.turn,
+        );
+
+        // Agent not in agentNames is skipped
+        final InvocationContext skippedInvCtx = InvocationContext(
+          invocationId: 'inv_skip',
+          session: session,
+          agent: LlmAgent(name: 'other_agent'),
+          sessionService: InMemorySessionService(),
+        );
+        await plugin.afterModelCallback(
+          callbackContext: Context(skippedInvCtx),
+          llmResponse: LlmResponse(content: Content.modelText('Some answer')),
+        );
+        expect(client.recordedFacts, isEmpty);
+
+        // Agent in agentNames runs with turn -> session -> constructor ordering
+        // and maxFacts = 3 cap
+        await plugin.afterModelCallback(
+          callbackContext: ctx,
+          llmResponse: LlmResponse(content: Content.modelText('Some answer')),
+        );
+        expect(client.recordedFacts, hasLength(1));
+        expect(
+          client.recordedFacts.first.map((FactChunk c) => c.text).toList(),
+          equals(<String>[
+            'Constructor fact',
+            'Turn fact',
+            'New session fact',
+          ]),
+        );
+
+        expect(plugin.deleteFact('turn_1', context: ctx), isTrue);
+        expect(plugin.deleteFact('missing', context: ctx), isFalse);
+        plugin.clearFacts(FactScope.session, context: ctx);
+
+        await plugin.afterModelCallback(
+          callbackContext: ctx,
+          llmResponse: LlmResponse(content: Content.modelText('Second answer')),
+        );
+        expect(
+          client.recordedFacts.last.map((FactChunk c) => c.text).toList(),
+          equals(<String>['Constructor fact']),
+        );
       },
     );
   });

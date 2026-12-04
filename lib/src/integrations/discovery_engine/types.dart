@@ -5,6 +5,20 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+/// Which responses a fact registered with `registerFact` applies to.
+enum FactScope {
+  /// Responses in one session, kept in that session's state.
+  session('session'),
+
+  /// Responses in one invocation, dropped when the run ends.
+  turn('turn');
+
+  const FactScope(this.value);
+
+  /// Wire/string identifier for this scope.
+  final String value;
+}
+
 /// A piece of evidence that a grounding check verifies an answer against.
 class FactChunk {
   /// Creates a fact chunk.
