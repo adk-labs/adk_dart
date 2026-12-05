@@ -634,7 +634,12 @@ class Gemini extends BaseLlm {
     final String? effectiveApiVersion =
         prepared.liveConnectConfig.httpOptions?.apiVersion ??
         apiVersion ??
-        _normalizedEndpoint.apiVersion;
+        _normalizedEndpoint.apiVersion ??
+        ((variant == GoogleLLMVariant.geminiApi &&
+                (prepared.liveConnectConfig.enableAffectiveDialog == true ||
+                    prepared.liveConnectConfig.proactivity != null))
+            ? 'v1alpha'
+            : null);
 
     if (variant == GoogleLLMVariant.geminiApi) {
       final String? apiKey = _resolveApiKey();

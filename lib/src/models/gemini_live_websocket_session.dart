@@ -10,6 +10,7 @@ import '../utils/variant_utils.dart';
 import '_gemini_live_ws.dart';
 import 'base_llm_connection.dart';
 import 'gemini_llm_connection.dart';
+import 'generate_content_body.dart';
 import 'llm_request.dart';
 
 /// Pure-Dart WebSocket transport implementing [GeminiLiveSession] against the
@@ -168,7 +169,10 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
     final List<Map<String, Object?>> serializedTools = toolDecls == null
         ? const <Map<String, Object?>>[]
         : toolDecls
-              .map(_serializeToolDeclaration)
+              .map(
+                (ToolDeclaration t) =>
+                    serializeGeminiToolDeclaration(t).cast<String, Object?>(),
+              )
               .where((Map<String, Object?> t) => t.isNotEmpty)
               .toList(growable: false);
 
@@ -221,6 +225,13 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
         ? _parseToolCall(_asStringMap(rawToolCall))
         : null;
 
+    final Object? rawToolCallCancellation =
+        json['toolCallCancellation'] ?? json['tool_call_cancellation'];
+    final GeminiToolCallCancellationPayload? toolCallCancellation =
+        rawToolCallCancellation is Map
+        ? _parseToolCallCancellation(_asStringMap(rawToolCallCancellation))
+        : null;
+
     final Object? sessionResumptionUpdate = json['sessionResumptionUpdate'];
     final Object? goAway = json['goAway'];
 
@@ -234,6 +245,7 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
     if (usageMetadata == null &&
         serverContent == null &&
         toolCall == null &&
+        toolCallCancellation == null &&
         sessionResumptionUpdate == null &&
         goAway == null &&
         voiceActivity == null) {
@@ -244,6 +256,7 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
       usageMetadata: usageMetadata,
       serverContent: serverContent,
       toolCall: toolCall,
+      toolCallCancellation: toolCallCancellation,
       sessionResumptionUpdate: sessionResumptionUpdate,
       goAway: goAway,
       voiceActivity: voiceActivity,
@@ -258,7 +271,7 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
       return _connectFuture;
     }
     final Completer<void> lock = Completer<void>();
-    _connectFuture = lock.future;
+    _connectFuture = lock.future..ignore();
     try {
       final GeminiWebSocketChannel channel = await _webSocketConnector(
         endpoint,
@@ -379,7 +392,11 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
     await _ensureConnected();
     final Map<String, Object?> frame = <String, Object?>{
       'clientContent': <String, Object?>{
-        'turns': turns.map(_serializeContent).toList(growable: false),
+        'turns': turns
+            .map(
+              (Content c) => serializeGeminiContent(c).cast<String, Object?>(),
+            )
+            .toList(growable: false),
         'turnComplete': turnComplete,
       },
     };
@@ -477,10 +494,15 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
     await _ensureConnected();
     final Map<String, Object?> setup = <String, Object?>{
       if (systemInstruction != null)
-        'systemInstruction': _serializeContent(systemInstruction),
+        'systemInstruction': serializeGeminiContent(
+          systemInstruction,
+        ).cast<String, Object?>(),
       if (tools != null)
         'tools': tools
-            .map(_serializeToolDeclaration)
+            .map(
+              (ToolDeclaration t) =>
+                  serializeGeminiToolDeclaration(t).cast<String, Object?>(),
+            )
             .where((Map<String, Object?> t) => t.isNotEmpty)
             .toList(growable: false),
     };
@@ -510,6 +532,13 @@ class GeminiWebSocketLiveSession implements GeminiLiveSession {
       return;
     }
     _closed = true;
+    if (_setupCompleter != null && !_setupCompleter!.isCompleted) {
+      _setupCompleter!.completeError(
+        StateError(
+          'GeminiWebSocketLiveSession closed before setupComplete was received.',
+        ),
+      );
+    }
     await _socketSubscription?.cancel();
     _socketSubscription = null;
     await _channel?.close();
@@ -549,7 +578,7 @@ String _formatModelResource(
 
 Object _serializeSystemInstruction(Object systemInstruction) {
   if (systemInstruction is Content) {
-    return _serializeContent(systemInstruction);
+    return serializeGeminiContent(systemInstruction).cast<String, Object?>();
   }
   if (systemInstruction is String) {
     return <String, Object?>{
@@ -562,51 +591,6 @@ Object _serializeSystemInstruction(Object systemInstruction) {
   return systemInstruction;
 }
 
-Map<String, Object?> _serializeContent(Content content) {
-  return <String, Object?>{
-    if (content.role != null && content.role!.isNotEmpty) 'role': content.role,
-    'parts': content.parts.map(_serializePart).toList(growable: false),
-  };
-}
-
-Map<String, Object?> _serializePart(Part part) {
-  final Map<String, Object?> map = <String, Object?>{};
-  if (part.text != null) {
-    map['text'] = part.text;
-  }
-  if (part.thought) {
-    map['thought'] = true;
-  }
-  if (part.thoughtSignature != null) {
-    map['thoughtSignature'] = base64Encode(part.thoughtSignature!);
-  }
-  if (part.inlineData != null) {
-    map['inlineData'] = <String, Object?>{
-      'mimeType': part.inlineData!.mimeType,
-      'data': base64Encode(part.inlineData!.data),
-    };
-  }
-  if (part.fileData != null) {
-    map['fileData'] = <String, Object?>{
-      'fileUri': part.fileData!.fileUri,
-      if (part.fileData!.mimeType != null) 'mimeType': part.fileData!.mimeType,
-    };
-  }
-  if (part.functionCall != null) {
-    map['functionCall'] = <String, Object?>{
-      'name': part.functionCall!.name,
-      'args': part.functionCall!.args,
-      if (part.functionCall!.id != null) 'id': part.functionCall!.id,
-    };
-  }
-  if (part.functionResponse != null) {
-    map['functionResponse'] = _serializeFunctionResponse(
-      part.functionResponse!,
-    );
-  }
-  return map;
-}
-
 Map<String, Object?> _serializeFunctionResponse(FunctionResponse response) {
   return <String, Object?>{
     if (response.id != null) 'id': response.id,
@@ -614,37 +598,6 @@ Map<String, Object?> _serializeFunctionResponse(FunctionResponse response) {
     'response': response.response,
     if (response.scheduling != null) 'scheduling': response.scheduling!.name,
   };
-}
-
-Map<String, Object?> _serializeToolDeclaration(ToolDeclaration tool) {
-  final Map<String, Object?> out = <String, Object?>{};
-  if (tool.functionDeclarations.isNotEmpty) {
-    out['functionDeclarations'] = tool.functionDeclarations
-        .map(
-          (FunctionDeclaration fn) => <String, Object?>{
-            'name': fn.name,
-            if (fn.description.isNotEmpty) 'description': fn.description,
-            if (fn.parameters.isNotEmpty) 'parameters': fn.parameters,
-          },
-        )
-        .toList(growable: false);
-  }
-  if (tool.googleSearch != null) {
-    out['googleSearch'] = tool.googleSearch;
-  }
-  if (tool.codeExecution != null) {
-    out['codeExecution'] = tool.codeExecution;
-  }
-  if (tool.urlContext != null) {
-    out['urlContext'] = tool.urlContext;
-  }
-  if (tool.googleMaps != null) {
-    out['googleMaps'] = tool.googleMaps;
-  }
-  if (tool.googleSearchRetrieval != null) {
-    out['googleSearchRetrieval'] = tool.googleSearchRetrieval;
-  }
-  return out;
 }
 
 GeminiUsageMetadata _parseUsageMetadata(Map<String, Object?> json) {
@@ -736,6 +689,21 @@ GeminiToolCallPayload _parseToolCall(Map<String, Object?> json) {
     }
   }
   return GeminiToolCallPayload(functionCalls: calls);
+}
+
+GeminiToolCallCancellationPayload _parseToolCallCancellation(
+  Map<String, Object?> json,
+) {
+  final Object? rawIds = json['ids'];
+  final List<String> ids = <String>[];
+  if (rawIds is List) {
+    for (final Object? item in rawIds) {
+      if (item is String && item.isNotEmpty) {
+        ids.add(item);
+      }
+    }
+  }
+  return GeminiToolCallCancellationPayload(ids: ids);
 }
 
 Content _parseContent(Map<String, Object?> json) {

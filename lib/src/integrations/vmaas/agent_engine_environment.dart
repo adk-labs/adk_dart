@@ -14,6 +14,7 @@ import '../../tools/_google_access_token.dart';
 import '../../tools/computer_use/base_computer.dart';
 import '../../tools/environment/base_environment.dart';
 import '../../tools/tool_context.dart';
+import '../../utils/vertex_ai_lro_utils.dart';
 
 /// Exception thrown when an Agent Engine sandbox API call fails.
 class AgentEngineSandboxApiException implements Exception {
@@ -109,23 +110,8 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
   late final ShellBackedAgentEngineSandboxClient _shellHelper =
       ShellBackedAgentEngineSandboxClient(commandRunner: execute);
 
-  static String _locationFromResource(String resourceName) {
-    final RegExpMatch? match = RegExp(
-      r'locations/([^/]+)',
-    ).firstMatch(resourceName);
-    return match?.group(1) ?? 'us-central1';
-  }
-
-  static Uri _v1beta1Uri(String resourcePath, {String? suffix}) {
-    final String location = _locationFromResource(resourcePath);
-    final String clean = resourcePath.startsWith('/')
-        ? resourcePath.substring(1)
-        : resourcePath;
-    final String fullSuffix = suffix ?? '';
-    return Uri.parse(
-      'https://$location-aiplatform.googleapis.com/v1beta1/$clean$fullSuffix',
-    );
-  }
+  static Uri _v1beta1Uri(String resourcePath, {String? suffix}) =>
+      buildVertexV1Beta1Uri(resourcePath, suffix: suffix);
 
   Future<Map<String, Object?>> _requestJson(
     String method,
@@ -174,40 +160,14 @@ class HttpAgentEngineEnvironmentClient implements AgentEngineEnvironmentClient {
     }
   }
 
-  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) async {
-    if (op['error'] != null) {
-      throw AgentEngineSandboxApiException(
-        message: 'Vertex AI LRO failed: ${op['error']}',
-      );
-    }
-    if (op['done'] == true) {
-      return op;
-    }
-    final Object? opName = op['name'];
-    if (opName is! String || !opName.contains('/operations/')) {
-      return op;
-    }
-    final Stopwatch stopwatch = Stopwatch()..start();
-    while (stopwatch.elapsed < lroTimeout) {
-      if (lroPollInterval > Duration.zero) {
-        await Future<void>.delayed(lroPollInterval);
-      }
-      final Map<String, Object?> current = await _requestJson(
-        'GET',
-        _v1beta1Uri(opName),
-      );
-      if (current['error'] != null) {
-        throw AgentEngineSandboxApiException(
-          message: 'Vertex AI LRO failed: ${current['error']}',
-        );
-      }
-      if (current['done'] == true) {
-        return current;
-      }
-    }
-    throw TimeoutException(
-      'Timed out waiting for Vertex AI operation $opName.',
-      lroTimeout,
+  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) {
+    return pollVertexLro(
+      initialOperation: op,
+      getOperation: (Uri uri) => _requestJson('GET', uri),
+      pollInterval: lroPollInterval,
+      timeout: lroTimeout,
+      errorBuilder: (String message) =>
+          AgentEngineSandboxApiException(message: message),
     );
   }
 

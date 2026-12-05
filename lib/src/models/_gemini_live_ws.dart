@@ -5,6 +5,7 @@ import 'dart:async';
 
 import '_gemini_live_ws_stub.dart'
     if (dart.library.io) '_gemini_live_ws_io.dart'
+    if (dart.library.js_interop) '_gemini_live_ws_web.dart'
     as impl;
 
 /// Minimal bidirectional text WebSocket channel used by Gemini Live sessions.

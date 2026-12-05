@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import '../agents/invocation_context.dart';
 import '../tools/_google_access_token.dart';
+import '../utils/vertex_ai_lro_utils.dart';
 import 'base_code_executor.dart';
 import 'code_execution_utils.dart';
 
@@ -94,7 +95,8 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
     this.apiEndpoint,
     this.lroPollInterval = const Duration(milliseconds: 500),
     this.lroTimeout = const Duration(seconds: 120),
-  }) : _httpClient = httpClient ?? http.Client();
+  }) : _httpClient = httpClient ?? http.Client(),
+       _ownsHttpClient = httpClient == null;
 
   /// Optional static OAuth2 access token override.
   final String? accessToken;
@@ -103,6 +105,7 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
   final Future<String> Function()? tokenProvider;
 
   final http.Client _httpClient;
+  final bool _ownsHttpClient;
 
   /// Optional Vertex AI endpoint host or URL override.
   final String? apiEndpoint;
@@ -113,33 +116,20 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
   /// Maximum duration to wait for an LRO to finish.
   final Duration lroTimeout;
 
-  static String _locationFromResource(String resourcePath) {
-    final RegExpMatch? match = RegExp(
-      r'locations/([^/]+)',
-    ).firstMatch(resourcePath);
-    return match?.group(1) ?? 'us-central1';
+  /// Releases the underlying HTTP client when created internally by this
+  /// client.
+  void close() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
   }
 
-  Uri _v1beta1Uri(String resourcePath, {String? suffix}) {
-    final String clean = resourcePath.startsWith('/')
-        ? resourcePath.substring(1)
-        : resourcePath;
-    final String fullSuffix = suffix ?? '';
-    final String? override = apiEndpoint?.trim();
-    if (override != null && override.isNotEmpty) {
-      if (override.startsWith('http://') || override.startsWith('https://')) {
-        final String base = override.endsWith('/')
-            ? override.substring(0, override.length - 1)
-            : override;
-        return Uri.parse('$base/v1beta1/$clean$fullSuffix');
-      }
-      return Uri.parse('https://$override/v1beta1/$clean$fullSuffix');
-    }
-    final String location = _locationFromResource(clean);
-    return Uri.parse(
-      'https://$location-aiplatform.googleapis.com/v1beta1/$clean$fullSuffix',
-    );
-  }
+  Uri _v1beta1Uri(String resourcePath, {String? suffix}) =>
+      buildVertexV1Beta1Uri(
+        resourcePath,
+        suffix: suffix,
+        apiEndpoint: apiEndpoint,
+      );
 
   Future<String> _resolveToken() async {
     final String? direct = accessToken?.trim();
@@ -192,36 +182,13 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
     return <String, Object?>{};
   }
 
-  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) async {
-    if (op['error'] != null) {
-      throw StateError('Vertex AI LRO failed: ${op['error']}');
-    }
-    if (op['done'] == true) {
-      return op;
-    }
-    final Object? opName = op['name'];
-    if (opName is! String || !opName.contains('/operations/')) {
-      return op;
-    }
-    final Stopwatch stopwatch = Stopwatch()..start();
-    while (stopwatch.elapsed < lroTimeout) {
-      if (lroPollInterval > Duration.zero) {
-        await Future<void>.delayed(lroPollInterval);
-      }
-      final Map<String, Object?> current = await _requestJson(
-        'GET',
-        _v1beta1Uri(opName),
-      );
-      if (current['error'] != null) {
-        throw StateError('Vertex AI LRO failed: ${current['error']}');
-      }
-      if (current['done'] == true) {
-        return current;
-      }
-    }
-    throw TimeoutException(
-      'Timed out waiting for Vertex AI operation $opName.',
-      lroTimeout,
+  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) {
+    return pollVertexLro(
+      initialOperation: op,
+      getOperation: (Uri uri) => _requestJson('GET', uri),
+      pollInterval: lroPollInterval,
+      timeout: lroTimeout,
+      apiEndpoint: apiEndpoint,
     );
   }
 
@@ -322,7 +289,7 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
         final Object? rawData = map['data'];
         final Object decodedData;
         if (rawData is String) {
-          decodedData = _decodeBase64OrUtf8(rawData);
+          decodedData = _toBytes(rawData);
         } else if (rawData is List<int>) {
           decodedData = rawData;
         } else {
@@ -343,14 +310,6 @@ class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient 
     }
 
     return AgentEngineSandboxExecutionResponse(outputs: outputs);
-  }
-}
-
-List<int> _decodeBase64OrUtf8(String value) {
-  try {
-    return base64Decode(value);
-  } catch (_) {
-    return utf8.encode(value);
   }
 }
 

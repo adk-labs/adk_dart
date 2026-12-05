@@ -211,7 +211,7 @@ Map<String, dynamic> _buildGenerateContentBody(
 
   if (llmRequest.contents.isNotEmpty) {
     body['contents'] = llmRequest.contents
-        .map<Map<String, dynamic>>(_serializeContent)
+        .map<Map<String, dynamic>>(serializeGeminiContent)
         .toList();
   }
 
@@ -225,7 +225,7 @@ Map<String, dynamic> _buildGenerateContentBody(
   }
   if (config.tools != null && config.tools!.isNotEmpty) {
     body['tools'] = config.tools!
-        .map<Object?>(_serializeToolDeclaration)
+        .map<Object?>(serializeGeminiToolDeclaration)
         .toList();
   }
   if (config.toolConfig != null) {
@@ -409,14 +409,18 @@ String _resolveCachedContent(
   return 'cachedContents/$cachedContent';
 }
 
-Map<String, dynamic> _serializeContent(Content content) {
+/// Serializes a [Content] payload into Gemini wire JSON format.
+Map<String, dynamic> serializeGeminiContent(Content content) {
   return <String, dynamic>{
     if (content.role != null) 'role': content.role,
-    'parts': content.parts.map<Map<String, dynamic>>(_serializePart).toList(),
+    'parts': content.parts
+        .map<Map<String, dynamic>>(serializeGeminiPart)
+        .toList(),
   };
 }
 
-Map<String, dynamic> _serializePart(Part part) {
+/// Serializes a [Part] payload into Gemini wire JSON format.
+Map<String, dynamic> serializeGeminiPart(Part part) {
   final Map<String, dynamic> result = <String, dynamic>{};
   if (part.text != null) {
     result['text'] = part.text;
@@ -471,7 +475,8 @@ Map<String, dynamic> _serializePart(Part part) {
   return result;
 }
 
-Map<String, dynamic> _serializeToolDeclaration(ToolDeclaration tool) {
+/// Serializes a [ToolDeclaration] into Gemini wire JSON format.
+Map<String, dynamic> serializeGeminiToolDeclaration(ToolDeclaration tool) {
   final Map<String, dynamic> result = <String, dynamic>{};
   if (tool.functionDeclarations.isNotEmpty) {
     result['functionDeclarations'] = tool.functionDeclarations

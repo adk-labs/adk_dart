@@ -85,6 +85,7 @@ export 'src/memory/memory_entry.dart';
 export 'src/memory/mongodb_memory_service.dart';
 
 export 'src/models/capabilities.dart';
+export 'src/models/gemini_llm_connection.dart';
 export 'src/models/llm_request.dart';
 export 'src/models/llm_response.dart';
 export 'src/models/base_llm.dart';

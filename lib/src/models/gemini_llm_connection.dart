@@ -122,6 +122,16 @@ class GeminiToolCallPayload {
   final List<FunctionCall> functionCalls;
 }
 
+/// Tool-call cancellation payload emitted by Gemini live sessions.
+class GeminiToolCallCancellationPayload {
+  /// Creates a tool-call cancellation payload.
+  GeminiToolCallCancellationPayload({List<String>? ids})
+    : ids = ids ?? <String>[];
+
+  /// Identifiers of cancelled tool calls.
+  final List<String> ids;
+}
+
 /// Server-content payload emitted by Gemini live sessions.
 class GeminiServerContentPayload {
   /// Creates a server-content payload.
@@ -172,6 +182,7 @@ class GeminiLiveSessionMessage {
     this.usageMetadata,
     this.serverContent,
     this.toolCall,
+    this.toolCallCancellation,
     this.sessionResumptionUpdate,
     this.goAway,
     this.voiceActivity,
@@ -185,6 +196,9 @@ class GeminiLiveSessionMessage {
 
   /// Tool-call payload, when available.
   final GeminiToolCallPayload? toolCall;
+
+  /// Tool-call cancellation payload, when available.
+  final GeminiToolCallCancellationPayload? toolCallCancellation;
 
   /// Session resumption metadata update, when available.
   final Object? sessionResumptionUpdate;
@@ -516,6 +530,23 @@ class GeminiLlmConnection extends BaseLlmConnection {
           content: Content(role: 'model', parts: parts),
           modelVersion: _modelVersion,
           liveSessionId: _liveSession?.liveSessionId,
+        ),
+      );
+    }
+
+    final GeminiToolCallCancellationPayload? toolCallCancellation =
+        message.toolCallCancellation;
+    if (toolCallCancellation != null && toolCallCancellation.ids.isNotEmpty) {
+      _flushTextIfPresent();
+      _responses.add(
+        LlmResponse(
+          interrupted: true,
+          liveSessionId: _liveSession?.liveSessionId,
+          customMetadata: <String, Object?>{
+            'tool_call_cancellation_ids': List<String>.from(
+              toolCallCancellation.ids,
+            ),
+          },
         ),
       );
     }

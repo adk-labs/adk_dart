@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:adk_dart/adk_core.dart' as core;
 import 'package:adk_dart/adk_dart.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -445,6 +446,86 @@ void main() {
         ctx.session.state['sandbox_name'],
         'projects/p1/locations/us-central1/reasoningEngines/9001/sandboxEnvironments/77',
       );
+      client.close();
+      final HttpAgentEngineSandboxClient ownedClient =
+          HttpAgentEngineSandboxClient(accessToken: 't');
+      ownedClient.close();
+    });
+
+    test('adk_core exports Live WebSocket types, toolCallCancellation, close-during-setup, and v1alpha selection', () async {
+      // 1. adk_core export verification
+      expect(core.GeminiWebSocketLiveSession, equals(GeminiWebSocketLiveSession));
+      expect(core.GeminiWebSocketChannel, equals(GeminiWebSocketChannel));
+
+      // 2. toolCallCancellation parsing and GeminiLlmConnection emission
+      final GeminiLiveSessionMessage? cancelMsg =
+          GeminiWebSocketLiveSession.parseServerMessage(<String, Object?>{
+            'toolCallCancellation': <String, Object?>{
+              'ids': <String>['call-1', 'call-2'],
+            },
+          });
+      expect(cancelMsg, isNotNull);
+      expect(cancelMsg!.toolCallCancellation?.ids, <String>['call-1', 'call-2']);
+
+      // 3. close() while setupComplete is pending fails fast
+      final StreamController<Object?> neverCompletesStream =
+          StreamController<Object?>();
+      final GeminiWebSocketLiveSession pendingSession =
+          GeminiWebSocketLiveSession(
+            endpoint: Uri.parse('ws://127.0.0.1:1/ws'),
+            initialRequest: LlmRequest(model: 'gemini-3-flash-preview'),
+            webSocketConnector: (Uri uri, {Map<String, String>? headers}) async {
+              return _FakeWsChannel(neverCompletesStream.stream);
+            },
+          );
+      final Future<void> sendExpectation = expectLater(
+        pendingSession.sendContent(
+          turns: <Content>[Content.userText('hi')],
+          turnComplete: true,
+        ),
+        throwsStateError,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await pendingSession.close();
+      await sendExpectation;
+      await neverCompletesStream.close();
+
+      // 4. v1alpha auto-selection for alpha Live features
+      Uri? capturedUri;
+      final Gemini alphaGemini = Gemini(
+        model: 'gemini-3-flash-preview',
+        apiBackendOverride: GoogleLLMVariant.geminiApi,
+        environment: const <String, String>{'GEMINI_API_KEY': 'k'},
+        liveWebSocketConnector: (Uri uri, {Map<String, String>? headers}) async {
+          capturedUri = uri;
+          throw StateError('stop after capture');
+        },
+      );
+      final BaseLlmConnection alphaConn = alphaGemini.connect(
+        LlmRequest(
+          model: 'gemini-3-flash-preview',
+          liveConnectConfig: LiveConnectConfig(enableAffectiveDialog: true),
+        ),
+      );
+      await expectLater(
+        alphaConn.sendContent(Content.userText('hi')),
+        throwsStateError,
+      );
+      expect(capturedUri?.path, contains('v1alpha'));
+      await alphaConn.close();
     });
   });
+}
+
+class _FakeWsChannel implements GeminiWebSocketChannel {
+  _FakeWsChannel(this.stream);
+
+  @override
+  final Stream<Object?> stream;
+
+  @override
+  void sendText(String text) {}
+
+  @override
+  Future<void> close([int? code, String? reason]) async {}
 }
