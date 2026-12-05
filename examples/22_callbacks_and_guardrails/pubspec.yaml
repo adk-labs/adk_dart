@@ -1,0 +1,14 @@
+name: callbacks_and_guardrails_example
+description: Demonstrates agent, model, and tool lifecycle callbacks and input/output guardrails in ADK Dart.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  adk_dart:
+    path: ../..
+
+dev_dependencies:
+  lints: ^6.1.0

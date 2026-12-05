@@ -1,0 +1,14 @@
+name: live_bidi_streaming_example
+description: Demonstrates Gemini Live API bidirectional streaming with Runner.runLive and LiveRequestQueue.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  adk_dart:
+    path: ../..
+
+dev_dependencies:
+  lints: ^6.1.0

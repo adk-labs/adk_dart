@@ -1,0 +1,14 @@
+name: openapi_toolset_example
+description: Demonstrates OpenAPIToolset generating RestApiTool operations from an OpenAPI 3.0 spec.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  adk_dart:
+    path: ../..
+
+dev_dependencies:
+  lints: ^6.1.0
