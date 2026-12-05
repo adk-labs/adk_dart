@@ -5,7 +5,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 import '../agents/invocation_context.dart';
+import '../tools/_google_access_token.dart';
 import 'base_code_executor.dart';
 import 'code_execution_utils.dart';
 
@@ -80,6 +83,277 @@ abstract class AgentEngineSandboxLifecycleClient
   Future<String?> getSandboxState({required String sandboxResourceName});
 }
 
+/// Pure-Dart Vertex AI `v1beta1` REST implementation of
+/// [AgentEngineSandboxLifecycleClient].
+class HttpAgentEngineSandboxClient implements AgentEngineSandboxLifecycleClient {
+  /// Creates an HTTP Agent Engine sandbox client.
+  HttpAgentEngineSandboxClient({
+    this.accessToken,
+    this.tokenProvider,
+    http.Client? httpClient,
+    this.apiEndpoint,
+    this.lroPollInterval = const Duration(milliseconds: 500),
+    this.lroTimeout = const Duration(seconds: 120),
+  }) : _httpClient = httpClient ?? http.Client();
+
+  /// Optional static OAuth2 access token override.
+  final String? accessToken;
+
+  /// Optional async token provider override.
+  final Future<String> Function()? tokenProvider;
+
+  final http.Client _httpClient;
+
+  /// Optional Vertex AI endpoint host or URL override.
+  final String? apiEndpoint;
+
+  /// Interval between long-running operation (LRO) status polls.
+  final Duration lroPollInterval;
+
+  /// Maximum duration to wait for an LRO to finish.
+  final Duration lroTimeout;
+
+  static String _locationFromResource(String resourcePath) {
+    final RegExpMatch? match = RegExp(
+      r'locations/([^/]+)',
+    ).firstMatch(resourcePath);
+    return match?.group(1) ?? 'us-central1';
+  }
+
+  Uri _v1beta1Uri(String resourcePath, {String? suffix}) {
+    final String clean = resourcePath.startsWith('/')
+        ? resourcePath.substring(1)
+        : resourcePath;
+    final String fullSuffix = suffix ?? '';
+    final String? override = apiEndpoint?.trim();
+    if (override != null && override.isNotEmpty) {
+      if (override.startsWith('http://') || override.startsWith('https://')) {
+        final String base = override.endsWith('/')
+            ? override.substring(0, override.length - 1)
+            : override;
+        return Uri.parse('$base/v1beta1/$clean$fullSuffix');
+      }
+      return Uri.parse('https://$override/v1beta1/$clean$fullSuffix');
+    }
+    final String location = _locationFromResource(clean);
+    return Uri.parse(
+      'https://$location-aiplatform.googleapis.com/v1beta1/$clean$fullSuffix',
+    );
+  }
+
+  Future<String> _resolveToken() async {
+    final String? direct = accessToken?.trim();
+    if (direct != null && direct.isNotEmpty) {
+      return direct;
+    }
+    if (tokenProvider != null) {
+      final String provided = (await tokenProvider!()).trim();
+      if (provided.isNotEmpty) {
+        return provided;
+      }
+    }
+    return resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+  }
+
+  Future<Map<String, Object?>> _requestJson(
+    String method,
+    Uri uri, {
+    Map<String, Object?>? body,
+    String? notFoundResourceName,
+  }) async {
+    final String token = await _resolveToken();
+    final http.Request request = http.Request(method.toUpperCase(), uri);
+    request.headers['Authorization'] = 'Bearer $token';
+    request.headers['Accept'] = 'application/json';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+
+    final http.StreamedResponse streamed = await _httpClient.send(request);
+    final String text = await utf8.decodeStream(streamed.stream);
+    if (streamed.statusCode == 404 && notFoundResourceName != null) {
+      throw AgentEngineSandboxNotFoundException(notFoundResourceName);
+    }
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw StateError(
+        'Vertex AI Agent Engine Sandbox API error (${streamed.statusCode}): $text',
+      );
+    }
+    if (text.trim().isEmpty) {
+      return <String, Object?>{};
+    }
+    final Object? decoded = jsonDecode(text);
+    if (decoded is Map) {
+      return _asMap(decoded);
+    }
+    return <String, Object?>{};
+  }
+
+  Future<Map<String, Object?>> _pollLro(Map<String, Object?> op) async {
+    if (op['error'] != null) {
+      throw StateError('Vertex AI LRO failed: ${op['error']}');
+    }
+    if (op['done'] == true) {
+      return op;
+    }
+    final Object? opName = op['name'];
+    if (opName is! String || !opName.contains('/operations/')) {
+      return op;
+    }
+    final Stopwatch stopwatch = Stopwatch()..start();
+    while (stopwatch.elapsed < lroTimeout) {
+      if (lroPollInterval > Duration.zero) {
+        await Future<void>.delayed(lroPollInterval);
+      }
+      final Map<String, Object?> current = await _requestJson(
+        'GET',
+        _v1beta1Uri(opName),
+      );
+      if (current['error'] != null) {
+        throw StateError('Vertex AI LRO failed: ${current['error']}');
+      }
+      if (current['done'] == true) {
+        return current;
+      }
+    }
+    throw TimeoutException(
+      'Timed out waiting for Vertex AI operation $opName.',
+      lroTimeout,
+    );
+  }
+
+  @override
+  Future<String> createAgentEngine({
+    required String projectId,
+    required String location,
+  }) async {
+    final Map<String, Object?> initialOp = await _requestJson(
+      'POST',
+      _v1beta1Uri('projects/$projectId/locations/$location/reasoningEngines'),
+      body: <String, Object?>{},
+    );
+    final Map<String, Object?> op = await _pollLro(initialOp);
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    if (op['name'] is String &&
+        !(op['name'] as String).contains('/operations/')) {
+      return op['name'] as String;
+    }
+    throw StateError(
+      'Vertex AI createAgentEngine response missing resource name.',
+    );
+  }
+
+  @override
+  Future<String> createSandbox({
+    required String agentEngineResourceName,
+  }) async {
+    final Map<String, Object?> initialOp = await _requestJson(
+      'POST',
+      _v1beta1Uri(agentEngineResourceName, suffix: '/sandboxEnvironments'),
+      body: <String, Object?>{
+        'spec': <String, Object?>{
+          'codeExecutionEnvironment': <String, Object?>{
+            'codeLanguage': 'LANGUAGE_PYTHON',
+            'machineConfig': 'MACHINE_CONFIG_VCPU4_RAM4GIB',
+          },
+        },
+      },
+    );
+    final Map<String, Object?> op = await _pollLro(initialOp);
+    final Object? response = op['response'];
+    if (response is Map && response['name'] is String) {
+      return response['name'] as String;
+    }
+    if (op['name'] is String &&
+        !(op['name'] as String).contains('/operations/')) {
+      return op['name'] as String;
+    }
+    throw StateError(
+      'Vertex AI createSandbox response missing sandbox resource name.',
+    );
+  }
+
+  @override
+  Future<String?> getSandboxState({
+    required String sandboxResourceName,
+  }) async {
+    final Map<String, Object?> payload = await _requestJson(
+      'GET',
+      _v1beta1Uri(sandboxResourceName),
+      notFoundResourceName: sandboxResourceName,
+    );
+    return payload['state'] as String?;
+  }
+
+  @override
+  Future<AgentEngineSandboxExecutionResponse> executeCode({
+    required String sandboxResourceName,
+    required Map<String, Object?> inputData,
+  }) async {
+    final Map<String, Object?> payload = await _requestJson(
+      'POST',
+      _v1beta1Uri(sandboxResourceName, suffix: ':executeCode'),
+      body: <String, Object?>{
+        'inputs': <Map<String, Object?>>[
+          <String, Object?>{
+            'mimeType': 'application/json',
+            'data': base64Encode(utf8.encode(jsonEncode(inputData))),
+          },
+        ],
+      },
+    );
+
+    final List<AgentEngineSandboxOutput> outputs = <AgentEngineSandboxOutput>[];
+    final Object? rawOutputs = payload['outputs'];
+    if (rawOutputs is List) {
+      for (final Object? item in rawOutputs) {
+        if (item is! Map) {
+          continue;
+        }
+        final Map<String, Object?> map = _asMap(item);
+        final String? mimeType =
+            (map['mimeType'] ?? map['mime_type']) as String?;
+        final Object? rawData = map['data'];
+        final Object decodedData;
+        if (rawData is String) {
+          decodedData = _decodeBase64OrUtf8(rawData);
+        } else if (rawData is List<int>) {
+          decodedData = rawData;
+        } else {
+          decodedData = utf8.encode('${rawData ?? ''}');
+        }
+        final Object? rawMetadata = map['metadata'];
+        final Map<String, Object?>? metadata = rawMetadata is Map
+            ? _asMap(rawMetadata)
+            : null;
+        outputs.add(
+          AgentEngineSandboxOutput(
+            mimeType: mimeType,
+            data: decodedData,
+            metadata: metadata,
+          ),
+        );
+      }
+    }
+
+    return AgentEngineSandboxExecutionResponse(outputs: outputs);
+  }
+}
+
+List<int> _decodeBase64OrUtf8(String value) {
+  try {
+    return base64Decode(value);
+  } catch (_) {
+    return utf8.encode(value);
+  }
+}
+
 /// Code executor backed by Agent Engine sandbox APIs.
 class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
   /// Creates an Agent Engine sandbox code executor.
@@ -87,6 +361,10 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
     this.sandboxResourceName,
     String? agentEngineResourceName,
     AgentEngineSandboxClient? sandboxClient,
+    http.Client? httpClient,
+    String? accessToken,
+    String? apiEndpoint,
+    Future<String> Function()? tokenProvider,
     Map<String, String>? environment,
     super.optimizeDataFile = false,
     super.stateful = false,
@@ -94,7 +372,15 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
     super.codeBlockDelimiters,
     super.executionResultDelimiters,
     super.timeoutSeconds,
-  }) : _sandboxClient = sandboxClient {
+  }) : _sandboxClient =
+           sandboxClient ??
+           _resolveDefaultSandboxClient(
+             httpClient: httpClient,
+             accessToken: accessToken,
+             apiEndpoint: apiEndpoint,
+             tokenProvider: tokenProvider,
+             environment: environment,
+           ) {
     const String sandboxPattern =
         r'^projects/([a-zA-Z0-9-_]+)/locations/([a-zA-Z0-9-_]+)/reasoningEngines/(\d+)/sandboxEnvironments/(\d+)$';
     const String agentEnginePattern =
@@ -543,4 +829,31 @@ List<int> _toBytes(Object value) {
     }
   }
   return utf8.encode('$value');
+}
+
+AgentEngineSandboxClient? _resolveDefaultSandboxClient({
+  http.Client? httpClient,
+  String? accessToken,
+  String? apiEndpoint,
+  Future<String> Function()? tokenProvider,
+  Map<String, String>? environment,
+}) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final bool hasExplicitAuth =
+      httpClient != null ||
+      (accessToken != null && accessToken.trim().isNotEmpty) ||
+      tokenProvider != null ||
+      (env['GOOGLE_OAUTH_ACCESS_TOKEN']?.trim().isNotEmpty ?? false) ||
+      (env['GOOGLE_ACCESS_TOKEN']?.trim().isNotEmpty ?? false) ||
+      (env['ACCESS_TOKEN']?.trim().isNotEmpty ?? false) ||
+      (env['GOOGLE_APPLICATION_CREDENTIALS']?.trim().isNotEmpty ?? false);
+  if (!hasExplicitAuth) {
+    return null;
+  }
+  return HttpAgentEngineSandboxClient(
+    accessToken: accessToken,
+    tokenProvider: tokenProvider,
+    httpClient: httpClient,
+    apiEndpoint: apiEndpoint,
+  );
 }
