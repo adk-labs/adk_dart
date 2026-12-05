@@ -14,6 +14,9 @@ import 'llm_request.dart';
 import 'llm_response.dart';
 
 export '../utils/content_utils.dart' show filterMediaHistory;
+export '_gemini_live_ws.dart'
+    show GeminiWebSocketChannel, GeminiWebSocketConnector;
+export 'gemini_live_websocket_session.dart' show GeminiWebSocketLiveSession;
 
 /// Transcription delta emitted by Gemini live sessions.
 class GeminiTranscriptionEvent {

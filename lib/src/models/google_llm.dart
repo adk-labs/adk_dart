@@ -106,6 +106,8 @@ class Gemini extends BaseLlm {
     this.apiBackendOverride,
     this.interactionsInvoker,
     this.liveSessionFactory,
+    this.liveWebSocketConnector,
+    this.enableLiveWebSocket = true,
     this.restTransport,
     GeminiGenerateHook? generateHook,
   }) : _generateHook = generateHook;
@@ -150,6 +152,14 @@ class Gemini extends BaseLlm {
   /// Optional live session factory override.
   final GeminiLiveSessionFactory? liveSessionFactory;
 
+  /// Optional WebSocket connector override for Gemini Live API connections.
+  final GeminiWebSocketConnector? liveWebSocketConnector;
+
+  /// Whether [connect] should open a [GeminiWebSocketLiveSession] when
+  /// credentials or [liveWebSocketConnector] are available and no
+  /// [liveSessionFactory] is provided.
+  final bool enableLiveWebSocket;
+
   /// Optional REST transport override.
   final GeminiRestTransport? restTransport;
   final GeminiGenerateHook? _generateHook;
@@ -180,6 +190,8 @@ class Gemini extends BaseLlm {
       apiBackendOverride: apiBackendOverride,
       interactionsInvoker: interactionsInvoker,
       liveSessionFactory: liveSessionFactory,
+      liveWebSocketConnector: liveWebSocketConnector,
+      enableLiveWebSocket: enableLiveWebSocket,
       restTransport: restTransport,
       generateHook: _generateHook,
     );
@@ -594,12 +606,85 @@ class Gemini extends BaseLlm {
       }
     }
 
+    GeminiLiveSession? resolvedLiveSession = liveSessionFactory?.call(
+      prepared,
+    );
+    if (resolvedLiveSession == null &&
+        enableLiveWebSocket &&
+        _generateHook == null &&
+        restTransport == null) {
+      resolvedLiveSession = _buildDefaultLiveWebSocketSession(prepared);
+    }
+
     return GeminiLlmConnection(
       model: this,
       initialRequest: prepared,
-      liveSession: liveSessionFactory?.call(prepared),
+      liveSession: resolvedLiveSession,
       apiBackend: apiBackend,
       modelVersion: prepared.model,
+    );
+  }
+
+  GeminiLiveSession? _buildDefaultLiveWebSocketSession(LlmRequest prepared) {
+    final Map<String, String> env = environment ?? readSystemEnvironment();
+    final GoogleLLMVariant variant = apiBackend;
+    final String? effectiveBaseUrl =
+        prepared.liveConnectConfig.httpOptions?.baseUrl ??
+        _normalizedEndpoint.baseUrl;
+    final String? effectiveApiVersion =
+        prepared.liveConnectConfig.httpOptions?.apiVersion ??
+        apiVersion ??
+        _normalizedEndpoint.apiVersion;
+
+    if (variant == GoogleLLMVariant.geminiApi) {
+      final String? apiKey = _resolveApiKey();
+      if ((apiKey == null || apiKey.isEmpty) &&
+          liveWebSocketConnector == null) {
+        return null;
+      }
+      final Uri endpoint = GeminiWebSocketLiveSession.buildEndpoint(
+        apiBackend: variant,
+        apiKey: apiKey,
+        apiVersion: effectiveApiVersion,
+        baseUrl: effectiveBaseUrl,
+      );
+      return GeminiWebSocketLiveSession(
+        endpoint: endpoint,
+        initialRequest: prepared,
+        apiBackend: variant,
+        headers: prepared.liveConnectConfig.httpOptions?.headers,
+        webSocketConnector: liveWebSocketConnector,
+      );
+    }
+
+    final String? token =
+        env['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
+        env['GOOGLE_ACCESS_TOKEN'] ??
+        env['ACCESS_TOKEN'];
+    if ((token == null || token.isEmpty) && liveWebSocketConnector == null) {
+      return null;
+    }
+    final String? project = env['GOOGLE_CLOUD_PROJECT'];
+    final String location = env['GOOGLE_CLOUD_LOCATION'] ?? 'us-central1';
+    final Uri endpoint = GeminiWebSocketLiveSession.buildEndpoint(
+      apiBackend: variant,
+      apiVersion: effectiveApiVersion,
+      baseUrl: effectiveBaseUrl,
+      project: project,
+      location: location,
+    );
+    final Map<String, String> headers = <String, String>{
+      ...?prepared.liveConnectConfig.httpOptions?.headers,
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+    return GeminiWebSocketLiveSession(
+      endpoint: endpoint,
+      initialRequest: prepared,
+      apiBackend: variant,
+      project: project,
+      location: location,
+      headers: headers.isEmpty ? null : headers,
+      webSocketConnector: liveWebSocketConnector,
     );
   }
 
