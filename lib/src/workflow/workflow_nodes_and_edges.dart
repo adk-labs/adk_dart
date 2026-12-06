@@ -55,12 +55,62 @@ abstract class Node extends BaseNode {
     required super.name,
     super.description,
     super.dependsOn,
-    super.rerunOnResume,
+    bool? rerunOnResume,
     super.waitForOutput,
     super.retryConfig,
     super.timeout,
     super.outputSchema,
-  });
+    this.parallelWorker = false,
+    this.maxParallelWorkers,
+  }) : _rerunOnResumeExplicit = rerunOnResume != null,
+       _itemRerunOnResume = rerunOnResume ?? false,
+       super(rerunOnResume: parallelWorker ? true : (rerunOnResume ?? false)) {
+    if (maxParallelWorkers != null && maxParallelWorkers! < 1) {
+      throw WorkflowConfigurationError(
+        'maxParallelWorkers must be greater than or equal to 1.',
+      );
+    }
+    if (maxParallelWorkers != null && !parallelWorker) {
+      throw WorkflowConfigurationError(
+        'maxParallelWorkers cannot be set when parallelWorker is false.',
+      );
+    }
+  }
+
+  /// Whether each item in an input list should be executed in parallel.
+  final bool parallelWorker;
+
+  /// Optional upper bound on concurrent item executions when [parallelWorker] is true.
+  final int? maxParallelWorkers;
+
+  final bool _rerunOnResumeExplicit;
+  final bool _itemRerunOnResume;
+
+  /// Per-item [rerunOnResume] value preserved independently from [parallelWorker].
+  bool get itemRerunOnResume => _itemRerunOnResume;
+
+  /// Whether [rerunOnResume] was explicitly specified at construction time.
+  bool get hasExplicitRerunOnResume => _rerunOnResumeExplicit;
+
+  /// Resolves the `rerunOnResume` value to pass to a cloned [Node] when
+  /// [rerunOnResumeOverride] is not provided, preserving [itemRerunOnResume]
+  /// across `parallelWorker` wrapping and unwrapping.
+  bool? resolveClonedRerunOnResume({
+    bool? rerunOnResumeOverride,
+    bool? nextParallelWorker,
+  }) {
+    if (rerunOnResumeOverride != null) {
+      return rerunOnResumeOverride;
+    }
+    final bool effectiveItem = parallelWorker
+        ? _itemRerunOnResume
+        : rerunOnResume;
+    if (!_rerunOnResumeExplicit) {
+      // Keep unset rerunOnResume unmarked when unwrapping or cloning.
+      return effectiveItem ? true : null;
+    }
+    return effectiveItem;
+  }
 }
 
 /// Function-backed workflow node.
@@ -432,10 +482,14 @@ BaseNode buildNode(
     }
     if (nodeLike is LlmAgent && nodeLike.parallelWorker) {
       final int? maxParallelWorkers = nodeLike.maxParallelWorkers;
-      nodeLike.maxParallelWorkers = null;
-      nodeLike.parallelWorker = false;
+      final LlmAgent innerAgent = nodeLike.clone(
+        update: <String, Object?>{
+          'parallelWorker': false,
+          'maxParallelWorkers': null,
+        },
+      );
       return ParallelWorker(
-        node: nodeLike,
+        node: innerAgent,
         maxParallelWorkers: maxParallelWorkers,
         retryConfig: retryConfig,
         timeout: timeout,
@@ -662,6 +716,60 @@ RetryConfig? nodeRetryConfig(BaseNode node) {
   }
   if (node is AgentNode && node.agent is Workflow) {
     return (node.agent as Workflow).retryConfig;
+  }
+  return null;
+}
+
+String? _nullIfEmptyStr(String? value) =>
+    (value == null || value.isEmpty) ? null : value;
+
+/// Returns the index in [events] where a resumed single-turn node's transient
+/// input event should be inserted, or `null` when no prior node event exists
+/// or a matching user input event is already present.
+int? _findResumeInputInsertIndex(
+  List<Event> events, {
+  required String nodePath,
+  required String invocationId,
+  required String? isolationScope,
+  required String? branch,
+}) {
+  final NodePathBuilder selfPath = NodePathBuilder.fromString(nodePath);
+  final String? expectedScope = _nullIfEmptyStr(isolationScope);
+  final String? expectedBranch = _nullIfEmptyStr(branch);
+  Event? firstEvent;
+  for (final Event event in getActiveEvents(events)) {
+    final String evPathStr = event.nodeInfo.path;
+    if (evPathStr.isEmpty) {
+      continue;
+    }
+    final NodePathBuilder evPath = NodePathBuilder.fromString(evPathStr);
+    if (evPath != selfPath && !evPath.isDescendantOf(selfPath)) {
+      continue;
+    }
+    if (event.author == 'user' &&
+        evPath == selfPath &&
+        event.content != null &&
+        event.content!.role == 'user' &&
+        event.getFunctionResponses().isEmpty &&
+        _nullIfEmptyStr(event.isolationScope) == expectedScope &&
+        _nullIfEmptyStr(event.branch) == expectedBranch &&
+        (invocationId.isEmpty ||
+            event.invocationId.isEmpty ||
+            event.invocationId == invocationId)) {
+      return null;
+    }
+    if (invocationId.isNotEmpty && event.invocationId != invocationId) {
+      continue;
+    }
+    firstEvent ??= event;
+  }
+  if (firstEvent == null) {
+    return null;
+  }
+  for (int i = 0; i < events.length; i++) {
+    if (identical(events[i], firstEvent)) {
+      return i;
+    }
   }
   return null;
 }
@@ -1124,7 +1232,13 @@ class AgentNode extends BaseNode {
       agentContext.liveRequestQueue = null;
     }
 
+    final String? effectiveNodePath =
+        currentNodePath ??
+        ((parentContext.nodePath?.isNotEmpty ?? false)
+            ? parentContext.nodePath
+            : null);
     Event? injectedInputEvent;
+    bool restoredInputOnResume = false;
     if (isSingleTurnLlm && userContent != null && !isResuming) {
       injectedInputEvent = Event(
         invocationId: agentContext.invocationId,
@@ -1132,12 +1246,12 @@ class AgentNode extends BaseNode {
         content: userContent.copyWith(role: 'user'),
         branch: nodeBranch,
         isolationScope: agentContext.isolationScope,
-        nodeInfo: currentNodePath != null
-            ? NodeInfo(path: currentNodePath)
+        nodeInfo: effectiveNodePath != null
+            ? NodeInfo(path: effectiveNodePath)
             : null,
       );
       agentContext.session.events.add(injectedInputEvent);
-    } else if (isSingleTurnLlm && isResuming && currentNodePath != null) {
+    } else if (isSingleTurnLlm && isResuming && effectiveNodePath != null) {
       for (final Event sessionEvent in agentContext.session.events) {
         if (sessionEvent.author == 'user' &&
             sessionEvent.nodeInfo.isEmpty &&
@@ -1145,7 +1259,30 @@ class AgentNode extends BaseNode {
               (FunctionResponse fr) =>
                   fr.id != null && context.resumeInputs.containsKey(fr.id),
             )) {
-          sessionEvent.nodeInfo = NodeInfo(path: currentNodePath);
+          sessionEvent.nodeInfo = NodeInfo(path: effectiveNodePath);
+        }
+      }
+      if (validatedInput != null) {
+        final int? insertIndex = _findResumeInputInsertIndex(
+          agentContext.session.events,
+          nodePath: effectiveNodePath,
+          invocationId: agentContext.invocationId,
+          isolationScope: agentContext.isolationScope,
+          branch: nodeBranch,
+        );
+        if (insertIndex != null) {
+          final Content restoredContent = _contentFromNodeInput(validatedInput);
+          injectedInputEvent = Event(
+            invocationId: agentContext.invocationId,
+            author: 'user',
+            content: restoredContent.copyWith(role: 'user'),
+            branch: nodeBranch,
+            isolationScope: agentContext.isolationScope,
+            nodeInfo: NodeInfo(path: effectiveNodePath),
+            timestamp: agentContext.session.events[insertIndex].timestamp,
+          );
+          agentContext.session.events.insert(insertIndex, injectedInputEvent);
+          restoredInputOnResume = true;
         }
       }
     }
@@ -1380,12 +1517,13 @@ class AgentNode extends BaseNode {
       }
       rethrow;
     } finally {
+      if (injectedInputEvent != null &&
+          (!pausedOnInterrupt || restoredInputOnResume)) {
+        agentContext.session.events.removeWhere(
+          (Event e) => e.id == injectedInputEvent!.id,
+        );
+      }
       if (!pausedOnInterrupt) {
-        if (injectedInputEvent != null) {
-          agentContext.session.events.removeWhere(
-            (Event e) => e.id == injectedInputEvent!.id,
-          );
-        }
         if (isSingleTurnLlm && addedIntraNodeEvents.isNotEmpty) {
           final Set<String> addedIds = addedIntraNodeEvents
               .map((Event e) => e.id)

@@ -24,6 +24,7 @@ import '../events/event_actions.dart';
 import '../events/interrupts.dart';
 import '../events/node_path_builder.dart';
 import '../events/request_input.dart';
+import '../events/rewind_events.dart';
 import '../flows/llm_flows/functions.dart';
 import '../flows/llm_flows/persist_barrier.dart';
 import '../models/llm_request.dart';
