@@ -21,13 +21,10 @@ pubspec_overrides.yaml
 /test_app/
 /tool/
 
-# Repository / CI / AI assistant metadata
+# Repository / CI / AI assistant metadata (keep AGENTS.md, CLAUDE.md, GEMINI.md for pub.dev AI discovery)
 /.agents/
 /.claude/
 /.github/
-/AGENTS.md
-/CLAUDE.md
-/GEMINI.md
 
 # Localized READMEs (root README.md links to GitHub URLs)
 /README.ko.md

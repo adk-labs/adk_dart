@@ -18,7 +18,7 @@ The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-s
 
 ## Skills for AI Coding Agents
 
-Skills for building with or contributing to ADK Dart & Flutter are located in `.agents/skills/` (also linked at `.claude/skills/`):
+Skills for building with or contributing to ADK Dart & Flutter are shipped in standard Dart Package Skills directories (`skills/` in `adk_dart` and `packages/flutter_adk/skills/` for pub.dev consumers) and also mirrored in `.agents/skills/` (and `.claude/skills/`) for repo development:
 
 | Skill | Path | When to Use |
 | --- | --- | --- |
