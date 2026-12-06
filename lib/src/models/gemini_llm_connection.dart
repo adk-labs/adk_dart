@@ -356,8 +356,8 @@ class GeminiLlmConnection extends BaseLlmConnection {
   @override
   Future<void> sendRealtime(RealtimeBlob blob) async {
     if (_liveSession != null) {
-      if (_isGemini3xLive(_modelVersion) ||
-          _isGemini35LiveTranslate(_modelVersion)) {
+      if (isGemini3XLive(_modelVersion) ||
+          isGeminiLiveTranslate(_modelVersion)) {
         if (blob.mimeType.startsWith('audio/')) {
           return _liveSession.sendRealtimeAudio(blob: blob);
         }
@@ -404,7 +404,7 @@ class GeminiLlmConnection extends BaseLlmConnection {
     String? systemInstruction,
     List<ToolDeclaration>? tools,
   }) async {
-    if (!_isGemini3xLive(_modelVersion)) {
+    if (!isGemini3XLive(_modelVersion)) {
       throw StateError(
         'Context updates need a Gemini 3.x Live model, not $_modelVersion.',
       );
@@ -861,22 +861,4 @@ class GeminiLlmConnection extends BaseLlmConnection {
     }
     return merged;
   }
-}
-
-bool _isGemini35LiveTranslate(String? modelString) {
-  if (modelString == null || modelString.isEmpty) {
-    return false;
-  }
-  final String modelName = extractModelName(modelString);
-  return modelName.startsWith('gemini-3.5-live-translate');
-}
-
-bool _isGemini3xLive(String? modelString) {
-  if (modelString == null || modelString.isEmpty) {
-    return false;
-  }
-  final String modelName = extractModelName(modelString);
-  return modelName.startsWith('gemini-3.') &&
-      modelName.contains('-live') &&
-      !_isGemini35LiveTranslate(modelString);
 }

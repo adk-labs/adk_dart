@@ -88,6 +88,16 @@ bool isGemini3OrNewer(String? modelString) {
   return major != null && major >= 3;
 }
 
+/// Whether [modelString] is a Gemini Live Translate model of any version.
+bool isGeminiLiveTranslate(String? modelString) {
+  if (modelString == null || modelString.isEmpty) {
+    return false;
+  }
+  final String modelName = extractModelName(modelString);
+  return modelName.startsWith('gemini-') &&
+      modelName.contains('-live-translate');
+}
+
 /// Whether [modelString] is a Gemini 3.5 Live Translate model.
 bool isGemini35LiveTranslate(String? modelString) {
   if (modelString == null || modelString.isEmpty) {
@@ -96,15 +106,21 @@ bool isGemini35LiveTranslate(String? modelString) {
   return extractModelName(modelString).startsWith('gemini-3.5-live-translate');
 }
 
-/// Whether [modelString] is a Gemini 3.x Live model (excluding 3.5 Live Translate).
+/// Whether [modelString] is a Gemini 3.0 or later Live model (excluding Live Translate).
 bool isGemini3XLive(String? modelString) {
   if (modelString == null || modelString.isEmpty) {
     return false;
   }
   final String modelName = extractModelName(modelString);
-  return modelName.startsWith('gemini-3.') &&
+  return isGemini3OrNewer(modelString) &&
       modelName.contains('-live') &&
-      !isGemini35LiveTranslate(modelString);
+      !isGeminiLiveTranslate(modelString);
+}
+
+/// Whether [modelString] is a Gemini 4.0 or later Live model (excluding Live Translate).
+bool isGemini4OrNewerLive(String? modelString) {
+  final int? major = geminiMajorVersion(modelString);
+  return major != null && major >= 4 && isGemini3XLive(modelString);
 }
 
 /// Replaces the default thinking budget with [thinkingLevel] on Gemini 4+.

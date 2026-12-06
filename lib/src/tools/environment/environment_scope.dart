@@ -7,6 +7,11 @@ library;
 /// working directory.
 enum EnvironmentScope {
   /// All runs that use the environment instance share one resource.
+  ///
+  /// When the agent runs as several instances, such as replicas of a server,
+  /// each instance has its own resource, and a restarted process starts with a
+  /// new one, unless the environment is given an existing resource, as
+  /// `AgentEngineEnvironment` is through `sandboxResourceName`.
   shared('shared'),
 
   /// Each user has their own resource, shared by all sessions of the user.

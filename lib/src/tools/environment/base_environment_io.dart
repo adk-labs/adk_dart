@@ -115,10 +115,40 @@ abstract class BaseEnvironment {
   EnvironmentScope get scope => EnvironmentScope.shared;
 
   /// Performs any setup required before tool calls, optionally using [ctx].
+  ///
+  /// The resource ID stored in state can outlive its resource: a backend may
+  /// delete an idle resource, and [release] called outside an agent run does
+  /// not save its state changes. When the resource that an ID names no longer
+  /// exists, [initialize] should create a new one and replace the ID in state
+  /// instead of failing.
   Future<void> initialize({Context? ctx}) async {}
 
   /// Releases any resources retained by the environment.
+  ///
+  /// With a [EnvironmentScope.user] or [EnvironmentScope.session] scope,
+  /// [close] must not destroy a resource that a later run can reconnect to
+  /// through state, since other instances of the agent may still be using it.
+  /// [release] destroys one.
   Future<void> close() async {}
+
+  /// Destroys the resource that the environment keeps for [ctx].
+  ///
+  /// Which resource that is depends on [scope]. With
+  /// [EnvironmentScope.session], it is the resource of the session of [ctx].
+  /// With [EnvironmentScope.user], it is the resource that all sessions of the
+  /// user of [ctx] share, so the user's other sessions lose it too. With
+  /// [EnvironmentScope.shared] this does nothing; [close] releases that
+  /// resource. The default implementation is a no-op, so an application can
+  /// call it on any environment.
+  ///
+  /// Calling it again, or when the resource no longer exists, does nothing.
+  /// An implementation also clears what it keeps in `ctx.state`, so the next
+  /// tool call creates a new resource.
+  ///
+  /// Code outside an agent run, such as code that deletes a session, passes a
+  /// context that it makes from the session. State changes on such a context
+  /// are not saved.
+  Future<void> release(Context ctx) async {}
 
   /// Executes [command] within [workingDirectory], optionally using [ctx].
   Future<EnvironmentExecutionResult> execute(

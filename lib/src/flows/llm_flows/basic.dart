@@ -10,22 +10,53 @@ import '../../utils/model_name_utils.dart';
 import '../../utils/output_schema_utils.dart';
 import 'base_llm_flow.dart';
 
-bool _isGemini35LiveTranslate(String? modelString) {
-  if (modelString == null || modelString.isEmpty) {
-    return false;
+Object? _stripProactiveAudio(Object? proactivity) {
+  if (proactivity == null) {
+    return null;
   }
-  final String modelName = extractModelName(modelString);
-  return modelName.startsWith('gemini-3.5-live-translate');
-}
-
-bool _isGemini3xLive(String? modelString) {
-  if (modelString == null || modelString.isEmpty) {
-    return false;
+  if (proactivity is Map) {
+    final Map<String, Object?> copy = <String, Object?>{};
+    proactivity.forEach((Object? key, Object? value) {
+      final String k = '$key';
+      if (k == 'proactive_audio' || k == 'proactiveAudio') {
+        return;
+      }
+      if (value != null) {
+        copy[k] = _copyOrNone(value);
+      }
+    });
+    return copy.isEmpty ? null : copy;
   }
-  final String modelName = extractModelName(modelString);
-  return modelName.startsWith('gemini-3.') &&
-      modelName.contains('-live') &&
-      !_isGemini35LiveTranslate(modelString);
+  try {
+    final Object? updated = (proactivity as dynamic).copyWith(
+      proactiveAudio: null,
+    );
+    try {
+      final Object? dumped = (updated as dynamic).toJson();
+      if (dumped is Map) {
+        final bool hasNonNull = dumped.entries.any(
+          (MapEntry<Object?, Object?> e) =>
+              e.key != 'proactive_audio' &&
+              e.key != 'proactiveAudio' &&
+              e.value != null,
+        );
+        return hasNonNull ? updated : null;
+      }
+    } on NoSuchMethodError {
+      // Fall through to return updated object.
+    }
+    return updated;
+  } on NoSuchMethodError {
+    try {
+      final Object? dumped = (proactivity as dynamic).toJson();
+      if (dumped is Map) {
+        return _stripProactiveAudio(dumped);
+      }
+    } on NoSuchMethodError {
+      // Unknown proactivity type.
+    }
+    return null;
+  }
 }
 
 Object? _copyOrNone(Object? value) {
@@ -237,13 +268,20 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
 
       final String? activeModelName =
           _resolveLiveModelName(agent) ?? llmRequest.model;
-      final bool isGemini3x = _isGemini3xLive(activeModelName);
+      final bool isGemini3x = isGemini3XLive(activeModelName);
       llmRequest.liveConnectConfig.enableAffectiveDialog = isGemini3x
           ? null
           : runConfig.enableAffectiveDialog;
-      llmRequest.liveConnectConfig.proactivity = isGemini3x
-          ? null
-          : runConfig.proactivity;
+      final Object? proactivity;
+      if (!isGemini3x) {
+        proactivity = runConfig.proactivity;
+      } else if (runConfig.proactivity != null &&
+          isGemini4OrNewerLive(activeModelName)) {
+        proactivity = _stripProactiveAudio(runConfig.proactivity);
+      } else {
+        proactivity = null;
+      }
+      llmRequest.liveConnectConfig.proactivity = proactivity;
 
       llmRequest.liveConnectConfig.sessionResumption = _copyOrNone(
         runConfig.sessionResumption,

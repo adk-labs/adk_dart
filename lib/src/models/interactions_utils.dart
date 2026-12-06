@@ -777,15 +777,21 @@ class InteractionsStreamState {
   InteractionsStreamState({
     List<Part>? parts,
     Map<int, Part>? fcPartsByIndex,
+    Map<int, Map<String, Object?>>? functionResultStepsByIndex,
     this.totalUsage,
   }) : parts = parts ?? <Part>[],
-       fcPartsByIndex = fcPartsByIndex ?? <int, Part>{};
+       fcPartsByIndex = fcPartsByIndex ?? <int, Part>{},
+       functionResultStepsByIndex =
+           functionResultStepsByIndex ?? <int, Map<String, Object?>>{};
 
   /// Multimodal parts accumulated so far.
   final List<Part> parts;
 
   /// Function-call parts indexed by step index.
   final Map<int, Part> fcPartsByIndex;
+
+  /// Function-result step payloads indexed by step index.
+  final Map<int, Map<String, Object?>> functionResultStepsByIndex;
 
   /// Latest usage metadata reported by `step.delta` events.
   Map<String, Object?>? totalUsage;
@@ -869,6 +875,13 @@ LlmResponse? convertInteractionEventToLlmResponse(
           turnComplete: false,
           interactionId: interactionId,
         );
+      }
+    }
+    if (stepType == 'function_result') {
+      final int? index = _intValue(event['index']);
+      if (index != null && streamState != null) {
+        streamState.functionResultStepsByIndex[index] =
+            Map<String, Object?>.from(step);
       }
     }
     return null;
@@ -993,13 +1006,36 @@ LlmResponse? convertInteractionEventToLlmResponse(
         interactionId: interactionId,
       );
     }
+    if (deltaType == 'function_result') {
+      final int? index = _intValue(event['index']);
+      final Map<String, Object?>? step = index != null
+          ? streamState?.functionResultStepsByIndex[index]
+          : null;
+      String? callId = _stringValue(step?['call_id'] ?? step?['callId']);
+      // Older servers may send call_id directly on the delta.
+      callId ??= _stringValue(delta['call_id'] ?? delta['callId']);
+      final String name =
+          _stringValue(delta['name']) ?? _stringValue(step?['name']) ?? '';
+      final Part part = Part.fromFunctionResponse(
+        id: callId ?? '',
+        name: name,
+        response: _coerceFunctionResult(delta['result']),
+      );
+      targetParts.add(part.copyWith());
+      return LlmResponse(
+        modelVersion: fallbackModelVersion,
+        content: Content(role: 'model', parts: <Part>[part]),
+        partial: true,
+        turnComplete: false,
+        interactionId: interactionId,
+      );
+    }
     if (deltaType == 'code_execution_call' ||
         deltaType == 'code_execution_result' ||
         deltaType == 'google_search_call' ||
         deltaType == 'google_search_result' ||
         deltaType == 'url_context_call' ||
-        deltaType == 'url_context_result' ||
-        deltaType == 'function_result') {
+        deltaType == 'url_context_result') {
       final Part? part = convertInteractionOutputToPart(delta);
       if (part != null) {
         targetParts.add(part.copyWith());
