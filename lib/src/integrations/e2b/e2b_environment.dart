@@ -437,7 +437,7 @@ class E2BEnvironment extends BaseEnvironment {
   /// Underlying [E2BSandboxClient] used by this environment.
   E2BSandboxClient get client => _client;
 
-  /// Returns `true` if the sandbox has been initialized and not yet closed.
+  /// Whether the sandbox has been initialized and not yet closed.
   @override
   bool get isInitialized => _initialized;
 

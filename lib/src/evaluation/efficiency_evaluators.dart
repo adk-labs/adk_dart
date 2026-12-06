@@ -288,7 +288,6 @@ extension EfficiencyPerInvocationResultX on PerInvocationResult {
   TokenUsageDetails? get tokenUsageDetails =>
       _perInvocationDetailsExpando[this]?.tokenUsageDetails;
 
-  /// Sets per-type token counts on this invocation result.
   set tokenUsageDetails(TokenUsageDetails? value) {
     (_perInvocationDetailsExpando[this] ??= _PerInvocationEfficiencyDetails())
         .tokenUsageDetails = value;
@@ -298,7 +297,6 @@ extension EfficiencyPerInvocationResultX on PerInvocationResult {
   DurationDetails? get durationDetails =>
       _perInvocationDetailsExpando[this]?.durationDetails;
 
-  /// Sets duration breakdown on this invocation result.
   set durationDetails(DurationDetails? value) {
     (_perInvocationDetailsExpando[this] ??= _PerInvocationEfficiencyDetails())
         .durationDetails = value;
@@ -311,7 +309,6 @@ extension EfficiencyEvaluationResultX on EvaluationResult {
   TokenUsageDetails? get overallTokenUsageDetails =>
       _overallDetailsExpando[this]?.overallTokenUsageDetails;
 
-  /// Sets overall averaged token counts on this evaluation result.
   set overallTokenUsageDetails(TokenUsageDetails? value) {
     (_overallDetailsExpando[this] ??= _OverallEfficiencyDetails())
         .overallTokenUsageDetails = value;
@@ -321,7 +318,6 @@ extension EfficiencyEvaluationResultX on EvaluationResult {
   DurationDetails? get overallDurationDetails =>
       _overallDetailsExpando[this]?.overallDurationDetails;
 
-  /// Sets overall averaged duration breakdown on this evaluation result.
   set overallDurationDetails(DurationDetails? value) {
     (_overallDetailsExpando[this] ??= _OverallEfficiencyDetails())
         .overallDurationDetails = value;

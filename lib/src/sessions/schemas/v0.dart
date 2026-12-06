@@ -221,10 +221,10 @@ class StorageEventV0 {
   /// Grounding metadata.
   final Object? groundingMetadata;
 
-  /// Partial-response marker.
+  /// Whether this event is a partial response.
   final bool? partial;
 
-  /// Turn completion marker.
+  /// Whether the model turn is complete.
   final bool? turnComplete;
 
   /// Finish reason.
@@ -236,7 +236,7 @@ class StorageEventV0 {
   /// Error message.
   final String? errorMessage;
 
-  /// Interrupted marker.
+  /// Whether the turn was interrupted.
   final bool? interrupted;
 
   /// Input transcription payload.

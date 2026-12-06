@@ -92,8 +92,7 @@ class McpToolset extends BaseToolset {
   /// Optional MCP client capabilities advertised for sampling support.
   final Map<String, Object?> samplingCapabilities;
 
-  /// If true, each listed tool copies `meta.adk_grounding_metadata` into
-  /// `temp:_adk_grounding_metadata`.
+  /// Whether each listed tool copies `meta.adk_grounding_metadata` into `temp:_adk_grounding_metadata`.
   final bool propagateGroundingMetadata;
 
   /// Whether to expose the built-in `load_mcp_resource` tool alongside server tools.

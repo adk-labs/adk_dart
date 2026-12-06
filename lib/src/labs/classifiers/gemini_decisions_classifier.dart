@@ -476,7 +476,7 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Optional PEM client private key path for mTLS connections.
   final String? clientKeyPath;
 
-  /// Optional explicit toggle to use [defaultMtlsBaseUrl] when [baseUrl] is unset.
+  /// Whether to use [defaultMtlsBaseUrl] when [baseUrl] is unset.
   final bool? useMtlsEndpoint;
 
   final http.Client? _httpClient;

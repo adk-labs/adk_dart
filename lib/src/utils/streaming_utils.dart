@@ -732,7 +732,7 @@ class PartialArg {
   /// Numeric value, when applicable.
   num? numberValue;
 
-  /// Boolean value, when applicable.
+  /// Whether the union holds `true`, or `null` when not a boolean.
   bool? boolValue;
 
   /// Null marker (`'NULL_VALUE'`), when applicable.

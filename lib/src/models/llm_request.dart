@@ -486,7 +486,7 @@ class GenerateContentConfig {
   /// Safety filter settings for model generation.
   List<Object?>? safetySettings;
 
-  /// Client-only flag controlling whether raw HTTP responses are returned.
+  /// Whether raw HTTP responses are returned by the client.
   bool? shouldReturnHttpResponse;
 
   /// Vertex AI model routing configuration.
@@ -516,7 +516,7 @@ class GenerateContentConfig {
   /// Vertex AI continuation token for multi-part generation.
   Object? continuationToken;
 
-  /// Client-only flag for automatic continuation.
+  /// Whether automatic continuation is enabled on the client.
   bool? automaticContinuation;
 
   /// Vertex AI generation output configuration (`outputConfig` on the wire).

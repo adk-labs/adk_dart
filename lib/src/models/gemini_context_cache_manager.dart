@@ -85,16 +85,16 @@ class GeminiContextCacheManager {
   /// Optional cache client used for create/delete operations.
   final GeminiCacheClient? cacheClient;
 
-  /// Optional backend scope ('vertex' or 'gemini')
+  /// Optional backend scope (`'vertex'` or `'gemini'`).
   final String? backend;
 
-  /// Optional Vertex project ID
+  /// Optional Vertex project ID.
   final String? project;
 
-  /// Optional Vertex location
+  /// Optional Vertex location.
   final String? location;
 
-  /// Optional baseUrl override
+  /// Optional base URL override.
   final String? baseUrl;
 
   Map<String, dynamic> _cacheScope() {

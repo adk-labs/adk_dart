@@ -342,7 +342,7 @@ class FsspecObjectMetadata {
     return (legacy != null && legacy.isNotEmpty) ? legacy : null;
   }
 
-  /// Returns `true` if the object was saved from a `Part.text(...)`.
+  /// Whether the object was saved from a `Part.text(...)`.
   bool get isText => _getReserved(adkIsTextMetadataKey) == 'true';
 
   /// Returns the `InlineData.displayName` or `FileData.displayName` recorded on the object, if any.

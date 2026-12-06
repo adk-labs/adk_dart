@@ -236,10 +236,11 @@ class BigQueryLoggerConfig {
   /// fragments are not written to BigQuery unless explicitly opted in.
   bool logContentFormatterErrorDetails;
 
+  /// Whether content formatter error details are logged.
+  ///
   /// Alias for [logContentFormatterErrorDetails].
   bool get debugContentFormatterErrors => logContentFormatterErrorDetails;
 
-  /// Sets [logContentFormatterErrorDetails].
   set debugContentFormatterErrors(bool value) {
     logContentFormatterErrorDetails = value;
   }

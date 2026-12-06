@@ -193,8 +193,7 @@ class McpTool extends BaseAuthenticatedTool {
   /// Optional provider for dynamic per-request headers.
   final McpToolHeaderProvider? headerProvider;
 
-  /// If true, copy `meta.adk_grounding_metadata` from the MCP result into
-  /// `temp:_adk_grounding_metadata`.
+  /// Whether to copy `meta.adk_grounding_metadata` from the MCP result into `temp:_adk_grounding_metadata`.
   @override
   final bool propagateGroundingMetadata;
 

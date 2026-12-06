@@ -525,13 +525,12 @@ class WorkflowContext {
   final Set<String> interruptIds = <String>{};
 
   /// Output emitted directly by the current node.
-  Object? get output => _directOutput;
-
-  /// Sets direct output for the current node.
   ///
   /// A node may set a non-null output once. Setting output more than once, or
   /// setting it while also returning an output value, is treated as a workflow
-  /// authoring error. A null value is treated as no output.
+  /// authoring error. A `null` value is treated as no output.
+  Object? get output => _directOutput;
+
   set output(Object? value) {
     if (_hasDirectOutput) {
       throw StateError('Workflow node output is already set.');

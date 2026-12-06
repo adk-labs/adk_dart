@@ -86,7 +86,7 @@ abstract class Node extends BaseNode {
   final bool _rerunOnResumeExplicit;
   final bool _itemRerunOnResume;
 
-  /// Per-item [rerunOnResume] value preserved independently from [parallelWorker].
+  /// Whether each item reruns on resume, preserved independently from [parallelWorker].
   bool get itemRerunOnResume => _itemRerunOnResume;
 
   /// Whether [rerunOnResume] was explicitly specified at construction time.

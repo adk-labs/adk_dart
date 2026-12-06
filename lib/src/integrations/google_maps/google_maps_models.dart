@@ -67,7 +67,7 @@ class PropertyClassification {
   /// Property usage type (`RESIDENTIAL` or `BUSINESS`).
   final String? locationType;
 
-  /// `true` if a subpremise is expected by the postal database but omitted.
+  /// Whether a subpremise is expected by the postal database but omitted.
   final bool isMissingSubunit;
 
   /// Serializes this classification into a JSON-compatible map matching

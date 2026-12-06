@@ -420,7 +420,7 @@ class ToolTrajectoryCriterion extends BaseCriterion {
   /// Matching mode used for expected versus actual tool paths.
   final MatchType matchType;
 
-  /// If True, only tool names are compared; arguments are ignored.
+  /// Whether to compare only tool names and ignore arguments.
   final bool ignoreArgs;
 
   /// Creates a criterion from JSON.

@@ -433,7 +433,7 @@ class DefaultA2aClientFactory implements A2aClientFactory {
   /// Request timeout applied to outbound A2A calls.
   final Duration timeout;
 
-  /// Optional override for streaming (`message/stream`) vs unary (`message/send`).
+  /// Whether to use streaming (`message/stream`) instead of unary (`message/send`).
   ///
   /// When `null`, uses `agentCard.capabilities.streaming == true`.
   final bool? streaming;
@@ -474,7 +474,7 @@ class HttpA2aClient implements A2aClient {
   /// Request timeout applied to outbound A2A calls.
   final Duration timeout;
 
-  /// Optional override for streaming (`message/stream`) vs unary (`message/send`).
+  /// Whether to use streaming (`message/stream`) instead of unary (`message/send`).
   final bool? streaming;
   final Map<String, String> _defaultHeaders;
 

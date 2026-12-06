@@ -48,7 +48,6 @@ abstract class SpannerAdminClient {
   /// User-agent header value.
   String get userAgent;
 
-  /// Updates the user-agent header value.
   set userAgent(String value);
 }
 

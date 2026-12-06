@@ -271,19 +271,19 @@ class AutoTracingPlugin extends BasePlugin {
   /// Whether request/response payload summaries should be captured.
   final bool capturePayloads;
 
-  /// Enables invocation-level spans.
+  /// Whether invocation-level spans are traced.
   final bool traceRuns;
 
-  /// Enables agent lifecycle spans.
+  /// Whether agent lifecycle spans are traced.
   final bool traceAgents;
 
-  /// Enables model callback spans.
+  /// Whether model callback spans are traced.
   final bool traceModels;
 
-  /// Enables tool callback spans.
+  /// Whether tool callback spans are traced.
   final bool traceTools;
 
-  /// Enables Java-compatible `gen_ai.*` metrics for traced agents and tools.
+  /// Whether Java-compatible `gen_ai.*` metrics are recorded for traced agents and tools.
   final bool recordMetrics;
 
   final Map<String, List<_ActiveSpan>> _spansByKey =

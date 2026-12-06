@@ -2886,7 +2886,7 @@ class TelemetryConfig {
   /// (for example `'stable'` or `'gen_ai_latest_experimental'`).
   final String? genaiSemconvStabilityOptIn;
 
-  /// Optional per-request override for `ADK_EXPERIMENTAL_TELEMETRY`.
+  /// Whether `ADK_EXPERIMENTAL_TELEMETRY` is opted in for this request.
   final bool? adkExperimentalTelemetryOptIn;
 
   /// Optional per-request override for `ADK_EXPERIMENTAL_TELEMETRY_FEATURES`.

@@ -89,7 +89,7 @@ class ApiParameter {
   /// Optional OpenAPI serialization style (for example `form`, `deepObject`, `spaceDelimited`, `pipeDelimited`).
   final String? style;
 
-  /// Optional OpenAPI explode flag controlling array and object query parameter expansion.
+  /// Whether OpenAPI array and object query parameters are expanded.
   final bool? explode;
 
   /// The Dart type hint string inferred from [paramSchema].

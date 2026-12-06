@@ -41,7 +41,8 @@ class LlmResponse {
   /// Generated content payload.
   Content? content;
 
-  /// Marks this response as an incomplete fragment of a larger response.
+  /// Whether this response is an incomplete fragment of a larger response.
+  ///
   /// Only used for streaming mode.
   bool? partial;
 

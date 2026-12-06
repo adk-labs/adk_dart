@@ -148,13 +148,11 @@ abstract class GcsBucketClient {
   /// Whether object versioning is enabled on the bucket.
   bool get versioningEnabled;
 
-  /// Updates whether object versioning is enabled on the bucket.
   set versioningEnabled(bool value);
 
   /// Whether uniform bucket-level access is enabled on the bucket.
   bool get uniformBucketLevelAccessEnabled;
 
-  /// Updates whether uniform bucket-level access is enabled on the bucket.
   set uniformBucketLevelAccessEnabled(bool value);
 
   /// Patches updated properties onto the bucket in storage.

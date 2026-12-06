@@ -331,8 +331,7 @@ class GcsFsspecFilesystem extends FilesystemProtocol {
   /// Optional callback returning an OAuth2 bearer access token.
   final FutureOr<String?> Function()? accessTokenProvider;
 
-  /// When `true`, sends unauthenticated requests without an `Authorization`
-  /// header.
+  /// Whether to send unauthenticated requests without an `Authorization` header.
   final bool anonymous;
 
   final http.Client _httpClient;
@@ -851,7 +850,7 @@ class S3FsspecFilesystem extends FilesystemProtocol {
   /// virtual-hosted-style URLs (`{bucket}.s3.{region}.amazonaws.com/{key}`).
   final bool forcePathStyle;
 
-  /// When `true`, skips SigV4 signing and sends unsigned requests.
+  /// Whether to skip SigV4 signing and send unsigned requests.
   final bool anonymous;
 
   final http.Client _httpClient;

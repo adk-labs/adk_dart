@@ -101,14 +101,14 @@ class AggregationMethod {
   /// Function that computes the aggregated value from per-run results.
   final AggregationMethodFn compute;
 
-  /// `true` for score-combining methods (default), `false` for pass-count methods.
+  /// Whether this method combines numeric scores rather than pass counts.
   ///
   /// Score-combining methods compare against the metric's own threshold;
   /// pass-count methods require an explicit threshold in [MultiRunCriterion] and
   /// can be used in `MultiRunConfig.crossRunCriteria`.
   final bool usesScores;
 
-  /// `true` when loaded from `MultiRunConfig.customMethods`.
+  /// Whether this method was loaded from `MultiRunConfig.customMethods`.
   final bool custom;
 
   /// If non-null, this method takes a `k` parameter (`pass_at_k`, `pass_hat_k`);

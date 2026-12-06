@@ -948,7 +948,7 @@ class ElevenLabsTTS extends LiveEgress {
   /// Optional voice style setting (`0.0` to `1.0`).
   final double? style;
 
-  /// Optional speaker boost flag.
+  /// Whether speaker boost is enabled.
   final bool? useSpeakerBoost;
 
   /// Optional speech speed multiplier.

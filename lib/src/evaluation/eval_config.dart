@@ -247,7 +247,7 @@ class CustomCrossRunMethodConfig {
   /// Location of the user-defined aggregation function (`List<RunResult> -> double?`).
   final CodeConfig codeConfig;
 
-  /// `true` if the function combines numeric scores; `false` if it counts pass/fail outcomes.
+  /// Whether the function combines numeric scores rather than counting pass/fail outcomes.
   final bool usesScores;
 
   /// Decodes a [CustomCrossRunMethodConfig] from JSON.

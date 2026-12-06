@@ -1,8 +1,8 @@
 # Agent Development Kit (ADK) for Dart
 
-English | [한국어](README.ko.md) | [日本語](README.ja.md) | [中文](README.zh.md)
+English | [한국어](https://github.com/adk-labs/adk_dart/blob/main/README.ko.md) | [日本語](https://github.com/adk-labs/adk_dart/blob/main/README.ja.md) | [中文](https://github.com/adk-labs/adk_dart/blob/main/README.zh.md)
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/adk-labs/adk_dart/blob/main/LICENSE)
 [![pub package](https://img.shields.io/pub/v/adk_dart.svg)](https://pub.dev/packages/adk_dart)
 [![Package Sync](https://github.com/adk-labs/adk_dart/actions/workflows/package-sync.yml/badge.svg)](https://github.com/adk-labs/adk_dart/actions/workflows/package-sync.yml)
 
@@ -492,32 +492,32 @@ For most users, importing `package:adk_dart/adk_dart.dart` is sufficient.
 
 ## AI Coding Agent Skills (Antigravity, Claude Code, Codex, Gemini CLI)
 
-This repository includes official agent instructions ([`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`GEMINI.md`](GEMINI.md)) and modular skills under [`.agents/skills/`](.agents/skills/) (also linked at `.claude/skills/`) so AI coding assistants can build and debug ADK Dart & Flutter apps accurately out of the box:
+This repository includes official agent instructions ([`AGENTS.md`](https://github.com/adk-labs/adk_dart/blob/main/AGENTS.md), [`CLAUDE.md`](https://github.com/adk-labs/adk_dart/blob/main/CLAUDE.md), [`GEMINI.md`](https://github.com/adk-labs/adk_dart/blob/main/GEMINI.md)) and modular skills under [`.agents/skills/`](https://github.com/adk-labs/adk_dart/tree/main/.agents/skills) (also linked at `.claude/skills/`) so AI coding assistants can build and debug ADK Dart & Flutter apps accurately out of the box:
 
 | Skill | Path | Purpose |
 | --- | --- | --- |
-| **`adk-dart-setup`** | [`.agents/skills/adk-dart-setup/SKILL.md`](.agents/skills/adk-dart-setup/SKILL.md) | Package & barrel selection (`adk`, `adk_dart`, `flutter_adk`), API key / Vertex AI setup, and `adk` CLI commands. |
-| **`adk-dart-agent-builder`** | [`.agents/skills/adk-dart-agent-builder/SKILL.md`](.agents/skills/adk-dart-agent-builder/SKILL.md) | Building `LlmAgent`, `FunctionTool` / `BaseTool` / `McpToolset`, ADK 2.0 `Workflow` DAGs, multi-agent systems, sessions/state, callbacks/plugins, and `pass@k` / `pass^k` evaluations. |
-| **`flutter-adk-ui-builder`** | [`.agents/skills/flutter-adk-ui-builder/SKILL.md`](.agents/skills/flutter-adk-ui-builder/SKILL.md) | Building Flutter chat/studio UIs (`AdkChatView`, `AdkDevStudioView`), 7 controllers, specialized tool/eval cards, `AdkTheme` & `AdkCardStyle`, and `AdkStorageSessionService`. |
-| **`adk-dart-architecture`** | [`.agents/skills/adk-dart-architecture/SKILL.md`](.agents/skills/adk-dart-architecture/SKILL.md) | Runtime architecture, Web-safe (`adk_core.dart`) vs VM (`adk_dart.dart`) boundaries, and `adk-python` / `adk-web` parity conventions. |
-| **`adk-dart-debug`** | [`.agents/skills/adk-dart-debug/SKILL.md`](.agents/skills/adk-dart-debug/SKILL.md) | Diagnosing and fixing agent/workflow issues via `Event` stream inspection, `DebugLoggingPlugin`, and `adk web` trace/run endpoints. |
+| **`adk-dart-setup`** | [`.agents/skills/adk-dart-setup/SKILL.md`](https://github.com/adk-labs/adk_dart/blob/main/.agents/skills/adk-dart-setup/SKILL.md) | Package & barrel selection (`adk`, `adk_dart`, `flutter_adk`), API key / Vertex AI setup, and `adk` CLI commands. |
+| **`adk-dart-agent-builder`** | [`.agents/skills/adk-dart-agent-builder/SKILL.md`](https://github.com/adk-labs/adk_dart/blob/main/.agents/skills/adk-dart-agent-builder/SKILL.md) | Building `LlmAgent`, `FunctionTool` / `BaseTool` / `McpToolset`, ADK 2.0 `Workflow` DAGs, multi-agent systems, sessions/state, callbacks/plugins, and `pass@k` / `pass^k` evaluations. |
+| **`flutter-adk-ui-builder`** | [`.agents/skills/flutter-adk-ui-builder/SKILL.md`](https://github.com/adk-labs/adk_dart/blob/main/.agents/skills/flutter-adk-ui-builder/SKILL.md) | Building Flutter chat/studio UIs (`AdkChatView`, `AdkDevStudioView`), 7 controllers, specialized tool/eval cards, `AdkTheme` & `AdkCardStyle`, and `AdkStorageSessionService`. |
+| **`adk-dart-architecture`** | [`.agents/skills/adk-dart-architecture/SKILL.md`](https://github.com/adk-labs/adk_dart/blob/main/.agents/skills/adk-dart-architecture/SKILL.md) | Runtime architecture, Web-safe (`adk_core.dart`) vs VM (`adk_dart.dart`) boundaries, and `adk-python` / `adk-web` parity conventions. |
+| **`adk-dart-debug`** | [`.agents/skills/adk-dart-debug/SKILL.md`](https://github.com/adk-labs/adk_dart/blob/main/.agents/skills/adk-dart-debug/SKILL.md) | Diagnosing and fixing agent/workflow issues via `Event` stream inspection, `DebugLoggingPlugin`, and `adk web` trace/run endpoints. |
 
 ## Documentation
 
 - Repository: <https://github.com/adk-labs/adk_dart>
-- API surface entrypoint: [`lib/adk_dart.dart`](lib/adk_dart.dart)
-- Documentation index: [`docs/README.md`](docs/README.md)
-- Work-unit logs: [`docs/worklog/`](docs/worklog/)
-- Reference knowledge: [`docs/knowledge/`](docs/knowledge/)
-- Python compatibility status tracker: [`docs/python_parity_status.md`](../docs/python_parity_status.md)
-- Python-to-Dart implementation manifest: [`docs/python_to_dart_parity_manifest.md`](../docs/python_to_dart_parity_manifest.md)
+- API surface entrypoint: [`lib/adk_dart.dart`](https://github.com/adk-labs/adk_dart/blob/main/lib/adk_dart.dart)
+- Documentation index: [`docs/README.md`](https://github.com/adk-labs/adk_dart/blob/main/docs/README.md)
+- Work-unit logs: [`docs/worklog/`](https://github.com/adk-labs/adk_dart/tree/main/docs/worklog)
+- Reference knowledge: [`docs/knowledge/`](https://github.com/adk-labs/adk_dart/tree/main/docs/knowledge)
+- Python compatibility status tracker: `docs/python_parity_status.md` (workspace tracker)
+- Python-to-Dart implementation manifest: `docs/python_to_dart_parity_manifest.md` (workspace tracker)
 
 ## Feature Highlight
 
 Runnable examples and 20+ sample projects:
 
-- [`example/example.dart`](example/example.dart)
-- [`examples/README.md`](examples/README.md)
+- [`example/example.dart`](https://github.com/adk-labs/adk_dart/blob/main/example/example.dart)
+- [`examples/README.md`](https://github.com/adk-labs/adk_dart/blob/main/examples/README.md)
 
 ### Define a single agent
 
@@ -634,4 +634,4 @@ Issues and pull requests are welcome:
 
 ## License
 
-This project is licensed under Apache 2.0. See [LICENSE](LICENSE).
+This project is licensed under Apache 2.0. See [LICENSE](https://github.com/adk-labs/adk_dart/blob/main/LICENSE).
