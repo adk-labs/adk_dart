@@ -1,3 +1,22 @@
+## 2026.12.6
+
+- **Upstream sync baseline (2026-12-06)**:
+  - Ported upstream `adk-python` commits `84e103b79..b454d287d` (6 commits, `adkVersion` remains `'2.16.0'`); `adk-web` remains at `v1.0.8` (`4b7d11542`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.6` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.6`.
+- **Environment, Live & Models (`d7a9a0a39`, `416c5e03f`, `a14064c4b`)**:
+  - Added `BaseEnvironment.release(Context ctx)` default no-op lifecycle hook and updated `initialize()`/`close()`/`EnvironmentScope.shared` docs (`lib/src/tools/environment/`).
+  - Extended Gemini 3 Live handling to Gemini 4 and newer Live models (`isGeminiLiveTranslate`, `isGemini4OrNewerLive`, updated `isGemini3XLive`) and stripped `proactive_audio` / `proactiveAudio` for Gemini 4+ Live while preserving other proactivity fields (`lib/src/utils/model_name_utils.dart`, `lib/src/flows/llm_flows/basic.dart`, `lib/src/models/gemini_llm_connection.dart`).
+  - Paired streamed `step.delta` `function_result` chunks with `step.start` metadata (`InteractionsStreamState.functionResultStepsByIndex`) so `call_id` and `name` are read from the step start with fallback to legacy delta fields (`lib/src/models/interactions_utils.dart`).
+- **Code Execution & Pure-Dart Live / Sandbox Transports (`80e438b63`, `138aae15`, `9594679d`, `0b081566`)**:
+  - Stored `AgentEngineSandboxCodeExecutor` session-to-sandbox bindings in a bounded in-process LRU map (max 1024) guarded by per-session async locks instead of caller-writable `session.state['sandbox_name']`, with Agent Engine ownership validation and numeric project ID binding normalization (`lib/src/code_executors/agent_engine_sandbox_code_executor.dart`).
+  - Added pure-Dart Gemini Live API WebSocket transport (`BidiGenerateContent`, web WebSocket support, live `toolCallCancellation`), pure-Dart REST `HttpAgentEngineSandboxClient`, serializer/LRO helper deduplication, and updated examples (live bidi, callbacks, OpenAPI).
+- **Workflow (`b20736916`, `b454d287d`)**:
+  - Restored transient single-turn node input before the first active node event on workflow resume (matching timestamp) and removed it on exit (`lib/src/workflow/workflow.dart`).
+  - Preserved per-item `rerunOnResume` across `Node` cloning (`parallelWorker`, `maxParallelWorkers`, `itemRerunOnResume`, `hasExplicitRerunOnResume`, `resolveClonedRerunOnResume`) and cloned `LlmAgent` inside `buildNode` instead of mutating in place (`lib/src/workflow/workflow_nodes_and_edges.dart`).
+- **Web/WASM & Tests**:
+  - Aligned `lib/src/utils/mtls_utils_stub.dart` signatures with `mtls_utils_io.dart` and switched `lib/src/tools/environment/daytona_environment.dart` to conditional `base_environment.dart`.
+  - Added `test/upstream_dec06_env_live_interactions_parity_test.dart`, `test/upstream_dec06_sandbox_bindings_parity_test.dart`, and `test/upstream_dec06_workflow_parity_test.dart`.
+
 ## 2026.12.4
 
 - **Upstream sync baseline (2026-12-04)**:
