@@ -1,3 +1,6 @@
+/// Active LiteRT-LM conversation wrapper and cache key models.
+library;
+
 import 'package:adk_dart/adk_dart.dart' as adk;
 import 'package:collection/collection.dart';
 

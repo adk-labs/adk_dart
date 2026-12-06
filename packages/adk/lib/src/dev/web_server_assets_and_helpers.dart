@@ -2065,11 +2065,11 @@ Future<void> handleDevWebServerRequestForTesting(
   dynamic context,
 ) => _handleRequest(request, context as _AdkDevWebContext);
 
-/// Internal testing hook to simulate screencast initialization error.
+/// Whether to simulate a screencast initialization error in tests.
 @visibleForTesting
 bool simulateScreencastInitErrorForTesting = false;
 
-/// Internal testing hook for simulating SSE flush error.
+/// Whether to simulate an SSE flush error in tests.
 @visibleForTesting
 bool simulateSseFlushErrorForTesting = false;
 

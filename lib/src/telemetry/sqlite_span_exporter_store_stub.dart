@@ -1,3 +1,6 @@
+/// Web/WASM stub implementation of [SqliteSpanExporter].
+library;
+
 import '_sqlite_span_models.dart';
 
 /// Web/WASM stub for [SqliteSpanExporter], which requires local SQLite file I/O.

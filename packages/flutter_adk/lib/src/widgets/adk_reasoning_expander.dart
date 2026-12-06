@@ -1,3 +1,6 @@
+/// Collapsible card widget displaying model reasoning and thought traces.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 

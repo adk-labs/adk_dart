@@ -1,3 +1,6 @@
+/// Animated typing indicator widget shown while an agent is streaming.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// An animated typing / thinking indicator displayed while an agent generates responses.

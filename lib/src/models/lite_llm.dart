@@ -1,3 +1,6 @@
+/// OpenAI-compatible and LiteLLM model adapter implementations.
+library;
+
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:math' as math;

@@ -1,3 +1,6 @@
+/// Card widget displaying cumulative token and latency usage metrics.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/adk_token_usage_model.dart';

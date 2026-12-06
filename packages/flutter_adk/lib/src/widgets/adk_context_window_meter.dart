@@ -1,3 +1,6 @@
+/// Meter widget visualizing token usage against context-window capacity.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';

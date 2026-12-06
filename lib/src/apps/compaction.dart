@@ -1,3 +1,6 @@
+/// Session event compaction interfaces and summarizer implementations.
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;

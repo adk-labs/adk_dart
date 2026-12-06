@@ -1,3 +1,6 @@
+/// Dart VM SQLite implementation of [SqliteSpanExporter].
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

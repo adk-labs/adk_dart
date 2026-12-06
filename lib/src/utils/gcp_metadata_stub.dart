@@ -1,3 +1,6 @@
+/// Web/WASM stub for Google Cloud metadata and enterprise setting lookups.
+library;
+
 import 'system_environment/system_environment.dart';
 
 const String _enterpriseSettingEnvVar = 'GOOGLE_ADK_ENTERPRISE_SETTING';

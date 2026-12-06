@@ -1,3 +1,6 @@
+/// Floating action button that opens an ADK chat overlay.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';
 

@@ -1,3 +1,6 @@
+/// Card widget displaying compacted session event summaries.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';

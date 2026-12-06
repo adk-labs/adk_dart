@@ -1,3 +1,6 @@
+/// Compact inline assistant bar and quick-action widgets.
+library;
+
 import 'dart:async';
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';

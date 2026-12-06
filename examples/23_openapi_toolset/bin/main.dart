@@ -45,6 +45,7 @@ class _ScriptedOpenApiLlm extends BaseLlm {
   }
 }
 
+/// Runs the OpenAPI toolset example against a local demo server.
 Future<void> main() async {
   final HttpServer server = await _startPetStoreServer();
   try {

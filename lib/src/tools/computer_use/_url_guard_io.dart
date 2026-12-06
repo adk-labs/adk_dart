@@ -1,3 +1,6 @@
+/// Dart VM URL safety validation helpers for computer-use tools.
+library;
+
 import 'dart:io';
 import 'dart:typed_data';
 

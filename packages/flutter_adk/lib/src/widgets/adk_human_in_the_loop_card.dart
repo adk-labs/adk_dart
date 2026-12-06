@@ -1,3 +1,6 @@
+/// Card widget for interactive human-in-the-loop prompts and choices.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 

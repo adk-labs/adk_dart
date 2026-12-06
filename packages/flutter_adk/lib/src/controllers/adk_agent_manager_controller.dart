@@ -1,3 +1,6 @@
+/// Reactive controller for managing registered ADK agents and metrics.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:flutter/foundation.dart';
 

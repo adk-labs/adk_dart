@@ -1,3 +1,6 @@
+/// Compact badge widget displaying prompt and candidate token counts.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/adk_token_usage_model.dart';

@@ -1,3 +1,6 @@
+/// Card widget and summary model for ADK skill tool invocations.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';

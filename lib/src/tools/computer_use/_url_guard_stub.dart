@@ -1,3 +1,6 @@
+/// Web/WASM URL safety validation helpers for computer-use tools.
+library;
+
 const Set<String> _allowedUrlSchemes = <String>{'http', 'https'};
 
 const Set<String> _blockedHostnames = <String>{

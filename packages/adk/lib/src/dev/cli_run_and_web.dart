@@ -1535,7 +1535,7 @@ Stream<void>? webSignalStreamTestingOverride;
 @visibleForTesting
 Stream<List<int>>? webStdinTestingOverride;
 
-/// Internal testing flag to simulate signal watch throwing [UnsupportedError].
+/// Whether to simulate signal watch throwing [UnsupportedError] in tests.
 @visibleForTesting
 bool simulateSignalUnsupportedForTesting = false;
 

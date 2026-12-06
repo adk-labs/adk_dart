@@ -1,3 +1,6 @@
+/// Modal bottom-sheet chat widget backed by an ADK controller.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';
 

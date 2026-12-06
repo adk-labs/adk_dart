@@ -1,3 +1,6 @@
+/// Live barge-in status bar and indicator widgets for Cascade Live sessions.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import 'adk_voice_widgets.dart';
 

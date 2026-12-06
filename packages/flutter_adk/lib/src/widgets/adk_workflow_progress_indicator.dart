@@ -1,3 +1,6 @@
+/// Step-by-step progress indicator widget for ADK workflow execution.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import '../models/adk_workflow_step_model.dart';
 

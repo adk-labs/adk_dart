@@ -1,3 +1,6 @@
+/// Horizontal bar widget displaying grounding citations and sources.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/adk_chat_message.dart';

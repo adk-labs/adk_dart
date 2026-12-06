@@ -1,3 +1,6 @@
+/// Formatting, color, and event inspection helpers for Flutter ADK widgets.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:adk_dart/adk_core.dart' as core;

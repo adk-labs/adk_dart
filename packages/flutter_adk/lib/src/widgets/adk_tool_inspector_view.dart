@@ -1,3 +1,6 @@
+/// Inspector view widget for browsing registered ADK tools.
+library;
+
 import 'dart:convert';
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';

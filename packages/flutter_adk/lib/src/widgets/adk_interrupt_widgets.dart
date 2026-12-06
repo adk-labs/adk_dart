@@ -1,3 +1,6 @@
+/// Banner and card widgets for workflow interrupt requests.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 

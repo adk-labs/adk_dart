@@ -1,3 +1,6 @@
+/// Storage abstractions for persisting Flutter ADK session data.
+library;
+
 import 'dart:async';
 
 /// A lightweight key-value storage interface for ADK Flutter apps.

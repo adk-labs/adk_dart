@@ -1,3 +1,6 @@
+/// Artifact preview cards and modal viewer widgets for ADK outputs.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -47,7 +50,7 @@ class AdkArtifactItem {
   /// The URL-encoded [name] safe for artifact download and API paths.
   String get encodedFilename => AdkFormatters.encodeArtifactFilename(name);
 
-  /// Guesses whether the artifact is code or structured data based on name.
+  /// Whether the artifact appears to be code or structured data based on its name.
   bool get isCodeOrJson {
     final lower = name.toLowerCase();
     return lower.endsWith('.dart') ||
@@ -59,7 +62,7 @@ class AdkArtifactItem {
         lower.endsWith('.html');
   }
 
-  /// Guesses whether the artifact is markdown.
+  /// Whether the artifact appears to be Markdown based on its name.
   bool get isMarkdown => name.toLowerCase().endsWith('.md');
 }
 

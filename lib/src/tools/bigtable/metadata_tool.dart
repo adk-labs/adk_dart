@@ -23,7 +23,7 @@ Future<Map<String, Object?>> listInstances({
   }
 }
 
-/// Gets metadata for one Bigtable [instanceId].
+/// Fetches metadata for one Bigtable [instanceId].
 Future<Map<String, Object?>> getInstanceInfo({
   required String projectId,
   required String instanceId,
@@ -96,7 +96,7 @@ Future<Map<String, Object?>> listClusters({
   }
 }
 
-/// Gets metadata for cluster [clusterId] in [instanceId].
+/// Fetches metadata for cluster [clusterId] in [instanceId].
 Future<Map<String, Object?>> getClusterInfo({
   required String projectId,
   required String instanceId,
@@ -127,7 +127,7 @@ Future<Map<String, Object?>> getClusterInfo({
   }
 }
 
-/// Gets metadata for table [tableId] in [instanceId].
+/// Fetches metadata for table [tableId] in [instanceId].
 Future<Map<String, Object?>> getTableInfo({
   required String projectId,
   required String instanceId,

@@ -1,3 +1,6 @@
+/// Badge and escalation card widgets for model-consult events.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// A chip badge indicating that a message or reasoning step was escalated to

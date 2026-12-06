@@ -1,9 +1,12 @@
+/// Web/WASM stub implementations of local file I/O platform helpers.
+library;
+
 import 'package:http/http.dart' as http;
 
-/// Stub implementation: local file reading is unavailable on Web/WASM.
+/// Returns `null` on Web/WASM where local file reading is unavailable.
 String? readFileAsStringIfExistsSync(String path) => null;
 
-/// Stub implementation: throws [UnsupportedError] on Web/WASM.
+/// Throws [UnsupportedError] on Web/WASM where local file reading is unavailable.
 String readFileAsStringOrThrowSync(
   String path, {
   required String notFoundMessage,
@@ -13,20 +16,20 @@ String readFileAsStringOrThrowSync(
   );
 }
 
-/// Stub implementation: throws [UnsupportedError] on Web/WASM.
+/// Throws [UnsupportedError] on Web/WASM where local file writing is unavailable.
 void writeFileAsStringSync(String path, String content) {
   throw UnsupportedError(
     'Cannot write file ($path): local file I/O is not supported on this platform.',
   );
 }
 
-/// Stub implementation: returns `false` on Web/WASM.
+/// Returns `false` on Web/WASM where local file checks are unavailable.
 bool fileExistsSync(String path) => false;
 
-/// Stub implementation: returns [path] unchanged on Web/WASM.
+/// Returns [path] unchanged on Web/WASM.
 String absoluteFilePath(String path) => path;
 
-/// Stub implementation: returns parent segment of [path].
+/// Returns the parent directory segment of [path].
 String parentDirPath(String path) {
   final int idx = path.lastIndexOf('/');
   if (idx <= 0) {

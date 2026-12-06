@@ -200,7 +200,7 @@ abstract class BigQueryClient {
   /// Lists datasets in [projectId].
   FutureOr<Iterable<BigQueryDatasetListItem>> listDatasets(String projectId);
 
-  /// Gets dataset metadata.
+  /// Fetches dataset metadata.
   FutureOr<BigQueryResourceInfo> getDataset(BigQueryDatasetReference reference);
 
   /// Lists tables in [reference].
@@ -208,10 +208,10 @@ abstract class BigQueryClient {
     BigQueryDatasetReference reference,
   );
 
-  /// Gets table metadata.
+  /// Fetches table metadata.
   FutureOr<BigQueryResourceInfo> getTable(BigQueryTableReference reference);
 
-  /// Gets job metadata by [jobId].
+  /// Fetches job metadata by [jobId].
   FutureOr<BigQueryJobInfo> getJob(String jobId);
 
   /// Submits a query job.

@@ -1,3 +1,6 @@
+/// Voice microphone button and audio waveform visualizer widgets.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// An animated audio waveform visualizer that reacts to audio streaming.

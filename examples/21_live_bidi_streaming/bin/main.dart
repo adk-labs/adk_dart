@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:adk_dart/adk_dart.dart';
 
+/// Runs the bidirectional Live streaming example.
 Future<void> main() async {
   final String? apiKey =
       Platform.environment['GEMINI_API_KEY'] ??

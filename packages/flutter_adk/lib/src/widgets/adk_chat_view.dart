@@ -1,3 +1,6 @@
+/// Turnkey chat conversation view widget for ADK agents.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';
 

@@ -1,3 +1,6 @@
+/// Card widget displaying tool-call arguments, status, and results.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 

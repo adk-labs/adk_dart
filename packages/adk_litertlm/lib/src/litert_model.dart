@@ -1,3 +1,6 @@
+/// On-device LiteRT-LM `BaseLlm` adapter implementation.
+library;
+
 import 'dart:async';
 import 'dart:typed_data';
 

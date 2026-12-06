@@ -1,3 +1,6 @@
+/// Theme, color, and card-style configuration for Flutter ADK widgets.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// Reusable visual style configuration for ADK cards, badges, banners, and meters.

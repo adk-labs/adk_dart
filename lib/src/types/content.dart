@@ -1,3 +1,6 @@
+/// Core multimodal content, part, and tool-call data models.
+library;
+
 import 'dart:typed_data';
 
 /// JSON-compatible map type used across model and tool payloads.

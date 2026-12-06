@@ -1,3 +1,6 @@
+/// Workflow replay and resume state reconstruction helpers.
+library;
+
 import '../agents/base_agent.dart';
 import '../agents/context.dart';
 import '../events/event.dart';

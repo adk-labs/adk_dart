@@ -1,3 +1,6 @@
+/// Banner widget displaying reflect-and-retry recovery attempts.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';

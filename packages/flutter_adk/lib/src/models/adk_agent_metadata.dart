@@ -1,3 +1,6 @@
+/// Metadata and runtime metrics models for Flutter ADK agents.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:flutter/foundation.dart';
 

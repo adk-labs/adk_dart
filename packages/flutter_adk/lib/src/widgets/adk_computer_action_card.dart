@@ -1,3 +1,6 @@
+/// Card widget displaying computer-use actions and screenshots.
+library;
+
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';

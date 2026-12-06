@@ -214,7 +214,7 @@ Future<void> _closeClient(EventarcPublisherClient client) async {
   }
 }
 
-/// Gets or creates the current event loop's [EventarcPublisherClient].
+/// Returns or creates the current event loop's [EventarcPublisherClient].
 Future<EventarcPublisherClient> getPublisherClient({
   Object? credentials,
   String? userAgent,

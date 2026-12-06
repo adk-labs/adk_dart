@@ -1,3 +1,6 @@
+/// Structured JSON and key-value viewer widget for ADK payloads.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';

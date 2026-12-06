@@ -1,3 +1,6 @@
+/// Message bubble widget for user, model, tool, and system turns.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../models/adk_attachment_model.dart';

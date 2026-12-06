@@ -1,3 +1,6 @@
+/// Navigation drawer widget for listing, creating, and switching sessions.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import '../models/adk_session_info.dart';
 

@@ -1,3 +1,6 @@
+/// Interactive graph view and node/edge models for ADK workflows.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// Execution lifecycle state for an ADK Workflow graph node.

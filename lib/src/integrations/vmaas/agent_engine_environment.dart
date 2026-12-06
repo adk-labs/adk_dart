@@ -2387,7 +2387,7 @@ abstract interface class VmaasVertexAiControlClient {
     Duration? ttl,
   });
 
-  /// Gets the metadata map for [sandboxName] (including `'state'`).
+  /// Returns the metadata map for [sandboxName] (including `'state'`).
   Future<Map<String, Object?>> getSandbox(String sandboxName);
 
   /// Pauses [sandboxName].

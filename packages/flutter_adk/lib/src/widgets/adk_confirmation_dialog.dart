@@ -1,3 +1,6 @@
+/// Confirmation banner and dialog widgets for tool-call approvals.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// A Human-in-the-Loop (HITL) confirmation banner displayed inline when an agent

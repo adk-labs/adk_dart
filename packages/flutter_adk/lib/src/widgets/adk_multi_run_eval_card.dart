@@ -1,3 +1,6 @@
+/// Evaluation summary card and models for multi-run criteria results.
+library;
+
 import 'package:adk_dart/adk_core.dart' as core;
 import 'package:material_ui/material_ui.dart';
 

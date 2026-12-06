@@ -986,7 +986,7 @@ Future<Map<String, Object?>> listBuckets({
   }
 }
 
-/// Gets metadata information about a GCS bucket.
+/// Fetches metadata information about a GCS bucket.
 Future<Map<String, Object?>> getBucket({
   required String bucketName,
   Object? credentials,
@@ -1104,7 +1104,7 @@ Future<Map<String, Object?>> listObjects({
   }
 }
 
-/// Gets metadata information about a GCS object (blob).
+/// Fetches metadata information about a GCS object (blob).
 Future<Map<String, Object?>> getObjectMetadata({
   required String bucketName,
   required String objectName,
@@ -1168,7 +1168,7 @@ Future<Map<String, Object?>> createObject({
   }
 }
 
-/// Gets the content/data of a GCS object (blob).
+/// Fetches the content/data of a GCS object (blob).
 Future<Map<String, Object?>> getObjectData({
   required String bucketName,
   required String objectName,

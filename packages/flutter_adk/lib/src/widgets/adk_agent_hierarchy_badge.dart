@@ -1,3 +1,6 @@
+/// Badge widget displaying the active agent hierarchy.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// A breadcrumb / badge widget displaying the active agent in a multi-agent hierarchy.

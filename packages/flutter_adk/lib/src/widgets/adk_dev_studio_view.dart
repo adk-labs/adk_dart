@@ -1,3 +1,6 @@
+/// Developer studio view combining chat, logs, state, and agent graph tabs.
+library;
+
 import 'dart:convert';
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';

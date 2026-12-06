@@ -87,7 +87,7 @@ class AgentLoader extends BaseAgentLoader {
   /// In-memory cache of loaded agents and apps.
   Map<String, AgentOrApp> get agentCache => _agentCache;
 
-  /// Returns `true` if the loader is in single-agent mode.
+  /// Whether the loader is in single-agent mode.
   bool get isSingleAgent {
     if (_forcedSingleAgent != null) {
       return _forcedSingleAgent!;

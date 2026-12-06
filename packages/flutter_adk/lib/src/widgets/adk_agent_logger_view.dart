@@ -1,3 +1,6 @@
+/// Log viewer widget and log-entry model for ADK agent events.
+library;
+
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';

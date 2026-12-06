@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:adk_dart/adk_dart.dart';
 import 'package:agent_evaluation_suite_example/weather_assistant.dart';
 
+/// Runs the agent evaluation suite example.
 Future<void> main(List<String> args) async {
   final bool useLiveModel = args.contains('--live');
 

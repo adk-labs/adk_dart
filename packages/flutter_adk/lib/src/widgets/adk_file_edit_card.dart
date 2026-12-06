@@ -1,3 +1,6 @@
+/// Card widget rendering file-edit diffs produced by ADK agents.
+library;
+
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 

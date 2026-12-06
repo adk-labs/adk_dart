@@ -1,3 +1,6 @@
+/// Web/WASM stub for default Google Cloud access-token resolution.
+library;
+
 import '../utils/system_environment/system_environment.dart';
 
 /// Resolves a default Google OAuth2 access token from environment variables on Web/WASM.

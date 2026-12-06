@@ -1,3 +1,6 @@
+/// Dynamic form view and field models driven by an ADK controller.
+library;
+
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:material_ui/material_ui.dart';
 

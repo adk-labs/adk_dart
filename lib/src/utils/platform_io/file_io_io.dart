@@ -1,3 +1,6 @@
+/// Dart VM local file I/O and HTTP client platform helpers.
+library;
+
 import 'dart:io';
 
 import 'package:http/http.dart' as http;

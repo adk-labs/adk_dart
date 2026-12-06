@@ -1,3 +1,6 @@
+/// Card widget displaying agent code-execution inputs and outputs.
+library;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 

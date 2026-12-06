@@ -39,6 +39,7 @@ class _ScriptedGuardrailLlm extends BaseLlm {
   }
 }
 
+/// Runs the lifecycle callbacks and guardrails example.
 Future<void> main() async {
   final String? apiKey =
       Platform.environment['GEMINI_API_KEY'] ??

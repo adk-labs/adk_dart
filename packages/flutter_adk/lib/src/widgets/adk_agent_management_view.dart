@@ -1,3 +1,6 @@
+/// Management dashboard widget for inspecting and switching ADK agents.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../controllers/adk_agent_manager_controller.dart';

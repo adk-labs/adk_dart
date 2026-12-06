@@ -1,3 +1,6 @@
+/// Card widget displaying classifier decision results and confidence.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 /// A card widget displaying the decision, confidence score, and probability

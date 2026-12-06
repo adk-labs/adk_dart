@@ -1,3 +1,6 @@
+/// Chip bar widget displaying selectable prompt suggestions.
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adk_theme.dart';

@@ -1,3 +1,6 @@
+/// Reactive controller for executing and observing ADK workflows.
+library;
+
 import 'dart:async';
 import 'package:adk_dart/adk_core.dart' as adk;
 import 'package:flutter/foundation.dart';

@@ -151,7 +151,9 @@ class RunConfig {
   /// Whether live blobs are persisted.
   bool saveLiveBlob;
 
-  /// Deprecated: whether input inline blobs are saved as artifacts by the runner.
+  /// Whether input inline blobs are saved as artifacts by the runner.
+  ///
+  /// Deprecated: save blobs explicitly using the artifact service instead.
   bool saveInputBlobsAsArtifacts;
 
   /// Optional tool thread-pool configuration.
