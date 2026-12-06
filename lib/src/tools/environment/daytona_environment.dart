@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 
 import '../../agents/context.dart';
 import '../../features/_feature_registry.dart';
-import 'base_environment_io.dart';
+import 'base_environment.dart';
 
 /// Default home directory inside Daytona sandboxes.
 const String _daytonaSandboxHome = '/workspaces';
@@ -189,7 +189,9 @@ class DaytonaEnvironment extends BaseEnvironment {
   }
 
   String _resolvePath(Object path) {
-    return resolveSandboxPath(path, workspaceRoot: workingDirectory.path);
+    final Object wd = workingDirectory;
+    final String workspaceRoot = wd is Directory ? wd.path : '$wd';
+    return resolveSandboxPath(path, workspaceRoot: workspaceRoot);
   }
 
   @override
