@@ -1,2 +1,15 @@
+# Build, Dart tool, coverage, and local runtime artifacts
 .dart_tool/
+.DS_Store
+.adk/
+build/
+coverage/
 pubspec.lock
+pubspec_overrides.yaml
+*.log
+
+# Tests, generated docs, and local test fixtures
+/doc/
+/docs/
+/test/
+/test_app/

@@ -1,8 +1,39 @@
+# Build, Dart tool, coverage, IDE, and local artifacts
 .dart_tool/
+.DS_Store
 .metadata
+.idea/
 build/
 coverage/
-doc/api/
-flutter_adk.iml
+*.iml
+*.log
 pubspec.lock
 pubspec_overrides.yaml
+
+# Tests and internal docs (also fixes pub.dev "docs" -> "doc" layout warning)
+/doc/
+/docs/
+/test/
+
+# Keep example/lib, example/pubspec.yaml, example/README.md, example/analysis_options.yaml
+# Exclude heavy platform runner boilerplate, icons, tests, and local state inside example/
+/example/.dart_tool/
+/example/.flutter-plugins
+/example/.flutter-plugins-dependencies
+/example/.idea/
+/example/build/
+/example/android/
+/example/ios/
+/example/linux/
+/example/macos/
+/example/windows/
+/example/web/
+/example/test/
+/example/integration_test/
+/example/*.iml
+/example/*.log
+/example/pubspec.lock
+/example/pubspec_overrides.yaml
+/example/README.ko.md
+/example/README.ja.md
+/example/README.zh.md

@@ -1,9 +1,35 @@
-/.adk/
+# Build, Dart tool, coverage, and local artifacts
+.dart_tool/
+.DS_Store
+.adk/
+build/
+coverage/
+pubspec.lock
+pubspec_overrides.yaml
+*.log
+
+# Local scratch, docs, examples, and tests
+# Note: Do not ignore /packages/ here because `dart pub publish` inherits root
+# .pubignore rules into sub-packages under packages/*.
 /Users/
 /doc/
 /docs/
+/examples/
 /knowledge/
 /reports/
+/test/
 /test_app/
-/examples/
 /tool/
+
+# Repository / CI / AI assistant metadata
+/.agents/
+/.claude/
+/.github/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+
+# Localized READMEs (root README.md links to GitHub URLs)
+/README.ko.md
+/README.ja.md
+/README.zh.md
