@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,7 +14,64 @@ import '../utils/vertex_ai_lro_utils.dart';
 import 'base_code_executor.dart';
 import 'code_execution_utils.dart';
 
-const String _contextKey = '_code_execution_context';
+const int _maxRememberedSessions = 1024;
+final RegExp _agentEngineResourceNamePattern = RegExp(
+  r'^projects/([a-zA-Z0-9_-]+)/locations/([a-zA-Z0-9_-]+)/reasoningEngines/(\d+)$',
+);
+final RegExp _sandboxResourceNamePattern = RegExp(
+  r'^projects/([a-zA-Z0-9_-]+)/locations/([a-zA-Z0-9_-]+)/reasoningEngines/(\d+)/sandboxEnvironments/(\d+)$',
+);
+final RegExp _digitsOnlyPattern = RegExp(r'^\d+$');
+
+bool _belongsToAgentEngine(
+  String sandboxName,
+  String? agentEngineResourceName,
+) {
+  if (agentEngineResourceName == null || agentEngineResourceName.isEmpty) {
+    return false;
+  }
+  final RegExpMatch? engineMatch = _agentEngineResourceNamePattern.firstMatch(
+    agentEngineResourceName,
+  );
+  final RegExpMatch? sandboxMatch = _sandboxResourceNamePattern.firstMatch(
+    sandboxName,
+  );
+  if (engineMatch == null || sandboxMatch == null) {
+    return false;
+  }
+  return sandboxMatch.group(1) == engineMatch.group(1) &&
+      sandboxMatch.group(2) == engineMatch.group(2) &&
+      sandboxMatch.group(3) == engineMatch.group(3);
+}
+
+String _bindSandboxToAgentEngine(
+  String sandboxName,
+  String? agentEngineResourceName,
+) {
+  if (agentEngineResourceName == null || agentEngineResourceName.isEmpty) {
+    return sandboxName;
+  }
+  final RegExpMatch? engineMatch = _agentEngineResourceNamePattern.firstMatch(
+    agentEngineResourceName,
+  );
+  final RegExpMatch? sandboxMatch = _sandboxResourceNamePattern.firstMatch(
+    sandboxName,
+  );
+  if (engineMatch == null || sandboxMatch == null) {
+    return sandboxName;
+  }
+  final String engineProject = engineMatch.group(1)!;
+  final String sandboxProject = sandboxMatch.group(1)!;
+  if (sandboxMatch.group(2) == engineMatch.group(2) &&
+      sandboxMatch.group(3) == engineMatch.group(3) &&
+      sandboxProject != engineProject &&
+      !_digitsOnlyPattern.hasMatch(engineProject) &&
+      _digitsOnlyPattern.hasMatch(sandboxProject)) {
+    return '$agentEngineResourceName/sandboxEnvironments/'
+        '${sandboxMatch.group(4)!}';
+  }
+  return sandboxName;
+}
 
 /// Exception thrown when an Agent Engine sandbox resource is not found (404).
 class AgentEngineSandboxNotFoundException implements Exception {
@@ -340,18 +398,13 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
              tokenProvider: tokenProvider,
              environment: environment,
            ) {
-    const String sandboxPattern =
-        r'^projects/([a-zA-Z0-9-_]+)/locations/([a-zA-Z0-9-_]+)/reasoningEngines/(\d+)/sandboxEnvironments/(\d+)$';
-    const String agentEnginePattern =
-        r'^projects/([a-zA-Z0-9-_]+)/locations/([a-zA-Z0-9-_]+)/reasoningEngines/(\d+)$';
-
     if (sandboxResourceName != null) {
       final (
         String projectId,
         String location,
       ) = _getProjectIdAndLocationFromResourceName(
         sandboxResourceName!,
-        sandboxPattern,
+        _sandboxResourceNamePattern,
       );
       _projectId = projectId;
       _location = location;
@@ -371,7 +424,7 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
       String location,
     ) = _getProjectIdAndLocationFromResourceName(
       agentEngineResourceName,
-      agentEnginePattern,
+      _agentEngineResourceNamePattern,
     );
     _projectId = projectId;
     _location = location;
@@ -389,11 +442,16 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
   late String _location;
   Object _agentEngineCreationLock = Object();
   Future<void> _engineCreationFutureLock = Future<void>.value();
+  LinkedHashMap<(String, String, String), String> _sandboxesBySession =
+      LinkedHashMap<(String, String, String), String>();
+  Map<(String, String, String), Future<void>> _sessionLocks =
+      <(String, String, String), Future<void>>{};
 
   /// Internal lock object used to serialize Agent Engine creation.
   Object get agentEngineCreationLock => _agentEngineCreationLock;
 
-  /// Creates a deep copy of this executor with a fresh creation lock.
+  /// Creates a deep copy of this executor with a fresh creation lock and empty
+  /// per-session sandbox bindings.
   AgentEngineSandboxCodeExecutor clone() {
     final AgentEngineSandboxCodeExecutor copy = AgentEngineSandboxCodeExecutor(
       sandboxResourceName: sandboxResourceName,
@@ -410,10 +468,13 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
     copy._projectId = _projectId;
     copy._location = _location;
     copy._agentEngineCreationLock = Object();
+    copy._sandboxesBySession =
+        LinkedHashMap<(String, String, String), String>();
+    copy._sessionLocks = <(String, String, String), Future<void>>{};
     return copy;
   }
 
-  /// Serializes executor state while excluding the non-serializable creation lock.
+  /// Serializes executor state while excluding locks and session bindings.
   Map<String, Object?> getState() {
     return <String, Object?>{
       'sandbox_resource_name': sandboxResourceName,
@@ -425,7 +486,7 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
     };
   }
 
-  /// Restores executor state and reinitializes the creation lock.
+  /// Restores executor state and reinitializes locks and session bindings.
   void setState(Map<String, Object?> state) {
     if (state.containsKey('sandbox_resource_name')) {
       sandboxResourceName = state['sandbox_resource_name'] as String?;
@@ -443,6 +504,8 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
       }
     }
     _agentEngineCreationLock = Object();
+    _sandboxesBySession = LinkedHashMap<(String, String, String), String>();
+    _sessionLocks = <(String, String, String), Future<void>>{};
   }
 
   Future<T> _withEngineCreationLock<T>(Future<T> Function() action) {
@@ -450,6 +513,24 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
     final Future<void> prev = _engineCreationFutureLock;
     _engineCreationFutureLock = next.future;
     return prev.then((_) => action()).whenComplete(() {
+      if (!next.isCompleted) {
+        next.complete();
+      }
+    });
+  }
+
+  Future<T> _withSessionSandboxLock<T>(
+    (String, String, String) sessionKey,
+    Future<T> Function() action,
+  ) {
+    final Completer<void> next = Completer<void>();
+    final Future<void> prev = _sessionLocks[sessionKey] ?? Future<void>.value();
+    final Future<void> tail = next.future;
+    _sessionLocks[sessionKey] = tail;
+    return prev.then((_) => action()).whenComplete(() {
+      if (identical(_sessionLocks[sessionKey], tail)) {
+        _sessionLocks.remove(sessionKey);
+      }
       if (!next.isCompleted) {
         next.complete();
       }
@@ -482,61 +563,62 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
       return sandboxResourceName!;
     }
 
-    final Map<String, Object?> state = invocationContext.session.state;
-    String? sandboxName = state['sandbox_name'] as String?;
-    if (sandboxName == null || sandboxName.isEmpty) {
-      final Object? rawCtx = state[_contextKey];
-      if (rawCtx is Map) {
-        final Object? ctxSandbox = rawCtx['sandbox_name'];
-        if (ctxSandbox is String && ctxSandbox.isNotEmpty) {
-          sandboxName = ctxSandbox;
-          state['sandbox_name'] = sandboxName;
+    final (String, String, String) sessionKey = (
+      invocationContext.session.appName,
+      invocationContext.session.userId,
+      invocationContext.session.id,
+    );
+    return _withSessionSandboxLock(sessionKey, () async {
+      String? sandboxName = _sandboxesBySession[sessionKey];
+      if (sandboxName != null) {
+        if (_belongsToAgentEngine(sandboxName, agentEngineResourceName)) {
+          _sandboxesBySession.remove(sessionKey);
+          _sandboxesBySession[sessionKey] = sandboxName;
+        } else {
+          _sandboxesBySession.remove(sessionKey);
+          sandboxName = null;
         }
       }
-    }
 
-    bool createNewSandbox = false;
-    if (sandboxName == null || sandboxName.isEmpty) {
-      createNewSandbox = true;
-    } else if (client is AgentEngineSandboxLifecycleClient) {
-      try {
-        final String? sandboxState = await client.getSandboxState(
-          sandboxResourceName: sandboxName,
-        );
-        if (sandboxState != 'STATE_RUNNING') {
+      bool createNewSandbox = false;
+      if (sandboxName == null || sandboxName.isEmpty) {
+        createNewSandbox = true;
+      } else if (client is AgentEngineSandboxLifecycleClient) {
+        try {
+          final String? sandboxState = await client.getSandboxState(
+            sandboxResourceName: sandboxName,
+          );
+          if (sandboxState != 'STATE_RUNNING') {
+            createNewSandbox = true;
+          }
+        } on AgentEngineSandboxNotFoundException {
           createNewSandbox = true;
         }
-      } on AgentEngineSandboxNotFoundException {
-        createNewSandbox = true;
       }
-    }
 
-    if (createNewSandbox) {
-      final String? engineName = agentEngineResourceName;
-      if (engineName == null || engineName.isEmpty) {
-        throw StateError('Agent Engine resource name is not initialized.');
+      if (createNewSandbox) {
+        final String? engineName = agentEngineResourceName;
+        if (engineName == null || engineName.isEmpty) {
+          throw StateError('Agent Engine resource name is not initialized.');
+        }
+        final String createdName = await client.createSandbox(
+          agentEngineResourceName: engineName,
+        );
+        sandboxName = _bindSandboxToAgentEngine(
+          createdName,
+          agentEngineResourceName,
+        );
+        if (_belongsToAgentEngine(sandboxName, agentEngineResourceName)) {
+          _sandboxesBySession.remove(sessionKey);
+          _sandboxesBySession[sessionKey] = sandboxName;
+          while (_sandboxesBySession.length > _maxRememberedSessions) {
+            _sandboxesBySession.remove(_sandboxesBySession.keys.first);
+          }
+        }
       }
-      sandboxName = await client.createSandbox(
-        agentEngineResourceName: engineName,
-      );
-    }
 
-    state['sandbox_name'] = sandboxName!;
-    final Object? existingCtx = state[_contextKey];
-    if (existingCtx is Map<String, Object?>) {
-      existingCtx['sandbox_name'] = sandboxName;
-    } else if (existingCtx is Map) {
-      final Map<String, Object?> copied = existingCtx.map(
-        (Object? key, Object? value) =>
-            MapEntry<String, Object?>('$key', value),
-      );
-      copied['sandbox_name'] = sandboxName;
-      state[_contextKey] = copied;
-    } else {
-      state[_contextKey] = <String, Object?>{'sandbox_name': sandboxName};
-    }
-
-    return sandboxName;
+      return sandboxName!;
+    });
   }
 
   /// Executes a raw command through the configured sandbox client.
@@ -660,9 +742,9 @@ class AgentEngineSandboxCodeExecutor extends BaseCodeExecutor {
 
   (String, String) _getProjectIdAndLocationFromResourceName(
     String resourceName,
-    String pattern,
+    Pattern pattern,
   ) {
-    final RegExp regExp = RegExp(pattern);
+    final RegExp regExp = pattern is RegExp ? pattern : RegExp('$pattern');
     final RegExpMatch? match = regExp.firstMatch(resourceName);
     if (match == null || match.groupCount < 2) {
       throw ArgumentError('resource name $resourceName is not valid.');

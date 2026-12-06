@@ -262,14 +262,9 @@ void main() {
       );
       expect(result.stdout, 'done');
       expect(executor.sandboxResourceName, isNull);
-      expect(
-        ctx.session.state['sandbox_name'],
-        'projects/proj-1/locations/us-central1/reasoningEngines/99/sandboxEnvironments/1',
-      );
-      expect(
-        (ctx.session.state['_code_execution_context'] as Map)['sandbox_name'],
-        ctx.session.state['sandbox_name'],
-      );
+      expect(ctx.session.state['sandbox_name'], isNull);
+      expect(ctx.session.state['_code_execution_context'], isNull);
+      expect(client.createSandboxCalls, 1);
       final List<Object?> files = client.lastInputData!['files']! as List<Object?>;
       final Map<String, Object?> firstFile = files.first! as Map<String, Object?>;
       expect(firstFile['content'], 'a,b');
