@@ -1336,6 +1336,7 @@ void main() {
       expect('${graphPayload['dot_src']}', contains('workflow_agent'));
       expect('${graphPayload['dot_src']}', contains('start_node'));
       expect('${graphPayload['dot_src']}', contains('label="next"'));
+      expect(graphPayload['dotSrc'], equals(graphPayload['dot_src']));
 
       final HttpClientRequest graphImageRequest = await client.getUrl(
         Uri.parse(
@@ -1351,10 +1352,12 @@ void main() {
           graphImagePayload[''] as Map<String, dynamic>;
       expect(graphImageResponse.statusCode, HttpStatus.ok);
       expect('${rootGraphImage['dot_src']}', contains('workflow_agent'));
+      expect(rootGraphImage['dotSrc'], equals(rootGraphImage['dot_src']));
       final Map<String, dynamic> nestedGraphImage =
           graphImagePayload['nested_node'] as Map<String, dynamic>;
       expect('${nestedGraphImage['dot_src']}', contains('nested_workflow'));
       expect('${nestedGraphImage['dot_src']}', contains('nested_start'));
+      expect(nestedGraphImage['dotSrc'], equals(nestedGraphImage['dot_src']));
 
       final HttpClientRequest scopedGraphImageRequest = await client.getUrl(
         Uri.parse(
@@ -1369,6 +1372,23 @@ void main() {
       expect(scopedGraphImageResponse.statusCode, HttpStatus.ok);
       expect(scopedGraphImagePayload.keys, contains('nested_node'));
       expect(scopedGraphImagePayload.keys, isNot(contains('')));
+      expect('${scopedGraphImagePayload['dotSrc']}', contains('nested_workflow'));
+
+      final HttpClientRequest lightGraphImageRequest = await client.getUrl(
+        Uri.parse(
+          'http://127.0.0.1:${server.port}/apps/test_app/build_graph_image?dark_mode=false',
+        ),
+      );
+      final HttpClientResponse lightGraphImageResponse =
+          await lightGraphImageRequest.close();
+      final Map<String, dynamic> lightGraphImagePayload =
+          jsonDecode(await utf8.decoder.bind(lightGraphImageResponse).join())
+              as Map<String, dynamic>;
+      final Map<String, dynamic> lightRootGraphImage =
+          lightGraphImagePayload[''] as Map<String, dynamic>;
+      expect(lightGraphImageResponse.statusCode, HttpStatus.ok);
+      expect('${lightRootGraphImage['dotSrc']}', contains('fillcolor="#FFFFFF"'));
+      expect('${lightRootGraphImage['dotSrc']}', isNot(contains('bgcolor="#0F172A"')));
     });
 
     test('creates and lists eval sets via web routes', () async {

@@ -702,15 +702,17 @@ Future<void> _handleGetEventGraph(
   final Map<String, NodeStatus> nodeStatuses = _nodeStatusesFromAgentState(
     event.actions.agentState,
   );
+  final bool darkMode = _parseDarkModeQuery(request);
   final String dotSrc = await _buildAgentGraphDot(
     runner.agent,
     highlightPairs: highlights,
     nodeStatuses: nodeStatuses,
+    darkMode: darkMode,
   );
   await _writeJson(
     request,
     context,
-    payload: <String, Object?>{'dot_src': dotSrc},
+    payload: <String, Object?>{'dot_src': dotSrc, 'dotSrc': dotSrc},
   );
 }
 
@@ -728,11 +730,14 @@ Future<void> _handleGetAppGraph(
     await _writeJson(request, context, payload: const <String, Object?>{});
     return;
   }
-  final String dotSrc = await _buildAgentGraphDot(runner.agent);
+  final String dotSrc = await _buildAgentGraphDot(
+    runner.agent,
+    darkMode: _parseDarkModeQuery(request),
+  );
   await _writeJson(
     request,
     context,
-    payload: <String, Object?>{'dot_src': dotSrc},
+    payload: <String, Object?>{'dot_src': dotSrc, 'dotSrc': dotSrc},
   );
 }
 
@@ -774,11 +779,24 @@ Future<void> _handleBuildGraphImage(
     targets[targetPath] = targetAgent;
   }
 
+  final bool darkMode = _parseDarkModeQuery(request);
   final Map<String, Object?> payload = <String, Object?>{};
   for (final MapEntry<String, BaseAgent> entry in targets.entries) {
+    final String dotSrc = await _buildAgentGraphDot(
+      entry.value,
+      darkMode: darkMode,
+    );
     payload[entry.key] = <String, Object?>{
-      'dot_src': await _buildAgentGraphDot(entry.value),
+      'dot_src': dotSrc,
+      'dotSrc': dotSrc,
     };
+  }
+  if (targetPath.isNotEmpty) {
+    final Object? primaryEntry = payload[targetPath] ?? payload.values.first;
+    if (primaryEntry is Map<String, Object?>) {
+      payload['dot_src'] = primaryEntry['dot_src'];
+      payload['dotSrc'] = primaryEntry['dotSrc'];
+    }
   }
   await _writeJson(request, context, payload: payload);
 }
@@ -862,15 +880,28 @@ String _joinNodePath(String base, String child) {
   return '$base/$child';
 }
 
+bool _parseDarkModeQuery(HttpRequest request) {
+  final String? raw =
+      request.uri.queryParameters['dark_mode'] ??
+      request.uri.queryParameters['darkMode'];
+  if (raw == null || raw.trim().isEmpty) {
+    return true;
+  }
+  final String normalized = raw.trim().toLowerCase();
+  return normalized != 'false' && normalized != '0';
+}
+
 Future<String> _buildAgentGraphDot(
   BaseAgent rootAgent, {
   Set<(String, String)> highlightPairs = const <(String, String)>{},
   Map<String, NodeStatus> nodeStatuses = const <String, NodeStatus>{},
+  bool darkMode = true,
 }) async {
   return agent_graph.getAgentGraphDot(
     rootAgent,
     highlightPairs: highlightPairs,
     nodeStatuses: nodeStatuses,
+    darkMode: darkMode,
   );
 }
 
