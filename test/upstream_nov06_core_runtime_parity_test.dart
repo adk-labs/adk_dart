@@ -381,8 +381,12 @@ void main() {
       expect(built, isA<ParallelWorker>());
       final ParallelWorker pw = built as ParallelWorker;
       expect(pw.maxParallelWorkers, equals(3));
-      expect(agent.parallelWorker, isFalse);
-      expect(agent.maxParallelWorkers, isNull);
+      final AgentNode innerNode = pw.wrappedNode as AgentNode;
+      final LlmAgent innerAgent = innerNode.agent as LlmAgent;
+      expect(innerAgent.parallelWorker, isFalse);
+      expect(innerAgent.maxParallelWorkers, isNull);
+      expect(agent.parallelWorker, isTrue);
+      expect(agent.maxParallelWorkers, equals(3));
     });
   });
 

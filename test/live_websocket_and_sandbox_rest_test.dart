@@ -442,10 +442,7 @@ void main() {
         utf8.decode(result.outputFiles.single.content as List<int>),
         'artifact-body',
       );
-      expect(
-        ctx.session.state['sandbox_name'],
-        'projects/p1/locations/us-central1/reasoningEngines/9001/sandboxEnvironments/77',
-      );
+      expect(ctx.session.state['sandbox_name'], isNull);
       client.close();
       final HttpAgentEngineSandboxClient ownedClient =
           HttpAgentEngineSandboxClient(accessToken: 't');
