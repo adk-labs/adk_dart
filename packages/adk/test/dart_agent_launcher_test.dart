@@ -1,6 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:adk/cli.dart';
+import 'package:adk/adk.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -210,5 +211,206 @@ final Agent rootAgent = Agent(
       expect(exitCode, equals(0), reason: 'stderr: $stderrText');
       expect(stdoutText, contains('BRIDGE_OK:{"city":"Seoul","temp_c":19}'));
     });
+
+    test(
+      'mergePackageConfigs preserves primary entries and rewrites relative rootUri',
+      () async {
+        final Directory tempDir = await Directory.systemTemp.createTemp(
+          'adk_merge_pkg_cfg_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final Directory primaryToolDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}user_app${Platform.pathSeparator}.dart_tool',
+        )..createSync(recursive: true);
+        final Directory fallbackToolDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}cli_pkg${Platform.pathSeparator}.dart_tool',
+        )..createSync(recursive: true);
+
+        final File primaryConfig = File(
+          '${primaryToolDir.path}${Platform.pathSeparator}package_config.json',
+        )..writeAsStringSync(
+            jsonEncode(<String, Object?>{
+              'configVersion': 2,
+              'packages': <Map<String, Object?>>[
+                <String, Object?>{
+                  'name': 'user_app',
+                  'rootUri': '../',
+                  'packageUri': 'lib/',
+                },
+                <String, Object?>{
+                  'name': 'shared_dep',
+                  'rootUri': '../vendor/shared_v1',
+                  'packageUri': 'lib/',
+                },
+              ],
+            }),
+          );
+
+        final File fallbackConfig = File(
+          '${fallbackToolDir.path}${Platform.pathSeparator}package_config.json',
+        )..writeAsStringSync(
+            jsonEncode(<String, Object?>{
+              'configVersion': 2,
+              'packages': <Map<String, Object?>>[
+                <String, Object?>{
+                  'name': 'shared_dep',
+                  'rootUri': '../vendor/shared_v2',
+                  'packageUri': 'lib/',
+                },
+                <String, Object?>{
+                  'name': 'adk',
+                  'rootUri': '../../adk',
+                  'packageUri': 'lib/',
+                },
+              ],
+            }),
+          );
+
+        final String mergedJson = mergePackageConfigs(
+          primary: primaryConfig,
+          fallback: fallbackConfig,
+        );
+        final Map<String, Object?> decoded =
+            jsonDecode(mergedJson) as Map<String, Object?>;
+        final List<Object?> packages = decoded['packages']! as List<Object?>;
+
+        expect(packages, hasLength(3));
+        final Map<String, Object?> userApp =
+            packages[0]! as Map<String, Object?>;
+        final Map<String, Object?> sharedDep =
+            packages[1]! as Map<String, Object?>;
+        final Map<String, Object?> adkPkg =
+            packages[2]! as Map<String, Object?>;
+
+        expect(userApp['name'], equals('user_app'));
+        expect(
+          userApp['rootUri'],
+          equals(primaryToolDir.uri.resolve('../').toString()),
+        );
+        expect(sharedDep['name'], equals('shared_dep'));
+        expect(
+          sharedDep['rootUri'],
+          equals(primaryToolDir.uri.resolve('../vendor/shared_v1').toString()),
+        );
+        expect(adkPkg['name'], equals('adk'));
+        expect(
+          adkPkg['rootUri'],
+          equals(fallbackToolDir.uri.resolve('../../adk').toString()),
+        );
+      },
+    );
+
+    test(
+      'tryLaunchDartAgentCli falls back to isolatePackageConfigProvider outside repo',
+      () async {
+        final File? repoPkgConfig = findPackageConfigWithAdk(
+          Directory.current.path,
+        );
+        expect(repoPkgConfig, isNotNull);
+
+        final Directory tempDir = await Directory.systemTemp.createTemp(
+          'adk_bridge_fallback_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final Directory agentDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}demo_agent',
+        )..createSync(recursive: true);
+
+        File(
+          '${agentDir.path}${Platform.pathSeparator}agent.dart',
+        ).writeAsStringSync('''
+import 'dart:async';
+import 'package:adk/adk.dart';
+
+class _FallbackStubLlm extends BaseLlm {
+  _FallbackStubLlm() : super(model: 'stub');
+
+  @override
+  Stream<LlmResponse> generateContent(
+    LlmRequest request, {
+    bool stream = false,
+  }) async* {
+    yield LlmResponse(content: Content.modelText('FALLBACK_BRIDGE_OK'));
+  }
+}
+
+final Agent rootAgent = Agent(
+  name: 'demo_agent',
+  model: _FallbackStubLlm(),
+);
+''');
+
+        final File outFile = File(
+          '${tempDir.path}${Platform.pathSeparator}stdout.txt',
+        );
+        final File errFile = File(
+          '${tempDir.path}${Platform.pathSeparator}stderr.txt',
+        );
+        final IOSink outSink = outFile.openWrite();
+        final IOSink errSink = errFile.openWrite();
+
+        final int? exitCode = await tryLaunchDartAgentCli(
+          args: <String>[
+            'run',
+            '--in_memory',
+            '--message',
+            'hello',
+            agentDir.path,
+          ],
+          targetDirPath: agentDir.path,
+          outSink: outSink,
+          errSink: errSink,
+          inheritStdio: false,
+          isolatePackageConfigProvider: () async => repoPkgConfig!.uri,
+        );
+        await outSink.close();
+        await errSink.close();
+
+        final String stdoutText = await outFile.readAsString();
+        final String stderrText = await errFile.readAsString();
+        expect(exitCode, equals(0), reason: 'stderr: $stderrText');
+        expect(stdoutText, contains('FALLBACK_BRIDGE_OK'));
+      },
+    );
+
+    test(
+      'AgentLoader.determineAgentLanguage reports dart when agentFactory is registered alongside root_agent.yaml',
+      () async {
+        final Directory tempDir = await Directory.systemTemp.createTemp(
+          'adk_lang_detect_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final Directory agentDir = Directory(
+          '${tempDir.path}${Platform.pathSeparator}my_agent',
+        )..createSync(recursive: true);
+        File(
+          '${agentDir.path}${Platform.pathSeparator}root_agent.yaml',
+        ).writeAsStringSync('name: my_agent\n');
+        File(
+          '${agentDir.path}${Platform.pathSeparator}agent.dart',
+        ).writeAsStringSync('// placeholder\n');
+
+        final AgentLoader unbridgedLoader = AgentLoader(tempDir.path);
+        expect(
+          unbridgedLoader.determineAgentLanguage('my_agent'),
+          equals('yaml'),
+        );
+
+        final AgentLoader bridgedLoader = AgentLoader(
+          tempDir.path,
+          agentFactories: <String, AgentFactory>{
+            'my_agent': (String _, String _) =>
+                Agent(name: 'my_agent', model: 'gemini-2.5-flash'),
+          },
+        );
+        expect(
+          bridgedLoader.determineAgentLanguage('my_agent'),
+          equals('dart'),
+        );
+      },
+    );
   });
 }

@@ -541,6 +541,8 @@ events: []
     });
 
     test('run command flag variations and validations', () async {
+      disableDartAgentBridgeTestingOverride = true;
+      addTearDown(() => disableDartAgentBridgeTestingOverride = false);
       final Directory tempDir = Directory.systemTemp.createTempSync('cli_run_edge_');
       addTearDown(() => tempDir.deleteSync(recursive: true));
       await createDevProject(projectDirPath: tempDir.path);

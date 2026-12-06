@@ -541,6 +541,10 @@ void Function(bool consent)? writeTelemetryConsentTestingOverride;
 @visibleForTesting
 Future<int> Function(ParsedAdkCommand command)? runSubcommandTestingOverride;
 
+/// Optional override to disable automatic `agent.dart` subprocess bridging.
+@visibleForTesting
+bool disableDartAgentBridgeTestingOverride = false;
+
 Map<String, AgentFactory>? _activeDartAgentFactories;
 
 /// Runs the ADK CLI with pre-bound Dart [agentFactories] (used by the
@@ -742,6 +746,7 @@ Future<int> runAdkCli(
 
     if ((parsed.type == AdkCommandType.run ||
             parsed.type == AdkCommandType.web) &&
+        !disableDartAgentBridgeTestingOverride &&
         _activeDartAgentFactories == null &&
         agentLoaderTestingOverride == null &&
         stopSignal == null &&

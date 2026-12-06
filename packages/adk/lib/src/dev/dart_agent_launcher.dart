@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'project.dart' show projectDirName;
 
@@ -122,9 +123,9 @@ List<DartAgentTarget> discoverDartAgentTargets(String targetDirPath) {
   return targets;
 }
 
-/// Walks upward from [startDirPath] to locate `.dart_tool/package_config.json`
-/// containing the `adk` package.
-File? findPackageConfigWithAdk(String startDirPath) {
+/// Walks upward from [startDirPath] to locate the nearest
+/// `.dart_tool/package_config.json` file.
+File? findNearestPackageConfig(String startDirPath) {
   Directory current = Directory(startDirPath).absolute;
   while (true) {
     final File candidate = File(
@@ -132,22 +133,7 @@ File? findPackageConfigWithAdk(String startDirPath) {
       '${Platform.pathSeparator}package_config.json',
     );
     if (candidate.existsSync()) {
-      try {
-        final Object? decoded = jsonDecode(candidate.readAsStringSync());
-        if (decoded is Map<String, Object?>) {
-          final Object? rawPackages = decoded['packages'];
-          if (rawPackages is List) {
-            final bool hasAdk = rawPackages.any(
-              (Object? pkg) => pkg is Map && pkg['name'] == 'adk',
-            );
-            if (hasAdk) {
-              return candidate;
-            }
-          }
-        }
-      } on Object {
-        // Ignore malformed package_config.json files while walking upward.
-      }
+      return candidate;
     }
     final Directory parent = current.parent;
     if (parent.path == current.path) {
@@ -156,6 +142,123 @@ File? findPackageConfigWithAdk(String startDirPath) {
     current = parent;
   }
   return null;
+}
+
+/// Returns whether [packageConfigFile] declares a package named [packageName].
+bool packageConfigContainsPackage(
+  File packageConfigFile, {
+  String packageName = 'adk',
+}) {
+  if (!packageConfigFile.existsSync()) {
+    return false;
+  }
+  try {
+    final Object? decoded = jsonDecode(packageConfigFile.readAsStringSync());
+    if (decoded is Map<String, Object?>) {
+      final Object? rawPackages = decoded['packages'];
+      if (rawPackages is List) {
+        return rawPackages.any(
+          (Object? pkg) => pkg is Map && pkg['name'] == packageName,
+        );
+      }
+    }
+  } on Object {
+    // Ignore malformed package_config.json files.
+  }
+  return false;
+}
+
+/// Walks upward from [startDirPath] to locate `.dart_tool/package_config.json`
+/// containing the `adk` package.
+File? findPackageConfigWithAdk(String startDirPath) {
+  Directory current = Directory(startDirPath).absolute;
+  while (true) {
+    final File? candidate = findNearestPackageConfig(current.path);
+    if (candidate == null) {
+      return null;
+    }
+    if (packageConfigContainsPackage(candidate, packageName: 'adk')) {
+      return candidate;
+    }
+    final Directory packageRoot = candidate.parent.parent;
+    final Directory parent = packageRoot.parent;
+    if (parent.path == packageRoot.path) {
+      break;
+    }
+    current = parent;
+  }
+  return null;
+}
+
+/// Resolves the active CLI isolate's `package_config.json` when it contains
+/// the `adk` package.
+Future<File?> resolveCliPackageConfigWithAdk({
+  Future<Uri?> Function()? isolatePackageConfigProvider,
+}) async {
+  final Uri? uri = await (isolatePackageConfigProvider != null
+      ? isolatePackageConfigProvider()
+      : Isolate.packageConfig);
+  if (uri == null || uri.scheme != 'file') {
+    return null;
+  }
+  final File candidate = File.fromUri(uri);
+  if (!packageConfigContainsPackage(candidate, packageName: 'adk')) {
+    return null;
+  }
+  return candidate;
+}
+
+/// Merges [primary] and [fallback] `package_config.json` files, keeping
+/// [primary] package entries first and rewriting relative `rootUri` values to
+/// absolute `file://` URIs so the merged file can live in a temporary directory.
+String mergePackageConfigs({
+  required File primary,
+  required File fallback,
+}) {
+  final Map<String, Object?> primaryDecoded =
+      jsonDecode(primary.readAsStringSync()) as Map<String, Object?>;
+  final Map<String, Object?> fallbackDecoded =
+      jsonDecode(fallback.readAsStringSync()) as Map<String, Object?>;
+
+  final List<Map<String, Object?>> mergedPackages = <Map<String, Object?>>[];
+  final Set<String> seenNames = <String>{};
+
+  void addPackagesFrom(File sourceFile, Map<String, Object?> decoded) {
+    final Object? rawPackages = decoded['packages'];
+    if (rawPackages is! List) {
+      return;
+    }
+    final Uri baseUri = sourceFile.parent.uri;
+    for (final Object? rawPkg in rawPackages) {
+      if (rawPkg is! Map) {
+        continue;
+      }
+      final Object? nameObj = rawPkg['name'];
+      if (nameObj is! String || !seenNames.add(nameObj)) {
+        continue;
+      }
+      final Map<String, Object?> entry = <String, Object?>{};
+      for (final MapEntry<Object?, Object?> kv in rawPkg.entries) {
+        if (kv.key is String) {
+          entry[kv.key as String] = kv.value;
+        }
+      }
+      final Object? rawRootUri = entry['rootUri'];
+      if (rawRootUri is String && rawRootUri.isNotEmpty) {
+        entry['rootUri'] = baseUri.resolve(rawRootUri).toString();
+      }
+      mergedPackages.add(entry);
+    }
+  }
+
+  addPackagesFrom(primary, primaryDecoded);
+  addPackagesFrom(fallback, fallbackDecoded);
+
+  final Map<String, Object?> result = <String, Object?>{
+    'configVersion': primaryDecoded['configVersion'] ?? 2,
+    'packages': mergedPackages,
+  };
+  return const JsonEncoder.withIndent('  ').convert(result);
 }
 
 /// Builds a temporary Dart launcher script wiring [targets] into
@@ -201,6 +304,7 @@ Future<int?> tryLaunchDartAgentCli({
   Map<String, String>? environment,
   bool inheritStdio = true,
   File? packageConfigOverride,
+  Future<Uri?> Function()? isolatePackageConfigProvider,
 }) async {
   final Map<String, String> effectiveEnv = environment ?? Platform.environment;
   if (effectiveEnv[adkDartAgentBridgeActiveEnv] == '1') {
@@ -212,22 +316,58 @@ Future<int?> tryLaunchDartAgentCli({
     return null;
   }
 
-  final File? packageConfig =
-      packageConfigOverride ??
-      findPackageConfigWithAdk(targetDirPath) ??
-      findPackageConfigWithAdk(Directory.current.path);
-  if (packageConfig == null) {
-    return null;
-  }
-
-  final Directory dartToolDir = packageConfig.parent;
-  final File launcherFile = File(
-    '${dartToolDir.path}${Platform.pathSeparator}'
-    'adk_agent_bridge_${DateTime.now().microsecondsSinceEpoch}_$pid.dart',
+  final Directory bridgeTempDir = await Directory.systemTemp.createTemp(
+    'adk_agent_bridge_',
   );
-  await launcherFile.writeAsString(buildDartAgentLauncherSource(targets));
 
   try {
+    File? packageConfig =
+        packageConfigOverride ??
+        findPackageConfigWithAdk(targetDirPath) ??
+        findPackageConfigWithAdk(Directory.current.path);
+
+    if (packageConfig == null) {
+      final File? cliPackageConfig = await resolveCliPackageConfigWithAdk(
+        isolatePackageConfigProvider: isolatePackageConfigProvider,
+      );
+      if (cliPackageConfig != null) {
+        final File? targetProjectConfig =
+            findNearestPackageConfig(targetDirPath) ??
+            findNearestPackageConfig(Directory.current.path);
+        if (targetProjectConfig != null &&
+            targetProjectConfig.path != cliPackageConfig.path) {
+          final File mergedConfigFile = File(
+            '${bridgeTempDir.path}${Platform.pathSeparator}'
+            'package_config.json',
+          );
+          await mergedConfigFile.writeAsString(
+            mergePackageConfigs(
+              primary: targetProjectConfig,
+              fallback: cliPackageConfig,
+            ),
+          );
+          packageConfig = mergedConfigFile;
+        } else {
+          packageConfig = cliPackageConfig;
+        }
+      }
+    }
+
+    if (packageConfig == null) {
+      (errSink ?? stderr).writeln(
+        'Warning: Found Dart agent target(s) under "$targetDirPath", '
+        'but could not locate a package_config.json with package:adk. '
+        'Skipping Dart agent bridge.',
+      );
+      return null;
+    }
+
+    final File launcherFile = File(
+      '${bridgeTempDir.path}${Platform.pathSeparator}'
+      'adk_agent_bridge_${DateTime.now().microsecondsSinceEpoch}_$pid.dart',
+    );
+    await launcherFile.writeAsString(buildDartAgentLauncherSource(targets));
+
     final Map<String, String> childEnv = <String, String>{
       ...effectiveEnv,
       adkDartAgentBridgeActiveEnv: '1',
@@ -257,8 +397,8 @@ Future<int?> tryLaunchDartAgentCli({
     }
     return await process.exitCode;
   } finally {
-    if (await launcherFile.exists()) {
-      await launcherFile.delete();
+    if (await bridgeTempDir.exists()) {
+      await bridgeTempDir.delete(recursive: true);
     }
   }
 }

@@ -313,6 +313,12 @@ class AgentLoader extends BaseAgentLoader {
   String determineAgentLanguage(String agentName) {
     final Directory basePath = _resolveAgentTarget(agentName).agentDir;
 
+    if (_agentFactories.containsKey(agentName) &&
+        File(
+          '${basePath.path}${Platform.pathSeparator}agent.dart',
+        ).existsSync()) {
+      return 'dart';
+    }
     if (File(
       '${basePath.path}${Platform.pathSeparator}root_agent.yaml',
     ).existsSync()) {

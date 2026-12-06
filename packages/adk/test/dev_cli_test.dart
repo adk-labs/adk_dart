@@ -44,6 +44,7 @@ class _StubGeminiModel extends BaseLlm {
 
 void main() {
   setUpAll(() {
+    disableDartAgentBridgeTestingOverride = true;
     LLMRegistry.clear();
     LLMRegistry.register(
       supportedModels: <RegExp>[
@@ -53,7 +54,10 @@ void main() {
       factory: (String model) => _StubGeminiModel(model: model),
     );
   });
-  tearDownAll(LLMRegistry.clear);
+  tearDownAll(() {
+    disableDartAgentBridgeTestingOverride = false;
+    LLMRegistry.clear();
+  });
 
   group('parseAdkCliArgs', () {
     test('parses create command', () {
