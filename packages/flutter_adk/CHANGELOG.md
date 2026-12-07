@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.7
+
+- Updated `adk_dart` dependency to `^2026.12.7` (`adk-python` `b454d287d..c6e23e1e7`), shipping `AGENTS.md` and `skills/` alongside `.pubignore` optimization.
+
 ## 2026.12.6
 
 - Updated `adk_dart` dependency to `^2026.12.6` (`adk-python` `84e103b79..b454d287d`).

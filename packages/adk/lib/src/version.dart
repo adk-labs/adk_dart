@@ -2,7 +2,7 @@
 library;
 
 /// The current version of the `adk` package.
-const String adkPackageVersion = '2026.12.6';
+const String adkPackageVersion = '2026.12.7';
 
 /// The target compatibility version of the upstream ADK specification.
 const String adkSpecVersion = '2.0';

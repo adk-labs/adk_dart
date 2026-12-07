@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.7
+
+- Synced with `adk_dart: ^2026.12.7` and `adk_mcp: ^2026.12.7` (`adk-python` `b454d287d..c6e23e1e7`; `adk-web` `v1.0.8` / `4b7d11542`).
+- Included `dotSrc` and `dark_mode` support in web graph endpoints and `Isolate.packageConfig` config merging for `adk web`/`adk run` Dart agent bridge.
+- Updated `adkPackageVersion` to `'2026.12.7'`.
+
 ## 2026.12.6
 
 - Synced with `adk_dart: ^2026.12.6` and `adk_mcp: ^2026.12.6` (`adk-python` `84e103b79..b454d287d`; `adk-web` `v1.0.8` / `4b7d11542`).

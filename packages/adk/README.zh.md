@@ -6,7 +6,7 @@
 
 ## 最新更新
 
-- **2026.12.6 同步**：与 `adk_dart ^2026.12.6`、`adk_mcp ^2026.12.6`（`adk-python` `v2.16.0` / `36873b39e..84e103b79`、`adk-web` `v1.0.8` / `4b7d11542`）保持同步，包含 `adk run` / `adk web` 的 Dart `agent.dart` 执行桥接及 Gemini 4 默认模板。
+- **2026.12.7 同步**：与 `adk_dart ^2026.12.7`、`adk_mcp ^2026.12.7`（`adk-python` `v2.16.0` / `36873b39e..84e103b79`、`adk-web` `v1.0.8` / `4b7d11542`）保持同步，包含 `adk run` / `adk web` 的 Dart `agent.dart` 执行桥接及 Gemini 4 默认模板。
 
 ## 包定位
 
@@ -66,7 +66,7 @@ dart pub add adk
 
 ```yaml
 dependencies:
-  adk: ^2026.12.6
+  adk: ^2026.12.7
 ```
 
 ## 参考

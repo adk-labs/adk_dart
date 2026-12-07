@@ -14,7 +14,7 @@ ADK Dart는 모듈형 런타임 프리미티브, 도구 오케스트레이션 �
 
 ## 최신 업데이트
 
-- **2026.12.6 (`adk-python` `v2.16.0` 패리티 동기화, `36873b39e..84e103b79`)**:
+- **2026.12.7 (`adk-python` `v2.16.0` 패리티 동기화, `36873b39e..84e103b79`)**:
   - **텔레메트리 및 워크플로우**: 워크플로우/노드 OpenTelemetry 스팬에 `gcp.vertex.agent.invocation_id` 기록; 워크플로우 재개 시 실패한 시도 상태(`state.route = null` 및 실패한 `completed`/`sequence` 리플레이 항목) 초기화.
   - **평가 및 모델**: 공백 없는 스크립트(태국어/라오어/크메르어/미얀마어)를 위한 `_UnicodeAwareTokenizer` 유니코드 문자 단위 폴백 추가, LLM-as-a-judge 판정 파싱(`_extractLabelValue`, `parseCritique`) 강화, Gemini Interactions 스트리밍의 잘못된/비객체 함수 호출 인자 방어(`InteractionsStreamState.hasParseError`).
   - **GroundingPlugin, BQAA 및 MCP**: `GroundingPlugin`에 세션/턴 범위 팩트(`FactScope`, `registerFact`, `deleteFact`, `clearFacts`) 및 `agentNames` 필터링 추가; BigQuery Agent Analytics 평가 SQL(`content_text_summary`, 쌍을 이룬 `transfer_to_agent` `function_response`, 대소문자 무관 스키마 매칭, 쓰기 재시도 강화) 업데이트; MCP mTLS를 HTTPS URL로 제한(`shouldUseMtlsForConnection`) 및 `SessionContext.close({Duration? timeout})` 보호.
@@ -59,7 +59,7 @@ ADK Dart는 Dart 네이티브 정적 타입 시스템, 비동기 스트림(`Stre
 
 | `adk-python` 영역 | Dart 상태 | Dart 구현 API 및 인터페이스 | 비고 |
 | --- | --- | --- | --- |
-| 패키지/버전 기준선 | ✅ | `adkVersion`, 패키지 버전 | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 최신(`2026.12.6`) 정렬 완료; ADK 기준 버전은 `2.16.0`. |
+| 패키지/버전 기준선 | ✅ | `adkVersion`, 패키지 버전 | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 최신(`2026.12.7`) 정렬 완료; ADK 기준 버전은 `2.16.0`. |
 | 에이전트 및 런너 | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | 핵심 호출, 실시간 폴백, 세션 롤백 및 리와인드(Rewind), 세션 상태, 콜백 및 Agent Transfer 구현 완료. |
 | LLM 플로우 프로세서 | ✅ | `flows/llm_flows` 하위 요청/응답 프로세서 | 지침, 정체성, 컨텐츠, 토큰 컴팩션, 컨텍스트 캐시, 코드 실행, 출력 스키마, 툴 확인(HITL), 사전 인증 및 에이전트 전환 처리. |
 | 워크플로우 런타임 | ✅ | `Workflow`, `BaseNode`, 함수/도구/LLM-Agent 노드, `NodeTool`(도구화된 워크플로우), 조인, 라우트, 동적 노드, 리플레이 헬퍼 | 재시도, 타임아웃, 입력 요청/HITL, 병렬 워커, 워크플로우 리플레이 및 상태 복원(State Restoration), START 라우팅 가드, 완료 태스크 배칭, 엄격한 입력 스키마 검증, 그래프 직렬화, DOT 시각화 포팅 완료. |
@@ -149,9 +149,9 @@ dart pub add adk_dart
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.6
+  adk_dart: ^2026.12.7
   # 또는 통합 CLI 퍼사드 패키지:
-  # adk: ^2026.12.6
+  # adk: ^2026.12.7
 ```
 
 짧은 import 패키지(`adk`)를 사용하는 경우:

@@ -1,3 +1,19 @@
+## 2026.12.7
+
+- **Upstream sync baseline (2026-12-07)**:
+  - Ported upstream `adk-python` commits `b454d287d..c6e23e1e7` (3 commits; `adkVersion` remains `'2.16.0'`); `adk-web` remains at `v1.0.8` (`4b7d11542`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.7` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.7`.
+- **A2A Security & `FileUriPolicy` (`cd370b4d6`, `c6e23e1e7`)**:
+  - Added `FileUriPolicy`, `FileUriContext`, `DisallowedAction` (`placeholder`, `drop`, `reject`), `DisallowedFileUriError`, and `defaultFileUriPolicy` (`lib/src/a2a/converters/file_uri_policy.dart`, exported from `lib/a2a.dart` and `lib/adk_dart.dart`).
+  - Default-denied caller-chosen A2A file URIs in `convertA2aPartToGenaiPart`, `makeA2aPartConverter`, and `FunctionResponse.parts` filtering (`lib/src/a2a/converters/part_converter.dart`), replacing disallowed URIs with sanitized placeholders (`isFileUriPlaceholder`) unless explicitly admitted.
+  - Stripped file URI placeholders alongside `FunctionResponse` in `convertA2aRequestToAgentRunRequest`, prevented synthetic HITL prompts from file URI placeholders and caught `DisallowedFileUriError` in `event_converter.dart`, validated `A2aAgentExecutorConfig`/`A2aRemoteAgentConfig` mutual exclusivity, and raised `A2aInvalidParamsError` (`-32602`) before `submitted` in `A2aAgentExecutor`.
+- **Workflow (`2fbd38dfb`)**:
+  - Added `Graph` (`lib/src/workflow/workflow_nodes_and_edges.dart`) with `Graph.validateGraph()` reachability and terminal-node computation, and validated graphs passed directly to `Workflow(..., graph: ...)` as well as `Workflow.copyWith` and `Workflow.clone` (`lib/src/workflow/workflow.dart`).
+- **Packaging, CLI & Documentation**:
+  - Added `dotSrc` and `dark_mode` handling in `adk` web graph endpoints (`c230f5ea`), resolved `Isolate.packageConfig` and merged configs in `adk web`/`adk run` Dart agent bridge (`3f75a138`), optimized `.pubignore` across all 5 packages (`91e7ca61`), shipped `AGENTS.md` and `skills/` in `adk_dart`/`flutter_adk` (`6cf24dcc`), and cleaned up `README.md` links and Effective Dart API docs (`0c4df0f7`, `2c1f27f3`).
+- **Tests**:
+  - Added `test/upstream_dec07_workflow_graph_parity_test.dart` and `test/upstream_dec07_a2a_file_uri_policy_parity_test.dart`.
+
 ## 2026.12.6
 
 - **Upstream sync baseline (2026-12-06)**:

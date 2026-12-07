@@ -14,7 +14,7 @@ ADK Dart 是一个开源的代码优先（Code-First）Dart 工程框架，用�
 
 ## 最新更新
 
-- **2026.12.6 (`adk-python` `v2.16.0` 对齐同步，`36873b39e..84e103b79`)**：
+- **2026.12.7 (`adk-python` `v2.16.0` 对齐同步，`36873b39e..84e103b79`)**：
   - **遥测与工作流**：在工作流/节点 OpenTelemetry Span 中记录 `gcp.vertex.agent.invocation_id`；在工作流恢复时清除失败尝试的状态（`state.route = null` 及失败的 `completed`/`sequence` 回放条目）。
   - **评估与模型**：在 `_UnicodeAwareTokenizer` 中为无空格文字（泰语/老挝语/高棉语/缅甸语）添加 Unicode 字符级回退，强化 LLM-as-a-judge 判定解析（`_extractLabelValue`、`parseCritique`），并加固 Gemini Interactions 流式解析对畸形/非对象函数调用参数的防御（`InteractionsStreamState.hasParseError`）。
   - **GroundingPlugin、BQAA 与 MCP**：为 `GroundingPlugin` 新增会话/轮次作用域事实（`FactScope`、`registerFact`、`deleteFact`、`clearFacts`）及 `agentNames` 过滤；更新 BigQuery Agent Analytics 评估 SQL（`content_text_summary`、配对 `transfer_to_agent` `function_response`、大小写不敏感 Schema 匹配、写入重试加固）；将 MCP mTLS 限制为 HTTPS URL（`shouldUseMtlsForConnection`）并保护 `SessionContext.close({Duration? timeout})`。
@@ -59,7 +59,7 @@ ADK Dart 旨在表现与 `adk-python` 一致的行为，同时遵循 Dart 原生
 
 | `adk-python` 领域 | Dart 状态 | Dart 实现 API 与接口层 | 说明 |
 | --- | --- | --- | --- |
-| 包/版本基线 | ✅ | `adkVersion`, 包版本 | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 均对齐至 `2026.12.6`；ADK 基线版本为 `2.16.0`。 |
+| 包/版本基线 | ✅ | `adkVersion`, 包版本 | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, `adk_litertlm` 均对齐至 `2026.12.7`；ADK 基线版本为 `2.16.0`。 |
 | Agent 与 Runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | 核心调用、实时回退、会话回滚/重退（Rewind）、会话状态、回调及 Agent Transfer 均已移植。 |
 | LLM 流程处理器 | ✅ | `flows/llm_flows` 下的请求/响应处理器 | 涵盖指令、身份、内容、Token 压缩、上下文缓存、代码执行、输出结构模式、工具确认（HITL）及 Agent 转移。 |
 | 工作流运行时 | ✅ | `Workflow`, `BaseNode`, 函数/工具/LLM 节点, `NodeTool`, 合并, 路由, 动态节点, 回放 | 重试、超时、输入请求/HITL、并行工作器、工作流回放与状态恢复 (State Restoration)、图序列化及 DOT 可视化均已实现。 |
@@ -135,9 +135,9 @@ dart pub add adk_dart
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.6
+  adk_dart: ^2026.12.7
   # 或使用统一 CLI 门面包：
-  # adk: ^2026.12.6
+  # adk: ^2026.12.7
 ```
 
 若需使用短别名门面包：

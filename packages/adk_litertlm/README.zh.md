@@ -22,7 +22,7 @@ dart pub add adk_litertlm
 
 ```yaml
 dependencies:
-  adk_litertlm: ^2026.12.6
+  adk_litertlm: ^2026.12.7
 ```
 
 ## 快速上手
