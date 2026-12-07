@@ -1553,3 +1553,93 @@ class Edge {
   /// Optional route value.
   final Object? route;
 }
+
+/// Compiled workflow graph of [nodes] and directed [edges].
+class Graph {
+  /// Creates a workflow graph from [nodes] and [edges].
+  Graph({required List<BaseNode> nodes, List<Edge> edges = const <Edge>[]})
+    : nodes = List<BaseNode>.unmodifiable(nodes),
+      edges = List<Edge>.unmodifiable(edges);
+
+  /// Creates a workflow graph from [nodes] and [edges].
+  factory Graph.fromEdgeItems({
+    required List<BaseNode> nodes,
+    required List<Edge> edges,
+  }) {
+    return Graph(nodes: nodes, edges: edges);
+  }
+
+  /// Nodes contained in this graph.
+  final List<BaseNode> nodes;
+
+  /// Directed edges between [nodes].
+  final List<Edge> edges;
+
+  Set<String> _terminalNodes = <String>{};
+
+  /// Names of terminal nodes computed by [validateGraph].
+  Set<String> get terminalNodes => Set<String>.unmodifiable(_terminalNodes);
+
+  /// Validates graph structure, reachability from [START], and terminal nodes.
+  void validateGraph() {
+    _validateStaticGraphEdges(nodes, edges);
+
+    final Map<String, BaseNode> byName = <String, BaseNode>{
+      for (final BaseNode node in nodes) node.name: node,
+    };
+
+    for (final Edge edge in edges) {
+      if (edge.fromNode != START && !byName.containsKey(edge.fromNode)) {
+        throw GraphValidationError(
+          'Graph validation failed. Unknown edge source node "${edge.fromNode}".',
+        );
+      }
+      if (!byName.containsKey(edge.toNode)) {
+        throw GraphValidationError(
+          'Graph validation failed. Unknown edge target node "${edge.toNode}".',
+        );
+      }
+    }
+
+    final Map<String, List<String>> adj = <String, List<String>>{
+      START: <String>[],
+      for (final BaseNode node in nodes) node.name: <String>[],
+    };
+    for (final Edge edge in edges) {
+      adj[edge.fromNode]?.add(edge.toNode);
+    }
+
+    final Set<String> reachable = <String>{START};
+    final List<String> queue = <String>[START];
+    while (queue.isNotEmpty) {
+      final String current = queue.removeAt(0);
+      for (final String next in adj[current] ?? const <String>[]) {
+        if (reachable.add(next)) {
+          queue.add(next);
+        }
+      }
+    }
+
+    for (final BaseNode node in nodes) {
+      if (!reachable.contains(node.name)) {
+        throw GraphValidationError(
+          'Graph validation failed. Node "${node.name}" is unreachable from START.',
+        );
+      }
+    }
+
+    final Set<String> nonTerminal = <String>{};
+    for (final Edge edge in edges) {
+      if (edge.fromNode != START) {
+        nonTerminal.add(edge.fromNode);
+      }
+    }
+    for (final BaseNode node in nodes) {
+      nonTerminal.addAll(node.dependsOn);
+    }
+    _terminalNodes = <String>{
+      for (final BaseNode node in nodes)
+        if (!nonTerminal.contains(node.name)) node.name,
+    };
+  }
+}

@@ -133,21 +133,31 @@ class Workflow extends BaseAgent {
   Workflow({
     required super.name,
     super.description,
-    required List<BaseNode> nodes,
+    List<BaseNode>? nodes,
     List<Edge> edges = const <Edge>[],
+    Graph? graph,
     this.maxConcurrency,
     this.retryConfig,
     super.beforeAgentCallback,
     super.afterAgentCallback,
-  }) : edges = List<Edge>.unmodifiable(edges),
-       super(subAgents: const <BaseAgent>[]) {
+  }) : super(subAgents: const <BaseAgent>[]) {
+    if (graph != null && (nodes != null || edges.isNotEmpty)) {
+      throw ArgumentError('Pass either graph or nodes/edges, not both.');
+    }
+    if (graph != null) {
+      graph.validateGraph();
+    }
+    final List<BaseNode> initialNodes = graph?.nodes ?? nodes ?? const <BaseNode>[];
+    final List<Edge> initialEdges = graph?.edges ?? edges;
+    this.edges = List<Edge>.unmodifiable(initialEdges);
+    this.graph = graph;
     final ({
       List<BaseNode> nodes,
       Set<String> ownRetryNodeNames,
       RetryConfig? graphRetryConfig,
     })
     propagated = _propagateRetryConfig(
-      nodes: nodes,
+      nodes: initialNodes,
       retryConfig: retryConfig,
       graphRetryConfig: null,
       ownRetryNodeNames: const <String>{},
@@ -163,6 +173,8 @@ class Workflow extends BaseAgent {
     super.description,
     required List<BaseNode> nodes,
     required List<Edge> edges,
+    this.graph,
+    bool validatePassedGraph = false,
     this.maxConcurrency,
     this.retryConfig,
     required Set<String> ownRetryNodeNames,
@@ -171,6 +183,9 @@ class Workflow extends BaseAgent {
     super.afterAgentCallback,
   }) : edges = List<Edge>.unmodifiable(edges),
        super(subAgents: const <BaseAgent>[]) {
+    if (validatePassedGraph && graph != null) {
+      graph!.validateGraph();
+    }
     final ({
       List<BaseNode> nodes,
       Set<String> ownRetryNodeNames,
@@ -229,7 +244,10 @@ class Workflow extends BaseAgent {
   late final List<BaseNode> nodes;
 
   /// Directed edges between nodes.
-  final List<Edge> edges;
+  late final List<Edge> edges;
+
+  /// Optional compiled [Graph] passed directly to [Workflow.new].
+  late final Graph? graph;
 
   /// Maximum number of graph-scheduled nodes to run at once.
   ///
@@ -250,6 +268,7 @@ class Workflow extends BaseAgent {
     ...BaseAgent.baseCloneUpdateFields,
     'nodes',
     'edges',
+    'graph',
     'maxConcurrency',
     'retryConfig',
   };
@@ -261,13 +280,14 @@ class Workflow extends BaseAgent {
       };
 
   /// Returns a copy of this workflow, propagating updated [retryConfig] or
-  /// [nodes]/[edges] to inheriting static children while preserving children's
-  /// own policies.
+  /// [nodes]/[edges]/[graph] to inheriting static children while preserving
+  /// children's own policies.
   Workflow copyWith({
     String? name,
     String? description,
     List<BaseNode>? nodes,
     List<Edge>? edges,
+    Graph? graph,
     int? maxConcurrency,
     bool clearMaxConcurrency = false,
     RetryConfig? retryConfig,
@@ -275,18 +295,21 @@ class Workflow extends BaseAgent {
     Object? beforeAgentCallback,
     Object? afterAgentCallback,
   }) {
-    final bool replacedGraph = nodes != null;
+    final bool replacedGraph = graph != null;
+    final bool replacedNodes = nodes != null || replacedGraph;
     return Workflow._copy(
       name: name ?? this.name,
       description: description ?? this.description,
-      nodes: nodes ?? this.nodes,
-      edges: edges ?? this.edges,
+      nodes: graph?.nodes ?? nodes ?? this.nodes,
+      edges: graph?.edges ?? edges ?? this.edges,
+      graph: graph ?? this.graph,
+      validatePassedGraph: replacedGraph,
       maxConcurrency: clearMaxConcurrency
           ? null
           : (maxConcurrency ?? this.maxConcurrency),
       retryConfig: clearRetryConfig ? null : (retryConfig ?? this.retryConfig),
-      ownRetryNodeNames: replacedGraph ? const <String>{} : _ownRetryNodeNames,
-      graphRetryConfig: replacedGraph ? null : _graphRetryConfig,
+      ownRetryNodeNames: replacedNodes ? const <String>{} : _ownRetryNodeNames,
+      graphRetryConfig: replacedNodes ? null : _graphRetryConfig,
       beforeAgentCallback: beforeAgentCallback ?? this.beforeAgentCallback,
       afterAgentCallback: afterAgentCallback ?? this.afterAgentCallback,
     );
@@ -303,7 +326,14 @@ class Workflow extends BaseAgent {
       update: normalized,
       allowedFields: _workflowCloneUpdateFields,
     );
-    final bool replacedNodes = normalized.containsKey('nodes');
+    final bool replacedGraph = normalized.containsKey('graph');
+    final Graph? updatedGraph = cloneFieldValue<Graph?>(
+      update: normalized,
+      fieldName: 'graph',
+      currentValue: graph,
+    );
+    final bool replacedNodes =
+        normalized.containsKey('nodes') || replacedGraph;
     final Workflow cloned = Workflow._copy(
       name: cloneFieldValue<String>(
         update: normalized,
@@ -315,16 +345,22 @@ class Workflow extends BaseAgent {
         fieldName: 'description',
         currentValue: description,
       ),
-      nodes: cloneListFieldValue<BaseNode>(
-        update: normalized,
-        fieldName: 'nodes',
-        currentValue: nodes,
-      ),
-      edges: cloneListFieldValue<Edge>(
-        update: normalized,
-        fieldName: 'edges',
-        currentValue: edges,
-      ),
+      nodes: (replacedGraph && updatedGraph != null)
+          ? updatedGraph.nodes
+          : cloneListFieldValue<BaseNode>(
+              update: normalized,
+              fieldName: 'nodes',
+              currentValue: nodes,
+            ),
+      edges: (replacedGraph && updatedGraph != null)
+          ? updatedGraph.edges
+          : cloneListFieldValue<Edge>(
+              update: normalized,
+              fieldName: 'edges',
+              currentValue: edges,
+            ),
+      graph: updatedGraph,
+      validatePassedGraph: replacedGraph && updatedGraph != null,
       maxConcurrency: cloneFieldValue<int?>(
         update: normalized,
         fieldName: 'maxConcurrency',
