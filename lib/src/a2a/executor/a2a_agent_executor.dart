@@ -417,6 +417,8 @@ class A2aAgentExecutor {
       );
     } on DisallowedFileUriError catch (error) {
       throw A2aInvalidParamsError(error.message);
+    } on AdkAbortException {
+      rethrow;
     } catch (error, stackTrace) {
       if (context.currentTask == null) {
         await eventQueue.enqueueEvent(
