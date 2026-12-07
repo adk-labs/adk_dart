@@ -68,6 +68,7 @@ export 'src/a2a/in_memory_a2a_router.dart';
 export 'src/a2a/interceptors.dart';
 export 'src/a2a/protocol.dart';
 export 'src/a2a/converters/event_converter.dart';
+export 'src/a2a/converters/file_uri_policy.dart';
 export 'src/a2a/converters/long_running_functions.dart';
 export 'src/a2a/converters/part_converter.dart';
 export 'src/a2a/converters/request_converter.dart';

@@ -15,6 +15,7 @@ import '../../flows/llm_flows/functions.dart';
 import '../../platform/uuid.dart';
 import '../../types/content.dart';
 import '../protocol.dart';
+import 'file_uri_policy.dart';
 import 'part_converter.dart';
 import 'utils.dart';
 
@@ -151,6 +152,9 @@ EventActions _mergeEventActions(EventActions base, EventActions update) {
 
 Object? _extractUserInputPrompt(Part part) {
   if (part.text != null && part.text!.isNotEmpty) {
+    if (isFileUriPlaceholder(part)) {
+      return null;
+    }
     return part.text!;
   }
   final InlineData? blob = part.inlineData;
@@ -518,24 +522,42 @@ Event convertA2aMessageToEvent(
   final Set<String> longRunningToolIds = <String>{};
 
   for (final A2aPart a2aPart in a2aMessage.parts) {
-    final Object? converted = partConverter(a2aPart);
-    final List<Part> parts = <Part>[];
+    try {
+      final Object? converted = partConverter(a2aPart);
+      final List<Part> parts = <Part>[];
 
-    if (converted is Part) {
-      parts.add(converted);
-    } else if (converted is List<Part>) {
-      parts.addAll(converted);
-    }
-
-    for (final Part part in parts) {
-      if (a2aPart.root.metadata[getAdkMetadataKey(
-                a2aDataPartMetadataIsLongRunningKey,
-              )] ==
-              true &&
-          part.functionCall?.id != null) {
-        longRunningToolIds.add(part.functionCall!.id!);
+      if (converted is Part) {
+        parts.add(converted);
+      } else if (converted is List<Part>) {
+        parts.addAll(converted);
       }
-      outputParts.add(part);
+
+      if (parts.isEmpty) {
+        developer.log(
+          'Skipping an A2A part with no GenAI equivalent',
+          name: 'adk_dart.a2a_event_converter',
+        );
+        continue;
+      }
+
+      for (final Part part in parts) {
+        if (a2aPart.root.metadata[getAdkMetadataKey(
+                  a2aDataPartMetadataIsLongRunningKey,
+                )] ==
+                true &&
+            part.functionCall?.id != null) {
+          longRunningToolIds.add(part.functionCall!.id!);
+        }
+        outputParts.add(part);
+      }
+    } on DisallowedFileUriError {
+      continue;
+    } catch (error) {
+      developer.log(
+        'Failed to convert A2A part: $error',
+        name: 'adk_dart.a2a_event_converter',
+      );
+      continue;
     }
   }
 

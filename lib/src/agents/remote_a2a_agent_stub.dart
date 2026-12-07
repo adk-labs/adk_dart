@@ -7,6 +7,7 @@ import 'dart:developer' as developer;
 import 'package:http/http.dart' as http;
 
 import '../a2a/converters/event_converter.dart';
+import '../a2a/converters/file_uri_policy.dart';
 import '../a2a/converters/part_converter.dart';
 import '../a2a/converters/utils.dart';
 import '../a2a/interceptors.dart' show A2aClientCallContext;
@@ -397,10 +398,16 @@ class A2aRequestInterceptor {
 /// Configuration for [RemoteA2aAgent].
 class A2aRemoteAgentConfig {
   /// Creates a remote-agent config.
-  const A2aRemoteAgentConfig({this.requestInterceptors});
+  const A2aRemoteAgentConfig({this.requestInterceptors, this.fileUriPolicy});
 
   /// Interceptors applied around transport calls.
   final List<A2aRequestInterceptor>? requestInterceptors;
+
+  /// Policy controlling which inbound A2A file URIs may reach the model.
+  ///
+  /// When unset, [defaultFileUriPolicy] applies and replaces file URIs with a
+  /// text placeholder. Mutually exclusive with a custom `a2aPartConverter`.
+  final FileUriPolicy? fileUriPolicy;
 }
 
 /// Transport client interface for A2A message exchange.
@@ -921,9 +928,19 @@ class RemoteA2aAgent extends BaseAgent {
     super.afterAgentCallback,
   }) : _genaiPartConverter = genaiPartConverter,
        _a2aPartConverter = a2aPartConverter,
+       _policyPartConverter = config.fileUriPolicy != null
+           ? makeA2aPartConverter(config.fileUriPolicy!)
+           : null,
        _a2aClientFactory = a2aClientFactory,
        _httpClient = httpClient,
        _httpClientNeedsCleanup = httpClient == null {
+    if (config.fileUriPolicy != null &&
+        !identical(a2aPartConverter, convertA2aPartToGenaiPart)) {
+      throw ArgumentError(
+        'Set fileUriPolicy or a2aPartConverter, not both; a custom converter '
+        'can delegate to makeA2aPartConverter(policy).',
+      );
+    }
     if (mode != null && mode != 'task') {
       throw ArgumentError(
         "RemoteA2aAgent mode must be null or 'task', got '$mode'.",
@@ -961,6 +978,9 @@ class RemoteA2aAgent extends BaseAgent {
 
   final GenAIPartToA2APartConverter _genaiPartConverter;
   final A2APartToGenAIPartConverter _a2aPartConverter;
+  final A2APartToGenAIPartConverter? _policyPartConverter;
+  A2APartToGenAIPartConverter get _effectiveA2aPartConverter =>
+      _policyPartConverter ?? _a2aPartConverter;
 
   /// Optional metadata provider for outbound A2A requests.
   final A2aRequestMetaProvider? a2aRequestMetaProvider;
@@ -1652,7 +1672,7 @@ class RemoteA2aAgent extends BaseAgent {
             task,
             author: name,
             invocationContext: ctx,
-            partConverter: _a2aPartConverter,
+            partConverter: _effectiveA2aPartConverter,
           );
           if (isFailedStatus(task.status)) {
             event = markA2aTaskFailedEvent(event);
@@ -1677,7 +1697,7 @@ class RemoteA2aAgent extends BaseAgent {
               update,
               author: name,
               invocationContext: ctx,
-              partConverter: _a2aPartConverter,
+              partConverter: _effectiveA2aPartConverter,
             );
             if (failed) {
               event = markA2aTaskFailedEvent(event);
@@ -1708,7 +1728,7 @@ class RemoteA2aAgent extends BaseAgent {
             update,
             author: name,
             invocationContext: ctx,
-            partConverter: _a2aPartConverter,
+            partConverter: _effectiveA2aPartConverter,
           );
           final String? eventId = artifactEventId(
             update.artifact.artifactId,
@@ -1736,7 +1756,7 @@ class RemoteA2aAgent extends BaseAgent {
           a2aResponse,
           author: name,
           invocationContext: ctx,
-          partConverter: _a2aPartConverter,
+          partConverter: _effectiveA2aPartConverter,
         );
         event.customMetadata ??= <String, dynamic>{};
         if (a2aResponse.contextId != null &&

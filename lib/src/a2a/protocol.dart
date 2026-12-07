@@ -24,6 +24,21 @@ const String a2aProtocolVersion = '0.3.0';
 Map<String, String> a2aVersionHeaders([String version = a2aProtocolVersion]) =>
     <String, String>{a2aVersionHeader: version};
 
+/// JSON-RPC `-32602` invalid-parameters exception raised by A2A request validation.
+class A2aInvalidParamsError implements Exception {
+  /// Creates an invalid-params A2A error with [message].
+  A2aInvalidParamsError(this.message);
+
+  /// JSON-RPC error code (`-32602`).
+  final int code = -32602;
+
+  /// Human-readable validation failure message.
+  final String message;
+
+  @override
+  String toString() => 'A2aInvalidParamsError($code): $message';
+}
+
 /// Message author role in the A2A protocol.
 enum A2aRole {
   /// Message authored by the user or caller.

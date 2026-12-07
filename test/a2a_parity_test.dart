@@ -281,7 +281,10 @@ void main() {
         metadata: fileMetadata,
       );
 
-      final Object? genaiFile = convertA2aPartToGenaiPart(filePart);
+      final Object? genaiFile = convertA2aPartToGenaiPart(
+        filePart,
+        fileUriPolicy: FileUriPolicy.allowAll(),
+      );
       expect(genaiFile, isA<Part>());
       final Part genaiFilePart = genaiFile! as Part;
       expect(genaiFilePart.partMetadata, fileMetadata);
@@ -395,7 +398,10 @@ void main() {
         'report.csv',
       );
 
-      final Object? fileRoundtrip = convertA2aPartToGenaiPart(a2aFilePart);
+      final Object? fileRoundtrip = convertA2aPartToGenaiPart(
+        a2aFilePart,
+        fileUriPolicy: FileUriPolicy.allowAll(),
+      );
       expect(fileRoundtrip, isA<Part>());
       expect((fileRoundtrip! as Part).fileData?.displayName, 'report.csv');
 

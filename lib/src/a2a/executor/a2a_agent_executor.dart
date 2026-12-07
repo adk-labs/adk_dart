@@ -16,6 +16,7 @@ import '../../runners/runner.dart';
 import '../../sessions/session.dart';
 import '../../types/content.dart';
 import '../converters/event_converter.dart';
+import '../converters/file_uri_policy.dart';
 import '../converters/long_running_functions.dart';
 import '../converters/part_converter.dart';
 import '../converters/request_converter.dart';
@@ -172,6 +173,7 @@ class A2aAgentExecutorConfig {
   /// Creates an executor config.
   A2aAgentExecutorConfig({
     A2APartToGenAIPartConverter? a2aPartConverter,
+    this.fileUriPolicy,
     GenAIPartToA2APartConverter? genAiPartConverter,
     A2ARequestToAgentRunRequestConverter? requestConverter,
     AdkEventToA2AEventsConverter? eventConverter,
@@ -202,10 +204,31 @@ class A2aAgentExecutorConfig {
                contextId: contextId,
                partConverter: partConverter,
              );
-           });
+           }) {
+    if (fileUriPolicy != null &&
+        a2aPartConverter != null &&
+        !identical(a2aPartConverter, convertA2aPartToGenaiPart)) {
+      throw ArgumentError(
+        'Set fileUriPolicy or a2aPartConverter, not both; a custom converter '
+        'can delegate to makeA2aPartConverter(policy).',
+      );
+    }
+  }
 
   /// Converter from A2A parts to GenAI parts.
   A2APartToGenAIPartConverter a2aPartConverter;
+
+  /// Policy controlling which inbound A2A file URIs may reach the model.
+  ///
+  /// When unset, [defaultFileUriPolicy] applies and replaces file URIs with a
+  /// text placeholder. Mutually exclusive with a custom [a2aPartConverter].
+  FileUriPolicy? fileUriPolicy;
+
+  /// Effective A2A-to-GenAI part converter honoring [fileUriPolicy].
+  A2APartToGenAIPartConverter get effectiveA2aPartConverter =>
+      fileUriPolicy != null
+      ? makeA2aPartConverter(fileUriPolicy!)
+      : a2aPartConverter;
 
   /// Converter from GenAI parts to A2A parts.
   GenAIPartToA2APartConverter genAiPartConverter;
@@ -386,6 +409,47 @@ class A2aAgentExecutor {
     }
     context = await _executeBeforeAgentInterceptors(context);
 
+    final AgentRunRequest runRequest;
+    try {
+      runRequest = _config.requestConverter(
+        context,
+        _config.effectiveA2aPartConverter,
+      );
+    } on DisallowedFileUriError catch (error) {
+      throw A2aInvalidParamsError(error.message);
+    } catch (error, stackTrace) {
+      if (context.currentTask == null) {
+        await eventQueue.enqueueEvent(
+          A2aTaskStatusUpdateEvent(
+            taskId: context.taskId,
+            contextId: context.contextId,
+            status: A2aTaskStatus(
+              state: A2aTaskState.submitted,
+              message: context.message,
+            ),
+            finalEvent: false,
+          ),
+        );
+      }
+      final String failureText = reportA2aExecutorError(error, stackTrace);
+      await eventQueue.enqueueEvent(
+        A2aTaskStatusUpdateEvent(
+          taskId: context.taskId,
+          contextId: context.contextId,
+          finalEvent: true,
+          status: A2aTaskStatus(
+            state: A2aTaskState.failed,
+            message: A2aMessage(
+              messageId: 'a2a_failure_${newUuid()}',
+              role: A2aRole.agent,
+              parts: <A2aPart>[A2aPart.text(failureText)],
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
     final _ActiveTaskRun activeRun = _activeTasks.start(
       context.taskId,
       eventQueue,
@@ -406,7 +470,12 @@ class A2aAgentExecutor {
       }
 
       try {
-        await _handleRequest(context, eventQueue, activeRun);
+        await _handleRequest(
+          context,
+          eventQueue,
+          activeRun,
+          preconvertedRequest: runRequest,
+        );
       } catch (error, stackTrace) {
         if (error is AdkAbortException &&
             (!activeRun.abortSignal.aborted || activeRun.propagateAbort)) {
@@ -451,14 +520,14 @@ class A2aAgentExecutor {
   Future<void> _handleRequest(
     A2aRequestContext context,
     A2aEventQueue eventQueue,
-    _ActiveTaskRun activeRun,
-  ) async {
+    _ActiveTaskRun activeRun, {
+    AgentRunRequest? preconvertedRequest,
+  }) async {
     final Runner runner = await _resolveRunner();
 
-    final AgentRunRequest runRequest = _config.requestConverter(
-      context,
-      _config.a2aPartConverter,
-    );
+    final AgentRunRequest runRequest =
+        preconvertedRequest ??
+        _config.requestConverter(context, _config.effectiveA2aPartConverter);
 
     final Session session = await _prepareSession(context, runRequest, runner);
     runRequest.invocationId ??= 'a2a_invocation_${newUuid()}';

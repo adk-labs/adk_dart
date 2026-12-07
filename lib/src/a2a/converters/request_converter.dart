@@ -102,6 +102,11 @@ AgentRunRequest convertA2aRequestToAgentRunRequest(
     }
   }
 
+  // The runner rejects a function response mixed with text parts.
+  if (outputParts.any((Part p) => p.functionResponse != null)) {
+    outputParts.removeWhere(isFileUriPlaceholder);
+  }
+
   return AgentRunRequest(
     userId: _getUserId(request),
     sessionId: request.contextId,

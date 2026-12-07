@@ -305,7 +305,7 @@ void main() {
         final A2aPart a2aFilePart =
             convertGenaiPartToA2aPart(
                   Part.fromFileData(
-                    fileUri: 'gs://b/o.txt',
+                    fileUri: 'gs://bucket/o.txt',
                     mimeType: 'text/plain',
                     displayName: 'o.txt',
                   ),
@@ -313,7 +313,11 @@ void main() {
                 as A2aPart;
         expect((a2aFilePart.root as A2aFilePart).file.name, 'o.txt');
         final Part roundtripFile =
-            convertA2aPartToGenaiPart(a2aFilePart) as Part;
+            convertA2aPartToGenaiPart(
+                  a2aFilePart,
+                  fileUriPolicy: FileUriPolicy.allowAll(),
+                )
+                as Part;
         expect(roundtripFile.fileData?.displayName, 'o.txt');
       },
     );

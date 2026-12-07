@@ -2,10 +2,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import '../../types/content.dart';
 import '../../utils/variant_utils.dart';
 import '../protocol.dart';
+import 'file_uri_policy.dart';
 import 'utils.dart';
 
 /// Metadata key for encoded A2A data-part type.
@@ -48,8 +50,196 @@ typedef A2APartToGenAIPartConverter = Object? Function(A2aPart part);
 /// Converter signature from GenAI [Part] to A2A part unions.
 typedef GenAIPartToA2APartConverter = Object? Function(Part part);
 
+const int _maxPlaceholderValueLength = 128;
+const List<String> _loggedUriSchemes = <String>[
+  'gs',
+  'https',
+  'http',
+  'file',
+  'data',
+  'ftp',
+  's3',
+];
+const String _fileUriPlaceholderPrefix = '[A2A file reference not loaded:';
+
+/// Whether [part] is the placeholder text that replaced a blocked file URI.
+bool isFileUriPlaceholder(Part part) {
+  final String? text = part.text;
+  return text != null && text.startsWith(_fileUriPlaceholderPrefix);
+}
+
+String _sanitizeForPlaceholder(String? value) {
+  if (value == null || value.isEmpty) {
+    return '';
+  }
+  final StringBuffer buffer = StringBuffer();
+  for (int i = 0; i < value.length; i += 1) {
+    final int code = value.codeUnitAt(i);
+    if (code < 0x20 ||
+        (code >= 0x7F && code <= 0x9F) ||
+        code == 0x2028 ||
+        code == 0x2029) {
+      buffer.write(' ');
+    } else if (code != 0x22 /* " */ && code != 0x5C /* \ */) {
+      buffer.writeCharCode(code);
+    }
+  }
+  final String sanitized = buffer.toString().trim();
+  if (sanitized.length <= _maxPlaceholderValueLength) {
+    return sanitized;
+  }
+  return sanitized.substring(0, _maxPlaceholderValueLength);
+}
+
+String _uriScheme(String? uri) {
+  if (uri == null) {
+    return 'none';
+  }
+  final String lowerUri = uri.toLowerCase();
+  for (final String scheme in _loggedUriSchemes) {
+    if (lowerUri.startsWith('$scheme:')) {
+      return scheme;
+    }
+  }
+  return 'other';
+}
+
+Part? _disallowedFilePart({
+  required String uri,
+  required String? name,
+  required String? mimeType,
+  required Map<String, Object?>? partMetadata,
+  required DisallowedAction action,
+}) {
+  developer.log(
+    'A2A file URI not allowed by the file URI policy '
+    '(scheme: ${_uriScheme(uri)}); action: ${action.value}',
+    name: 'adk_dart.a2a_part_converter',
+  );
+  if (action == DisallowedAction.placeholder) {
+    final String text =
+        '$_fileUriPlaceholderPrefix'
+        ' name="${_sanitizeForPlaceholder(name)}",'
+        ' mime="${_sanitizeForPlaceholder(mimeType)}"]';
+    return Part.text(text, partMetadata: partMetadata);
+  }
+  if (action == DisallowedAction.drop) {
+    return null;
+  }
+  throw DisallowedFileUriError();
+}
+
+List<Part>? _parseFunctionResponseParts(Object? rawParts) {
+  if (rawParts is! List) {
+    return null;
+  }
+  final List<Part> parsed = <Part>[];
+  for (final Object? item in rawParts) {
+    if (item is Part) {
+      parsed.add(item);
+      continue;
+    }
+    if (item is! Map) {
+      continue;
+    }
+    final Map<String, Object?> map = _asMapObject(item);
+    final Object? rawFileData = map['file_data'] ?? map['fileData'];
+    if (rawFileData is Map) {
+      final Map<String, Object?> fd = _asMapObject(rawFileData);
+      final String? fileUri = (fd['file_uri'] ?? fd['fileUri']) as String?;
+      if (fileUri != null) {
+        parsed.add(
+          Part.fromFileData(
+            fileUri: fileUri,
+            mimeType: (fd['mime_type'] ?? fd['mimeType']) as String?,
+            displayName: (fd['display_name'] ?? fd['displayName']) as String?,
+          ),
+        );
+      }
+      continue;
+    }
+    final Object? rawInlineData = map['inline_data'] ?? map['inlineData'];
+    if (rawInlineData is Map) {
+      final Map<String, Object?> inline = _asMapObject(rawInlineData);
+      final Object? rawBytes = inline['data'];
+      List<int> bytes = const <int>[];
+      if (rawBytes is List<int>) {
+        bytes = rawBytes;
+      } else if (rawBytes is String) {
+        try {
+          bytes = base64Decode(rawBytes);
+        } catch (_) {
+          bytes = utf8.encode(rawBytes);
+        }
+      }
+      parsed.add(
+        Part.fromInlineData(
+          mimeType:
+              (inline['mime_type'] ?? inline['mimeType']) as String? ??
+              'application/octet-stream',
+          data: bytes,
+          displayName:
+              (inline['display_name'] ?? inline['displayName']) as String?,
+        ),
+      );
+      continue;
+    }
+    final Object? text = map['text'];
+    if (text is String) {
+      parsed.add(Part.text(text));
+    }
+  }
+  return parsed.isEmpty ? null : parsed;
+}
+
+List<Part>? _filterFunctionResponseParts(
+  List<Part>? parts,
+  FileUriPolicy policy,
+) {
+  if (parts == null || parts.isEmpty) {
+    return parts;
+  }
+  final List<Part> kept = <Part>[];
+  bool changed = false;
+  for (final Part responsePart in parts) {
+    final FileData? fileData = responsePart.fileData;
+    if (fileData != null) {
+      final FileUriContext ctx = FileUriContext(
+        uri: fileData.fileUri,
+        mimeType: fileData.mimeType,
+        name: fileData.displayName,
+      );
+      if (!policy.isAllowed(ctx)) {
+        developer.log(
+          'A2A file URI not allowed by the file URI policy '
+          '(scheme: ${_uriScheme(fileData.fileUri)}); '
+          'action: ${policy.onDisallowed.value}',
+          name: 'adk_dart.a2a_part_converter',
+        );
+        if (policy.onDisallowed == DisallowedAction.reject) {
+          throw DisallowedFileUriError();
+        }
+        changed = true;
+        continue;
+      }
+    }
+    kept.add(responsePart);
+  }
+  if (!changed) {
+    return parts;
+  }
+  return kept.isEmpty ? null : kept;
+}
+
 /// Converts an [A2aPart] into one or more GenAI [Part] payloads.
-Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
+///
+/// When [fileUriPolicy] is omitted, [defaultFileUriPolicy] applies and
+/// replaces file URIs with a sanitized text placeholder.
+Object? convertA2aPartToGenaiPart(
+  A2aPart a2aPart, {
+  FileUriPolicy? fileUriPolicy,
+}) {
+  final FileUriPolicy policy = fileUriPolicy ?? defaultFileUriPolicy;
   final A2aPartRoot root = a2aPart.root;
 
   if (root is A2aTextPart) {
@@ -78,6 +268,20 @@ Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
             ? file.name
             : _parseDisplayName(root.metadata[getAdkMetadataKey('display_name')]);
     if (file is A2aFileWithUri) {
+      final FileUriContext ctx = FileUriContext(
+        uri: file.uri,
+        mimeType: file.mimeType,
+        name: displayName,
+      );
+      if (!policy.isAllowed(ctx)) {
+        return _disallowedFilePart(
+          uri: file.uri,
+          name: displayName,
+          mimeType: file.mimeType,
+          partMetadata: _metadataOrNull(root.metadata),
+          action: policy.onDisallowed,
+        );
+      }
       return Part.fromFileData(
         fileUri: file.uri,
         mimeType: file.mimeType,
@@ -130,6 +334,13 @@ Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
       final String name = '${root.data['name'] ?? ''}';
       final Map<String, dynamic> response = _asMap(root.data['response']);
       final String? id = root.data['id'] as String?;
+      final List<Part>? rawParts = _parseFunctionResponseParts(
+        root.data['parts'],
+      );
+      final List<Part>? filteredParts = _filterFunctionResponseParts(
+        rawParts,
+        policy,
+      );
       if (name.isNotEmpty) {
         final Part converted = Part.fromFunctionResponse(
           name: name,
@@ -137,10 +348,13 @@ Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
           id: id,
           partMetadata: _metadataOrNull(root.metadata),
         );
-        if (thoughtSignature != null) {
-          return converted.copyWith(thoughtSignature: thoughtSignature);
-        }
-        return converted;
+        final FunctionResponse updatedFr = converted.functionResponse!.copyWith(
+          parts: filteredParts,
+        );
+        return converted.copyWith(
+          functionResponse: updatedFr,
+          thoughtSignature: thoughtSignature,
+        );
       }
     }
 
@@ -201,6 +415,12 @@ Object? convertA2aPartToGenaiPart(A2aPart a2aPart) {
   }
 
   return null;
+}
+
+/// Returns an A2A-to-GenAI part converter that applies [policy].
+A2APartToGenAIPartConverter makeA2aPartConverter(FileUriPolicy policy) {
+  return (A2aPart a2aPart) =>
+      convertA2aPartToGenaiPart(a2aPart, fileUriPolicy: policy);
 }
 
 /// Converts a GenAI [Part] into one or more [A2aPart] payloads.
@@ -291,11 +511,43 @@ Object? convertGenaiPartToA2aPart(Part part) {
 
   if (part.functionResponse != null) {
     final FunctionResponse response = part.functionResponse!;
+    final List<Map<String, Object?>>? serializedParts = response.parts
+        ?.map((Part item) {
+          if (item.fileData != null) {
+            return <String, Object?>{
+              'file_data': <String, Object?>{
+                'file_uri': item.fileData!.fileUri,
+                if (item.fileData!.mimeType != null)
+                  'mime_type': item.fileData!.mimeType,
+                if (item.fileData!.displayName != null)
+                  'display_name': item.fileData!.displayName,
+              },
+            };
+          }
+          if (item.inlineData != null) {
+            return <String, Object?>{
+              'inline_data': <String, Object?>{
+                'mime_type': item.inlineData!.mimeType,
+                'data': base64Encode(item.inlineData!.data),
+                if (item.inlineData!.displayName != null)
+                  'display_name': item.inlineData!.displayName,
+              },
+            };
+          }
+          if (item.text != null) {
+            return <String, Object?>{'text': item.text!};
+          }
+          return null;
+        })
+        .whereType<Map<String, Object?>>()
+        .toList(growable: false);
     return A2aPart.data(
       <String, Object?>{
         'name': response.name,
         'response': Map<String, Object?>.from(response.response),
         if (response.id != null) 'id': response.id,
+        if (serializedParts != null && serializedParts.isNotEmpty)
+          'parts': serializedParts,
         if (thoughtSignature case final String value)
           'thought_signature': value,
       },
