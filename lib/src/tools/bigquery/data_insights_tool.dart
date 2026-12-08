@@ -6,10 +6,10 @@ import 'dart:io';
 
 import '../../auth/auth_credential.dart';
 import '../_google_credentials.dart';
+import '../data_agent/gda_headers.dart';
 import 'config.dart';
 
-/// API client identifier sent to the Gemini Data Analytics endpoint.
-const String gdaClientId = 'GOOGLE_ADK';
+export '../data_agent/gda_headers.dart' show gdaClientId, gdaHeaders;
 
 const int _maxSearchScopeEntries = 100;
 
@@ -73,8 +73,7 @@ Future<Map<String, Object?>> askDataInsights({
 
     final Map<String, String> headers = <String, String>{
       'Authorization': 'Bearer $accessToken',
-      'Content-Type': 'application/json',
-      'X-Goog-API-Client': gdaClientId,
+      ...gdaHeaders('ask_data_insights'),
     };
 
     final Uri uri = Uri.parse(

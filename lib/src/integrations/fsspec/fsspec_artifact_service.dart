@@ -642,14 +642,31 @@ abstract class FilesystemProtocol {
   /// Optional gcsfs helper splitting [path] into `(bucket, key, generation)`.
   (String, String, Object?)? splitPath(String path) => null;
 
+  /// Optional gcsfs helper returning the bucket layout for [bucket].
+  ///
+  /// Returns `null` when the filesystem does not expose bucket-layout lookups.
+  BucketLayout? syncLookupBucketLayout(String bucket) => null;
+
   /// Optional gcsfs helper returning the bucket type for [bucket] (e.g.
   /// `'ZONAL_HIERARCHICAL'` on Rapid GCS buckets).
   String? syncLookupBucketType(String bucket) => null;
+
+  /// Whether the underlying filesystem supports Rapid GCS AAOW writes.
+  bool get hasInitAaow => false;
 
   /// Returns user metadata for [path] (used by S3 / `s3fs` backends whose
   /// `info()` and listings omit user metadata).
   FutureOr<Map<String, String>> metadata(String path) =>
       const <String, String>{};
+}
+
+/// Bucket layout metadata returned by newer `gcsfs` releases.
+class BucketLayout {
+  /// Creates bucket layout metadata.
+  const BucketLayout({required this.isZonal});
+
+  /// Whether the bucket is a zonal (Rapid) bucket.
+  final bool isZonal;
 }
 
 class _InMemoryWriteStream extends FsspecWriteStream {

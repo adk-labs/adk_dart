@@ -83,6 +83,22 @@ typedef BigQueryGcsUploadProvider =
 typedef BigQueryAnalyticsViewExecutor =
     Future<void> Function(List<String> statements);
 
+/// Metadata for an existing BigQuery view inspected during setup.
+class BigQueryViewMetadata {
+  /// Creates view metadata with [query] and [useLegacySql].
+  const BigQueryViewMetadata({this.query, this.useLegacySql = false});
+
+  /// Stored SQL query body of the view, or `null` if unavailable.
+  final String? query;
+
+  /// Whether the stored view uses legacy SQL.
+  final bool useLegacySql;
+}
+
+/// Inspects existing BigQuery views keyed by view name before DDL execution.
+typedef BigQueryStoredViewInspector =
+    Future<Map<String, BigQueryViewMetadata>> Function(Set<String> viewNames);
+
 /// Snapshot of dropped or degraded analytics event counts.
 class BigQueryDropStats {
   /// Creates a drop statistics snapshot.

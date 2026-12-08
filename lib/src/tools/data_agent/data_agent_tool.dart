@@ -8,12 +8,15 @@ import '../../auth/auth_credential.dart';
 import '../_google_credentials.dart';
 import '../tool_context.dart';
 import 'config.dart';
+import 'gda_headers.dart';
+
+export 'gda_headers.dart' show gdaClientId, gdaHeaders;
 
 /// Base REST endpoint for Data Agent API calls.
 const String dataAgentBaseUrl = 'https://geminidataanalytics.googleapis.com/v1';
 
 /// Client identifier value sent in Data Agent request headers.
-const String dataAgentClientId = 'GOOGLE_ADK';
+const String dataAgentClientId = gdaClientId;
 
 final RegExp _segmentRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
 final RegExp _dataAgentNameRe = RegExp(
@@ -188,7 +191,10 @@ Future<Map<String, Object?>> createDataAgent({
     if (locationError != null) {
       return locationError;
     }
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: 'create_data_agent',
+    );
     final Uri uri = Uri.parse(
       '$dataAgentBaseUrl/projects/$projectId/locations/$effectiveLocation/dataAgents',
     );
@@ -248,7 +254,10 @@ Future<Map<String, Object?>> listAccessibleDataAgents({
     if (locationError != null) {
       return locationError;
     }
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: 'list_accessible_data_agents',
+    );
     final Uri baseUri = Uri.parse(
       '$dataAgentBaseUrl/projects/$projectId/locations/$effectiveLocation/dataAgents:listAccessible',
     );
@@ -347,7 +356,10 @@ Future<Map<String, Object?>> deleteDataAgent({
     if (nameError != null) {
       return nameError;
     }
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: 'delete_data_agent',
+    );
     final Uri uri = Uri.parse('$dataAgentBaseUrl/$dataAgentName');
     final Map<String, Object?> response =
         await (httpDelete ?? _defaultHttpDelete)(uri: uri, headers: headers);
@@ -416,7 +428,10 @@ Future<Map<String, Object?>> updateDataAgent({
               <String, Object?>{})
         : _readMap(agentConfig);
 
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: 'update_data_agent',
+    );
     final String cleanMask = fields.join(',');
     final Uri uri = Uri.parse(
       '$dataAgentBaseUrl/$dataAgentName',
@@ -444,6 +459,7 @@ Future<Map<String, Object?>> getDataAgentInfo({
   Object? settings,
   ToolContext? toolContext,
   DataAgentHttpGet? httpGet,
+  String toolName = 'get_data_agent_info',
 }) async {
   try {
     final Map<String, Object?>? nameError = _validateDataAgentName(
@@ -452,7 +468,10 @@ Future<Map<String, Object?>> getDataAgentInfo({
     if (nameError != null) {
       return nameError;
     }
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: toolName,
+    );
     final Uri uri = Uri.parse('$dataAgentBaseUrl/$dataAgentName');
     final Map<String, Object?> response = await (httpGet ?? _defaultHttpGet)(
       uri: uri,
@@ -476,12 +495,16 @@ Future<Map<String, Object?>> askDataAgent({
 }) async {
   try {
     final DataAgentToolConfig config = DataAgentToolConfig.fromObject(settings);
-    final Map<String, String> headers = _getHttpHeaders(credentials);
+    final Map<String, String> headers = _getHttpHeaders(
+      credentials,
+      toolName: 'ask_data_agent',
+    );
 
     final Map<String, Object?> agentInfo = await getDataAgentInfo(
       dataAgentName: dataAgentName,
       credentials: credentials,
       httpGet: httpGet,
+      toolName: 'ask_data_agent',
     );
     if (agentInfo['status'] == 'ERROR') {
       return agentInfo;
@@ -514,17 +537,21 @@ Future<Map<String, Object?>> askDataAgent({
   }
 }
 
-Map<String, String> _getHttpHeaders(Object credentials) {
+Map<String, String> _getHttpHeaders(
+  Object credentials, {
+  required String toolName,
+}) {
   final String? token = _extractAccessToken(credentials);
   if (token == null || token.isEmpty) {
     throw ArgumentError(
       'The provided credentials object does not have a valid access token.',
     );
   }
+  final Map<String, String> baseHeaders = gdaHeaders(toolName);
   return <String, String>{
     'authorization': 'Bearer $token',
-    'content-type': 'application/json',
-    'x-goog-api-client': dataAgentClientId,
+    'content-type': baseHeaders['Content-Type']!,
+    'x-goog-api-client': baseHeaders['x-goog-api-client']!,
   };
 }
 

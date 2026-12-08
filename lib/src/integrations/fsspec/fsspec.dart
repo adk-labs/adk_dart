@@ -20,6 +20,7 @@ export 'cloud_filesystems.dart'
         S3FsspecFilesystem;
 export 'fsspec_artifact_service.dart'
     show
+        BucketLayout,
         FilesystemProtocol,
         FsspecArtifactService,
         FsspecFileExistsException,

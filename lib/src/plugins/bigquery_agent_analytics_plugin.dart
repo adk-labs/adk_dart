@@ -123,6 +123,8 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     http.Client? httpClient,
     BigQueryAccessTokenProvider? accessTokenProvider,
     BigQueryAnalyticsViewExecutor? analyticsViewExecutor,
+    BigQueryStoredViewInspector? storedViewInspector,
+    bool parallelViewCreation = false,
   }) : config = config ?? BigQueryLoggerConfig(),
        _sink =
            sink ??
@@ -144,6 +146,8 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
                  )
                : InMemoryBigQueryEventSink()),
        _analyticsViewExecutor = analyticsViewExecutor,
+       _storedViewInspector = storedViewInspector,
+       _parallelViewCreation = parallelViewCreation,
        super(name: 'bigquery_agent_analytics') {
     _applyConfigOverrides(configOverrides);
     this.tableId = tableId ?? this.config.tableId;
@@ -237,6 +241,8 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
   DateTime? _gcsCooldownUntil;
   final BigQueryEventSink _sink;
   final BigQueryAnalyticsViewExecutor? _analyticsViewExecutor;
+  final BigQueryStoredViewInspector? _storedViewInspector;
+  final bool _parallelViewCreation;
   BigQueryGcsUploadProvider? _gcsUploadProvider;
   http.Client? _ownedGcsHttpClient;
 
@@ -419,14 +425,114 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     await _sink.flush();
   }
 
+  static const int _viewSetupMaxWorkers = 8;
+
+  static String _viewQuery(String ddl) {
+    final String normalized = ddl.replaceAll('\r\n', '\n');
+    final int idx = normalized.indexOf(' AS\n');
+    if (idx < 0) {
+      return normalized.trim();
+    }
+    return normalized.substring(idx + 4).trim();
+  }
+
+  static String? _extractViewNameFromDdl(String ddl) {
+    final RegExpMatch? match = RegExp(
+      r'CREATE\s+OR\s+REPLACE\s+VIEW\s+`[^`]*\.([^`.]+)`\s+AS\b',
+      caseSensitive: false,
+    ).firstMatch(ddl);
+    return match?.group(1);
+  }
+
+  Future<List<String>> _filterStaleViewStatements(
+    List<String> statements,
+  ) async {
+    final BigQueryStoredViewInspector? inspector = _storedViewInspector;
+    if (inspector == null || statements.isEmpty || _isShuttingDown) {
+      return statements;
+    }
+    final Map<String, String> viewNamesByStatement = <String, String>{};
+    for (final String ddl in statements) {
+      final String? viewName = _extractViewNameFromDdl(ddl);
+      if (viewName != null && viewName.isNotEmpty) {
+        viewNamesByStatement[ddl] = viewName;
+      }
+    }
+    if (viewNamesByStatement.isEmpty) {
+      return statements;
+    }
+    final Map<String, BigQueryViewMetadata> storedViews = await inspector(
+      viewNamesByStatement.values.toSet(),
+    );
+    if (_isShuttingDown) {
+      return const <String>[];
+    }
+    final List<String> stale = <String>[];
+    for (final String ddl in statements) {
+      final String? viewName = viewNamesByStatement[ddl];
+      final BigQueryViewMetadata? meta =
+          viewName == null ? null : storedViews[viewName];
+      if (meta != null &&
+          !meta.useLegacySql &&
+          meta.query != null &&
+          meta.query!.replaceAll('\r\n', '\n').trim() == _viewQuery(ddl)) {
+        continue;
+      }
+      stale.add(ddl);
+    }
+    return stale;
+  }
+
+  Future<void> _runViewStatementsBounded(
+    List<String> statements,
+    BigQueryAnalyticsViewExecutor executor,
+  ) async {
+    if (statements.isEmpty || _isShuttingDown) {
+      return;
+    }
+    if (!_parallelViewCreation || statements.length == 1) {
+      await executor(statements);
+      return;
+    }
+    final int workerCount = min(_viewSetupMaxWorkers, statements.length);
+    int nextIndex = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (_isShuttingDown) {
+          return;
+        }
+        final int idx = nextIndex;
+        if (idx >= statements.length) {
+          return;
+        }
+        nextIndex += 1;
+        await executor(<String>[statements[idx]]);
+      }
+    }
+
+    await Future.wait(
+      List<Future<void>>.generate(workerCount, (_) => worker()),
+    );
+  }
+
   /// Creates or refreshes analytics views for the configured event types.
   Future<void> createAnalyticsViews() async {
     final BigQueryAnalyticsViewExecutor? executor = _analyticsViewExecutor;
-    if (executor == null) {
+    if (executor == null || _isShuttingDown) {
+      return;
+    }
+    final List<String> staleStatements = await _filterStaleViewStatements(
+      _buildAnalyticsViewStatements(),
+    );
+    if (_isShuttingDown) {
+      return;
+    }
+    if (staleStatements.isEmpty) {
+      _viewsCreated = true;
       return;
     }
     try {
-      await executor(_buildAnalyticsViewStatements());
+      await _runViewStatementsBounded(staleStatements, executor);
     } on Object catch (error) {
       if (_isConcurrentViewConflict(error)) {
         stderr.writeln(
@@ -531,10 +637,17 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
       ),
     ];
     final BigQueryAnalyticsViewExecutor? executor = _analyticsViewExecutor;
-    if (executor == null) {
+    if (executor == null || _isShuttingDown) {
       return;
     }
-    await executor(statements);
+    final List<String> staleStatements = await _filterStaleViewStatements(
+      statements,
+    );
+    if (_isShuttingDown || staleStatements.isEmpty) {
+      return;
+    }
+    // Eval views always execute sequentially.
+    await executor(staleStatements);
   }
 
   @override

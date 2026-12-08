@@ -1566,6 +1566,25 @@ class OpenAIResponsesLlm extends BaseLlm {
     return _defaultOpenAiResponsesUrl;
   }
 
+  static bool _isTruthyArg(Object? value) {
+    if (value == null || value == false) {
+      return false;
+    }
+    if (value is num) {
+      return value != 0;
+    }
+    if (value is String) {
+      return value.isNotEmpty;
+    }
+    if (value is Iterable) {
+      return value.isNotEmpty;
+    }
+    if (value is Map) {
+      return value.isNotEmpty;
+    }
+    return true;
+  }
+
   /// Assembles the OpenAI Responses API request payload for [request].
   Map<String, Object?> buildResponseCreateKwargs(
     LlmRequest request, {
@@ -1583,7 +1602,37 @@ class OpenAIResponsesLlm extends BaseLlm {
       config.systemInstruction,
     );
     if (instructions != null && instructions.isNotEmpty) {
-      kwargs['instructions'] = instructions;
+      final bool hasPreviousInteraction =
+          request.previousInteractionId != null &&
+          request.previousInteractionId!.isNotEmpty;
+      final bool hasPreviousResponseId = _isTruthyArg(
+        extraRequestArgs['previous_response_id'],
+      );
+      final bool hasConversation = _isTruthyArg(
+        extraRequestArgs['conversation'],
+      );
+      if (hasPreviousInteraction ||
+          hasPreviousResponseId ||
+          hasConversation ||
+          extraRequestArgs.containsKey('instructions') ||
+          extraRequestArgs.containsKey('input')) {
+        // Top-level instructions are not carried over by previous_response_id
+        // or a conversation, whereas input items are stored with the response:
+        // a developer message would pile up one copy per chained turn.
+        // extra_request_args 'instructions' / 'input' override the computed
+        // values below, as they always have.
+        kwargs['instructions'] = instructions;
+      } else {
+        // GPT-6.2+ bills top-level instructions as uncached input on every
+        // request; a leading developer message in input is cacheable.
+        final List<Map<String, Object?>> inputItems =
+            kwargs['input']! as List<Map<String, Object?>>;
+        inputItems.insert(0, <String, Object?>{
+          'type': 'message',
+          'role': 'developer',
+          'content': instructions,
+        });
+      }
     }
     if (request.previousInteractionId != null &&
         request.previousInteractionId!.isNotEmpty) {

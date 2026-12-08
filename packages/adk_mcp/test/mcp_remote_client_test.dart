@@ -2093,6 +2093,147 @@ void main() {
     await client.ping(connectionParams: params);
     expect(serverMessages, isNotEmpty);
   });
+
+  test('collectPaginatedMaps stops on repeated cursor without duplicating and enforces maxPages', () async {
+    int page = 0;
+    final HttpServer server = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(server.close);
+    server.listen((HttpRequest request) async {
+      final Map<String, Object?> req =
+          jsonDecode(await utf8.decodeStream(request)) as Map<String, Object?>;
+      request.response.statusCode = HttpStatus.ok;
+      request.response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/json',
+      );
+      if (req['method'] == 'initialize') {
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{
+              'protocolVersion': '2025-11-25',
+              'capabilities': <String, Object?>{},
+            },
+          }),
+        );
+      } else if (req['method'] == 'tools/list') {
+        page += 1;
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{
+              'tools': <Map<String, Object?>>[
+                <String, Object?>{'name': 'tool_$page'},
+              ],
+              'nextCursor': 'c1',
+            },
+          }),
+        );
+      } else {
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{},
+          }),
+        );
+      }
+      await request.response.close();
+    });
+
+    final McpRemoteClient client = McpRemoteClient(
+      clientInfoName: 'pag_test',
+      clientInfoVersion: '1.0.0',
+    );
+    final StreamableHTTPConnectionParams params =
+        StreamableHTTPConnectionParams(
+          url: 'http://127.0.0.1:${server.port}/mcp',
+        );
+    final List<Map<String, Object?>> repeated = await client
+        .collectPaginatedMaps(
+          connectionParams: params,
+          method: 'tools/list',
+          resultArrayField: 'tools',
+        );
+    // Page 1 returns tool_1 + nextCursor=c1; Page 2 repeats c1 so its duplicate
+    // page items are dropped and iteration stops.
+    expect(repeated.map((Map<String, Object?> m) => m['name']).toList(), <String>[
+      'tool_1',
+    ]);
+
+    // Also verify maxPages cap stops endless fresh cursors.
+    int endlessPage = 0;
+    final HttpServer endlessServer = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(endlessServer.close);
+    endlessServer.listen((HttpRequest request) async {
+      final Map<String, Object?> req =
+          jsonDecode(await utf8.decodeStream(request)) as Map<String, Object?>;
+      request.response.statusCode = HttpStatus.ok;
+      request.response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/json',
+      );
+      if (req['method'] == 'initialize') {
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{
+              'protocolVersion': '2025-11-25',
+              'capabilities': <String, Object?>{},
+            },
+          }),
+        );
+      } else if (req['method'] == 'tools/list') {
+        endlessPage += 1;
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{
+              'tools': <Map<String, Object?>>[
+                <String, Object?>{'name': 't_$endlessPage'},
+              ],
+              'nextCursor': 'cursor_$endlessPage',
+            },
+          }),
+        );
+      } else {
+        request.response.write(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'id': req['id'],
+            'result': <String, Object?>{},
+          }),
+        );
+      }
+      await request.response.close();
+    });
+
+    final McpRemoteClient endlessClient = McpRemoteClient(
+      clientInfoName: 'pag_cap_test',
+      clientInfoVersion: '1.0.0',
+    );
+    final List<Map<String, Object?>> capped = await endlessClient
+        .collectPaginatedMaps(
+          connectionParams: StreamableHTTPConnectionParams(
+            url: 'http://127.0.0.1:${endlessServer.port}/mcp',
+          ),
+          method: 'tools/list',
+          resultArrayField: 'tools',
+          maxPages: 3,
+        );
+    expect(capped, hasLength(3));
+    expect(endlessPage, 3);
+  });
 }
 
 

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'fsspec_artifact_service.dart';
@@ -472,6 +473,8 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
   /// Creates a GCS backend adapter.
   GcsBackendAdapter(super.fs, {super.clock});
 
+  bool _warnedNoBucketLookup = false;
+
   @override
   bool get storesCustomMetadata => true;
 
@@ -480,8 +483,26 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
     if (parts == null) {
       return false;
     }
-    final String? bucketType = fs.syncLookupBucketType(parts.$1);
-    return bucketType != null && bucketType.endsWith('ZONAL_HIERARCHICAL');
+    final String bucketName = parts.$1;
+    // Newer gcsfs exposes BucketLayout.isZonal via syncLookupBucketLayout.
+    // Older releases (<= 2026.10.1) expose syncLookupBucketType instead.
+    final BucketLayout? layout = fs.syncLookupBucketLayout(bucketName);
+    if (layout != null) {
+      return layout.isZonal;
+    }
+    final String? bucketType = fs.syncLookupBucketType(bucketName);
+    if (bucketType != null) {
+      return bucketType.endsWith('ZONAL_HIERARCHICAL');
+    }
+    if (fs.hasInitAaow && !_warnedNoBucketLookup) {
+      _warnedNoBucketLookup = true;
+      developer.log(
+        "Can't tell whether GCS buckets are Rapid: ${fs.runtimeType} has no "
+        'bucket layout lookup. Saves to Rapid buckets may lose their metadata.',
+        name: 'adk_dart.integrations.fsspec.backends',
+      );
+    }
+    return false;
   }
 
   Future<void> _removeFailedVersion(String key) async {

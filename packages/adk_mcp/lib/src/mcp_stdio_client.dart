@@ -339,18 +339,22 @@ class McpStdioClient {
   }
 
   /// Collects paginated map results by following each `nextCursor` value.
+  ///
+  /// Stops when no next cursor is returned, a cursor repeats, or [maxPages]
+  /// pages have been read.
   Future<List<Map<String, Object?>>> collectPaginatedMaps({
     required StdioConnectionParams connectionParams,
     required String method,
     required String resultArrayField,
     Set<int> suppressJsonRpcErrorCodes = const <int>{},
     bool suppressErrors = false,
+    int maxPages = 100,
   }) async {
     final List<Map<String, Object?>> collected = <Map<String, Object?>>[];
     String? cursor;
     final Set<String> seenCursors = <String>{};
 
-    while (true) {
+    for (int pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
       final Object? result = await tryCall(
         connectionParams: connectionParams,
         method: method,
@@ -365,16 +369,29 @@ class McpStdioClient {
       }
 
       final Map<String, Object?> map = _asStringObjectMap(result);
+      final String nextCursor = _asString(map['nextCursor']).trim();
+      if (nextCursor.isNotEmpty && seenCursors.contains(nextCursor)) {
+        stderr.writeln(
+          'MCP server repeated pagination cursor "$nextCursor"; stopping after '
+          '${collected.length} items.',
+        );
+        break;
+      }
       for (final Object? raw in _asObjectList(map[resultArrayField])) {
         collected.add(_asStringObjectMap(raw));
       }
 
-      final String nextCursor = _asString(map['nextCursor']).trim();
-      if (nextCursor.isEmpty || seenCursors.contains(nextCursor)) {
+      if (nextCursor.isEmpty) {
         break;
       }
       seenCursors.add(nextCursor);
       cursor = nextCursor;
+      if (pageIndex + 1 >= maxPages) {
+        stderr.writeln(
+          'MCP server exceeded $maxPages $method pages; stopping after '
+          '${collected.length} items.',
+        );
+      }
     }
 
     return collected;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:http/http.dart' as http;
 
@@ -373,8 +374,9 @@ class McpRemoteClient {
 
   /// Collects paginated map results by following each `nextCursor` value.
   ///
-  /// The method stops when no next cursor is returned, a cursor repeats, or the
-  /// underlying request resolves to `null`.
+  /// The method stops when no next cursor is returned, a cursor repeats,
+  /// [maxPages] pages have been read, or the underlying request resolves to
+  /// `null`.
   Future<List<Map<String, Object?>>> collectPaginatedMaps({
     required StreamableHTTPConnectionParams connectionParams,
     required String method,
@@ -382,12 +384,13 @@ class McpRemoteClient {
     Map<String, String>? headers,
     Set<int> suppressJsonRpcErrorCodes = const <int>{},
     bool suppressErrors = false,
+    int maxPages = 100,
   }) async {
     final List<Map<String, Object?>> collected = <Map<String, Object?>>[];
     String? cursor;
     final Set<String> seenCursors = <String>{};
 
-    while (true) {
+    for (int pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
       final Map<String, Object?> params = <String, Object?>{
         if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
       };
@@ -404,16 +407,31 @@ class McpRemoteClient {
       }
 
       final Map<String, Object?> map = _asStringObjectMap(result);
+      final String nextCursor = _asString(map['nextCursor']).trim();
+      if (nextCursor.isNotEmpty && seenCursors.contains(nextCursor)) {
+        developer.log(
+          'MCP server repeated pagination cursor "$nextCursor"; stopping after '
+          '${collected.length} items.',
+          name: 'adk_mcp.remote_client',
+        );
+        break;
+      }
       for (final Object? raw in _asObjectList(map[resultArrayField])) {
         collected.add(_asStringObjectMap(raw));
       }
 
-      final String nextCursor = _asString(map['nextCursor']).trim();
-      if (nextCursor.isEmpty || seenCursors.contains(nextCursor)) {
+      if (nextCursor.isEmpty) {
         break;
       }
       seenCursors.add(nextCursor);
       cursor = nextCursor;
+      if (pageIndex + 1 >= maxPages) {
+        developer.log(
+          'MCP server exceeded $maxPages $method pages; stopping after '
+          '${collected.length} items.',
+          name: 'adk_mcp.remote_client',
+        );
+      }
     }
 
     return collected;
