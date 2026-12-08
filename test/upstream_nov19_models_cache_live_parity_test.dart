@@ -271,6 +271,18 @@ void main() {
 
         await connection.sendContextUpdate(systemInstruction: '', tools: null);
         expect(session.contextUpdateCalls, 2);
+        expect(session.lastContextUpdateSystemInstruction?.role, 'system');
+        expect(
+          session.lastContextUpdateSystemInstruction?.parts.single.text,
+          '',
+        );
+        expect(session.lastContextUpdateTools, isNull);
+
+        await connection.sendContextUpdate(
+          systemInstruction: null,
+          tools: null,
+        );
+        expect(session.contextUpdateCalls, 3);
         expect(session.lastContextUpdateSystemInstruction, isNull);
         expect(session.lastContextUpdateTools, isNull);
 

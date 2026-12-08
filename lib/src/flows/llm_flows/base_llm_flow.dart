@@ -21,6 +21,7 @@ import '../../events/event.dart';
 import '../../events/event_actions.dart';
 import '../../features/_feature_registry.dart';
 import '../../live/cascade_live_connection.dart' show LiveTranscription;
+import '../../live/context_updater.dart';
 import '../../models/base_llm.dart';
 import '../../models/base_llm_connection.dart';
 import '../../models/conformance_replay_llm.dart';
@@ -234,6 +235,10 @@ class BaseLlmFlow {
       toolRequestProcessors,
     ];
   }
+
+  /// Returns the request processors configured on this flow in execution order.
+  Iterable<BaseLlmRequestProcessor> iterRequestProcessors() =>
+      _iterRequestProcessors();
 
   Iterable<BaseLlmRequestProcessor> _iterRequestProcessors() sync* {
     for (final List<BaseLlmRequestProcessor> processors
@@ -604,10 +609,19 @@ class BaseLlmFlow {
               );
             }
 
+            // Shared so the receive loop can report turn ends to the send loop.
+            final ContextUpdater contextUpdater = ContextUpdater(
+              flow: this,
+              llmConnection: connection,
+              invocationContext: context,
+              llmRequest: request,
+            );
+
             sendTask = _sendToModel(
               connection,
               context,
               request,
+              contextUpdater: contextUpdater,
               closeConnection: closeConnectionOnce,
               cancelSignal: stopSending.future,
               onTerminalClose: () {
@@ -615,10 +629,18 @@ class BaseLlmFlow {
               },
               onBlockedEvent: functionResponseQueue.putNowait,
             );
+            // Prevent unhandled-zone-error crashes while _receiveFromModel runs;
+            // _cancelAndDrainSendTask still awaits and rethrows sendTask errors.
+            unawaited(sendTask.then<void>((_) {}, onError: (_, _) {}));
 
             final StreamIterator<Event> mergedIterator = StreamIterator<Event>(
               mergeFunctionResponses(
-                _receiveFromModel(connection, context, request),
+                _receiveFromModel(
+                  connection,
+                  context,
+                  request,
+                  contextUpdater: contextUpdater,
+                ),
                 functionResponseQueue,
               ),
             );
@@ -757,25 +779,28 @@ class BaseLlmFlow {
             }
             return;
           } on _LiveReconnectRequested {
+            if (context.isAborted) {
+              return;
+            }
             if (!_canRetryLiveConnection(context, reconnectAttempts)) {
               rethrow;
             }
             reconnectAttempts += 1;
           } on RecoverableLiveConnectionException catch (error, stackTrace) {
+            if (context.isAborted) {
+              return;
+            }
             if (!_canRetryLiveConnection(context, reconnectAttempts)) {
               Error.throwWithStackTrace(error, stackTrace);
             }
             reconnectAttempts += 1;
           } finally {
-            if (!stopSending.isCompleted) {
-              stopSending.complete();
+            try {
+              await _cancelAndDrainSendTask(sendTask, stopSending);
+            } finally {
+              sendTask = null;
+              await closeConnectionOnce();
             }
-            if (sendTask != null) {
-              try {
-                await sendTask;
-              } catch (_) {}
-            }
-            await closeConnectionOnce();
           }
         }
       } catch (error, stackTrace) {
@@ -953,10 +978,24 @@ class BaseLlmFlow {
     }
   }
 
+  Future<void> _cancelAndDrainSendTask(
+    Future<void>? sendTask,
+    Completer<void> stopSending,
+  ) async {
+    if (!stopSending.isCompleted) {
+      stopSending.complete();
+    }
+    if (sendTask == null) {
+      return;
+    }
+    await sendTask;
+  }
+
   Future<void> _sendToModel(
     BaseLlmConnection connection,
     InvocationContext context,
     LlmRequest request, {
+    ContextUpdater? contextUpdater,
     required Future<void> Function() closeConnection,
     required Future<void> cancelSignal,
     void Function()? onTerminalClose,
@@ -993,9 +1032,14 @@ class BaseLlmFlow {
           rawContent != null &&
           rawContent.parts.isNotEmpty &&
           !rawContent.parts.every((Part part) => part.functionResponse != null);
+      final bool hasRealtimeInput =
+          liveRequest.activityStart != null ||
+          liveRequest.activityEnd != null ||
+          liveRequest.audioStreamEnd ||
+          liveRequest.blob != null;
       if (liveRequest.stateDelta != null &&
           liveRequest.stateDelta!.isNotEmpty &&
-          !hasNonPartialUserContent) {
+          (!hasNonPartialUserContent || hasRealtimeInput)) {
         await context.sessionService.appendEvent(
           session: context.session,
           event: Event(
@@ -1014,6 +1058,10 @@ class BaseLlmFlow {
         onTerminalClose?.call();
         await closeConnection();
         return;
+      }
+
+      if (!hasNonPartialUserContent || hasRealtimeInput) {
+        await contextUpdater?.updateContext();
       }
 
       if (liveRequest.activityStart != null) {
@@ -1070,8 +1118,9 @@ class BaseLlmFlow {
         content = await _appendLiveUserContent(
           context,
           content,
-          stateDelta: liveRequest.stateDelta,
+          stateDelta: hasRealtimeInput ? null : liveRequest.stateDelta,
         );
+        await contextUpdater?.updateContext();
       }
       if (!isOnlyFunctionResponses) {
         final Event? blockedEvent = await _screenLiveUserContent(
@@ -1094,8 +1143,9 @@ class BaseLlmFlow {
   Stream<Event> _receiveFromModel(
     BaseLlmConnection connection,
     InvocationContext context,
-    LlmRequest request,
-  ) async* {
+    LlmRequest request, {
+    ContextUpdater? contextUpdater,
+  }) async* {
     String turnOutputTranscription = '';
     await for (final LlmResponse response in connection.receive()) {
       if (context.isAborted) {
@@ -1109,6 +1159,8 @@ class BaseLlmFlow {
       final bool reconnectRequested = response.goAway != null;
       if (response.turnComplete == true || response.interrupted == true) {
         turnOutputTranscription = '';
+        // Marked here because the session saves the turn's end later.
+        contextUpdater?.markTurnEnded();
       }
 
       final Event modelResponseEvent = Event(

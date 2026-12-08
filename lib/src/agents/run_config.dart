@@ -131,6 +131,7 @@ class RunConfig {
     this.explicitVadSignal,
     this.serviceTier,
     this.avatarConfig,
+    this.enableLiveContextUpdates = true,
   }) : maxLlmCalls = validateMaxLlmCalls(maxLlmCalls ?? _defaultMaxLlmCalls());
 
   /// Whether CFC behavior is enabled.
@@ -223,6 +224,10 @@ class RunConfig {
   /// Optional avatar configuration for live video sessions.
   Map<String, Object?>? avatarConfig;
 
+  /// Whether live sessions update the open connection's instruction and tools
+  /// when session state changes or a turn ends.
+  bool enableLiveContextUpdates;
+
   /// Validates [value] for [maxLlmCalls].
   static int validateMaxLlmCalls(int value) {
     if (BigInt.from(value) >= _pythonSysMaxSize) {
@@ -270,6 +275,7 @@ class RunConfig {
     bool? explicitVadSignal,
     String? serviceTier,
     Map<String, Object?>? avatarConfig,
+    bool? enableLiveContextUpdates,
   }) {
     return RunConfig(
       supportCfc: supportCfc ?? this.supportCfc,
@@ -348,6 +354,8 @@ class RunConfig {
           (this.avatarConfig == null
               ? null
               : Map<String, Object?>.from(this.avatarConfig!)),
+      enableLiveContextUpdates:
+          enableLiveContextUpdates ?? this.enableLiveContextUpdates,
     );
   }
 }

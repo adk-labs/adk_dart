@@ -25,6 +25,7 @@ export 'cascade_live_events.dart'
         PartialTranscript,
         UserSpeechStarted,
         UserTurnFinished;
+export 'context_updater.dart' show ContextUpdater;
 export 'gemini_stt.dart' show GeminiSTT, sampleRateOfAudioMime;
 export 'gemini_tts.dart' show GeminiTTS, normalizeTtsPcmAudio;
 export 'transforms.dart' show CancelSignal, LiveEgress, LiveIngress;

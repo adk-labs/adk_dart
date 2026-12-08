@@ -113,9 +113,22 @@ int? _extractPromptTokenCount(Object? usageMetadata) {
   }
   if (usageMetadata is Map) {
     final Object? value =
+        usageMetadata['initialPromptTokenCount'] ??
+        usageMetadata['initial_prompt_token_count'] ??
         usageMetadata['promptTokenCount'] ??
         usageMetadata['prompt_token_count'];
     return _readInt(value);
+  }
+  try {
+    final int? initial = _readInt(
+      (usageMetadata as dynamic).initialPromptTokenCount,
+    );
+    if (initial != null) {
+      return initial;
+    }
+  } on NoSuchMethodError {
+    // Fall through to promptTokenCount for metadata types without
+    // initialPromptTokenCount.
   }
   try {
     return _readInt((usageMetadata as dynamic).promptTokenCount);

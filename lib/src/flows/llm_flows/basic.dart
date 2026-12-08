@@ -268,7 +268,7 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
 
       final String? activeModelName =
           _resolveLiveModelName(agent) ?? llmRequest.model;
-      final bool isGemini3x = isGemini3XLive(activeModelName);
+      final bool isGemini3x = isGemini3OrNewerLive(activeModelName);
       llmRequest.liveConnectConfig.enableAffectiveDialog = isGemini3x
           ? null
           : runConfig.enableAffectiveDialog;

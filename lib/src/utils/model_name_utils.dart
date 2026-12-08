@@ -107,7 +107,7 @@ bool isGemini35LiveTranslate(String? modelString) {
 }
 
 /// Whether [modelString] is a Gemini 3.0 or later Live model (excluding Live Translate).
-bool isGemini3XLive(String? modelString) {
+bool isGemini3OrNewerLive(String? modelString) {
   if (modelString == null || modelString.isEmpty) {
     return false;
   }
@@ -117,10 +117,13 @@ bool isGemini3XLive(String? modelString) {
       !isGeminiLiveTranslate(modelString);
 }
 
+/// Whether [modelString] is a Gemini 3.0 or later Live model (excluding Live Translate).
+bool isGemini3XLive(String? modelString) => isGemini3OrNewerLive(modelString);
+
 /// Whether [modelString] is a Gemini 4.0 or later Live model (excluding Live Translate).
 bool isGemini4OrNewerLive(String? modelString) {
   final int? major = geminiMajorVersion(modelString);
-  return major != null && major >= 4 && isGemini3XLive(modelString);
+  return major != null && major >= 4 && isGemini3OrNewerLive(modelString);
 }
 
 /// Replaces the default thinking budget with [thinkingLevel] on Gemini 4+.

@@ -356,7 +356,7 @@ class GeminiLlmConnection extends BaseLlmConnection {
   @override
   Future<void> sendRealtime(RealtimeBlob blob) async {
     if (_liveSession != null) {
-      if (isGemini3XLive(_modelVersion) ||
+      if (isGemini3OrNewerLive(_modelVersion) ||
           isGeminiLiveTranslate(_modelVersion)) {
         if (blob.mimeType.startsWith('audio/')) {
           return _liveSession.sendRealtimeAudio(blob: blob);
@@ -400,19 +400,21 @@ class GeminiLlmConnection extends BaseLlmConnection {
   Stream<LlmResponse> receive() => _responses.stream;
 
   @override
+  bool get supportsContextUpdate => true;
+
+  @override
   Future<void> sendContextUpdate({
     String? systemInstruction,
     List<ToolDeclaration>? tools,
   }) async {
-    if (!isGemini3XLive(_modelVersion)) {
+    if (!isGemini3OrNewerLive(_modelVersion)) {
       throw StateError(
         'Context updates need a Gemini 3.x Live model, not $_modelVersion.',
       );
     }
     if (_liveSession != null) {
       await _liveSession.sendContextUpdate(
-        systemInstruction:
-            systemInstruction != null && systemInstruction.isNotEmpty
+        systemInstruction: systemInstruction != null
             ? Content(
                 role: 'system',
                 parts: <Part>[Part.text(systemInstruction)],
@@ -422,7 +424,7 @@ class GeminiLlmConnection extends BaseLlmConnection {
       );
       return;
     }
-    if (systemInstruction != null && systemInstruction.isNotEmpty) {
+    if (systemInstruction != null) {
       _initialRequest.config.systemInstruction = systemInstruction;
     }
     if (tools != null) {
