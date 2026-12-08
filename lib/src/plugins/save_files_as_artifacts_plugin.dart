@@ -34,7 +34,7 @@ class SaveFilesAsArtifactsPlugin extends BasePlugin {
   }) async {
     final artifactService = invocationContext.artifactService;
     if (artifactService == null) {
-      return userMessage;
+      return null;
     }
 
     if (userMessage.parts.isEmpty) {

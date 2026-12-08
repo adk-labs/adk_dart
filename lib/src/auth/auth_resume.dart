@@ -59,12 +59,150 @@ Map<String, AuthToolArguments> findRequestedAuthConfigs(
   return requestedById;
 }
 
+const String _workflowAuthInterruptPrefix = 'wf_auth:';
+
+/// Returns the node-scoped [AuthToolArguments] for [interruptId] in [events].
+///
+/// For `wf_auth:<node_path>` interrupts, ignores events emitted by a different
+/// node (including un-enriched events whose `nodeInfo.path` is empty) or events
+/// that did not mark [interruptId] as long-running.
+AuthToolArguments? findWorkflowAuthRequestConfig(
+  List<Event> events,
+  String interruptId,
+) {
+  final List<Event> candidateEvents;
+  if (interruptId.startsWith(_workflowAuthInterruptPrefix)) {
+    final String expectedNodePath = interruptId.substring(
+      _workflowAuthInterruptPrefix.length,
+    );
+    if (expectedNodePath.isEmpty) {
+      return null;
+    }
+    candidateEvents = events
+        .where(
+          (Event event) =>
+              event.nodeInfo.path == expectedNodePath &&
+              (event.longRunningToolIds?.contains(interruptId) ?? false),
+        )
+        .toList(growable: false);
+  } else {
+    candidateEvents = events;
+  }
+  return findRequestedAuthConfigs(
+    candidateEvents,
+    <String>{interruptId},
+  )[interruptId];
+}
+
+bool _statesMatch(String? actual, String expected) {
+  if (actual == null) {
+    return false;
+  }
+  final List<int> actualBytes = utf8.encode(actual);
+  final List<int> expectedBytes = utf8.encode(expected);
+  if (actualBytes.length != expectedBytes.length) {
+    return false;
+  }
+  int diff = 0;
+  for (int i = 0; i < actualBytes.length; i += 1) {
+    diff |= actualBytes[i] ^ expectedBytes[i];
+  }
+  return diff == 0;
+}
+
+bool _validateAndPinOAuthState(
+  AuthCredential exchangedCredential,
+  String expectedState,
+) {
+  final OAuth2Auth? oauth2 = exchangedCredential.oauth2;
+  if (oauth2 == null) {
+    return false;
+  }
+
+  final String? rawUri = oauth2.authResponseUri;
+  if (rawUri != null) {
+    final String normalizedUri = rawUri.endsWith('#')
+        ? rawUri.substring(0, rawUri.length - 1)
+        : rawUri;
+    final Uri parsed;
+    try {
+      parsed = Uri.parse(normalizedUri);
+    } on FormatException {
+      return false;
+    }
+    final String queryOrFragment = normalizedUri.contains('#')
+        ? parsed.fragment
+        : parsed.query;
+    final Map<String, List<String>> params = Uri.splitQueryString(
+      queryOrFragment,
+    ).entries.fold<Map<String, List<String>>>(
+      <String, List<String>>{},
+      (Map<String, List<String>> acc, MapEntry<String, String> entry) {
+        (acc[entry.key] ??= <String>[]).add(entry.value);
+        return acc;
+      },
+    );
+    // Count duplicate query keys directly from raw segments so duplicate
+    // `state` or `code` parameters are rejected.
+    final List<String> states = <String>[];
+    final List<String> codes = <String>[];
+    if (queryOrFragment.isNotEmpty) {
+      for (final String segment in queryOrFragment.split('&')) {
+        if (segment.isEmpty) {
+          continue;
+        }
+        final int eqIndex = segment.indexOf('=');
+        final String rawKey = eqIndex >= 0
+            ? segment.substring(0, eqIndex)
+            : segment;
+        final String rawVal = eqIndex >= 0 ? segment.substring(eqIndex + 1) : '';
+        final String key;
+        final String val;
+        try {
+          key = Uri.decodeQueryComponent(rawKey);
+          val = Uri.decodeQueryComponent(rawVal);
+        } on ArgumentError {
+          return false;
+        }
+        if (key == 'state') {
+          states.add(val);
+        } else if (key == 'code') {
+          codes.add(val);
+        }
+      }
+    }
+    if (states.length != 1 || !_statesMatch(states.single, expectedState)) {
+      return false;
+    }
+    if (oauth2.authCode != null) {
+      if (codes.length != 1 || codes.single != oauth2.authCode) {
+        return false;
+      }
+    }
+    if (oauth2.state != null && !_statesMatch(oauth2.state, expectedState)) {
+      return false;
+    }
+    // Keep analyzer happy about params helper only if needed; we parsed raw
+    // segments directly above.
+    params.clear();
+  } else if (!_statesMatch(oauth2.state, expectedState)) {
+    return false;
+  }
+
+  oauth2.state = expectedState;
+  return true;
+}
+
 /// Pins the client's auth [response] to [requested] and stores the credential.
+///
+/// When [expectedOauthState] is provided, it takes precedence over [requested]
+/// and session [state] when verifying OAuth2 state round-trips.
 Future<AuthConfig?> storeAuthResponse({
   required AuthConfig requested,
   required Object? response,
   required State state,
   required String interruptId,
+  String? expectedOauthState,
 }) async {
   AuthCredential? exchangedCredential;
   try {
@@ -80,11 +218,34 @@ Future<AuthConfig?> storeAuthResponse({
     return null;
   }
 
-  final Object? generatedState = state[oauthStateKey(interruptId)];
-  if (generatedState != null) {
-    final OAuth2Auth? oauth2 = exchangedCredential.oauth2;
-    if (oauth2 == null || oauth2.state != '$generatedState') {
+  final String stateKey = oauthStateKey(interruptId);
+  final Object? recordedState = state[stateKey];
+  final OAuth2Auth? requestedOauth2 = requested.exchangedAuthCredential?.oauth2;
+  final String? resolvedExpectedState;
+  if (expectedOauthState != null) {
+    if (expectedOauthState.isEmpty) {
       return null;
+    }
+    resolvedExpectedState = expectedOauthState;
+  } else if (requestedOauth2?.state != null) {
+    if (requestedOauth2!.state!.isEmpty) {
+      return null;
+    }
+    resolvedExpectedState = requestedOauth2.state;
+  } else if (recordedState is String && recordedState.isNotEmpty) {
+    resolvedExpectedState = recordedState;
+  } else if (recordedState != null) {
+    return null;
+  } else {
+    resolvedExpectedState = null;
+  }
+
+  if (resolvedExpectedState != null) {
+    if (!_validateAndPinOAuthState(exchangedCredential, resolvedExpectedState)) {
+      return null;
+    }
+    if (recordedState != null) {
+      state[stateKey] = null;
     }
   }
 

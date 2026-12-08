@@ -106,6 +106,7 @@ class AuthLlmRequestProcessor extends BaseLlmRequestProcessor {
         findRequestedAuthConfigs(events, authFcIds);
 
     final Set<String> authorizedKeys = <String>{};
+    final Set<String> toolsToResume = <String>{};
     for (final String fcId in authFcIds) {
       if (!authResponses.containsKey(fcId)) {
         continue;
@@ -120,13 +121,12 @@ class AuthLlmRequestProcessor extends BaseLlmRequestProcessor {
         state: state,
         interruptId: fcId,
       );
-      if (storedConfig != null && storedConfig.credentialKey.isNotEmpty) {
+      if (storedConfig == null) {
+        continue;
+      }
+      if (storedConfig.credentialKey.isNotEmpty) {
         authorizedKeys.add(storedConfig.credentialKey);
       }
-    }
-
-    final Set<String> toolsToResume = <String>{};
-    for (final AuthToolArguments requestedArgs in requestedById.values) {
       final String functionCallId = requestedArgs.functionCallId;
       if (functionCallId.isNotEmpty &&
           !functionCallId.startsWith(toolsetAuthCredentialIdPrefix)) {

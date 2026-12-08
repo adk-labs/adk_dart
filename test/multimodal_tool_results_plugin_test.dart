@@ -91,7 +91,7 @@ void main() {
   });
 
   test(
-    'returns original result when callback output is not multimodal part',
+    'returns null when callback output is not multimodal part',
     () async {
       final MultimodalToolResultsPlugin plugin = MultimodalToolResultsPlugin();
       final Map<String, dynamic> result = <String, dynamic>{'status': 'ok'};
@@ -104,7 +104,7 @@ void main() {
             result: result,
           );
 
-      expect(callbackResult, same(result));
+      expect(callbackResult, isNull);
     },
   );
 

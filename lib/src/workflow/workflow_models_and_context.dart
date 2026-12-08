@@ -70,14 +70,24 @@ class DynamicNodeFailError implements Exception {
   static Object? _extractDetails(Object error) {
     try {
       final dynamic dyn = error;
-      final Object? details = dyn.details;
-      if (details != null) {
-        return details;
+      try {
+        final Object? details = dyn.details;
+        if (details != null) {
+          return details;
+        }
+      } catch (_) {}
+      try {
+        final dynamic response = dyn.response;
+        if (response != null) {
+          return response.text;
+        }
+      } catch (_) {
+        // Streaming responses rejected before their body is read throw when
+        // accessing `.text`; fall back to `error.body` when present.
       }
-      final dynamic response = dyn.response;
-      if (response != null) {
-        return response.text;
-      }
+      try {
+        return dyn.body;
+      } catch (_) {}
     } catch (_) {}
     return null;
   }

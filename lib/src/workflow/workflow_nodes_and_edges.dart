@@ -923,24 +923,31 @@ class ToolNode extends BaseNode {
     if (context.resumeInputs.containsKey(authId)) {
       final Object? authResponse = context.resumeInputs[authId];
       if (authResponse != null) {
+        final List<Event> liveEvents = getActiveEvents(
+          invocationContext.session.events,
+        );
+        final AuthToolArguments? requested = findWorkflowAuthRequestConfig(
+          liveEvents,
+          authId,
+        );
         AuthConfig? authConfig = tool is BaseAuthenticatedTool
             ? (tool as BaseAuthenticatedTool).authConfig
             : null;
-        authConfig ??= findRequestedAuthConfigs(
-          invocationContext.session.events,
-          <String>{authId},
-        )[authId]?.authConfig;
+        authConfig ??= requested?.authConfig;
         if (authConfig == null) {
           throw WorkflowDataError(
             'Cannot resume auth for tool node ${context.nodePath}: '
             'no AuthConfig found for interrupt $authId.',
           );
         }
+        final String? expectedOauthState =
+            requested?.authConfig.exchangedAuthCredential?.oauth2?.state;
         final AuthConfig? stored = await storeAuthResponse(
           requested: authConfig,
           response: authResponse,
           state: toolContext.state,
           interruptId: authId,
+          expectedOauthState: expectedOauthState,
         );
         if (stored == null) {
           throw WorkflowDataError(

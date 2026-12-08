@@ -201,7 +201,7 @@ class MultimodalToolResultsPlugin extends BasePlugin {
     parts ??= _extractParts(result['result']);
 
     if (parts == null || parts.isEmpty) {
-      return result;
+      return null;
     }
 
     if (_retention == MultimodalToolResultsRetention.session) {

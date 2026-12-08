@@ -1,6 +1,8 @@
 /// Utilities for formatting and retrieving few-shot examples.
 library;
 
+import 'dart:convert';
+
 import '../sessions/session.dart';
 import '../types/content.dart';
 import 'base_example_provider.dart';
@@ -73,12 +75,10 @@ String convertExamplesToText(List<Example> examples, String? model) {
           final String prefix = gemini2
               ? _functionPrefix
               : _functionResponsePrefix;
-          final Map<String, Object?> responsePayload = <String, Object?>{
-            if (functionResponse.id != null) 'id': functionResponse.id,
-            'name': functionResponse.name,
-            'response': Map<String, dynamic>.from(functionResponse.response),
-          };
-          output.write('$prefix$responsePayload$_functionResponseSuffix');
+          output.write(
+            '$prefix${_functionResponseJson(functionResponse)}'
+            '$_functionResponseSuffix',
+          );
           continue;
         }
 
@@ -93,6 +93,41 @@ String convertExamplesToText(List<Example> examples, String? model) {
   }
 
   return '$_examplesIntro${examplesBuffer.toString()}$_examplesEnd';
+}
+
+String _functionResponseJson(FunctionResponse functionResponse) {
+  final Map<String, Object?> data = <String, Object?>{
+    if (functionResponse.id != null) 'id': functionResponse.id,
+    'name': functionResponse.name,
+    'response': functionResponse.response,
+    if (functionResponse.parts != null)
+      'parts': functionResponse.parts!
+          .map(
+            (Part p) => <String, Object?>{
+              if (p.text != null) 'text': p.text,
+              if (p.inlineData != null)
+                'inline_data': <String, Object?>{
+                  'mime_type': p.inlineData!.mimeType,
+                  if (p.inlineData!.displayName != null)
+                    'display_name': p.inlineData!.displayName,
+                },
+              if (p.fileData != null)
+                'file_data': <String, Object?>{
+                  'file_uri': p.fileData!.fileUri,
+                  if (p.fileData!.mimeType != null)
+                    'mime_type': p.fileData!.mimeType,
+                },
+            },
+          )
+          .toList(growable: false),
+    if (functionResponse.scheduling != null)
+      'scheduling': functionResponse.scheduling!.name,
+  };
+  try {
+    return jsonEncode(data, toEncodable: (Object? value) => '$value');
+  } catch (_) {
+    return '$data';
+  }
 }
 
 /// Returns latest plain user text message from [session].

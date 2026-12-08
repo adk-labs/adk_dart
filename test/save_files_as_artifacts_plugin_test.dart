@@ -54,7 +54,7 @@ InvocationContext _newContext({BaseArtifactService? artifactService}) {
 
 void main() {
   test(
-    'returns user message untouched when artifact service is absent',
+    'returns null when artifact service is absent',
     () async {
       final SaveFilesAsArtifactsPlugin plugin = SaveFilesAsArtifactsPlugin();
       final Content message = Content.userText('hello');
@@ -64,8 +64,7 @@ void main() {
         userMessage: message,
       );
 
-      expect(output, isNotNull);
-      expect(output?.parts.single.text, 'hello');
+      expect(output, isNull);
     },
   );
 

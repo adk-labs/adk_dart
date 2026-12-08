@@ -1789,6 +1789,39 @@ InvocationContext _standaloneInvocationContext(String nodeName) {
   );
 }
 
+Object? _toJsonSafe(Object? value) {
+  if (value == null || value is num || value is bool || value is String) {
+    return value;
+  }
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Uri) {
+    return value.toString();
+  }
+  if (value is BigInt) {
+    return value.toString();
+  }
+  if (value is Duration) {
+    return value.inMicroseconds;
+  }
+  if (value is Map) {
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> entry in value.entries)
+        '${entry.key}': _toJsonSafe(entry.value),
+    };
+  }
+  if (value is Iterable) {
+    return value.map(_toJsonSafe).toList(growable: false);
+  }
+  try {
+    final Object? encoded = (value as dynamic).toJson();
+    return _toJsonSafe(encoded);
+  } catch (_) {
+    return '$value';
+  }
+}
+
 Content _contentFromNodeInput(Object nodeInput) {
   if (nodeInput is Content) {
     return nodeInput.copyWith(role: 'user');
@@ -1797,7 +1830,11 @@ Content _contentFromNodeInput(Object nodeInput) {
     return Content.userText(nodeInput);
   }
   if (nodeInput is Map || nodeInput is List) {
-    return Content.userText(jsonEncode(nodeInput));
+    try {
+      return Content.userText(jsonEncode(nodeInput));
+    } on JsonUnsupportedObjectError {
+      return Content.userText(jsonEncode(_toJsonSafe(nodeInput)));
+    }
   }
   return Content.userText('$nodeInput');
 }
@@ -2204,7 +2241,16 @@ Event? _eventFromWorkflowOutput(
       actions: state?.route == null ? null : EventActions(route: state!.route),
     );
   }
-  final String text = output is String ? output : jsonEncode(output);
+  late final String text;
+  if (output is String) {
+    text = output;
+  } else {
+    try {
+      text = jsonEncode(output);
+    } on JsonUnsupportedObjectError {
+      text = jsonEncode(_toJsonSafe(output));
+    }
+  }
   return Event(
     invocationId: context.invocationId,
     author: author,
