@@ -1,3 +1,19 @@
+## 2026.12.8
+
+- **Upstream sync baseline (2026-12-08)**:
+  - Ported upstream `adk-python` commits `c6e23e1e7..9438237f7` (21 commits; `adkVersion` remains `'2.16.0'`); `adk-web` remains at `v1.0.8` (`4b7d11542`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.8` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.8`.
+- **Live Context Updates, Cancellation & Cache Sizing (`11def2b3a`, `0172246c8`, `4f9780792`, `7edd10e51`, `f0e4338a1`)**:
+  - Added `ContextUpdater` (`lib/src/live/context_updater.dart`), `RunConfig.enableLiveContextUpdates`, `BaseLlmConnection.supportsContextUpdate`, and `BaseLlmFlow.runLive` wiring to push updated system instructions and tool declarations when session state changes or a turn ends.
+  - Updated `GeminiLlmConnection.sendContextUpdate` so an empty string clears `systemInstruction`, added `isGemini3OrNewerLive` (keeping `isGemini3XLive` as a forwarding alias), propagated `sendTask` errors/aborts during `runLive` teardown, and updated `ContextCacheRequestProcessor` to prefer `initialPromptTokenCount` over cumulative `promptTokenCount`.
+- **OAuth2 State Pinning, Plugin Callbacks, Examples & Workflow (`70ea6496b`, `372c89a1a`, `8a33b0629`, `d42044e59`, `d95678cb3`)**:
+  - Added constant-time UTF-8 OAuth2 state validation and pinning in `storeAuthResponse` and `findWorkflowAuthRequestConfig` (`lib/src/auth/auth_resume.dart`, `lib/src/auth/auth_preprocessor.dart`, `lib/src/workflow/workflow_nodes_and_edges.dart`).
+  - Updated `SaveFilesAsArtifactsPlugin` and `MultimodalToolResultsPlugin` to return `null` on unhandled paths, rendered `FunctionResponse` items in `convertExamplesToText` as JSON, added `_toJsonSafe` rich-type serialization in workflow node content helpers, and added `error.body` fallback in `DynamicNodeFailError` when streaming `response.text` throws.
+- **OpenAI, GDA Tools, MCP, Fsspec GCS & BigQuery Views (`9438237f7`, `fba0a862d`, `f17b433b6`, `e8503aac1`, `e25c8e473`, `de169d929`)**:
+  - Updated `OpenAIResponsesLlm` to send unchained/non-overridden `systemInstruction` as the leading `developer` message in `input`.
+  - Added `gdaHeaders` (`x-goog-api-client: GOOGLE_ADK gda-tool/<tool_name>`) across `data_insights_tool.dart` and `data_agent_tool.dart`.
+  - Added `BucketLayout` / `syncLookupBucketLayout` Rapid GCS detection in `GcsBackendAdapter._isRapidBucket`, hard-link output size verification in `ContainerCodeExecutor`, and stale-view inspection (`BigQueryStoredViewInspector`) plus bounded parallel analytics view creation in `BigQueryAgentAnalyticsPlugin`.
+
 ## 2026.12.7
 
 - **Upstream sync baseline (2026-12-07)**:

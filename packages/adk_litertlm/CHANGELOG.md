@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.8
+
+- Updated `adk_dart` dependency to `^2026.12.8` (`adk-python` `c6e23e1e7..9438237f7`).
+
 ## 2026.12.7
 
 - Updated `adk_dart` dependency to `^2026.12.7` (`adk-python` `b454d287d..c6e23e1e7`).

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.8
+
+- Release version sync for `2026.12.8` (`adk-python` `c6e23e1e7..9438237f7`).
+- Hardened `collectPaginatedMaps` in `McpStdioClient` and `McpRemoteClient` (`f17b433b6`) to drop repeated-cursor pages and enforce a `maxPages` (default 100) ceiling.
+
 ## 2026.12.7
 
 - Release version sync for `2026.12.7` (`adk-python` `b454d287d..c6e23e1e7`).

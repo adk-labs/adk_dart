@@ -120,7 +120,10 @@ void main() {
                 uri.path,
                 '/v1/projects/p/locations/global/dataAgents/a1',
               );
-              expect(headers['x-goog-api-client'], 'GOOGLE_ADK');
+              expect(
+                headers['x-goog-api-client'],
+                'GOOGLE_ADK gda-tool/ask_data_agent',
+              );
               return <String, Object?>{
                 'name': 'projects/p/locations/global/dataAgents/a1',
               };
