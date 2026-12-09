@@ -1802,14 +1802,8 @@ class BaseLlmFlow {
       if (context.isAborted) {
         return;
       }
-      if (context.runConfig?.supportCfc == true) {
-        yield response is Event
-            ? response
-            : _finalizeModelResponseEvent(
-                request,
-                response,
-                modelResponseEvent,
-              );
+      if (context.runConfig?.supportCfc == true && response is Event) {
+        yield response;
         continue;
       }
       await for (final Event event in _postprocessAsync(
@@ -2231,7 +2225,7 @@ class BaseLlmFlow {
           final LlmResponse? altered = await _handleAfterModelCallback(
             context,
             event,
-            modelResponseEvent,
+            event,
           );
           if (context.isAborted) {
             notifiedOnCancel = true;
@@ -2246,9 +2240,23 @@ class BaseLlmFlow {
             return;
           }
           if (altered != null && !identical(altered, event)) {
-            event = altered is Event
-                ? altered
-                : _finalizeModelResponseEvent(request, altered, event);
+            if (altered is Event) {
+              event = altered;
+            } else {
+              final Event baseEvent = Event(
+                id: modelResponseEvent.id,
+                invocationId: modelResponseEvent.invocationId,
+                author: event.author.isNotEmpty
+                    ? event.author
+                    : modelResponseEvent.author,
+                branch: event.branch ?? modelResponseEvent.branch,
+                actions: event.actions,
+              );
+              event = _finalizeModelResponseEvent(request, altered, baseEvent);
+            }
+          }
+          if (event.partial != true) {
+            modelResponseEvent.id = Event.newId();
           }
           if (context.runConfig?.streamingMode == StreamingMode.sse ||
               event.partial != true) {

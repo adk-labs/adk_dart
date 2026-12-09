@@ -1645,7 +1645,7 @@ class RemoteA2aAgent extends BaseAgent {
           );
           continue;
         }
-        if (event.author == 'user') {
+        if (scrubbedEvent.author == 'user') {
           for (final A2aPart convertedPart in convertedParts) {
             convertedPart.root.metadata['is_user_input'] = true;
           }

@@ -8,6 +8,7 @@ import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
 import '../../agents/run_config.dart';
 import '../../events/event.dart';
+import '../../events/rewind_events.dart';
 import '../../models/google_llm.dart';
 import '../../models/llm_request.dart';
 import 'base_llm_flow.dart';
@@ -78,8 +79,9 @@ class InteractionsRequestProcessor extends BaseLlmRequestProcessor {
   required String agentName,
   required String? currentBranch,
 }) {
-  for (int i = events.length - 1; i >= 0; i -= 1) {
-    final Event event = events[i];
+  final List<Event> activeEvents = getActiveEvents(events);
+  for (int i = activeEvents.length - 1; i >= 0; i -= 1) {
+    final Event event = activeEvents[i];
     if (!_isEventInBranch(currentBranch, event)) {
       continue;
     }

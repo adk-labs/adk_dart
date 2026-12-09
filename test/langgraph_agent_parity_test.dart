@@ -20,7 +20,10 @@ void main() {
                 captured
                   ..clear()
                   ..addAll(messages);
-                expect(threadId, 'session-1');
+                expect(
+                  threadId,
+                  deriveScopedSessionId('app', 'user', 'session-1'),
+                );
                 return 'graph answer';
               },
         );

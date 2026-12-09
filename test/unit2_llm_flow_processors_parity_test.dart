@@ -799,7 +799,10 @@ void main() {
             .toList();
         expect(preEvents, hasLength(2));
         expect(localReq.config.systemInstruction, contains('CRITICAL: Code execution format'));
-        expect(localExec.inputs.single.executionId, 'sess_1');
+        expect(
+          localExec.inputs.single.executionId,
+          deriveScopedSessionId('app_1', 'user_1', 'sess_1'),
+        );
         expect(localExec.inputs.single.code, contains('explore_df'));
 
         // First error runs and increments error count to 1.

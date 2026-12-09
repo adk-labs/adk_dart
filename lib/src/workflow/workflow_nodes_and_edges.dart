@@ -117,8 +117,9 @@ abstract class Node extends BaseNode {
 class FunctionNode extends BaseNode {
   /// Creates a function-backed node.
   ///
-  /// When [requireConfirmation] is configured (not `null` and not `false`),
-  /// [rerunOnResume] defaults to `true` and cannot be `false`.
+  /// When [requireConfirmation] is configured (not `null` and not `false`) or
+  /// [authConfig] is provided, [rerunOnResume] defaults to `true` and cannot be
+  /// `false`.
   FunctionNode({
     required this.function,
     required super.name,
@@ -130,9 +131,11 @@ class FunctionNode extends BaseNode {
     super.timeout,
     super.outputSchema,
     this.requireConfirmation = false,
+    this.authConfig,
   }) : super(
          rerunOnResume:
-             rerunOnResume ?? _hasConfirmationFlag(requireConfirmation),
+             rerunOnResume ??
+             (_hasConfirmationFlag(requireConfirmation) || authConfig != null),
        ) {
     if (requireConfirmation != null &&
         requireConfirmation is! bool &&
@@ -148,6 +151,12 @@ class FunctionNode extends BaseNode {
         'provided.',
       );
     }
+    if (authConfig != null && rerunOnResume == false) {
+      throw WorkflowConfigurationError(
+        'FunctionNode with auth_config requires rerun_on_resume=True. The '
+        'node must rerun after credentials are provided.',
+      );
+    }
   }
 
   /// Function invoked for this node.
@@ -155,6 +164,9 @@ class FunctionNode extends BaseNode {
 
   /// Whether this node requires user confirmation (`bool` or predicate `Function`).
   final Object? requireConfirmation;
+
+  /// Optional auth configuration required before executing this node.
+  final AuthConfig? authConfig;
 
   @override
   FutureOr<Object?> run(WorkflowContext context, Object? nodeInput) {
@@ -370,6 +382,7 @@ FunctionNode node(
   Duration? timeout,
   Object? outputSchema,
   Object? requireConfirmation,
+  AuthConfig? authConfig,
 }) {
   return buildNode(
         function,
@@ -382,6 +395,7 @@ FunctionNode node(
         timeout: timeout,
         outputSchema: outputSchema,
         requireConfirmation: requireConfirmation,
+        authConfig: authConfig,
       )
       as FunctionNode;
 }
@@ -392,8 +406,8 @@ FunctionNode node(
 /// values, and [WorkflowFunction] callbacks.
 ///
 /// Throws an [UnsupportedError] when overriding an existing node is requested,
-/// a [WorkflowConfigurationError] for invalid `requireConfirmation` settings,
-/// and an [ArgumentError] for unsupported values.
+/// a [WorkflowConfigurationError] for invalid `requireConfirmation` or
+/// `authConfig` settings, and an [ArgumentError] for unsupported values.
 BaseNode buildNode(
   Object nodeLike, {
   String? name,
@@ -405,7 +419,15 @@ BaseNode buildNode(
   Duration? timeout,
   Object? outputSchema,
   Object? requireConfirmation,
+  AuthConfig? authConfig,
 }) {
+  if (nodeLike == START) {
+    if (_hasConfirmationFlag(requireConfirmation) || authConfig != null) {
+      throw WorkflowConfigurationError(
+        'require_confirmation and auth_config are not supported on START.',
+      );
+    }
+  }
   if (nodeLike is NodeTool) {
     return buildNode(
       nodeLike.node,
@@ -418,12 +440,14 @@ BaseNode buildNode(
       timeout: timeout,
       outputSchema: outputSchema,
       requireConfirmation: requireConfirmation,
+      authConfig: authConfig,
     );
   }
   if (nodeLike is BaseNode) {
     if (nodeLike is FunctionNode) {
       final Object? effectiveConfirmation =
           requireConfirmation ?? nodeLike.requireConfirmation;
+      final AuthConfig? effectiveAuthConfig = authConfig ?? nodeLike.authConfig;
       if (_hasConfirmationFlag(effectiveConfirmation) &&
           rerunOnResume == false) {
         throw WorkflowConfigurationError(
@@ -432,11 +456,30 @@ BaseNode buildNode(
           'provided.',
         );
       }
-    } else if (_hasConfirmationFlag(requireConfirmation)) {
-      throw WorkflowConfigurationError(
-        'require_confirmation is only supported on FunctionNode, got '
-        '${nodeLike.runtimeType}.',
-      );
+      if (effectiveAuthConfig != null && rerunOnResume == false) {
+        throw WorkflowConfigurationError(
+          'FunctionNode with auth_config requires rerun_on_resume=True. The '
+          'node must rerun after credentials are provided.',
+        );
+      }
+    } else {
+      if (_hasConfirmationFlag(requireConfirmation)) {
+        throw WorkflowConfigurationError(
+          'require_confirmation is only supported on FunctionNode, got '
+          '${nodeLike.runtimeType}.',
+        );
+      }
+      if (authConfig != null) {
+        throw WorkflowConfigurationError(
+          'auth_config is only supported on FunctionNode, got '
+          '${nodeLike.runtimeType}.',
+        );
+      }
+      if (nodeLike is ToolNode && rerunOnResume == false) {
+        throw WorkflowConfigurationError(
+          'ToolNode requires rerun_on_resume=True.',
+        );
+      }
     }
     if (name == null &&
         description.isEmpty &&
@@ -446,6 +489,7 @@ BaseNode buildNode(
         retryConfig == null &&
         timeout == null &&
         outputSchema == null &&
+        authConfig == null &&
         (requireConfirmation == null ||
             (nodeLike is! FunctionNode && requireConfirmation == false))) {
       return nodeLike;
@@ -459,6 +503,17 @@ BaseNode buildNode(
       throw WorkflowConfigurationError(
         'require_confirmation is only supported on FunctionNode, got '
         '${nodeLike.runtimeType}.',
+      );
+    }
+    if (authConfig != null) {
+      throw WorkflowConfigurationError(
+        'auth_config is only supported on FunctionNode, got '
+        '${nodeLike.runtimeType}.',
+      );
+    }
+    if (rerunOnResume == false) {
+      throw WorkflowConfigurationError(
+        'ToolNode requires rerun_on_resume=True.',
       );
     }
     return ToolNode(
@@ -477,6 +532,12 @@ BaseNode buildNode(
     if (_hasConfirmationFlag(requireConfirmation)) {
       throw WorkflowConfigurationError(
         'require_confirmation is only supported on FunctionNode, got '
+        '${nodeLike.runtimeType}.',
+      );
+    }
+    if (authConfig != null) {
+      throw WorkflowConfigurationError(
+        'auth_config is only supported on FunctionNode, got '
         '${nodeLike.runtimeType}.',
       );
     }
@@ -523,6 +584,7 @@ BaseNode buildNode(
       timeout: timeout,
       outputSchema: outputSchema,
       requireConfirmation: requireConfirmation ?? false,
+      authConfig: authConfig,
     );
   }
   throw ArgumentError.value(

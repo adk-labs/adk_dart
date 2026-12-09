@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'state.dart';
 
 /// Recursively coerces raw [Uint8List] byte buffers into JSON-compatible
@@ -167,4 +169,18 @@ Map<String, Object?> makeJsonSafeState(Map<String, Object?>? state) {
     for (final MapEntry<String, Object?> entry in state.entries)
       entry.key: makeJsonSafeValue(entry.value),
   };
+}
+
+/// Derives a collision-resistant execution/thread identifier scoped to
+/// [appName], [userId], and [sessionId].
+String deriveScopedSessionId(
+  String appName,
+  String userId,
+  String sessionId,
+) {
+  final String encoded =
+      '${appName.length}:$appName|'
+      '${userId.length}:$userId|'
+      '${sessionId.length}:$sessionId';
+  return sha256.convert(utf8.encode(encoded)).toString();
 }

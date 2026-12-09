@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import '../events/event.dart';
+import '../sessions/session_util.dart';
 import '../types/content.dart';
 import 'base_agent.dart';
 import 'invocation_context.dart';
@@ -231,7 +232,11 @@ class LangGraphAgent extends BaseAgent {
   /// Executes one LangGraph invocation and yields a single model event.
   @override
   Stream<Event> runAsyncImpl(InvocationContext ctx) async* {
-    final String threadId = ctx.session.id;
+    final String threadId = deriveScopedSessionId(
+      ctx.session.appName,
+      ctx.session.userId,
+      ctx.session.id,
+    );
     final bool graphHasState = hasExistingGraphState == null
         ? false
         : await Future<bool>.value(hasExistingGraphState!(threadId));

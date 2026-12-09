@@ -195,6 +195,8 @@ List<Content> getContents({
     eventsToProcess = rawFiltered;
   }
 
+  final Set<Event> presentedEvents = Set<Event>.identity();
+
   // Build mapping of function call IDs to their authors.
   final Map<String, String> fcAuthorById = <String, String>{};
   for (final Event e in eventsToProcess) {
@@ -241,6 +243,7 @@ List<Content> getContents({
         includeThoughts: includeThoughtsFromOtherAgents,
       );
       if (converted != null) {
+        presentedEvents.add(converted);
         filtered.add(converted);
       }
       continue;
@@ -258,7 +261,9 @@ List<Content> getContents({
 
   final List<Content> contents = <Content>[];
   for (final Event event in resultEvents) {
-    final Content? content = event.content?.copyWith();
+    final Content? content = presentedEvents.contains(event)
+        ? event.content
+        : event.content?.copyWith();
     if (content == null) {
       continue;
     }
@@ -1530,7 +1535,7 @@ Event? _presentOtherAgentMessage(Event event, {bool includeThoughts = false}) {
       if (isAdkLiveArtifactPart(part)) {
         continue;
       }
-      content.parts.add(elideRelayedPartMarkers(part));
+      content.parts.add(elideRelayedPartMarkers(part).copyWith());
       continue;
     }
   }

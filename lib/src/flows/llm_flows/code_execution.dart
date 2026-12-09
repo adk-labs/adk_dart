@@ -15,6 +15,7 @@ import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
 import '../../planners/base_planner.dart';
 import '../../planners/built_in_planner.dart';
+import '../../sessions/session_util.dart';
 import '../../types/content.dart';
 import 'base_llm_flow.dart';
 
@@ -509,11 +510,12 @@ String? _getOrSetExecutionId(
   if (!codeExecutor.stateful) {
     return null;
   }
-  String? executionId = codeExecutorContext.getExecutionId();
-  if (executionId == null || executionId.isEmpty) {
-    executionId = invocationContext.session.id;
-    codeExecutorContext.setExecutionId(executionId);
-  }
+  final String executionId = deriveScopedSessionId(
+    invocationContext.session.appName,
+    invocationContext.session.userId,
+    invocationContext.session.id,
+  );
+  codeExecutorContext.setExecutionId(executionId);
   return executionId;
 }
 

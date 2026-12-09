@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -612,6 +613,8 @@ class VertexAiSessionService extends BaseSessionService {
   late final String? _project;
   late final String? _location;
   final String? _agentEngineId;
+  String? _seenAppName;
+  bool _warnedMultipleAppNames = false;
   late final String? _expressModeApiKey;
   final VertexAiSessionApiClientFactory _clientFactory;
   final Expando<VertexAiSessionApiClient> _apiClientPerZone =
@@ -1119,6 +1122,18 @@ class VertexAiSessionService extends BaseSessionService {
 
   String _getReasoningEngineId(String appName) {
     if (_agentEngineId != null && _agentEngineId.isNotEmpty) {
+      if (_seenAppName == null) {
+        _seenAppName = appName;
+      } else if (_seenAppName != appName && !_warnedMultipleAppNames) {
+        _warnedMultipleAppNames = true;
+        developer.log(
+          'VertexAiSessionService initialized with agentEngineId=$_agentEngineId '
+          'received multiple appName values ($_seenAppName, $appName). '
+          'All sessions will be scoped under the same Reasoning Engine.',
+          name: 'adk_dart.sessions.vertex_ai',
+          level: 900,
+        );
+      }
       return _agentEngineId;
     }
     if (RegExp(r'^\d+$').hasMatch(appName)) {
