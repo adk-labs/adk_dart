@@ -12,6 +12,7 @@ import '../tools/base_tool.dart';
 import '../tools/remote_mcp_server.dart';
 import '../tools/tool_context.dart';
 import '../types/content.dart';
+import '../utils/genai_api_version.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../flows/llm_flows/interactions_processor.dart';
@@ -74,7 +75,7 @@ class ManagedAgent extends BaseAgent {
     if (envVersion != null && envVersion.isNotEmpty) {
       return envVersion;
     }
-    return 'v1beta';
+    return geminiApiVersion;
   }
 
   String _resolveApiKey() {

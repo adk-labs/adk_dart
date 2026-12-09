@@ -167,3 +167,4 @@ export 'src/skills/skill_runtime.dart';
 export 'src/utils/agent_info.dart';
 export 'src/utils/agent_mode.dart';
 export 'src/utils/function_call_names.dart';
+export 'src/utils/genai_api_version.dart';

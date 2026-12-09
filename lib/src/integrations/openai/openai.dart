@@ -1643,14 +1643,7 @@ class OpenAIResponsesLlm extends BaseLlm {
     stripUnsupportedSamplingParams(kwargs, kwargs['model'] as String?);
     _applyModelOptions(kwargs);
 
-    final Map<String, Object?> extraArgs = Map<String, Object?>.from(
-      extraRequestArgs,
-    );
-    final Map<String, Object?> extraBody = <String, Object?>{
-      ..._asObjectMap(kwargs['extra_body']),
-      ..._asObjectMap(extraArgs.remove('extra_body')),
-    };
-    kwargs.addAll(extraArgs);
+    kwargs.addAll(extraRequestArgs);
 
     final Object? tools = kwargs['tools'];
     if (tools is List &&
@@ -1660,9 +1653,6 @@ class OpenAIResponsesLlm extends BaseLlm {
       if (choice != null) {
         kwargs['tool_choice'] = choice;
       }
-    }
-    if (extraBody.isNotEmpty) {
-      kwargs['extra_body'] = extraBody;
     }
 
     kwargs.removeWhere((String key, Object? value) => value == null);
@@ -1692,10 +1682,16 @@ class OpenAIResponsesLlm extends BaseLlm {
       kwargs['max_output_tokens'] = config.maxOutputTokens;
     }
     if (config.stopSequences.isNotEmpty) {
-      kwargs['extra_body'] = <String, Object?>{
-        ..._asObjectMap(kwargs['extra_body']),
-        'stop': List<String>.from(config.stopSequences),
-      };
+      // The Responses API has no stop parameter and 400s on an unknown one, so
+      // drop it rather than fail every request.
+      developer.log(
+        'Ignoring stop_sequences=${config.stopSequences}: the OpenAI Responses '
+        'API does not support stop sequences. For a compatible backend that '
+        'accepts `stop`, pass it via '
+        'extraRequestArgs={"extra_body": {"stop": [...]}}.',
+        name: 'google_adk.openai',
+        level: 900,
+      );
     }
     final Map<String, Object?>? textConfig = _responseTextConfig(config);
     if (textConfig != null) {

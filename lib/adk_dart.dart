@@ -557,6 +557,7 @@ export 'src/utils/error_reporting.dart';
 export 'src/utils/feature_decorator.dart'
     hide FeatureDecorator, experimental, workingInProgress;
 export 'src/utils/gcp_metadata.dart';
+export 'src/utils/genai_api_version.dart';
 export 'src/utils/google_client_headers.dart';
 export 'src/utils/instructions_utils.dart';
 export 'src/utils/model_name_utils.dart';

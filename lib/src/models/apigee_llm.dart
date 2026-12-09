@@ -686,11 +686,19 @@ class _ChatCompletionsChunkCollection {
       } else {
         try {
           final Object? decoded = jsonDecode(joined);
-          args = decoded is Map
-              ? decoded.cast<String, dynamic>()
-              : _mergeToolCallDeltas(state).$1;
+          if (decoded is! Map) {
+            throw const FormatException(
+              'Tool call arguments must decode to a JSON object.',
+            );
+          }
+          args = decoded.cast<String, dynamic>();
         } catch (_) {
-          args = _mergeToolCallDeltas(state).$1;
+          final (Map<String, dynamic> mergedArgs, bool allValid) =
+              _mergeToolCallDeltas(state);
+          if (!allValid || mergedArgs.isEmpty) {
+            rethrow;
+          }
+          args = mergedArgs;
         }
       }
       final Part part = Part.fromFunctionCall(

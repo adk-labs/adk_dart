@@ -346,7 +346,12 @@ recordings:
       expect(promptText, contains('"behavior":"blocking"'));
       expect(
         captured!.contents[2].parts.first.text,
-        contains('produced: `{}`'),
+        contains(
+          'produced:\n'
+          '<<<BEGIN_QUOTED_AGENT_CONTENT>>>\n'
+          '{}\n'
+          '<<<END_QUOTED_AGENT_CONTENT>>>',
+        ),
       );
     });
   });

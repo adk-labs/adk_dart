@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import '../agents/context_cache_config.dart';
 import '../types/content.dart';
+import '../utils/genai_api_version.dart';
 import 'cache_metadata.dart';
 import 'llm_request.dart';
 import 'llm_response.dart';
@@ -71,6 +72,27 @@ abstract class GeminiCacheClient {
   Future<void> deleteCache({required String cacheName});
 }
 
+/// Optional extension of [GeminiCacheClient] supporting per-request [HttpOptions].
+abstract class GeminiVersionedCacheClient implements GeminiCacheClient {
+  /// Creates a context cache with optional [httpOptions] (including `apiVersion`).
+  Future<GeminiCreatedCache> createCacheWithHttpOptions({
+    required String model,
+    required List<Content> contents,
+    required String ttl,
+    required String displayName,
+    String? systemInstruction,
+    List<ToolDeclaration>? tools,
+    LlmToolConfig? toolConfig,
+    HttpOptions? httpOptions,
+  });
+
+  /// Deletes a cache by [cacheName] with optional [httpOptions].
+  Future<void> deleteCacheWithHttpOptions({
+    required String cacheName,
+    HttpOptions? httpOptions,
+  });
+}
+
 /// Manages cache metadata and cache lifecycle for Gemini requests.
 class GeminiContextCacheManager {
   /// Creates a context cache manager.
@@ -80,6 +102,7 @@ class GeminiContextCacheManager {
     this.project,
     this.location,
     this.baseUrl,
+    this.apiVersion,
   });
 
   /// Optional cache client used for create/delete operations.
@@ -97,6 +120,9 @@ class GeminiContextCacheManager {
   /// Optional base URL override.
   final String? baseUrl;
 
+  /// Optional per-request API version for cache operations.
+  final String? apiVersion;
+
   Map<String, dynamic> _cacheScope() {
     final Map<String, dynamic> scope = <String, dynamic>{
       'backend': backend ?? 'gemini',
@@ -109,6 +135,9 @@ class GeminiContextCacheManager {
     }
     if (baseUrl != null) {
       scope['base_url'] = baseUrl;
+    }
+    if (apiVersion != null && apiVersion!.isNotEmpty) {
+      scope['api_version'] = apiVersion;
     }
     return scope;
   }
@@ -313,7 +342,17 @@ class GeminiContextCacheManager {
       return;
     }
     try {
-      await cacheClient!.deleteCache(cacheName: cacheName);
+      final GeminiCacheClient client = cacheClient!;
+      if (client is GeminiVersionedCacheClient &&
+          apiVersion != null &&
+          apiVersion!.isNotEmpty) {
+        await client.deleteCacheWithHttpOptions(
+          cacheName: cacheName,
+          httpOptions: HttpOptions(apiVersion: apiVersion),
+        );
+      } else {
+        await client.deleteCache(cacheName: cacheName);
+      }
     } catch (_) {
       // No-op by design: cache cleanup is best-effort.
     }
@@ -394,18 +433,39 @@ class GeminiContextCacheManager {
           .take(cacheContentsCount)
           .map((Content content) => content.copyWith())
           .toList();
-      final GeminiCreatedCache created = await cacheClient!.createCache(
-        model: model,
-        contents: cacheContents,
-        ttl: cacheConfig.ttlString,
-        displayName:
-            'adk-cache-${DateTime.now().millisecondsSinceEpoch}-$cacheContentsCount',
-        systemInstruction: request.config.systemInstruction,
-        tools: request.config.tools
-            ?.map((ToolDeclaration tool) => tool.copyWith())
-            .toList(),
-        toolConfig: request.config.toolConfig?.copyWith(),
+      final GeminiCacheClient client = cacheClient!;
+      final List<ToolDeclaration>? copiedTools = request.config.tools
+          ?.map((ToolDeclaration tool) => tool.copyWith())
+          .toList();
+      final LlmToolConfig? copiedToolConfig =
+          request.config.toolConfig?.copyWith();
+      final String displayName =
+          'adk-cache-${DateTime.now().millisecondsSinceEpoch}-$cacheContentsCount';
+      final HttpOptions? cacheHttpOptions = withDefaultApiVersion(
+        null,
+        apiVersion,
       );
+      final GeminiCreatedCache created =
+          client is GeminiVersionedCacheClient && cacheHttpOptions != null
+          ? await client.createCacheWithHttpOptions(
+              model: model,
+              contents: cacheContents,
+              ttl: cacheConfig.ttlString,
+              displayName: displayName,
+              systemInstruction: request.config.systemInstruction,
+              tools: copiedTools,
+              toolConfig: copiedToolConfig,
+              httpOptions: cacheHttpOptions,
+            )
+          : await client.createCache(
+              model: model,
+              contents: cacheContents,
+              ttl: cacheConfig.ttlString,
+              displayName: displayName,
+              systemInstruction: request.config.systemInstruction,
+              tools: copiedTools,
+              toolConfig: copiedToolConfig,
+            );
 
       final double now = DateTime.now().millisecondsSinceEpoch / 1000.0;
       return CacheMetadata(

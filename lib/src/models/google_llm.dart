@@ -8,6 +8,7 @@ import '../tools/computer_use/computer_use_toolset.dart';
 import '../tools/load_artifacts_tool.dart';
 import '../types/content.dart';
 import '../utils/gcp_metadata.dart';
+import '../utils/genai_api_version.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../utils/streaming_utils.dart';
@@ -27,7 +28,7 @@ import 'llm_response.dart';
 
 /// Default API version used for the Gemini Developer API when none is
 /// explicitly configured.
-const String geminiDefaultApiVersion = 'v1beta';
+const String geminiDefaultApiVersion = geminiApiVersion;
 
 /// Hook for overriding Gemini generation behavior.
 typedef GeminiGenerateHook =
@@ -337,7 +338,28 @@ class Gemini extends BaseLlm {
     await _preprocessRequest(prepared);
     maybeAppendUserContent(prepared);
     final HttpOptions resolvedClientOptions = clientHttpOptions;
+    final String? explicitApiVersion = explicitGeminiApiVersion(
+      _rawConfiguredBaseUrl(),
+      configuredApiVersion(),
+    );
+    final bool hasDefaultApiVersion =
+        !_isVertexClient &&
+        explicitApiVersion == null &&
+        (resolvedClientOptions.apiVersion == null ||
+            resolvedClientOptions.apiVersion == geminiDefaultApiVersion);
+    final String? perRequestDefaultVersion = defaultGeminiApiVersion(
+      isVertexAi: _isVertexClient,
+      isDefaultApiVersion: hasDefaultApiVersion,
+      explicitApiVersion: explicitApiVersion,
+    );
+    final String? resolvedApiVersion =
+        explicitApiVersion ?? perRequestDefaultVersion;
     prepared.config.httpOptions ??= HttpOptions();
+    if (resolvedApiVersion != null &&
+        (prepared.config.httpOptions!.apiVersion == null ||
+            prepared.config.httpOptions!.apiVersion!.isEmpty)) {
+      prepared.config.httpOptions!.apiVersion = resolvedApiVersion;
+    }
     prepared.config.httpOptions!.headers = _mergeTrackingHeaders(
       <String, String>{
         ...resolvedClientOptions.headers,
@@ -347,7 +369,18 @@ class Gemini extends BaseLlm {
 
     CacheMetadata? cacheMetadata;
     if (!useInteractionsApi && prepared.cacheConfig != null) {
-      cacheMetadata = await cacheManager.handleContextCaching(prepared);
+      final GeminiContextCacheManager activeCacheManager =
+          resolvedApiVersion != null && cacheManager.apiVersion == null
+          ? GeminiContextCacheManager(
+              cacheClient: cacheManager.cacheClient,
+              backend: cacheManager.backend,
+              project: cacheManager.project,
+              location: cacheManager.location,
+              baseUrl: cacheManager.baseUrl,
+              apiVersion: prepared.config.httpOptions?.apiVersion,
+            )
+          : cacheManager;
+      cacheMetadata = await activeCacheManager.handleContextCaching(prepared);
     }
 
     if (_generateHook != null) {
@@ -602,7 +635,23 @@ class Gemini extends BaseLlm {
         if (preservedBaseUrl != null && merged.baseUrl == null) {
           merged.baseUrl = preservedBaseUrl;
         }
-        prepared.liveConnectConfig.httpOptions = merged;
+        final String? explicitApiVersion = explicitGeminiApiVersion(
+          _rawConfiguredBaseUrl(),
+          configuredApiVersion(),
+        );
+        final String? requestApiVersion = defaultGeminiApiVersion(
+          isVertexAi: _isVertexClient,
+          isDefaultApiVersion: explicitApiVersion == null,
+          explicitApiVersion: explicitApiVersion,
+        );
+        final HttpOptions? versioned = withDefaultApiVersion(
+          merged,
+          requestApiVersion,
+        );
+        if (versioned != null && preservedBaseUrl != null && versioned.baseUrl == null) {
+          versioned.baseUrl = preservedBaseUrl;
+        }
+        prepared.liveConnectConfig.httpOptions = versioned ?? merged;
       }
     }
 
@@ -767,10 +816,14 @@ class Gemini extends BaseLlm {
     }
 
     final List<ToolDeclaration>? tools = request.config.tools;
-    if (tools != null &&
-        tools.any((ToolDeclaration tool) => tool.computerUse != null)) {
-      request.config.systemInstruction = null;
-      await _adaptComputerUseTool(request);
+    if (tools != null && tools.isNotEmpty) {
+      if (!useInteractionsApi) {
+        warnIfAnyModeWithGroundingOnlyTools(request.config);
+      }
+      if (tools.any((ToolDeclaration tool) => tool.computerUse != null)) {
+        request.config.systemInstruction = null;
+        await _adaptComputerUseTool(request);
+      }
     }
     if (tools != null &&
         tools.any(
@@ -1263,35 +1316,63 @@ class _NormalizedGeminiEndpoint {
 }
 
 _NormalizedGeminiEndpoint _normalizeGeminiEndpoint(String? baseUrl) {
-  if (baseUrl == null || baseUrl.trim().isEmpty) {
-    return const _NormalizedGeminiEndpoint();
-  }
-  final Uri? uri = Uri.tryParse(baseUrl);
-  if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
-    return _NormalizedGeminiEndpoint(baseUrl: baseUrl);
-  }
-  final String host = uri.host.toLowerCase();
-  final bool isGoogleApiHost =
-      host == 'generativelanguage.googleapis.com' ||
-      host == 'aiplatform.googleapis.com' ||
-      host.endsWith('.googleapis.com');
-  if (!isGoogleApiHost || uri.hasQuery || uri.hasFragment) {
-    return _NormalizedGeminiEndpoint(baseUrl: baseUrl);
-  }
-  final List<String> segments = uri.pathSegments
-      .where((String segment) => segment.isNotEmpty)
-      .toList(growable: false);
-  if (segments.length != 1 || !_isApiVersionSegment(segments.single)) {
-    return _NormalizedGeminiEndpoint(baseUrl: baseUrl);
-  }
-  return _NormalizedGeminiEndpoint(
-    baseUrl: uri.replace(path: '/', query: null, fragment: null).toString(),
-    apiVersion: segments.single,
-  );
+  final (String? normalized, String? version) =
+      normalizeBaseUrlAndApiVersion(baseUrl);
+  return _NormalizedGeminiEndpoint(baseUrl: normalized, apiVersion: version);
 }
 
-bool _isApiVersionSegment(String segment) {
-  return RegExp(r'^v\d[\w.-]*$').hasMatch(segment);
+/// Returns whether every configured tool in [tools] is a built-in grounding
+/// tool (with no function declarations, code execution, or computer use).
+bool isInternalGroundingOnlyTools(List<ToolDeclaration> tools) {
+  bool hasGroundingTool = false;
+  for (final ToolDeclaration tool in tools) {
+    final bool hasNonGrounding =
+        tool.functionDeclarations.isNotEmpty ||
+        tool.codeExecution != null ||
+        tool.computerUse != null;
+    if (hasNonGrounding) {
+      return false;
+    }
+    final bool hasGrounding =
+        tool.retrieval != null ||
+        tool.googleSearch != null ||
+        tool.googleSearchRetrieval != null ||
+        tool.enterpriseWebSearch != null ||
+        tool.googleMaps != null ||
+        tool.urlContext != null;
+    if (hasGrounding) {
+      hasGroundingTool = true;
+    }
+  }
+  return hasGroundingTool;
+}
+
+/// Logs a warning when [FunctionCallingConfigMode.any] is paired exclusively
+/// with built-in grounding tools in [config].
+///
+/// Returns `true` if a warning was emitted.
+bool warnIfAnyModeWithGroundingOnlyTools(GenerateContentConfig config) {
+  final FunctionCallingConfigMode? mode =
+      config.toolConfig?.functionCallingConfig?.mode;
+  final List<ToolDeclaration>? tools = config.tools;
+  if (mode != FunctionCallingConfigMode.any ||
+      tools == null ||
+      tools.isEmpty ||
+      !isInternalGroundingOnlyTools(tools)) {
+    return false;
+  }
+  developer.log(
+    'FunctionCallingConfigMode.any is configured, but the request only '
+    'contains built-in grounding tools and no function declarations. ANY mode '
+    'forces function calls and can cause built-in grounding loops '
+    '(e.g., TOO_MANY_TOOL_CALLS), empty responses, or missing grounding '
+    'metadata. Use FunctionCallingConfigMode.auto (the default) or omit '
+    'functionCallingConfig (and clear allowedFunctionNames if set), and guide '
+    'grounding behavior via agent instructions.',
+    name: 'google_adk.models.google_llm',
+    level: 900,
+  );
+  return true;
 }
 
 final Expando<String> _httpOptionsBaseUrl = Expando<String>(
