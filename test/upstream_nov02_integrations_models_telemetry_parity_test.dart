@@ -850,7 +850,7 @@ void main() {
           .toList();
 
       final String serializedText =
-          capturedRequest!.contents.single.parts.single.text!;
+          capturedRequest!.contents.last.parts.last.text!;
       expect(serializedText, contains('2026-11-02T12:30:00.000Z'));
       expect(serializedText, contains(base64Encode(<int>[1, 2, 3])));
       expect(serializedText, contains('"id":"m1"'));

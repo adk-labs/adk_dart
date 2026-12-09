@@ -1,3 +1,20 @@
+## 2026.12.9
+
+- **Upstream sync baseline (2026-12-09)**:
+  - Ported upstream `adk-python` commits `9438237f7..f1017e14d` (38 commits; `adkVersion` remains `'2.16.0'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.9` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.9`.
+- **Core, Flows, Sessions, A2A & Workflow (`0a9d84622`, `91ee804d2`, `2d7f26514`, `678d88749`, `137176d22`, `dfb8b6868`, `85662c999`, `17717fe36`)**:
+  - Scoped `is_user_input` in `RemoteA2aAgent` converters to `author == 'user'`, enforced SHA-256 `deriveScopedSessionId` in `LangGraphAgent` and `code_execution.dart`, deduplicated relayed `Event`s in `getContents` and copied non-text relayed parts, added one-time multi-`appName` warning on `VertexAiSessionService`, added `authConfig` to workflow `FunctionNode`, finalized callback responses in `BaseLlmFlow` CFC, filtered active events in `findPreviousInteractionState`, and ensured `adk_request_confirmation` is recognized by `extractEventInterruptIds` fallback.
+- **Models & Caching (`4aed406bb`, `19e61f794`, `5eabd69f2`, `05553b341`, `354f60cc4`)**:
+  - Added `lib/src/utils/genai_api_version.dart` to send `v1beta` per request for default Gemini Developer API clients across `generateContent`, `connect` (Live), `ManagedAgent`, and `GeminiContextCacheManager` (`GeminiVersionedCacheClient`).
+  - Dropped `stopSequences` with a warning on `OpenAIResponsesLlm`, added `warnIfAnyModeWithGroundingOnlyTools`, quoted untrusted tool responses with fencing markers + preamble in `Gemma`, and rejected partially valid/malformed streamed tool-call delta merges in `ApigeeLlm`.
+- **Tools, Schemas, mTLS, Simulator & Artifacts (`5745c06fa`, `624374a67`, `fbe79d83c`, `526e379d3`, `57221356b`, `ff1c1210f`, `5d64b2ade`)**:
+  - Rejected empty/whitespace/`null` path parameters in `RestApiTool`, unified `reservedToolNames` and skipped colliding prefixed tools in `BaseToolset.getToolsWithPrefix`, supported `.mtls.sandbox.googleapis.com` and `.p.googleapis.com` in `mtls_utils`, isolated `AgentSimulatorEngine` state stores per session, bounded `dereferenceSchema` (`maxDepth=32`, `maxExpansions=2048`), added service-account token caching/eviction + 401 retry/mTLS cache clear in `ToolAuthHandler`/`RestApiTool`, and decoded XML entities/char refs in DOCX artifacts.
+- **Optimization, Fsspec & Classifiers (`116767aef`, `a6ece03cb`, `444893ebc`, `f1017e14d`, `72988bf4b`)**:
+  - Enforced single-parent `subAgents`, cycle detection, duplicate child-name rejection, shared `AgentTool` memoization, and `BuiltInPlanner.thinkingConfig` merge precedence in `AgentTreeCloner`.
+  - Added opt-in `GridSearchScheduler.successiveHalving` and `seed` to `GridSearchAgentOptimizerConfig`.
+  - Added `getAuthenticatedUrl` and `getSignedUrl` to `FsspecArtifactService`, and added Web-safe Vertex AI endpoint & ADC/`VertexDecisionsCredentials` support to `GeminiDecisionsClassifier`.
+
 ## 2026.12.8
 
 - **Upstream sync baseline (2026-12-08)**:
