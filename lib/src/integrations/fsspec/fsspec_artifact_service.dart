@@ -555,6 +555,15 @@ abstract class FilesystemProtocol {
   /// Throws a [FileSystemException] when [path] does not exist.
   FutureOr<Map<String, Object?>> info(String path);
 
+  /// Generates a time-limited signed URL for [path].
+  FutureOr<String> sign(
+    String path, {
+    required int expiration,
+    Map<String, Object?> options = const <String, Object?>{},
+  }) {
+    throw UnsupportedError('sign() is not supported by $runtimeType.');
+  }
+
   /// Returns whether [path] exists in this filesystem.
   FutureOr<bool> exists(String path) async {
     try {
@@ -1749,26 +1758,14 @@ class FsspecArtifactService extends BaseArtifactService {
       sessionId,
       filename,
     );
-    int resolvedVersion;
-    if (version == null) {
-      final List<int> versions = await _versionsUnder(artifactPath);
-      if (versions.isEmpty) {
-        return null;
-      }
-      resolvedVersion = versions.last;
-    } else if (version < 0) {
-      return null;
-    } else {
-      resolvedVersion = version;
-    }
-    final String key = '$artifactPath/$resolvedVersion';
-
-    final FsspecObjectMetadata? objectMetadata = await _backend.readMetadata(
-      key,
+    final (int, String, FsspecObjectMetadata)? entry = await _readVersion(
+      artifactPath,
+      version,
     );
-    if (objectMetadata == null) {
+    if (entry == null) {
       return null;
     }
+    final (int _, String key, FsspecObjectMetadata objectMetadata) = entry;
 
     final String? storedContentType = objectMetadata.contentType;
     final String? fileUri = objectMetadata.fileUri;
@@ -2012,6 +2009,30 @@ class FsspecArtifactService extends BaseArtifactService {
     return artifactVersions;
   }
 
+  Future<(int, String, FsspecObjectMetadata)?> _readVersion(
+    String artifactPath,
+    int? version,
+  ) async {
+    final int resolvedVersion;
+    if (version == null) {
+      final List<int> versions = await _versionsUnder(artifactPath);
+      if (versions.isEmpty) {
+        return null;
+      }
+      resolvedVersion = versions.last;
+    } else if (version < 0) {
+      return null;
+    } else {
+      resolvedVersion = version;
+    }
+    final String key = '$artifactPath/$resolvedVersion';
+    final FsspecObjectMetadata? metadata = await _backend.readMetadata(key);
+    if (metadata == null) {
+      return null;
+    }
+    return (resolvedVersion, key, metadata);
+  }
+
   @override
   Future<ArtifactVersion?> getArtifactVersion({
     required String appName,
@@ -2026,26 +2047,15 @@ class FsspecArtifactService extends BaseArtifactService {
       sessionId,
       filename,
     );
-    int resolvedVersion;
-    if (version == null) {
-      final List<int> versions = await _versionsUnder(artifactPath);
-      if (versions.isEmpty) {
-        return null;
-      }
-      resolvedVersion = versions.last;
-    } else if (version < 0) {
-      return null;
-    } else {
-      resolvedVersion = version;
-    }
-    final String key = '$artifactPath/$resolvedVersion';
-
-    final FsspecObjectMetadata? objectMetadata = await _backend.readMetadata(
-      key,
+    final (int, String, FsspecObjectMetadata)? entry = await _readVersion(
+      artifactPath,
+      version,
     );
-    if (objectMetadata == null) {
+    if (entry == null) {
       return null;
     }
+    final (int resolvedVersion, String key, FsspecObjectMetadata objectMetadata) =
+        entry;
     return _buildArtifactVersion(
       resolvedVersion,
       key,
@@ -2053,4 +2063,171 @@ class FsspecArtifactService extends BaseArtifactService {
       objectMetadata,
     );
   }
+
+  /// Returns a browser URL for an artifact that needs the viewer's sign-in.
+  ///
+  /// Only supported on `gs://`; other backends throw [UnsupportedError].
+  /// Returns `null` if the artifact or version does not exist or refers to an
+  /// external `file_data` URI.
+  Future<String?> getAuthenticatedUrl({
+    required String appName,
+    required String userId,
+    required String filename,
+    String? sessionId,
+    int? version,
+  }) async {
+    final String? urlBase = _backend.authenticatedUrlBase;
+    if (urlBase == null) {
+      final List<String> protocols = _fsProtocols(fs);
+      final String proto = protocols.isEmpty ? 'file' : protocols.first;
+      throw UnsupportedError(
+        'getAuthenticatedUrl is only supported on gs://, not $proto://. '
+        'Use getSignedUrl instead.',
+      );
+    }
+    final String? key = await _resolveUrlKey(
+      appName,
+      userId,
+      sessionId,
+      filename,
+      version,
+    );
+    if (key == null) {
+      return null;
+    }
+    final String encoded = key
+        .split('/')
+        .map(Uri.encodeComponent)
+        .join('/');
+    return '$urlBase$encoded';
+  }
+
+  /// Returns a time-limited signed URL for an artifact on GCS, S3, or Azure.
+  ///
+  /// [expiration] accepts `Duration`, `DateTime`, `int` (Unix timestamp or
+  /// duration in seconds when [signingVersion] is `'v4'`), or `null` (1 hour).
+  Future<String?> getSignedUrl({
+    required String appName,
+    required String userId,
+    required String filename,
+    String? sessionId,
+    int? version,
+    Object? expiration,
+    String method = 'GET',
+    String? signingVersion,
+    Map<String, Object?> options = const <String, Object?>{},
+  }) async {
+    if (!_backend.signsUrls) {
+      final List<String> protocols = _fsProtocols(fs);
+      final String proto = protocols.isEmpty ? 'file' : protocols.first;
+      throw UnsupportedError(
+        'getSignedUrl is only supported on gs://, s3:// and abfs://, '
+        'not $proto://.',
+      );
+    }
+    _backend.checkSignedUrlOptions(method, signingVersion);
+    final int expirationSeconds = _expirationSeconds(
+      expiration,
+      signingVersion,
+      clock: _clock,
+    );
+    final String? key = await _resolveUrlKey(
+      appName,
+      userId,
+      sessionId,
+      filename,
+      version,
+    );
+    if (key == null) {
+      return null;
+    }
+    return await _backend.signUrl(
+      key,
+      expirationSeconds: expirationSeconds,
+      method: method,
+      signingVersion: signingVersion,
+      options: options,
+    );
+  }
+
+  Future<String?> _resolveUrlKey(
+    String appName,
+    String userId,
+    String? sessionId,
+    String filename,
+    int? version, {
+    int maxDepth = _maxArtifactReferenceDepth,
+  }) async {
+    final String artifactPath = _artifactPath(
+      appName,
+      userId,
+      sessionId,
+      filename,
+    );
+    final (int, String, FsspecObjectMetadata)? entry = await _readVersion(
+      artifactPath,
+      version,
+    );
+    if (entry == null) {
+      return null;
+    }
+    final (int _, String key, FsspecObjectMetadata metadata) = entry;
+    final String? fileUri = metadata.fileUri;
+    if (fileUri == null || fileUri.isEmpty) {
+      return key;
+    }
+    if (!fileUri.startsWith('artifact://')) {
+      return null;
+    }
+    final _ParsedArtifactUri parsed = _resolveArtifactReference(
+      fileUri: fileUri,
+      appName: appName,
+      userId: userId,
+      sessionId: sessionId,
+      remainingDepth: maxDepth,
+    );
+    return _resolveUrlKey(
+      parsed.appName,
+      parsed.userId,
+      parsed.sessionId,
+      parsed.filename,
+      parsed.version,
+      maxDepth: maxDepth - 1,
+    );
+  }
+}
+
+int _expirationSeconds(
+  Object? expiration,
+  String? signingVersion, {
+  double Function()? clock,
+}) {
+  final Object resolved = expiration ?? const Duration(hours: 1);
+  final double nowSec =
+      (clock ?? (() => DateTime.now().millisecondsSinceEpoch / 1000.0))();
+  final int seconds;
+  if (resolved is Duration) {
+    seconds = resolved.inSeconds;
+  } else if (resolved is DateTime) {
+    seconds =
+        (resolved.toUtc().millisecondsSinceEpoch / 1000.0 - nowSec).floor();
+  } else if (resolved is int) {
+    if (signingVersion == 'v4') {
+      seconds = resolved;
+    } else {
+      seconds = (resolved - nowSec).floor();
+    }
+  } else {
+    throw ArgumentError(
+      'expiration must be a DateTime, Duration, or int, '
+      'not ${resolved.runtimeType}.',
+    );
+  }
+  if (seconds <= 0) {
+    throw ArgumentError(
+      'expiration $expiration is not in the future. An int is a Unix '
+      "timestamp unless signingVersion is 'v4'. Pass a Duration for a duration.",
+    );
+  }
+  return seconds;
 }

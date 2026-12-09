@@ -375,6 +375,44 @@ abstract class FsspecBackendAdapter {
   /// Whether [createObject] persists content type and custom object metadata.
   bool get storesCustomMetadata => false;
 
+  /// Base browser URL that opens an object for a signed-in viewer, or `null`
+  /// when the backend has no authenticated browser URL.
+  String? get authenticatedUrlBase => null;
+
+  /// Whether [signUrl] can create signed URLs using `fs.sign`.
+  bool get signsUrls => false;
+
+  /// Validates signed URL [method] and [signingVersion] for this backend.
+  void checkSignedUrlOptions(String method, String? signingVersion) {
+    final List<String> protocols = _adapterFsProtocols(fs);
+    final String store = protocols.isEmpty ? 'file' : protocols.first;
+    if (method.toUpperCase() != 'GET') {
+      throw ArgumentError(
+        "Signed URLs on $store:// only allow method 'GET', not '$method'.",
+      );
+    }
+    if (signingVersion != null) {
+      throw ArgumentError(
+        'Signed URLs on $store:// do not take a signingVersion.',
+      );
+    }
+  }
+
+  /// Returns a signed URL granting access to [key] for [expirationSeconds].
+  Future<String> signUrl(
+    String key, {
+    required int expirationSeconds,
+    required String method,
+    String? signingVersion,
+    Map<String, Object?> options = const <String, Object?>{},
+  }) async {
+    return await fs.sign(
+      key,
+      expiration: expirationSeconds,
+      options: options,
+    );
+  }
+
   /// Returns the backend adapter matching [fs]'s protocol.
   static FsspecBackendAdapter forFilesystem(
     FilesystemProtocol fs, {
@@ -477,6 +515,35 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
 
   @override
   bool get storesCustomMetadata => true;
+
+  @override
+  String? get authenticatedUrlBase => 'https://storage.cloud.google.com/';
+
+  @override
+  bool get signsUrls => true;
+
+  @override
+  void checkSignedUrlOptions(String method, String? signingVersion) {}
+
+  @override
+  Future<String> signUrl(
+    String key, {
+    required int expirationSeconds,
+    required String method,
+    String? signingVersion,
+    Map<String, Object?> options = const <String, Object?>{},
+  }) async {
+    final Map<String, Object?> merged = <String, Object?>{
+      ...options,
+      'method': method,
+      'version': ?signingVersion,
+    };
+    return await fs.sign(
+      key,
+      expiration: expirationSeconds,
+      options: merged,
+    );
+  }
 
   bool _isRapidBucket(String key) {
     final (String, String, Object?)? parts = fs.splitPath(key);
@@ -599,6 +666,9 @@ class S3BackendAdapter extends FsspecBackendAdapter {
 
   @override
   bool get storesCustomMetadata => true;
+
+  @override
+  bool get signsUrls => true;
 
   FsspecObjectMetadata _buildMetadata(
     Map<String, String> s3Metadata,
@@ -728,6 +798,9 @@ class AzureBackendAdapter extends FsspecBackendAdapter {
 
   @override
   bool get storesCustomMetadata => true;
+
+  @override
+  bool get signsUrls => true;
 
   @override
   Future<FsspecObjectMetadata?> readMetadata(String key) async {

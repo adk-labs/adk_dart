@@ -7,17 +7,32 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../types/content.dart';
+import '../../utils/env_utils.dart';
+import '../../utils/gcp_metadata.dart';
 import '../../utils/google_client_headers.dart';
 import '../../utils/platform_io/file_io.dart';
 import '../../utils/system_environment/system_environment.dart';
+import '_vertex_credentials.dart';
 import 'base_classifier.dart';
 import 'types.dart';
+import 'vertex_decisions_credentials.dart';
 
 const String _defaultBaseUrl = 'https://generativelanguage.googleapis.com';
 const String _defaultMtlsBaseUrl =
     'https://generativelanguage.mtls.googleapis.com';
+const String _defaultVertexModel = 'gemini-decision-exp';
 const List<String> _apiKeyEnvs = <String>['GOOGLE_API_KEY', 'GEMINI_API_KEY'];
+const String _geminiApiVersion = 'v1beta';
+const String _vertexApiVersion = 'v1beta1';
 const String _decisionsPath = '/v1beta/decisions';
+const String _projectEnv = 'GOOGLE_CLOUD_PROJECT';
+const String _vertexDefaultLocation = 'global';
+const Set<String> _vertexMultiRegions = <String>{'us', 'eu'};
+const List<String> _vertexScopes = <String>[
+  'https://www.googleapis.com/auth/cloud-platform',
+];
+final RegExp _urlSegmentPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+final RegExp _projectIdPattern = RegExp(r'^[A-Za-z0-9._:-]+$');
 // A classifier usually runs in the path of a turn, so it gives up sooner than
 // a general-purpose HTTP client default would suggest.
 const double _defaultTimeoutSeconds = 30.0;
@@ -155,7 +170,7 @@ final class _DecisionsApiResponse {
       }
     }
     Map<String, Object?>? promptFeedback;
-    final Object? rawFeedback = raw['prompt_feedback'];
+    final Object? rawFeedback = raw['prompt_feedback'] ?? raw['promptFeedback'];
     if (rawFeedback is Map) {
       promptFeedback = <String, Object?>{
         for (final MapEntry<Object?, Object?> entry in rawFeedback.entries)
@@ -166,6 +181,13 @@ final class _DecisionsApiResponse {
       answers: parsedAnswers,
       promptFeedback: promptFeedback,
     );
+  }
+
+  bool get isBlocked {
+    final Map<String, Object?> feedback =
+        promptFeedback ?? const <String, Object?>{};
+    final Object? reason = feedback['block_reason'] ?? feedback['blockReason'];
+    return reason != null && reason != false && reason != '';
   }
 }
 
@@ -407,6 +429,9 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Default Decisions API model name.
   static const String defaultModel = 'gemini-decision-1';
 
+  /// Default Vertex AI Decisions API model name.
+  static const String defaultVertexModel = _defaultVertexModel;
+
   /// Default Gemini Developer API base URL.
   static const String defaultBaseUrl = _defaultBaseUrl;
 
@@ -420,22 +445,15 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   static const double defaultTimeoutSeconds = _defaultTimeoutSeconds;
 
   /// Creates a [GeminiDecisionsClassifier].
-  ///
-  /// - [model]: The Decisions model. Defaults to [defaultModel].
-  /// - [apiKey]: The Gemini API key. Defaults to `GOOGLE_API_KEY`, then
-  ///   `GEMINI_API_KEY` from the environment.
-  /// - [baseUrl]: Optional API base URL override. Defaults to [defaultBaseUrl].
-  /// - [timeout]: Seconds to wait for each request. Defaults to
-  ///   [defaultTimeoutSeconds] (30 seconds).
-  /// - [httpClient]: Optional [http.Client] to send requests with (for example,
-  ///   a client configured with a proxy or a mock client in tests).
-  /// - [httpClientFactory]: Optional factory used to create the reused default
-  ///   [http.Client] when [httpClient] is not provided.
-  /// - [environment]: Optional environment map override for reading API keys
-  ///   and tracking headers.
   GeminiDecisionsClassifier({
-    super.model = defaultModel,
+    String? model,
     this.apiKey,
+    this.vertexai,
+    this.project,
+    this.location,
+    this.apiVersion,
+    this.credentials,
+    this.credentialsProvider,
     this.baseUrl,
     this.timeout,
     this.securityContext,
@@ -445,9 +463,11 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     http.Client? httpClient,
     http.Client Function()? httpClientFactory,
     Map<String, String>? environment,
-  }) : _httpClient = httpClient,
+  }) : _explicitModel = model != null,
+       _httpClient = httpClient,
        _httpClientFactory = httpClientFactory,
-       _environment = environment {
+       _environment = environment,
+       super(model: model ?? defaultModel) {
     if (timeout != null &&
         (timeout! <= 0 || timeout!.isNaN || timeout!.isInfinite)) {
       throw ArgumentError.value(
@@ -456,12 +476,51 @@ class GeminiDecisionsClassifier extends BaseClassifier {
         'timeout must be a finite number greater than 0.',
       );
     }
+    if (location != null && !_urlSegmentPattern.hasMatch(location!)) {
+      throw ArgumentError.value(
+        location,
+        'location',
+        "'$location' is not a Google Cloud location.",
+      );
+    }
+    if (apiVersion != null && !_urlSegmentPattern.hasMatch(apiVersion!)) {
+      throw ArgumentError.value(
+        apiVersion,
+        'apiVersion',
+        "'$apiVersion' is not an API version.",
+      );
+    }
+    if (project != null) {
+      _checkProject(project!);
+    }
+    _checkBackendOptions(vertexai: vertexai);
   }
+
+  final bool _explicitModel;
 
   /// The API key. Defaults to `GOOGLE_API_KEY`, then `GEMINI_API_KEY`.
   final String? apiKey;
 
-  /// The API base URL. Defaults to [defaultBaseUrl].
+  /// Whether to use the Vertex AI Decisions endpoint instead of Gemini
+  /// Developer API. Auto-detected when `null`.
+  final bool? vertexai;
+
+  /// Google Cloud project ID when using Vertex AI.
+  final String? project;
+
+  /// Google Cloud location when using Vertex AI (defaults to `'global'`).
+  final String? location;
+
+  /// Optional API version override (`'v1beta'` for Gemini, `'v1beta1'` for Vertex AI).
+  final String? apiVersion;
+
+  /// Explicit OAuth credentials for Vertex AI requests.
+  final VertexDecisionsCredentials? credentials;
+
+  /// Callback providing/refreshing OAuth credentials for Vertex AI requests.
+  final VertexDecisionsCredentialsProvider? credentialsProvider;
+
+  /// The API base URL. Defaults to [defaultBaseUrl] or Vertex AI regional URL.
   final String? baseUrl;
 
   /// Seconds to wait for each request. Defaults to [defaultTimeoutSeconds].
@@ -483,9 +542,233 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   final http.Client Function()? _httpClientFactory;
   final Map<String, String>? _environment;
   http.Client? _defaultHttpClient;
+  VertexDecisionsCredentials? _cachedAdc;
+  String? _cachedAdcProject;
+  Future<VertexDecisionsCredentials>? _inflightAdc;
 
   @override
   String get clientLabelKind => 'gemini';
+
+  static String _checkProject(String project) {
+    if (!_projectIdPattern.hasMatch(project) ||
+        project == '.' ||
+        project == '..') {
+      throw ArgumentError.value(
+        project,
+        'project',
+        "'$project' is not a Google Cloud project ID.",
+      );
+    }
+    return project;
+  }
+
+  void _checkBackendOptions({required bool? vertexai}) {
+    if (vertexai == true && apiKey != null && apiKey!.isNotEmpty) {
+      throw ArgumentError(
+        'apiKey cannot be set when vertexai=true. Remove apiKey to use '
+        'Vertex AI, or set vertexai=false to use the Gemini Developer API.',
+      );
+    }
+    if (vertexai == false) {
+      final List<String> vertexOnly = <String>[
+        if (project != null) 'project',
+        if (location != null) 'location',
+        if (credentials != null || credentialsProvider != null) 'credentials',
+      ];
+      if (vertexOnly.isNotEmpty) {
+        throw ArgumentError(
+          '${vertexOnly.join(', ')} can only be used with vertexai=true.',
+        );
+      }
+    }
+  }
+
+  String? _resolvedApiKey(Map<String, String> env) {
+    if (apiKey != null && apiKey!.isNotEmpty) {
+      return apiKey;
+    }
+    for (final String name in _apiKeyEnvs) {
+      final String? value = env[name];
+      if (value != null && value.isNotEmpty) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  bool _useVertexAi(Map<String, String> env) {
+    if (vertexai != null) {
+      _checkBackendOptions(vertexai: vertexai);
+      return vertexai!;
+    }
+    final bool resolved =
+        _resolvedApiKey(env) == null &&
+        isEnterpriseModeEnabled(environment: env);
+    _checkBackendOptions(vertexai: resolved);
+    return resolved;
+  }
+
+  String _resolvedModel({required bool vertexai}) {
+    if (_explicitModel || model != defaultModel) {
+      return model;
+    }
+    return vertexai ? defaultVertexModel : model;
+  }
+
+  String _vertexBaseUrl(String loc) {
+    if (loc == 'global') {
+      return 'https://aiplatform.googleapis.com';
+    }
+    if (_vertexMultiRegions.contains(loc)) {
+      return 'https://aiplatform.$loc.rep.googleapis.com';
+    }
+    return 'https://$loc-aiplatform.googleapis.com';
+  }
+
+  String _effectiveBaseUrl(Map<String, String> env, {required bool vertexai}) {
+    if (baseUrl != null) {
+      return baseUrl!;
+    }
+    if (vertexai) {
+      return _vertexBaseUrl(location ?? _vertexDefaultLocation);
+    }
+    return _shouldUseMtlsEndpoint(env) ? _defaultMtlsBaseUrl : _defaultBaseUrl;
+  }
+
+  Uri _buildRequestUrl({required String effectiveBase, String? vertexProject}) {
+    final String trimmed = effectiveBase.endsWith('/')
+        ? effectiveBase.replaceFirst(RegExp(r'/+$'), '')
+        : effectiveBase;
+    final String path;
+    if (vertexProject == null) {
+      path = '/${apiVersion ?? _geminiApiVersion}/decisions';
+    } else {
+      final String loc = location ?? _vertexDefaultLocation;
+      path =
+          '/${apiVersion ?? _vertexApiVersion}/projects/$vertexProject'
+          '/locations/$loc/decisions';
+    }
+    return Uri.parse('$trimmed$path');
+  }
+
+  bool _isGoogleHttpsUrl(String url) {
+    final Uri? parsed = Uri.tryParse(url);
+    return parsed != null &&
+        parsed.scheme.toLowerCase() == 'https' &&
+        isGoogleApisUrl(url);
+  }
+
+  Future<(VertexDecisionsCredentials, String?)> _resolveVertexCredentials(
+    Map<String, String> env,
+  ) async {
+    if (credentials != null && credentials!.isValid) {
+      return (credentials!, credentials!.projectId);
+    }
+    if (credentialsProvider != null) {
+      final VertexDecisionsCredentials provided = await credentialsProvider!();
+      return (provided, provided.projectId);
+    }
+    if (_cachedAdc != null && _cachedAdc!.isValid) {
+      return (_cachedAdc!, _cachedAdcProject);
+    }
+    _inflightAdc ??= loadDefaultVertexDecisionsCredentials(
+      scopes: _vertexScopes,
+      environment: env,
+    );
+    try {
+      final VertexDecisionsCredentials loaded = await _inflightAdc!;
+      _cachedAdc = loaded;
+      _cachedAdcProject = loaded.projectId;
+      return (loaded, _cachedAdcProject);
+    } finally {
+      _inflightAdc = null;
+    }
+  }
+
+  Future<String> _resolveVertexProject(
+    Map<String, String> env,
+    String? credentialsProject,
+  ) async {
+    String? resolved = project ?? env[_projectEnv] ?? credentialsProject;
+    if (resolved == null || resolved.isEmpty) {
+      resolved = await getProjectIdFromMetadata();
+    }
+    if (resolved == null || resolved.isEmpty) {
+      throw ArgumentError(
+        'GeminiDecisionsClassifier needs a Google Cloud project on Vertex AI. '
+        'Set GOOGLE_CLOUD_PROJECT or pass project.',
+      );
+    }
+    return _checkProject(resolved);
+  }
+
+  Future<(Map<String, String>, String)> _vertexHeaders(
+    Map<String, String> env, {
+    required String effectiveBase,
+    required bool toGoogle,
+  }) async {
+    if (credentials == null && credentialsProvider == null && !toGoogle) {
+      throw ArgumentError(
+        'GeminiDecisionsClassifier only sends Application Default Credentials '
+        'to https://*.googleapis.com hosts, not to $effectiveBase. Pass '
+        'credentials to call another host.',
+      );
+    }
+    final (VertexDecisionsCredentials creds, String? credsProject) =
+        await _resolveVertexCredentials(env);
+    if (creds.token.isEmpty) {
+      throw StateError(
+        'The Vertex AI credentials of GeminiDecisionsClassifier have no '
+        'access token.',
+      );
+    }
+    final String resolvedProject = await _resolveVertexProject(
+      env,
+      credsProject,
+    );
+    final Map<String, String> headers = <String, String>{
+      'content-type': 'application/json',
+      'authorization': 'Bearer ${creds.token}',
+      ...getTrackingHeaders(excludeRuntimeTag: !toGoogle, environment: env),
+      if (creds.quotaProjectId != null && creds.quotaProjectId!.isNotEmpty)
+        'x-goog-user-project': creds.quotaProjectId!,
+    };
+    return (headers, resolvedProject);
+  }
+
+  Map<String, String> _geminiHeaders(
+    Map<String, String> env, {
+    required bool toGoogle,
+  }) {
+    final String? resolvedKey = _resolvedApiKey(env);
+    if (resolvedKey == null || resolvedKey.isEmpty) {
+      throw ArgumentError(
+        'GeminiDecisionsClassifier needs an API key. Set GOOGLE_API_KEY or '
+        'pass apiKey.',
+      );
+    }
+    return <String, String>{
+      'content-type': 'application/json',
+      'x-goog-api-key': resolvedKey,
+      ...getTrackingHeaders(excludeRuntimeTag: !toGoogle, environment: env),
+    };
+  }
+
+  Future<http.Response> _postNoRedirect(
+    http.Client client,
+    Uri uri,
+    String bodyJson,
+    Map<String, String> headers,
+  ) async {
+    final http.Request request = http.Request('POST', uri)
+      ..followRedirects = false
+      ..headers.addAll(headers)
+      ..body = bodyJson;
+    final http.StreamedResponse streamed = await client
+        .send(request)
+        .timeout(_requestTimeout);
+    return http.Response.fromStream(streamed);
+  }
 
   bool _hasMtlsConfig() {
     return hasMtlsConfig(
@@ -531,42 +814,6 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     );
   }
 
-  Uri _buildUrl() {
-    final Map<String, String> env = _environment ?? readSystemEnvironment();
-    final String rawBase =
-        baseUrl ??
-        (_shouldUseMtlsEndpoint(env) ? _defaultMtlsBaseUrl : _defaultBaseUrl);
-    final String trimmed = rawBase.endsWith('/')
-        ? rawBase.replaceFirst(RegExp(r'/+$'), '')
-        : rawBase;
-    return Uri.parse('$trimmed$_decisionsPath');
-  }
-
-  Map<String, String> _headers() {
-    final Map<String, String> env = _environment ?? readSystemEnvironment();
-    String? resolvedKey = apiKey;
-    if (resolvedKey == null || resolvedKey.isEmpty) {
-      for (final String name in _apiKeyEnvs) {
-        final String? value = env[name];
-        if (value != null && value.isNotEmpty) {
-          resolvedKey = value;
-          break;
-        }
-      }
-    }
-    if (resolvedKey == null || resolvedKey.isEmpty) {
-      throw ArgumentError(
-        'GeminiDecisionsClassifier needs an API key. Set GOOGLE_API_KEY or '
-        'pass apiKey.',
-      );
-    }
-    return <String, String>{
-      'content-type': 'application/json',
-      'x-goog-api-key': resolvedKey,
-      ...getTrackingHeaders(environment: env),
-    };
-  }
-
   Duration get _requestTimeout {
     final double seconds = timeout ?? _defaultTimeoutSeconds;
     return Duration(microseconds: (seconds * 1000000).round());
@@ -608,8 +855,10 @@ class GeminiDecisionsClassifier extends BaseClassifier {
         );
       }
 
+      final Map<String, String> env = _environment ?? readSystemEnvironment();
+      final bool useVertex = _useVertexAi(env);
       final Map<String, Object?> body = <String, Object?>{
-        'model': model,
+        'model': _resolvedModel(vertexai: useVertex),
         'input': _inputToJson(input),
         'questions': <String, Object?>{
           for (final MapEntry<String, ClassifierQuestion> entry
@@ -617,12 +866,34 @@ class GeminiDecisionsClassifier extends BaseClassifier {
             entry.key: _questionToJson(entry.key, entry.value),
         },
       };
-      final Map<String, String> headers = _headers();
+      final String effectiveBase = _effectiveBaseUrl(env, vertexai: useVertex);
+      final bool toGoogle = _isGoogleHttpsUrl(effectiveBase);
+      final Map<String, String> headers;
+      final String? vertexProject;
+      if (useVertex) {
+        final (Map<String, String> vHeaders, String vProject) =
+            await _vertexHeaders(
+              env,
+              effectiveBase: effectiveBase,
+              toGoogle: toGoogle,
+            );
+        headers = vHeaders;
+        vertexProject = vProject;
+      } else {
+        headers = _geminiHeaders(env, toGoogle: toGoogle);
+        vertexProject = null;
+      }
       final http.Client client = _getClient();
-      final Uri uri = _buildUrl();
-      final http.Response response = await client
-          .post(uri, headers: headers, body: jsonEncode(body))
-          .timeout(_requestTimeout);
+      final Uri uri = _buildRequestUrl(
+        effectiveBase: effectiveBase,
+        vertexProject: vertexProject,
+      );
+      final http.Response response = await _postNoRedirect(
+        client,
+        uri,
+        jsonEncode(body),
+        headers,
+      );
 
       if (_isBlocked(response)) {
         return ClassifierResponse(
@@ -645,8 +916,7 @@ class GeminiDecisionsClassifier extends BaseClassifier {
       final _DecisionsApiResponse data = _DecisionsApiResponse.fromJson(
         decoded,
       );
-      final Object? blockReason = data.promptFeedback?['block_reason'];
-      if (blockReason != null && blockReason != false && blockReason != '') {
+      if (data.isBlocked) {
         return ClassifierResponse(
           answers: <String, ClassifierAnswer>{
             for (final String name in questions.keys) name: RefusalAnswer(),
