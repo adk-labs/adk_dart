@@ -353,10 +353,17 @@ String _formatSortedNames(Iterable<String> names) {
   final List<Object?> rawSubs = rawSubsObj is List
       ? rawSubsObj
       : const <Object?>[];
-  final Map<String, BaseAgent> subChildren = <String, BaseAgent>{
-    for (final Object? child in rawSubs)
-      if (child is BaseAgent) child.name: child,
-  };
+  final Map<String, BaseAgent> subChildren = <String, BaseAgent>{};
+  final Set<String> dupSubNames = <String>{};
+  for (final Object? child in rawSubs) {
+    if (child is BaseAgent) {
+      if (subChildren.containsKey(child.name)) {
+        dupSubNames.add(child.name);
+      } else {
+        subChildren[child.name] = child;
+      }
+    }
+  }
   final Set<BaseAgent> subIds = Set<BaseAgent>.identity()
     ..addAll(subChildren.values);
 
@@ -370,11 +377,16 @@ String _formatSortedNames(Iterable<String> names) {
       ? (Set<Object>.identity()..addAll(agent.constructedModeTools))
       : Set<Object>.identity();
   final Map<String, BaseAgent> toolChildren = <String, BaseAgent>{};
+  final Set<String> dupToolNames = <String>{};
   for (final Object? tool in rawTools) {
     if (tool is AgentTool &&
         !subIds.contains(tool.agent) &&
         !constructedModeToolIds.contains(tool)) {
-      toolChildren[tool.agent.name] = tool.agent;
+      if (toolChildren.containsKey(tool.agent.name)) {
+        dupToolNames.add(tool.agent.name);
+      } else {
+        toolChildren[tool.agent.name] = tool.agent;
+      }
     }
   }
 
@@ -389,6 +401,12 @@ String _formatSortedNames(Iterable<String> names) {
       final (String childName, String _, String rest) = _partitionDotted(
         key.substring('sub_agents.'.length),
       );
+      if (dupSubNames.contains(childName)) {
+        throw ArgumentError(
+          "Parameter '$key': agent '${agent.name}' has multiple sub-agents "
+          "named '$childName'; sub-agent names must be unique.",
+        );
+      }
       if (!subChildren.containsKey(childName)) {
         throw ArgumentError(
           "Parameter '$key': agent '${agent.name}' has no sub-agent named "
@@ -405,6 +423,12 @@ String _formatSortedNames(Iterable<String> names) {
       final (String childName, String _, String rest) = _partitionDotted(
         key.substring('tools.'.length),
       );
+      if (dupToolNames.contains(childName)) {
+        throw ArgumentError(
+          "Parameter '$key': agent '${agent.name}' has multiple AgentTool "
+          "agents named '$childName'; AgentTool agent names must be unique.",
+        );
+      }
       if (!toolChildren.containsKey(childName)) {
         final String hint =
             subChildren.containsKey(childName) && rest.isNotEmpty
@@ -1358,10 +1382,9 @@ Map<String, Object?> _resolveAndMergeConfigUpdates({
       );
       resolved[key] = _asStringMap(merged, 'labels');
     } else if (key == 'thinkingConfig') {
-      Object? current = mergeWithCurrent ? base?.thinkingConfig : null;
-      if (current == null && mergeWithCurrent) {
-        current = plannerThinkingConfig;
-      }
+      Object? current = mergeWithCurrent
+          ? (plannerThinkingConfig ?? base?.thinkingConfig)
+          : null;
       if (current is Map && value is Map) {
         final Map<String, Object?> normalizedCurrent = <String, Object?>{
           for (final MapEntry<Object?, Object?> item in current.entries)
@@ -1531,7 +1554,8 @@ void _applyGenerateContentConfig(
   }
 
   final Object? planner = agent.planner;
-  final Object? plannerThinking = planner is BuiltInPlanner
+  final Object? plannerThinking =
+      !updateDict.containsKey('planner') && planner is BuiltInPlanner
       ? planner.thinkingConfig
       : null;
   final Map<String, Object?> expanded = _expandDottedMapping(dotted);
@@ -1595,13 +1619,6 @@ AgentTool _copyAgentTool(AgentTool tool, BaseAgent clonedAgent) {
   return copied;
 }
 
-AgentTool _cloneAgentTool(AgentTool tool, Map<String, Object?> params) {
-  final BaseAgent clonedChild = cloneAgentWithParams(tool.agent, params);
-  // AgentTool runs its agent as a separate root, so it must have no parent.
-  clonedChild.parentAgent = null;
-  return _copyAgentTool(tool, clonedChild);
-}
-
 BaseLlm _cloneBaseLlmIfSupported(BaseLlm model) {
   try {
     final dynamic dynamicModel = model;
@@ -1620,85 +1637,147 @@ BaseAgent cloneAgentWithParams(
   BaseAgent agent,
   Map<String, Object?> flatParams,
 ) {
-  final (
-    Map<String, Object?> updateDict,
-    _ChildParams subParams,
-    _ChildParams toolParams,
-  ) = _partitionAgentParams(agent, flatParams);
+  final Map<BaseAgent, BaseAgent> memo = Map<BaseAgent, BaseAgent>.identity();
+  final Set<BaseAgent> inProgress = Set<BaseAgent>.identity();
+  final Map<BaseAgent, BaseAgent> subAgentOwners =
+      Map<BaseAgent, BaseAgent>.identity();
 
-  if (agent is LlmAgent) {
-    final Object? rawModel = updateDict.containsKey('model')
-        ? updateDict['model']
-        : agent.model;
-    if (rawModel is BaseLlm) {
-      updateDict['model'] = _cloneBaseLlmIfSupported(rawModel);
-    }
-  }
+  return _cloneAgentWithMemo(
+    agent,
+    flatParams,
+    memo,
+    inProgress,
+    subAgentOwners,
+  );
+}
 
-  // Clone children even when `subAgents` itself is swept: cloning re-parents
-  // them, which must never touch the caller's agents or another candidate's.
-  final List<BaseAgent> subAgents = updateDict.containsKey('subAgents')
-      ? (updateDict['subAgents'] as List<BaseAgent>)
-      : agent.subAgents;
-  final Map<BaseAgent, BaseAgent> clonedSubs = Map<BaseAgent, BaseAgent>.identity();
-  if (subAgents.isNotEmpty) {
-    final List<BaseAgent> clonedList = <BaseAgent>[
-      for (final BaseAgent child in subAgents)
-        cloneAgentWithParams(
-          child,
-          subParams[child.name] ?? const <String, Object?>{},
-        ),
-    ];
-    updateDict['subAgents'] = clonedList;
-    for (int i = 0; i < subAgents.length; i += 1) {
-      clonedSubs[subAgents[i]] = clonedList[i];
-    }
-  }
-
-  if (agent is LlmAgent) {
-    final List<Object> tools = updateDict.containsKey('tools')
-        ? (updateDict['tools'] as List<Object>)
-        : agent.tools;
-    final bool hasCustomAgentTool = tools.any(
-      (Object tool) =>
-          tool is AgentTool &&
-          !(clonedSubs.containsKey(tool.agent) && _isAutoBuiltModeTool(tool)),
-    );
-    if (hasCustomAgentTool) {
-      final List<Object> newTools = <Object>[];
-      for (final Object tool in tools) {
-        if (tool is! AgentTool) {
-          newTools.add(tool);
-        } else if (clonedSubs.containsKey(tool.agent)) {
-          if (_isAutoBuiltModeTool(tool)) {
-            // Keep auto-built mode tool reference so LlmAgent.clone strips it
-            // via _constructedModeTools and rebuilds it for the cloned child.
-            newTools.add(tool);
-          } else {
-            newTools.add(_copyAgentTool(tool, clonedSubs[tool.agent]!));
-          }
-        } else {
-          newTools.add(
-            _cloneAgentTool(
-              tool,
-              toolParams[tool.agent.name] ?? const <String, Object?>{},
-            ),
-          );
-        }
-      }
-      updateDict['tools'] = newTools;
-    }
-
-    _applyGenerateContentConfig(agent, updateDict);
-    final Object? planner = updateDict.containsKey('planner')
-        ? updateDict['planner']
-        : agent.planner;
-    if (planner is BuiltInPlanner) {
-      updateDict['planner'] = BuiltInPlanner(
-        thinkingConfig: _deepCopyValue(planner.thinkingConfig)!,
+BaseAgent _cloneAgentWithMemo(
+  BaseAgent agent,
+  Map<String, Object?> flatParams,
+  Map<BaseAgent, BaseAgent> memo,
+  Set<BaseAgent> inProgress,
+  Map<BaseAgent, BaseAgent> subAgentOwners,
+) {
+  final BaseAgent? existing = memo[agent];
+  if (existing != null) {
+    if (flatParams.isNotEmpty) {
+      throw ArgumentError(
+        "Shared agent '${agent.name}' cannot receive conflicting overrides "
+        'along multiple paths: ${flatParams.keys.toList()}.',
       );
     }
+    return existing;
   }
+  if (inProgress.contains(agent)) {
+    throw ArgumentError(
+      "Cycle detected while cloning agent '${agent.name}'; circular "
+      'sub_agents/AgentTool references cannot be cloned.',
+    );
+  }
+  inProgress.add(agent);
+  try {
+    final (
+      Map<String, Object?> updateDict,
+      _ChildParams subParams,
+      _ChildParams toolParams,
+    ) = _partitionAgentParams(agent, flatParams);
 
-  return agent.clone(update: updateDict);
+    if (agent is LlmAgent) {
+      final Object? rawModel = updateDict.containsKey('model')
+          ? updateDict['model']
+          : agent.model;
+      if (rawModel is BaseLlm) {
+        updateDict['model'] = _cloneBaseLlmIfSupported(rawModel);
+      }
+    }
+
+    // Clone children even when `subAgents` itself is swept: cloning re-parents
+    // them, which must never touch the caller's agents or another candidate's.
+    final List<BaseAgent> subAgents = updateDict.containsKey('subAgents')
+        ? (updateDict['subAgents'] as List<BaseAgent>)
+        : agent.subAgents;
+    final Map<BaseAgent, BaseAgent> clonedSubs =
+        Map<BaseAgent, BaseAgent>.identity();
+    if (subAgents.isNotEmpty) {
+      final List<BaseAgent> clonedList = <BaseAgent>[];
+      for (final BaseAgent child in subAgents) {
+        final BaseAgent? prevOwner = subAgentOwners[child];
+        if (prevOwner != null) {
+          if (identical(prevOwner, agent)) {
+            throw ArgumentError(
+              "Agent '${child.name}' appears multiple times in sub_agents of "
+              "'${agent.name}'; each sub-agent must appear only once.",
+            );
+          }
+          throw ArgumentError(
+            "Agent '${child.name}' appears in sub_agents of both "
+            "'${prevOwner.name}' and '${agent.name}'; each sub-agent must have "
+            'a single parent. Use AgentTool to share an agent across branches.',
+          );
+        }
+        subAgentOwners[child] = agent;
+        final BaseAgent clonedChild = _cloneAgentWithMemo(
+          child,
+          subParams[child.name] ?? const <String, Object?>{},
+          memo,
+          inProgress,
+          subAgentOwners,
+        );
+        clonedList.add(clonedChild);
+        clonedSubs[child] = clonedChild;
+      }
+      updateDict['subAgents'] = clonedList;
+    }
+
+    if (agent is LlmAgent) {
+      final List<Object> tools = updateDict.containsKey('tools')
+          ? (updateDict['tools'] as List<Object>)
+          : agent.tools;
+      final bool hasCustomAgentTool = tools.any(
+        (Object tool) =>
+            tool is AgentTool &&
+            !(clonedSubs.containsKey(tool.agent) && _isAutoBuiltModeTool(tool)),
+      );
+      if (hasCustomAgentTool) {
+        final List<Object> newTools = <Object>[];
+        for (final Object tool in tools) {
+          if (tool is! AgentTool) {
+            newTools.add(tool);
+          } else if (clonedSubs.containsKey(tool.agent)) {
+            if (_isAutoBuiltModeTool(tool)) {
+              newTools.add(tool);
+            } else {
+              newTools.add(_copyAgentTool(tool, clonedSubs[tool.agent]!));
+            }
+          } else {
+            final BaseAgent clonedChild = _cloneAgentWithMemo(
+              tool.agent,
+              toolParams[tool.agent.name] ?? const <String, Object?>{},
+              memo,
+              inProgress,
+              subAgentOwners,
+            );
+            newTools.add(_copyAgentTool(tool, clonedChild));
+          }
+        }
+        updateDict['tools'] = newTools;
+      }
+
+      _applyGenerateContentConfig(agent, updateDict);
+      final Object? planner = updateDict.containsKey('planner')
+          ? updateDict['planner']
+          : agent.planner;
+      if (planner is BuiltInPlanner) {
+        updateDict['planner'] = BuiltInPlanner(
+          thinkingConfig: _deepCopyValue(planner.thinkingConfig)!,
+        );
+      }
+    }
+
+    final BaseAgent cloned = agent.clone(update: updateDict);
+    memo[agent] = cloned;
+    return cloned;
+  } finally {
+    inProgress.remove(agent);
+  }
 }

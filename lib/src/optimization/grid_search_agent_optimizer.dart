@@ -1,8 +1,11 @@
 /// Multi-objective grid search over agent settings.
 library;
 
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart';
 
 import '../agents/base_agent.dart';
 import '../agents/llm_agent.dart';
@@ -153,6 +156,23 @@ class GridSearchAgentWithScores implements ScoredAgentWithScores {
   final Map<String, Object?> metadata;
 }
 
+/// Validated synchronous successive-halving defaults.
+const int _halvingFactor = 2;
+const int _halvingStartCases = 16;
+const int _halvingMinFinalists = 9;
+const int _halvingMinCandidates = _halvingMinFinalists * _halvingFactor;
+const int _halvingMinExamples = 64;
+const int _halvingMaxRecommendedCandidates = 81;
+
+/// Scheduling strategy for [GridSearchAgentOptimizer].
+enum GridSearchScheduler {
+  /// Scores every candidate on every evaluation example.
+  exhaustive,
+
+  /// Filters candidates in synchronous halving rounds starting at 16 examples.
+  successiveHalving,
+}
+
 /// Configuration for [GridSearchAgentOptimizer].
 class GridSearchAgentOptimizerConfig {
   /// Creates a grid search optimizer configuration.
@@ -169,6 +189,8 @@ class GridSearchAgentOptimizerConfig {
     this.qualityMetric,
     this.exampleSet = ExampleSet.train,
     this.maxConcurrentCandidates = 4,
+    this.scheduler = GridSearchScheduler.exhaustive,
+    this.seed = 0,
   }) : paramGrid = _validateAndNormalizeParamGrid(paramGrid) {
     if (minQualityScore != null && !minQualityScore!.isFinite) {
       throw ArgumentError.value(
@@ -199,6 +221,13 @@ class GridSearchAgentOptimizerConfig {
         'max_concurrent_candidates must be >= 1.',
       );
     }
+    if (scheduler == GridSearchScheduler.successiveHalving &&
+        (maxTotalTokens != null || maxLatencySec != null)) {
+      throw ArgumentError(
+        'Token and latency ceilings are only supported with '
+        'scheduler=GridSearchScheduler.exhaustive.',
+      );
+    }
     _validateQualityMetric(qualityMetric);
   }
 
@@ -227,6 +256,12 @@ class GridSearchAgentOptimizerConfig {
 
   /// Maximum number of candidates evaluated concurrently.
   final int maxConcurrentCandidates;
+
+  /// Candidate evaluation scheduler (`exhaustive` or `successiveHalving`).
+  final GridSearchScheduler scheduler;
+
+  /// Seed for the shared eval-case shuffle before round 1 and tie-breaking.
+  final int seed;
 
   static List<Map<String, List<Object?>>> _validateAndNormalizeParamGrid(
     Object paramGrid,
@@ -726,30 +761,28 @@ class GridSearchAgentOptimizer
     }
   }
 
-  _TrialResult _scoreCandidate({
-    required Map<String, Object?> params,
-    required BaseAgent agent,
-    required List<String> exampleIds,
+  int _recordBatchResults({
+    required _CandidateEvalState state,
+    required List<String> batchIds,
     required UnstructuredSamplingResult samplingResult,
   }) {
     final Map<String, double> scoresMap = samplingResult.scores;
     final Map<String, Map<String, Object?>> dataMap =
         samplingResult.data ?? const <String, Map<String, Object?>>{};
-    final Map<String, double> caseScores = <String, double>{};
-    final List<double> latencies = <double>[];
-    final List<_TokenCounts> exampleTokens = <_TokenCounts>[];
-    final Set<String> reportedMetrics = <String>{};
+    final Set<String> requested = batchIds.toSet();
+    final Set<String> returned = <String>{...scoresMap.keys, ...dataMap.keys};
+    final int extraCount = returned.difference(requested).length;
 
-    for (final String exampleId in exampleIds) {
+    for (final String exampleId in batchIds) {
       final _ExampleTelemetry telemetry = _extractExampleTelemetry(
         dataMap[exampleId],
       );
-      reportedMetrics.addAll(telemetry.metricNames);
+      state.reportedMetrics.addAll(telemetry.metricNames);
       if (telemetry.latencySec != null) {
-        latencies.add(telemetry.latencySec!);
+        state.latencies.add(telemetry.latencySec!);
       }
       if (telemetry.tokens != null) {
-        exampleTokens.add(telemetry.tokens!);
+        state.exampleTokens.add(telemetry.tokens!);
       }
       final double? overallScore = telemetry.hasInvocations
           ? _finite(scoresMap[exampleId])
@@ -762,31 +795,54 @@ class GridSearchAgentOptimizer
         ),
       );
       if (quality != null) {
-        caseScores[exampleId] = quality;
+        state.caseScores[exampleId] = quality;
       }
     }
-    _checkQualityMetricReported(reportedMetrics);
+    _checkQualityMetricReported(state.reportedMetrics);
+    state.numExamplesSeen += batchIds.length;
+    return extraCount;
+  }
 
+  _TrialResult _buildTrialResult({
+    required Map<String, Object?> params,
+    required BaseAgent agent,
+    required _CandidateEvalState state,
+  }) {
     final bool allTimed =
-        latencies.length == exampleIds.length && latencies.isNotEmpty;
+        state.latencies.length == state.numExamplesSeen &&
+        state.latencies.isNotEmpty;
     final bool allCounted =
-        exampleTokens.length == exampleIds.length && exampleTokens.isNotEmpty;
+        state.exampleTokens.length == state.numExamplesSeen &&
+        state.exampleTokens.isNotEmpty;
 
     final _TrialResult trial = _TrialResult(
       params: params,
       agent: agent,
-      // Unscored examples count as 0 so every candidate is averaged over the
-      // full example set.
-      qualityScore: _fsum(caseScores.values) / exampleIds.length,
-      evalCaseScores: caseScores,
-      latencySec: allTimed ? _fmean(latencies) : null,
+      qualityScore: _fsum(state.caseScores.values) / state.numExamplesSeen,
+      evalCaseScores: Map<String, double>.from(state.caseScores),
+      latencySec: allTimed ? _fmean(state.latencies) : null,
       tokens: allCounted
-          ? _combineTokenCounts(exampleTokens, combine: _fmean)
+          ? _combineTokenCounts(state.exampleTokens, combine: _fmean)
           : null,
-      numCasesEvaluated: caseScores.length,
+      numCasesEvaluated: state.caseScores.length,
     );
     trial.isFeasible = _isTrialFeasible(trial);
     return trial;
+  }
+
+  _TrialResult _scoreCandidate({
+    required Map<String, Object?> params,
+    required BaseAgent agent,
+    required List<String> exampleIds,
+    required UnstructuredSamplingResult samplingResult,
+  }) {
+    final _CandidateEvalState state = _CandidateEvalState();
+    _recordBatchResults(
+      state: state,
+      batchIds: exampleIds,
+      samplingResult: samplingResult,
+    );
+    return _buildTrialResult(params: params, agent: agent, state: state);
   }
 
   bool _isTrialFeasible(_TrialResult trial) {
@@ -871,56 +927,13 @@ class GridSearchAgentOptimizer
         as Future<UnstructuredSamplingResult>;
   }
 
-  /// Evaluates every grid candidate on the same examples and returns the
-  /// Pareto front across quality, total tokens, and latency.
-  @override
-  Future<OptimizerResult<GridSearchAgentWithScores>> optimize(
-    BaseAgent initialAgent,
-    Sampler<UnstructuredSamplingResult> sampler,
-  ) async {
-    final ExampleSet requestedSet = _config.exampleSet;
-    ExampleSet exampleSet = requestedSet;
-    List<String> rawIds;
-    if (requestedSet == ExampleSet.train) {
-      rawIds = sampler.getTrainExampleIds();
-      if (rawIds.isEmpty) {
-        exampleSet = ExampleSet.validation;
-        rawIds = sampler.getValidationExampleIds();
-      }
-    } else {
-      rawIds = sampler.getValidationExampleIds();
-      if (rawIds.isEmpty) {
-        exampleSet = ExampleSet.train;
-        rawIds = sampler.getTrainExampleIds();
-      }
-    }
-
-    final Set<String> seenIds = <String>{};
-    final List<String> exampleIds = <String>[
-      for (final String id in rawIds)
-        if (seenIds.add(id)) id,
-    ];
-    if (exampleIds.isEmpty) {
-      _emitWarning('Grid search: the sampler has no examples to score.');
-      return OptimizerResult<GridSearchAgentWithScores>(
-        optimizedAgents: const <GridSearchAgentWithScores>[],
-      );
-    }
-    if (exampleSet != requestedSet) {
-      _emitWarning(
-        'Grid search: sampler has no ${requestedSet.name} examples; falling '
-        'back to ${exampleIds.length} ${exampleSet.name} examples.',
-      );
-    }
-
-    final List<Map<String, Object?>> candidates = _expandParamGrid(
-      _config.paramGrid,
-    );
-    final List<BaseAgent> agents = <BaseAgent>[
-      for (final Map<String, Object?> params in candidates)
-        cloneAgentWithParams(initialAgent, params),
-    ];
-
+  Future<List<_TrialResult>> _evaluateExhaustive({
+    required List<Map<String, Object?>> candidates,
+    required List<BaseAgent> agents,
+    required ExampleSet exampleSet,
+    required List<String> exampleIds,
+    required Sampler<UnstructuredSamplingResult> sampler,
+  }) async {
     developer.log(
       'Grid search: evaluating ${candidates.length} candidates on '
       '${exampleIds.length} ${exampleSet.name} examples each.',
@@ -971,16 +984,233 @@ class GridSearchAgentOptimizer
       eagerError: true,
     );
 
-    final List<_TrialResult> trials = <_TrialResult>[
+    return <_TrialResult>[
       for (final _TrialResult? trial in trialSlots) trial!,
     ];
-    _warnAboutMissingData(trials, numExamples: exampleIds.length);
+  }
+
+  Future<List<_TrialResult>> _evaluateSuccessiveHalving({
+    required List<Map<String, Object?>> candidates,
+    required List<BaseAgent> agents,
+    required ExampleSet exampleSet,
+    required List<String> exampleIds,
+    required Sampler<UnstructuredSamplingResult> sampler,
+  }) async {
+    final List<String> orderedIds = List<String>.from(exampleIds)
+      ..shuffle(math.Random(_config.seed));
+    final (List<int> roundSizes, List<int> keepCounts) = _buildHalvingSchedule(
+      numCandidates: candidates.length,
+      numExamples: orderedIds.length,
+    );
+    developer.log(
+      'Grid search (successive_halving): ${candidates.length} candidates on '
+      '${orderedIds.length} ${exampleSet.name} examples; '
+      'round prefixes $roundSizes, survivors $keepCounts.',
+      name: 'adk_dart.optimization',
+    );
+
+    final List<List<int>> tiebreaks = <List<int>>[
+      for (int idx = 0; idx < candidates.length; idx += 1)
+        _tiebreakKey(seed: _config.seed, candidateIndex: idx),
+    ];
+    final List<_CandidateEvalState> states = <_CandidateEvalState>[
+      for (int i = 0; i < candidates.length; i += 1) _CandidateEvalState(),
+    ];
+    List<int> activeIndices = List<int>.generate(
+      candidates.length,
+      (int i) => i,
+    );
+    bool warnedExtraIds = false;
+    int prevEnd = 0;
+
+    for (int roundIdx = 0; roundIdx < roundSizes.length; roundIdx += 1) {
+      final int roundEnd = roundSizes[roundIdx];
+      final List<String> batchIds = orderedIds.sublist(prevEnd, roundEnd);
+      prevEnd = roundEnd;
+
+      final List<int> extraCounts = List<int>.filled(activeIndices.length, 0);
+      final int workerCount = math.min(
+        _config.maxConcurrentCandidates,
+        activeIndices.length,
+      );
+      int nextPos = 0;
+      bool aborted = false;
+
+      Future<void> runRoundWorker() async {
+        while (!aborted) {
+          final int pos = nextPos;
+          if (pos >= activeIndices.length) {
+            return;
+          }
+          nextPos += 1;
+          final int candidateIdx = activeIndices[pos];
+          try {
+            final UnstructuredSamplingResult samplingResult =
+                await _sampleCandidate(
+                  sampler,
+                  agents[candidateIdx],
+                  exampleSet,
+                  batchIds,
+                );
+            extraCounts[pos] = _recordBatchResults(
+              state: states[candidateIdx],
+              batchIds: batchIds,
+              samplingResult: samplingResult,
+            );
+          } catch (_) {
+            aborted = true;
+            rethrow;
+          }
+        }
+      }
+
+      await Future.wait<void>(
+        <Future<void>>[for (int i = 0; i < workerCount; i += 1) runRoundWorker()],
+        eagerError: true,
+      );
+
+      final int maxExtra = extraCounts.isEmpty
+          ? 0
+          : extraCounts.reduce(math.max);
+      if (maxExtra > 0 && !warnedExtraIds) {
+        warnedExtraIds = true;
+        _emitWarning(
+          'Grid search: sampler returned up to $maxExtra example ID(s) outside '
+          'the requested batch; ignoring unrequested IDs. Ensure custom '
+          'samplers honor the `batch` argument for successive_halving savings.',
+        );
+      }
+
+      if (roundIdx < keepCounts.length) {
+        activeIndices.sort((int a, int b) {
+          final bool aEmpty = states[a].caseScores.isEmpty;
+          final bool bEmpty = states[b].caseScores.isEmpty;
+          if (aEmpty != bEmpty) {
+            return aEmpty ? 1 : -1;
+          }
+          final double aQual =
+              _fsum(states[a].caseScores.values) / states[a].numExamplesSeen;
+          final double bQual =
+              _fsum(states[b].caseScores.values) / states[b].numExamplesSeen;
+          if (aQual != bQual) {
+            return bQual.compareTo(aQual);
+          }
+          return _compareBytes(tiebreaks[a], tiebreaks[b]);
+        });
+        activeIndices = activeIndices.sublist(0, keepCounts[roundIdx]);
+      }
+    }
+
+    return <_TrialResult>[
+      for (final int idx in activeIndices)
+        _buildTrialResult(
+          params: candidates[idx],
+          agent: agents[idx],
+          state: states[idx],
+        ),
+    ];
+  }
+
+  /// Evaluates grid candidates with the configured scheduler and returns the
+  /// Pareto front across quality, total tokens, and latency.
+  @override
+  Future<OptimizerResult<GridSearchAgentWithScores>> optimize(
+    BaseAgent initialAgent,
+    Sampler<UnstructuredSamplingResult> sampler,
+  ) async {
+    final ExampleSet requestedSet = _config.exampleSet;
+    ExampleSet exampleSet = requestedSet;
+    List<String> rawIds;
+    if (requestedSet == ExampleSet.train) {
+      rawIds = sampler.getTrainExampleIds();
+      if (rawIds.isEmpty) {
+        exampleSet = ExampleSet.validation;
+        rawIds = sampler.getValidationExampleIds();
+      }
+    } else {
+      rawIds = sampler.getValidationExampleIds();
+      if (rawIds.isEmpty) {
+        exampleSet = ExampleSet.train;
+        rawIds = sampler.getTrainExampleIds();
+      }
+    }
+
+    final Set<String> seenIds = <String>{};
+    final List<String> exampleIds = <String>[
+      for (final String id in rawIds)
+        if (seenIds.add(id)) id,
+    ];
+    if (exampleIds.isEmpty) {
+      _emitWarning('Grid search: the sampler has no examples to score.');
+      return OptimizerResult<GridSearchAgentWithScores>(
+        optimizedAgents: const <GridSearchAgentWithScores>[],
+      );
+    }
+    if (exampleSet != requestedSet) {
+      _emitWarning(
+        'Grid search: sampler has no ${requestedSet.name} examples; falling '
+        'back to ${exampleIds.length} ${exampleSet.name} examples.',
+      );
+    }
+
+    final List<Map<String, Object?>> candidates = _expandParamGrid(
+      _config.paramGrid,
+    );
+    final List<BaseAgent> agents = <BaseAgent>[
+      for (final Map<String, Object?> params in candidates)
+        cloneAgentWithParams(initialAgent, params),
+    ];
+
+    bool useHalving =
+        _config.scheduler == GridSearchScheduler.successiveHalving;
+    if (useHalving &&
+        (candidates.length < _halvingMinCandidates ||
+            exampleIds.length < _halvingMinExamples)) {
+      _emitWarning(
+        'Grid search: successive_halving requires at least '
+        '$_halvingMinCandidates candidates and $_halvingMinExamples examples '
+        '(got ${candidates.length} candidates and ${exampleIds.length} '
+        'examples); falling back to exhaustive search.',
+      );
+      useHalving = false;
+    } else if (useHalving &&
+        candidates.length > _halvingMaxRecommendedCandidates) {
+      _emitWarning(
+        'Grid search: successive_halving with ${candidates.length} candidates '
+        'exceeds the validated $_halvingMaxRecommendedCandidates-candidate '
+        'range and may suffer higher Pareto loss as halving narrows down to '
+        'a smaller share of finalists.',
+      );
+    }
+
+    final List<_TrialResult> trials = useHalving
+        ? await _evaluateSuccessiveHalving(
+            candidates: candidates,
+            agents: agents,
+            exampleSet: exampleSet,
+            exampleIds: exampleIds,
+            sampler: sampler,
+          )
+        : await _evaluateExhaustive(
+            candidates: candidates,
+            agents: agents,
+            exampleSet: exampleSet,
+            exampleIds: exampleIds,
+            sampler: sampler,
+          );
+
+    _warnAboutMissingData(
+      trials,
+      numExamples: exampleIds.length,
+      candidateLabel: useHalving ? 'finalist candidates' : 'candidates',
+    );
     return _buildParetoResult(trials);
   }
 
   void _warnAboutMissingData(
     List<_TrialResult> trials, {
     required int numExamples,
+    String candidateLabel = 'candidates',
   }) {
     final List<_TrialResult> unscored = <_TrialResult>[
       for (final _TrialResult trial in trials)
@@ -988,7 +1218,7 @@ class GridSearchAgentOptimizer
     ];
     if (unscored.isNotEmpty) {
       _emitWarning(
-        'Grid search: ${unscored.length} of ${trials.length} candidates '
+        'Grid search: ${unscored.length} of ${trials.length} $candidateLabel '
         'produced no scored examples and are excluded: ${_describe(unscored)}',
       );
     }
@@ -1003,9 +1233,9 @@ class GridSearchAgentOptimizer
           .map((_TrialResult t) => t.qualityScore)
           .reduce(math.max);
       _emitWarning(
-        'Grid search: all ${scored.length} scored candidates failed feasibility '
-        'thresholds (best quality=${bestQuality.toStringAsFixed(4)}); returning '
-        'an empty result.',
+        'Grid search: all ${scored.length} scored $candidateLabel failed '
+        'feasibility thresholds (best quality=${bestQuality.toStringAsFixed(4)}); '
+        'returning an empty result.',
       );
     }
 
@@ -1015,9 +1245,9 @@ class GridSearchAgentOptimizer
     ];
     if (partial.isNotEmpty) {
       _emitWarning(
-        'Grid search: ${partial.length} of ${trials.length} candidates could '
-        'not be scored on every example (unscored examples count as 0 quality): '
-        '${_describe(partial)}',
+        'Grid search: ${partial.length} of ${trials.length} $candidateLabel '
+        'could not be scored on every example (unscored examples count as 0 '
+        'quality): ${_describe(partial)}',
       );
     }
 
@@ -1028,7 +1258,7 @@ class GridSearchAgentOptimizer
     if (missingTokens.isNotEmpty) {
       _emitWarning(
         'Grid search: ${missingTokens.length} of ${scored.length} scored '
-        'candidates reported no token usage (ranked worst on tokens; fails '
+        '$candidateLabel reported no token usage (ranked worst on tokens; fails '
         'max_total_tokens if set): ${_describe(missingTokens)}',
       );
     }
@@ -1040,9 +1270,60 @@ class GridSearchAgentOptimizer
     if (missingLatency.isNotEmpty) {
       _emitWarning(
         'Grid search: ${missingLatency.length} of ${scored.length} scored '
-        'candidates reported no latency (ranked worst on latency; fails '
+        '$candidateLabel reported no latency (ranked worst on latency; fails '
         'max_latency_sec if set): ${_describe(missingLatency)}',
       );
     }
   }
+}
+
+class _CandidateEvalState {
+  final Map<String, double> caseScores = <String, double>{};
+  final List<double> latencies = <double>[];
+  final List<_TokenCounts> exampleTokens = <_TokenCounts>[];
+  final Set<String> reportedMetrics = <String>{};
+  int numExamplesSeen = 0;
+}
+
+(List<int>, List<int>) _buildHalvingSchedule({
+  required int numCandidates,
+  required int numExamples,
+}) {
+  int maxCandCuts = 0;
+  while (_halvingMinFinalists * math.pow(_halvingFactor, maxCandCuts + 1) <=
+      numCandidates) {
+    maxCandCuts += 1;
+  }
+  int maxCaseCuts = 0;
+  while (_halvingStartCases * math.pow(_halvingFactor, maxCaseCuts + 1) <=
+      numExamples) {
+    maxCaseCuts += 1;
+  }
+  final int numCuts = math.min(maxCandCuts, maxCaseCuts);
+  final List<int> roundSizes = <int>[
+    for (int idx = 0; idx < numCuts; idx += 1)
+      _halvingStartCases * math.pow(_halvingFactor, idx).toInt(),
+    numExamples,
+  ];
+  final List<int> survivors = <int>[];
+  int active = numCandidates;
+  for (int i = 0; i < numCuts; i += 1) {
+    active ~/= _halvingFactor;
+    survivors.add(active);
+  }
+  return (roundSizes, survivors);
+}
+
+List<int> _tiebreakKey({required int seed, required int candidateIndex}) {
+  return sha256.convert(utf8.encode('$seed:tiebreak:$candidateIndex')).bytes;
+}
+
+int _compareBytes(List<int> a, List<int> b) {
+  final int len = math.min(a.length, b.length);
+  for (int i = 0; i < len; i += 1) {
+    if (a[i] != b[i]) {
+      return a[i].compareTo(b[i]);
+    }
+  }
+  return a.length.compareTo(b.length);
 }
