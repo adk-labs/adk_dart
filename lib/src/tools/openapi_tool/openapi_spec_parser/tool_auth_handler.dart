@@ -11,6 +11,13 @@ import '../../../auth/refresher/oauth2_credential_refresher.dart';
 import '../../tool_context.dart';
 import '../auth/credential_exchangers/auto_auth_credential_exchanger.dart';
 import '../auth/credential_exchangers/base_credential_exchanger.dart';
+import '../auth/credential_exchangers/service_account_exchanger.dart';
+
+/// Maximum number of reactive 401 token refreshes allowed per credential.
+const int _maxRecoveryRefreshes = 2;
+
+/// Outcome of [ToolAuthHandler.handleUnauthorizedError].
+typedef UnauthorizedRecoveryState = String;
 
 /// Result of auth preparation for one tool invocation.
 class AuthPreparationResult {
@@ -19,6 +26,7 @@ class AuthPreparationResult {
     required this.state,
     this.authScheme,
     this.authCredential,
+    this.sourceAuthType,
   });
 
   /// The preparation state, typically `done` or `pending`.
@@ -29,6 +37,9 @@ class AuthPreparationResult {
 
   /// The prepared credential, when available.
   final AuthCredential? authCredential;
+
+  /// Original credential type before exchange (e.g. [AuthCredentialType.serviceAccount]).
+  final AuthCredentialType? sourceAuthType;
 }
 
 /// Credential cache backed by [ToolContext.state].
@@ -348,6 +359,7 @@ class ToolAuthHandler {
           state: 'done',
           authScheme: authScheme,
           authCredential: exchanged,
+          sourceAuthType: credential.authType,
         );
       }
     }
@@ -371,7 +383,61 @@ class ToolAuthHandler {
       state: 'done',
       authScheme: authScheme,
       authCredential: exchangedCredential,
+      sourceAuthType: credential.authType,
     );
+  }
+
+  /// Recovers from an HTTP 401 Unauthorized error by refreshing OAuth2 or
+  /// evicting and re-exchanging a cached service account token.
+  ///
+  /// Returns `'refreshed'`, `'reauth_requested'`, or `'failed'`.
+  Future<UnauthorizedRecoveryState> handleUnauthorizedError({
+    AuthCredential? activeCredential,
+  }) async {
+    final AuthCredential? existing = await _getExistingCredential();
+    final AuthCredential? target =
+        existing ?? authCredential ?? activeCredential;
+    final String refreshKey =
+        'temp:_adk_401_refreshes_${authScheme.hashCode}';
+    final int refreshes =
+        (toolContext?.state[refreshKey] as int?) ?? 0;
+
+    if (target != null &&
+        target.authType == AuthCredentialType.serviceAccount &&
+        target.serviceAccount != null) {
+      if (authScheme == null || refreshes >= _maxRecoveryRefreshes) {
+        return 'failed';
+      }
+      evictCachedServiceAccountToken(target.serviceAccount!);
+      final AuthCredential? reExchanged = await _exchangeCredential(target);
+      if (reExchanged == null) {
+        return 'failed';
+      }
+      toolContext?.state[refreshKey] = refreshes + 1;
+      return 'refreshed';
+    }
+
+    if (target?.oauth2?.refreshToken != null &&
+        target!.oauth2!.refreshToken!.isNotEmpty) {
+      if (refreshes >= _maxRecoveryRefreshes) {
+        return 'failed';
+      }
+      final ToolContextCredentialStore? store = credentialStore;
+      if (store != null && toolContext != null) {
+        final String key = store.getCredentialKey(authScheme, authCredential);
+        final Object? stored = toolContext!.state[key];
+        if (stored is AuthCredential && stored.oauth2 != null) {
+          stored.oauth2!.accessToken = null;
+        }
+      }
+      final AuthPreparationResult retryAuth = await prepareAuthCredentials();
+      if (retryAuth.state == 'done' && retryAuth.authCredential != null) {
+        toolContext?.state[refreshKey] = refreshes + 1;
+        return 'refreshed';
+      }
+    }
+
+    return 'failed';
   }
 }
 

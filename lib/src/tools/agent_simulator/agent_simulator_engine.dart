@@ -168,7 +168,18 @@ class AgentSimulatorEngine {
 
   bool _isAnalyzed = false;
   ToolConnectionMap? _toolConnectionMap;
-  final Map<String, Object?> _stateStore = <String, Object?>{};
+  final Map<String, Map<String, Object?>> _stateStores =
+      <String, Map<String, Object?>>{};
+
+  Map<String, Object?> _stateStoreFor(Object toolContext) {
+    final InvocationContext? ctx = _extractInvocationContext(toolContext);
+    if (ctx == null) {
+      return _stateStores.putIfAbsent('_default', () => <String, Object?>{});
+    }
+    final String key =
+        '${ctx.session.appName}\u0000${ctx.session.userId}\u0000${ctx.session.id}';
+    return _stateStores.putIfAbsent(key, () => <String, Object?>{});
+  }
 
   static bool _matchesExactly(
     Map<String, Object?> args,
@@ -348,7 +359,7 @@ class AgentSimulatorEngine {
       args,
       toolContext,
       _toolConnectionMap,
-      _stateStore,
+      _stateStoreFor(toolContext),
       environmentData: _environmentData,
     );
   }

@@ -8,6 +8,46 @@ import 'base_credential_exchanger.dart';
 typedef ServiceAccountTokenResolver =
     Future<String?> Function(ServiceAccountAuth serviceAccount);
 
+final Map<String, AuthCredential> _accessTokenCache =
+    <String, AuthCredential>{};
+final Map<String, AuthCredential> _idTokenCache = <String, AuthCredential>{};
+int _resetGeneration = 0;
+final Map<String, int> _cacheGenerations = <String, int>{};
+
+String _serviceAccountCacheKey(ServiceAccountAuth sa) {
+  final List<String> scopes = List<String>.from(sa.scopes ?? const <String>[])
+    ..sort();
+  final ServiceAccountCredential? cred = sa.serviceAccountCredential;
+  return <Object?>[
+    sa.useDefaultCredential,
+    sa.useIdToken,
+    sa.audience ?? '',
+    scopes.join(','),
+    cred?.clientEmail ?? '',
+    cred?.projectId ?? '',
+    cred?.privateKeyId ?? '',
+  ].join('\u0000');
+}
+
+/// Evicts any cached access or ID token for [serviceAccount].
+///
+/// Returns `true` if a cached entry was present and removed.
+bool evictCachedServiceAccountToken(ServiceAccountAuth serviceAccount) {
+  final String key = _serviceAccountCacheKey(serviceAccount);
+  _cacheGenerations[key] = (_cacheGenerations[key] ?? 0) + 1;
+  final Map<String, AuthCredential> cache =
+      serviceAccount.useIdToken ? _idTokenCache : _accessTokenCache;
+  return cache.remove(key) != null;
+}
+
+/// Clears all cached service-account tokens for testing.
+void resetServiceAccountTokenCacheForTesting() {
+  _resetGeneration += 1;
+  _cacheGenerations.clear();
+  _accessTokenCache.clear();
+  _idTokenCache.clear();
+}
+
 /// Exchanges service-account credentials into HTTP bearer credentials.
 class ServiceAccountCredentialExchanger extends BaseAuthCredentialExchanger {
   /// Creates a service-account exchanger with optional [tokenResolver].
@@ -44,18 +84,35 @@ class ServiceAccountCredentialExchanger extends BaseAuthCredentialExchanger {
     if (resolver == null) {
       return null;
     }
+
+    final String cacheKey = _serviceAccountCacheKey(serviceAccount);
+    final Map<String, AuthCredential> cache =
+        serviceAccount.useIdToken ? _idTokenCache : _accessTokenCache;
+    final int resetGen = _resetGeneration;
+    final int keyGen = _cacheGenerations[cacheKey] ?? 0;
+
+    final AuthCredential? cached = cache[cacheKey];
+    if (cached != null) {
+      return cached;
+    }
+
     final String? token = await resolver(serviceAccount);
     if (token == null || token.isEmpty) {
       throw AuthCredentialMissingError(
         'Failed to exchange service account token.',
       );
     }
-    return AuthCredential(
+    final AuthCredential exchanged = AuthCredential(
       authType: AuthCredentialType.http,
       http: HttpAuth(
         scheme: 'bearer',
         credentials: HttpCredentials(token: token),
       ),
     );
+    if (_resetGeneration == resetGen &&
+        (_cacheGenerations[cacheKey] ?? 0) == keyGen) {
+      cache[cacheKey] = exchanged;
+    }
+    return exchanged;
   }
 }

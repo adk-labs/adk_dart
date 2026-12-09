@@ -5,6 +5,8 @@ import 'system_environment/system_environment.dart';
 
 const String _googleApisSuffix = '.googleapis.com';
 const String _mtlsGoogleApisSuffix = '.mtls.googleapis.com';
+const String _sandboxGoogleApisSuffix = '.sandbox.googleapis.com';
+const String _pscGoogleApisSuffix = '.p.googleapis.com';
 const List<String> _noMtlsGoogleApisSuffixes = <String>[
   '.us.rep.googleapis.com',
   '.eu.rep.googleapis.com',
@@ -135,7 +137,8 @@ bool isNonMtlsGoogleApisEndpoint(String url) {
   final String host = (parsed?.host ?? '').toLowerCase();
   return host.endsWith(_googleApisSuffix) &&
       host.length > _googleApisSuffix.length &&
-      !host.contains(_mtlsGoogleApisSuffix) &&
+      !host.contains('.mtls.') &&
+      !host.endsWith(_pscGoogleApisSuffix) &&
       !_isMultiRegionEndpoint(url);
 }
 
@@ -152,9 +155,11 @@ String effectiveGoogleApisEndpoint(
   }
   final Uri parsed = Uri.parse(url);
   final String host = parsed.host;
+  final String suffix = host.toLowerCase().endsWith(_sandboxGoogleApisSuffix)
+      ? _sandboxGoogleApisSuffix
+      : _googleApisSuffix;
   final String newHost =
-      '${host.substring(0, host.length - _googleApisSuffix.length)}'
-      '$_mtlsGoogleApisSuffix';
+      '${host.substring(0, host.length - suffix.length)}.mtls$suffix';
   return parsed.replace(host: newHost).toString();
 }
 
@@ -214,4 +219,7 @@ Object? getClientCertSecurityContext({
 }
 
 /// Clears any cached mTLS certificate entries.
-void clearClientCertCacheForTesting() {}
+void clearClientCertCache() {}
+
+/// Clears any cached mTLS certificate entries.
+void clearClientCertCacheForTesting() => clearClientCertCache();

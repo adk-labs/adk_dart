@@ -462,7 +462,9 @@ String? _tryExtractDocxText(List<int> bytes) {
         texts.add(m.group(1) ?? '');
       }
       if (texts.isNotEmpty) {
-        paragraphs.add(texts.join(''));
+        paragraphs.add(
+          _xmlReferencePattern.sub(texts.join('')),
+        );
       }
     }
 
@@ -471,6 +473,59 @@ String? _tryExtractDocxText(List<int> bytes) {
     return null;
   }
 }
+
+const Map<String, String> _xmlPredefinedEntities = <String, String>{
+  'amp': '&',
+  'lt': '<',
+  'gt': '>',
+  'quot': '"',
+  'apos': "'",
+};
+
+final RegExp _xmlReferencePatternRegex = RegExp(
+  r'&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);',
+);
+
+extension _XmlReferenceDecoder on RegExp {
+  String sub(String input) {
+    return input.replaceAllMapped(this, (Match match) {
+      final String? reference = match.group(1);
+      if (reference == null) {
+        return match.group(0)!;
+      }
+      if (!reference.startsWith('#')) {
+        return _xmlPredefinedEntities[reference] ?? match.group(0)!;
+      }
+      final bool isHex = reference.startsWith('#x');
+      String digits =
+          (isHex ? reference.substring(2) : reference.substring(1)).replaceFirst(
+            RegExp(r'^0+'),
+            '',
+          );
+      if (digits.isEmpty) {
+        digits = '0';
+      }
+      if (digits.length > 7) {
+        return match.group(0)!;
+      }
+      final int? codepoint = int.tryParse(digits, radix: isHex ? 16 : 10);
+      if (codepoint == null) {
+        return match.group(0)!;
+      }
+      if (codepoint == 9 ||
+          codepoint == 10 ||
+          codepoint == 13 ||
+          (codepoint >= 0x20 && codepoint <= 0xD7FF) ||
+          (codepoint >= 0xE000 && codepoint <= 0xFFFD) ||
+          (codepoint >= 0x10000 && codepoint <= 0x10FFFF)) {
+        return String.fromCharCode(codepoint);
+      }
+      return match.group(0)!;
+    });
+  }
+}
+
+RegExp get _xmlReferencePattern => _xmlReferencePatternRegex;
 
 String? _tryExtractXlsxText(List<int> bytes) {
   try {

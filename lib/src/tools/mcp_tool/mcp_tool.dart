@@ -127,13 +127,7 @@ class McpBaseTool {
 }
 
 /// Reserved tool names that cannot be overridden by external MCP tools.
-const Set<String> mcpReservedToolNames = <String>{
-  requestEucFunctionCallName,
-  requestConfirmationFunctionCallName,
-  requestInputFunctionCallName,
-  'set_model_response',
-  'transfer_to_agent',
-};
+const Set<String> mcpReservedToolNames = reservedToolNames;
 
 /// Merges MCP session headers so explicit [authHeaders] take precedence over
 /// [providerHeaders] on case-insensitive header name collisions.

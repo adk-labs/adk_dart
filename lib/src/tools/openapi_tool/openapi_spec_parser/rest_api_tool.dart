@@ -9,6 +9,7 @@ import '../../../auth/auth_credential.dart';
 import '../../../errors/input_validation_error.dart';
 import '../../../features/_feature_registry.dart';
 import '../../../models/llm_request.dart';
+import '../../../utils/mtls_utils.dart';
 import '../../../version.dart';
 import '../../_gemini_schema_util.dart';
 import '../../base_tool.dart';
@@ -301,6 +302,9 @@ class RestApiTool extends BaseTool {
         case 'path':
           if (entry.value != null) {
             final String rawValue = _toParamString(entry.value);
+            if (rawValue.trim().isEmpty) {
+              break;
+            }
             if (rawValue == '.' || rawValue == '..') {
               throw InputValidationError(
                 "Invalid path parameter '${parameter.pyName}': "
@@ -588,6 +592,8 @@ class RestApiTool extends BaseTool {
         !retriedAfter401 &&
         effectiveAuthCredential != null &&
         toolContext != null) {
+      final bool isServiceAccount =
+          authResult.sourceAuthType == AuthCredentialType.serviceAccount;
       String wwwAuth = '';
       for (final MapEntry<String, List<String>> entry
           in response.headers.entries) {
@@ -596,28 +602,27 @@ class RestApiTool extends BaseTool {
           break;
         }
       }
-      final bool tokenRejected =
-          wwwAuth.contains('invalid_token') || wwwAuth.isEmpty;
+      final bool tokenRejected = isServiceAccount
+          ? (wwwAuth.isEmpty ||
+              wwwAuth.contains('invalid_token') ||
+              (wwwAuth.contains('bearer') &&
+                  !wwwAuth.contains('insufficient_scope') &&
+                  !wwwAuth.contains('invalid_request')))
+          : (wwwAuth.contains('invalid_token') || wwwAuth.isEmpty);
       if (tokenRejected) {
-        if (effectiveAuthCredential.oauth2?.refreshToken != null &&
-            effectiveAuthCredential.oauth2!.refreshToken!.isNotEmpty) {
-          final ToolContextCredentialStore? store = authHandler.credentialStore;
-          if (store != null) {
-            final String key = store.getCredentialKey(authScheme, authCredential);
-            final Object? stored = toolContext.state[key];
-            if (stored is AuthCredential && stored.oauth2 != null) {
-              stored.oauth2!.accessToken = null;
-            }
-          }
-          final AuthPreparationResult retryAuth =
-              await authHandler.prepareAuthCredentials();
-          if (retryAuth.state == 'done' && retryAuth.authCredential != null) {
-            return call(
-              args: args,
-              toolContext: toolContext,
-              retriedAfter401: true,
-            );
-          }
+        final String recovery = await authHandler.handleUnauthorizedError(
+          activeCredential: effectiveAuthCredential,
+        );
+        if ((recovery == 'refreshed' || recovery == 'reauth_requested') &&
+            isGoogleApisUrl(endpoint.baseUrl)) {
+          clearClientCertCache();
+        }
+        if (recovery == 'refreshed') {
+          return call(
+            args: args,
+            toolContext: toolContext,
+            retriedAfter401: true,
+          );
         }
       }
     }

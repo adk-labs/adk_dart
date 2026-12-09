@@ -1,7 +1,10 @@
 /// Base abstractions for grouped tool providers.
 library;
 
+import 'dart:developer' as developer;
+
 import '../agents/readonly_context.dart';
+import '../utils/function_call_names.dart';
 import '../auth/auth_tool.dart';
 import '../models/llm_request.dart';
 import 'base_tool.dart';
@@ -67,9 +70,20 @@ abstract class BaseToolset {
     }
 
     final String prefix = toolNamePrefix!;
-    final List<BaseTool> prefixedTools = tools
-        .map((BaseTool tool) => _PrefixedTool(delegate: tool, prefix: prefix))
-        .toList();
+    final List<BaseTool> prefixedTools = <BaseTool>[];
+    for (final BaseTool tool in tools) {
+      final String prefixedName = '${prefix}_${tool.name}';
+      if (reservedToolNames.contains(prefixedName)) {
+        developer.log(
+          "Skipping tool '${tool.name}': prefix '$prefix' makes its name "
+          "'$prefixedName' collide with a reserved ADK framework tool name.",
+          name: 'google_adk.tools.base_toolset',
+          level: 900,
+        );
+        continue;
+      }
+      prefixedTools.add(_PrefixedTool(delegate: tool, prefix: prefix));
+    }
     _hasCachedInvocationTools = true;
     _cachedInvocationId = invocationId;
     _cachedPrefixedTools = prefixedTools;

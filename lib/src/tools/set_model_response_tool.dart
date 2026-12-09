@@ -2,6 +2,7 @@
 library;
 
 import '../models/llm_request.dart';
+import '../utils/function_call_names.dart';
 import '../utils/schema_utils.dart';
 import 'base_tool.dart';
 import 'tool_context.dart';
@@ -11,7 +12,7 @@ class SetModelResponseTool extends BaseTool {
   /// Creates a tool that captures the final structured model response.
   SetModelResponseTool(this.outputSchema)
     : super(
-        name: 'set_model_response',
+        name: setModelResponseFunctionCallName,
         description:
             'Set the final structured model response. Use this for the final answer.',
       );

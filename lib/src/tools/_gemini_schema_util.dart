@@ -58,18 +58,35 @@ Object? _resolveJsonPointer(String refPath, Map<String, dynamic> root) {
   return current;
 }
 
+const int _maxSchemaRefDepth = 32;
+const int _maxSchemaExpansions = 2048;
+
 /// Resolves local `$ref` entries using JSON Pointers and schema-level `$defs` / `definitions`.
-Map<String, dynamic> dereferenceSchema(Map<String, dynamic> schema) {
+///
+/// Caps resolved string `$ref` expansions at [maxDepth] (default 32) and
+/// [maxExpansions] (default 2048), throwing [ArgumentError] when exceeded.
+Map<String, dynamic> dereferenceSchema(
+  Map<String, dynamic> schema, {
+  int maxDepth = _maxSchemaRefDepth,
+  int maxExpansions = _maxSchemaExpansions,
+}) {
   final Map<String, dynamic> defs = <String, dynamic>{
     ..._castMap(schema['definitions']),
     ..._castMap(schema[r'$defs']),
   };
+  final Map<String, dynamic> rootSchema = <String, dynamic>{
+    for (final MapEntry<String, dynamic> entry in schema.entries)
+      if (entry.key != r'$defs' && entry.key != 'definitions')
+        entry.key: entry.value,
+  };
+  int expansionsCount = 0;
 
-  dynamic resolveRefs(dynamic node, Set<String> activeRefs) {
+  dynamic resolveRefs(dynamic node, Set<String> activeRefs, int depth) {
     if (node is Map) {
       final Map<String, dynamic> map = _castMap(node);
-      if (map.containsKey(r'$ref')) {
-        final String refUri = '${map[r'$ref']}';
+      final Object? rawRef = map[r'$ref'];
+      if (rawRef is String) {
+        final String refUri = rawRef;
         final String refKey = refUri.split('/').last;
         if (activeRefs.contains(refUri)) {
           return <String, dynamic>{
@@ -78,60 +95,51 @@ Map<String, dynamic> dereferenceSchema(Map<String, dynamic> schema) {
           };
         }
 
-        final Set<String> newPath = <String>{...activeRefs, refUri};
-
         // Try to resolve as a JSON Pointer reference (e.g. #/properties/foo or #).
-        final Object? resolvedJsonPointer = _resolveJsonPointer(refUri, schema);
-        if (resolvedJsonPointer is Map) {
-          final Map<String, dynamic> resolvedCopy = _castMap(resolvedJsonPointer);
-          final Map<String, dynamic> subSchemaCopy = _castMap(map)..remove(r'$ref');
-          resolvedCopy.addAll(subSchemaCopy);
-          return resolveRefs(resolvedCopy, newPath);
+        Object? resolved = _resolveJsonPointer(refUri, schema);
+        if (identical(resolved, schema)) {
+          resolved = rootSchema;
+        } else if (resolved is! Map) {
+          // Fall back to defs lookup if the definition key exists.
+          if (resolved == null &&
+              defs.containsKey(refKey) &&
+              defs[refKey] is Map) {
+            resolved = defs[refKey];
+          } else {
+            return map;
+          }
         }
 
-        // Fall back to defs lookup if the definition key exists.
-        if (resolvedJsonPointer == null &&
-            defs.containsKey(refKey) &&
-            defs[refKey] is Map) {
-          final Map<String, dynamic> resolvedCopy = _castMap(defs[refKey]);
-          final Map<String, dynamic> subSchemaCopy = _castMap(map)..remove(r'$ref');
-          resolvedCopy.addAll(subSchemaCopy);
-          return resolveRefs(resolvedCopy, newPath);
+        if (depth >= maxDepth) {
+          throw ArgumentError(
+            'Schema \$ref recursion depth limit of $maxDepth exceeded.',
+          );
+        }
+        expansionsCount += 1;
+        if (expansionsCount > maxExpansions) {
+          throw ArgumentError(
+            'Schema \$ref expansion limit of $maxExpansions exceeded.',
+          );
         }
 
-        return map;
+        final Map<String, dynamic> resolvedCopy = _castMap(resolved);
+        final Map<String, dynamic> subSchemaCopy = _castMap(map)..remove(r'$ref');
+        resolvedCopy.addAll(subSchemaCopy);
+        return resolveRefs(resolvedCopy, <String>{...activeRefs, refUri}, depth + 1);
       }
       return map.map((String key, dynamic value) {
-        return MapEntry(key, resolveRefs(value, activeRefs));
+        return MapEntry(key, resolveRefs(value, activeRefs, depth));
       });
     }
     if (node is List) {
       return node
-          .map((dynamic item) => resolveRefs(item, activeRefs))
+          .map((dynamic item) => resolveRefs(item, activeRefs, depth))
           .toList(growable: false);
     }
     return node;
   }
 
-  bool hasRef(dynamic node) {
-    if (node is Map) {
-      if (node.containsKey(r'$ref')) {
-        return true;
-      }
-      return node.values.any(hasRef);
-    }
-    if (node is List) {
-      return node.any(hasRef);
-    }
-    return false;
-  }
-
-  final Map<String, dynamic> result = _castMap(resolveRefs(schema, <String>{}));
-  if (!hasRef(result)) {
-    result.remove('definitions');
-    result.remove(r'$defs');
-  }
-  return result;
+  return _castMap(resolveRefs(rootSchema, <String>{}, 0));
 }
 
 const Set<String> _geminiSupportedSchemaFields = <String>{

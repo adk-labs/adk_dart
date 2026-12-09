@@ -5,6 +5,8 @@ import 'dart:io';
 
 const String _googleApisSuffix = '.googleapis.com';
 const String _mtlsGoogleApisSuffix = '.mtls.googleapis.com';
+const String _sandboxGoogleApisSuffix = '.sandbox.googleapis.com';
+const String _pscGoogleApisSuffix = '.p.googleapis.com';
 const List<String> _noMtlsGoogleApisSuffixes = <String>[
   '.us.rep.googleapis.com',
   '.eu.rep.googleapis.com',
@@ -153,14 +155,17 @@ bool isNonMtlsGoogleApisEndpoint(String url) {
   final String host = (parsed?.host ?? '').toLowerCase();
   return host.endsWith(_googleApisSuffix) &&
       host.length > _googleApisSuffix.length &&
-      !host.contains(_mtlsGoogleApisSuffix) &&
+      !host.contains('.mtls.') &&
+      !host.endsWith(_pscGoogleApisSuffix) &&
       !_isMultiRegionEndpoint(url);
 }
 
 /// Rewrites a `*.googleapis.com` URL to its `.mtls.googleapis.com` variant.
 ///
-/// Honors `GOOGLE_API_USE_MTLS_ENDPOINT=never` as an opt-out. Non-Google hosts
-/// and hosts already using `.mtls.googleapis.com` are returned unchanged.
+/// Sandbox hosts become `*.mtls.sandbox.googleapis.com`. Honors
+/// `GOOGLE_API_USE_MTLS_ENDPOINT=never` as an opt-out. Non-Google hosts and
+/// hosts already using `.mtls.` or Private Service Connect are returned
+/// unchanged.
 String effectiveGoogleApisEndpoint(
   String url, {
   Map<String, String>? environment,
@@ -173,9 +178,11 @@ String effectiveGoogleApisEndpoint(
   }
   final Uri parsed = Uri.parse(url);
   final String host = parsed.host;
+  final String suffix = host.toLowerCase().endsWith(_sandboxGoogleApisSuffix)
+      ? _sandboxGoogleApisSuffix
+      : _googleApisSuffix;
   final String newHost =
-      '${host.substring(0, host.length - _googleApisSuffix.length)}'
-      '$_mtlsGoogleApisSuffix';
+      '${host.substring(0, host.length - suffix.length)}.mtls$suffix';
   return parsed.replace(host: newHost).toString();
 }
 
@@ -319,7 +326,10 @@ SecurityContext? getClientCertSecurityContext({
   return context;
 }
 
-/// Clears the cached mTLS [SecurityContext] entries for testing.
-void clearClientCertCacheForTesting() {
+/// Clears the cached mTLS [SecurityContext] entries so the next call reloads.
+void clearClientCertCache() {
   _clientCertCache.clear();
 }
+
+/// Clears the cached mTLS [SecurityContext] entries for testing.
+void clearClientCertCacheForTesting() => clearClientCertCache();
