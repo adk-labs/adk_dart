@@ -1,134 +1,72 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-09
+- Date (UTC): 2026-12-10
 - Source: `google/adk-go`
-- Latest SHA: `0e63aaaf44a301766bec36e720892ecffd72c2a5`
-- Previous SHA: `42cbb4f26b040844c179cec2d9e6c3fd0fa0508d`
+- Latest SHA: `23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1`
+- Previous SHA: `0e63aaaf44a301766bec36e720892ecffd72c2a5`
 
 ## Summary
 
-- New commits: 5
+- New commits: 9
 
 ## Commits
 
-- [0e63aaa](https://github.com/google/adk-go/commit/0e63aaaf44a301766bec36e720892ecffd72c2a5) feat(mcptoolset): add elicitation handlers to Config (#2534) (Quentin Bisson, 2026-12-08)
-- [bc27004](https://github.com/google/adk-go/commit/bc27004a4bf1126be80de2e2177855a36a83949f) feat(plugins/context filter plugin): adds new plugin for context filtering (#2745) (Karol Droste, 2026-12-08)
-- [138d7dc](https://github.com/google/adk-go/commit/138d7dc2c12aa53bc69cd1886e4c7779c029aea0) feat(telemetry): add internal tooltype classification for built-in tools (#2795) (argaj, 2026-12-08)
-- [8ab0455](https://github.com/google/adk-go/commit/8ab0455418fcdcf16653f924921ddf9d0a4c3b89) fix(adkrest): replace invalid UTF-8 in run_live close reasons (#2808) (PratikDhanave, 2026-12-08)
-- [1780627](https://github.com/google/adk-go/commit/1780627f23b715a75cc47c0bb661d54b6bf0fedc) feat(telemetry): record client inference metrics (#2314) (argaj, 2026-12-08)
+- [23dc066](https://github.com/google/adk-go/commit/23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1) fix(openaimodel): point the RetryOptions error at option.WithMaxRetries (#2453) (Karthik Thota, 2026-12-10)
+- [4e58335](https://github.com/google/adk-go/commit/4e583350d811b203e6c05e0e9d97196243dd1c4f) fix(launcher/console): deliver final prompt when stdin ends without newline (#2198) (Abhinav Maurya, 2026-12-09)
+- [a7cae28](https://github.com/google/adk-go/commit/a7cae28c01732c8364bfb32bd6bf155460df3ec7) fix(llminternal,runner): deep-clone LiveRunConfig before starting RunLive (#2890) (Artsiom Shut, 2026-12-09)
+- [b24e7d5](https://github.com/google/adk-go/commit/b24e7d567dd45980e91660276fc12f4fbdafda02) fix(llminternal): skip OutputSchema in live runs (#2886) (Artsiom Shut, 2026-12-09)
+- [a72a9dc](https://github.com/google/adk-go/commit/a72a9dc6367a3e070b69e36d54f4e08f0ee84b00) fix(gemini)!: default projects/ model names to Vertex AI (#2887) (Artsiom Shut, 2026-12-09)
+- [395f39c](https://github.com/google/adk-go/commit/395f39c6a219217591f77cd2e0fdb247ced9c1da) fix(llminternal)!: forward GenerateContentConfig sampling and safety settings to LiveConnectConfig (#2892) (Artsiom Shut, 2026-12-09)
+- [0759cf3](https://github.com/google/adk-go/commit/0759cf309ff654fa6425f046e5ab6041b9c210d8) fix(adka2a)!: check file URIs in A2A parts against a FileURIPolicy (#2901) (Olivier Charrez, 2026-12-09)
+- [5b0ecee](https://github.com/google/adk-go/commit/5b0ecee34c9504147941a6c3d22380459c4c7f45) fix: skip nil parts in the console launcher and logging plugin (#2782) (Olivier Charrez, 2026-12-09)
+- [595fac7](https://github.com/google/adk-go/commit/595fac7b9e82ed1d43adb64181fe776a6c746a79) docs: update pull request template with checkable description fields (#2845) (Sasha, 2026-12-09)
 
 ## Changed Files
 
-- `A	exp/contextfilter/contextfilter.go`
-- `A	exp/contextfilter/contextfilter_test.go`
-- `M	internal/llminternal/contents_processor.go`
-- `M	internal/llminternal/contents_processor_compaction_test.go`
-- `M	internal/llminternal/contents_processor_test.go`
-- `A	internal/llminternal/converters/continuation.go`
-- `M	internal/llminternal/foreign_thoughts_test.go`
-- `M	internal/telemetry/functionaltest/telemetry_schema_test.go`
-- `M	internal/telemetry/functionaltest/testdata/delegation/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/delegation/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/first-agent-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/second-agent-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/dynamicworkflow/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/streaming/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/inference-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-event_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-event_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-no_content-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-no_content-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_and_event-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_and_event-otel_semconv_1_44.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_only-otel_semconv_1_36.json`
-- `M	internal/telemetry/functionaltest/testdata/toolcall/tool-error-span_only-otel_semconv_1_44.json`
-- `M	internal/telemetry/genaimessages.go`
-- `A	internal/telemetry/inference_metrics.go`
-- `A	internal/telemetry/inference_metrics_test.go`
-- `M	internal/telemetry/instrumentation.go`
-- `M	internal/telemetry/instrumentation_test.go`
-- `M	internal/telemetry/logger_test.go`
-- `A	internal/telemetry/metrics.go`
-- `A	internal/telemetry/metrics_test.go`
-- `M	internal/telemetry/override_test.go`
-- `M	internal/telemetry/telemetry.go`
-- `A	internal/telemetry/tooltype/tooltype.go`
-- `A	internal/telemetry/tooltype/tooltype_test.go`
-- `M	model/anthropicmodel/anthropicmodel_test.go`
-- `M	model/anthropicmodel/request.go`
+- `M	.agents/skills/adk-go-self-review/SKILL.md`
+- `M	.github/pull_request_template.md`
+- `M	CONTRIBUTING.md`
+- `M	agent/live.go`
+- `M	agent/llmagent/llmagent.go`
+- `M	agent/llmagent/output_schema_capabilities_test.go`
+- `M	agent/remoteagent/a2a_agent.go`
+- `A	agent/remoteagent/fileuri_compat_test.go`
+- `M	agent/remoteagent/v2/a2a_agent.go`
+- `M	agent/remoteagent/v2/a2a_agent_run_processor_test.go`
+- `M	agent/remoteagent/v2/a2a_agent_test.go`
+- `A	agent/remoteagent/v2/fileuri.go`
+- `A	agent/remoteagent/v2/fileuri_test.go`
+- `M	cmd/launcher/console/console.go`
+- `A	cmd/launcher/console/console_nil_part_test.go`
+- `A	cmd/launcher/console/console_test.go`
+- `M	cmd/launcher/console/hitl.go`
+- `M	cmd/launcher/console/hitl_test.go`
+- `M	cmd/launcher/web/a2a/a2a.go`
+- `A	cmd/launcher/web/a2a/fileuri_test.go`
+- `A	internal/fileuriinternal/fileuriinternal.go`
+- `A	internal/fileuriinternal/fileuriinternal_test.go`
+- `M	internal/llminternal/base_flow.go`
+- `M	internal/llminternal/base_flow_live_config_test.go`
+- `M	internal/llminternal/basic_processor.go`
+- `M	internal/llminternal/basic_processor_test.go`
+- `M	internal/llminternal/outputschema_processor.go`
+- `M	internal/llminternal/outputschema_processor_test.go`
 - `M	model/gemini/gemini.go`
-- `M	model/openaimodel/internal/completions/model.go`
-- `M	model/openaimodel/internal/completions/model_test.go`
-- `M	model/openaimodel/internal/completions/request.go`
-- `M	model/openaimodel/internal/responses/model.go`
-- `M	model/openaimodel/internal/responses/model_test.go`
-- `M	model/openaimodel/internal/responses/request.go`
-- `M	server/adkrest/controllers/runtime.go`
-- `M	server/adkrest/controllers/runtime_live_test.go`
-- `M	tool/bigquerytoolset/toolset.go`
-- `M	tool/bigquerytoolset/toolset_test.go`
-- `M	tool/functiontool/function.go`
-- `M	tool/functiontool/streaming_function.go`
-- `M	tool/loadartifactstool/load_artifacts_tool.go`
-- `M	tool/loadartifactstool/load_artifacts_tool_test.go`
-- `M	tool/loadmemorytool/tool.go`
-- `M	tool/loadmemorytool/tool_test.go`
-- `M	tool/mcptoolset/auth_session_test.go`
-- `M	tool/mcptoolset/client.go`
-- `M	tool/mcptoolset/client_test.go`
-- `A	tool/mcptoolset/elicitation_test.go`
-- `M	tool/mcptoolset/set.go`
-- `M	tool/mcptoolset/set_test.go`
-- `M	tool/mcptoolset/tool.go`
-- `M	tool/mcptoolset/tool_test.go`
-- `M	tool/tool.go`
-- `M	tool/tool_test.go`
+- `M	model/gemini/gemini_test.go`
+- `M	model/openaimodel/internal/shared/config.go`
+- `M	model/openaimodel/internal/shared/config_test.go`
+- `M	plugin/loggingplugin/logging_plugin.go`
+- `M	plugin/loggingplugin/logging_plugin_test.go`
+- `M	runner/live_runner_test.go`
+- `M	runner/runner.go`
+- `M	server/adka2a/conversions.go`
+- `M	server/adka2a/executor.go`
+- `M	server/adka2a/v2/events.go`
+- `M	server/adka2a/v2/executor.go`
+- `A	server/adka2a/v2/executor_fileuri_test.go`
+- `A	server/adka2a/v2/fileuri.go`
+- `A	server/adka2a/v2/fileuri_test.go`
+- `M	server/adka2a/v2/parts.go`
+- `M	server/adka2a/v2/parts_test.go`
+- `A	server/fileuri/policy.go`
+- `A	server/fileuri/policy_test.go`
