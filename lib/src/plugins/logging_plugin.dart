@@ -18,8 +18,35 @@ class LoggingPlugin extends BasePlugin {
   /// Creates a logging plugin.
   LoggingPlugin({
     super.name = 'logging_plugin',
+    this.maxContentLength = 200,
+    this.maxArgsLength = 300,
     this.toolResultClassifier,
-  });
+  }) {
+    if (maxContentLength != null && maxContentLength! < 0) {
+      throw ArgumentError.value(
+        maxContentLength,
+        'maxContentLength',
+        'must be non-negative or null.',
+      );
+    }
+    if (maxArgsLength != null && maxArgsLength! < 0) {
+      throw ArgumentError.value(
+        maxArgsLength,
+        'maxArgsLength',
+        'must be non-negative or null.',
+      );
+    }
+  }
+
+  /// Maximum characters per text part and rendered system instruction.
+  ///
+  /// When `null`, truncation is disabled.
+  final int? maxContentLength;
+
+  /// Maximum characters for tool arguments, tool results, and workflow outputs.
+  ///
+  /// When `null`, truncation is disabled.
+  final int? maxArgsLength;
 
   /// Optional classifier for tool results that report errors without throwing.
   final ToolResultClassifier? toolResultClassifier;
@@ -148,9 +175,9 @@ class LoggingPlugin extends BasePlugin {
     _log('Agent: ${callbackContext.agentName}');
     final String? instruction = llmRequest.config.systemInstruction;
     if (instruction != null && instruction.isNotEmpty) {
-      const int maxLength = 200;
-      final String preview = instruction.length > maxLength
-          ? '${instruction.substring(0, maxLength)}...'
+      final int? limit = maxContentLength;
+      final String preview = (limit != null && instruction.length > limit)
+          ? '${instruction.substring(0, limit)}...'
           : instruction;
       _log("System Instruction: '$preview'");
     }
@@ -285,16 +312,17 @@ class LoggingPlugin extends BasePlugin {
     print('[$name] $message');
   }
 
-  String _formatContent(Content? content, {int maxLength = 200}) {
+  String _formatContent(Content? content, {int maxLength = -1}) {
     if (content == null || content.parts.isEmpty) {
       return 'None';
     }
+    final int? limit = maxLength < 0 ? maxContentLength : maxLength;
     final List<String> parts = <String>[];
     for (final Part part in content.parts) {
       if (part.text != null) {
         String text = part.text!.trim();
-        if (text.length > maxLength) {
-          text = '${text.substring(0, maxLength)}...';
+        if (limit != null && text.length > limit) {
+          text = '${text.substring(0, limit)}...';
         }
         parts.add("text: '$text'");
       } else if (part.functionCall != null) {
@@ -310,21 +338,23 @@ class LoggingPlugin extends BasePlugin {
     return parts.join(' | ');
   }
 
-  String _formatArgs(Map<String, dynamic> args, {int maxLength = 300}) {
+  String _formatArgs(Map<String, dynamic> args, {int maxLength = -1}) {
     if (args.isEmpty) {
       return '{}';
     }
+    final int? limit = maxLength < 0 ? maxArgsLength : maxLength;
     String value = args.toString();
-    if (value.length > maxLength) {
-      value = '${value.substring(0, maxLength)}...}';
+    if (limit != null && value.length > limit) {
+      value = '${value.substring(0, limit)}...}';
     }
     return value;
   }
 
-  String _formatValue(Object? value, {int maxLength = 300}) {
+  String _formatValue(Object? value, {int maxLength = -1}) {
+    final int? limit = maxLength < 0 ? maxArgsLength : maxLength;
     String formatted = value is String ? "'$value'" : '$value';
-    if (formatted.length > maxLength) {
-      formatted = '${formatted.substring(0, maxLength)}...';
+    if (limit != null && formatted.length > limit) {
+      formatted = '${formatted.substring(0, limit)}...';
     }
     return formatted;
   }

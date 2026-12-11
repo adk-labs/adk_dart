@@ -617,6 +617,16 @@ class ModelArmorPlugin extends BasePlugin {
     }
 
     final String responseText = _extractResponseText(llmResponse);
+    final bool hasTranscriptionText = _hasNonEmptyTranscription(
+      llmResponse.outputTranscription,
+    );
+    if (llmResponse.partial == true && !hasTranscriptionText) {
+      if (responseText.isNotEmpty || llmResponse.groundingMetadata != null) {
+        return _withoutTextAndGrounding(llmResponse);
+      }
+      return null;
+    }
+
     if (responseText.isEmpty) {
       return null;
     }
@@ -998,6 +1008,30 @@ void _replaceTextInContent(Content content, String newText) {
     }
   }
   content.parts = newParts;
+}
+
+bool _hasNonEmptyTranscription(Object? transcription) {
+  if (transcription is Map) {
+    final Object? text = transcription['text'];
+    return text is String && text.isNotEmpty;
+  }
+  return transcription is String && transcription.isNotEmpty;
+}
+
+LlmResponse _withoutTextAndGrounding(LlmResponse llmResponse) {
+  final Content? content = llmResponse.content;
+  final List<Part> kept = content == null
+      ? const <Part>[]
+      : content.parts
+            .where((Part part) => !(part.text != null && part.text!.isNotEmpty && !part.thought))
+            .toList();
+  final Content? newContent = kept.isNotEmpty && content != null
+      ? content.copyWith(parts: kept)
+      : null;
+  return llmResponse.copyWith(
+    content: newContent,
+    groundingMetadata: null,
+  );
 }
 
 String _extractResponseText(LlmResponse llmResponse) {

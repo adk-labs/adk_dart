@@ -306,6 +306,7 @@ void main() {
         toolArgs: <String, dynamic>{},
         toolContext: Context(invocationContext, functionCallId: 'fc_1'),
       );
+      await plugin.flush();
 
       final List<String?> eventTypes = sink.rows
           .map((Map<String, Object?> row) => row['event_type'] as String?)
@@ -555,6 +556,7 @@ void main() {
           contents: <Content>[Content.userText('hello')],
         ),
       );
+      await plugin.flush();
 
       expect(sink.rows, hasLength(1));
       expect(sink.rows.first['event_type'], 'LLM_REQUEST');
@@ -587,6 +589,7 @@ void main() {
           },
         ),
       );
+      await plugin.flush();
 
       expect(sink.rows, hasLength(1));
       final Map<String, Object?> attributes =
@@ -633,6 +636,7 @@ void main() {
           contents: <Content>[Content.userText('hello')],
         ),
       );
+      await plugin.flush();
 
       final Map<String, Object?> content = Map<String, Object?>.from(
         sink.rows.single['content']! as Map,

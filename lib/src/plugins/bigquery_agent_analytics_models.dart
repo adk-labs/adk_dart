@@ -353,6 +353,8 @@ class EventData {
     this.status = 'OK',
     this.errorMessage,
     this.sourceEvent,
+    this.timestampOverride,
+    this.skipHeldFlush = false,
     Map<String, Object?>? adkExtras,
     Map<String, Object?>? extraAttributes,
   }) : adkExtras = adkExtras ?? <String, Object?>{},
@@ -393,6 +395,12 @@ class EventData {
 
   /// Optional source [Event] used to populate the `attributes.adk` envelope.
   final Event? sourceEvent;
+
+  /// Optional explicit UTC timestamp used when writing deferred rows.
+  final DateTime? timestampOverride;
+
+  /// Whether `_logEvent` should skip draining held requests (used internally).
+  final bool skipHeldFlush;
 
   /// Producer-supplied extras merged into `attributes.adk`.
   final Map<String, Object?> adkExtras;

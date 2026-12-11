@@ -234,6 +234,8 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
   int _workflowObservationCapacityCount = 0;
   final Map<String, _WorkflowObservationSegment> _workflowSegments =
       <String, _WorkflowObservationSegment>{};
+  final List<_HeldLlmRequest> _heldLlmRequests = <_HeldLlmRequest>[];
+  static const int _maxHeldLlmRequests = 1024;
 
   /// Optional provider returning the current pending queue size for backpressure
   /// and terminal slot reservation checks.
@@ -410,18 +412,21 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     if (_isShuttingDown) {
       return;
     }
+    await _writeMatchingHeldLlmRequests();
     _isShuttingDown = true;
     await _sink.flush();
     await _sink.close();
     _ownedGcsHttpClient?.close();
     _ownedGcsHttpClient = null;
     _workflowSegments.clear();
+    _heldLlmRequests.clear();
     _isShuttingDown = false;
     _started = false;
   }
 
-  /// Flushes buffered events to the sink.
+  /// Flushes buffered events (and any staged `LLM_REQUEST` rows) to the sink.
   Future<void> flush() async {
+    await _writeMatchingHeldLlmRequests();
     await _sink.flush();
   }
 
@@ -709,6 +714,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     return _safeCallback<Event?>('onEventCallback', () async {
       final CallbackContext callbackContext = CallbackContext(
         invocationContext,
+      );
+      await _writeMatchingHeldLlmRequests(
+        invocationId: callbackContext.invocationId,
       );
       if (event.partial != true) {
         _TraceManager.popSpan(callbackContext, expectedKind: 'llm_request');
@@ -1086,6 +1094,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         invocationContext,
       );
       try {
+        await _writeMatchingHeldLlmRequests(
+          invocationId: invocationContext.invocationId,
+        );
         await _drainWorkflowNodeObservations(
           callbackContext,
           drainCallback: 'after_run',
@@ -1126,6 +1137,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         invocationContext,
       );
       try {
+        await _writeMatchingHeldLlmRequests(
+          invocationId: invocationContext.invocationId,
+        );
         await _drainWorkflowNodeObservations(
           callbackContext,
           drainCallback: 'on_run_error',
@@ -1183,6 +1197,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     required CallbackContext callbackContext,
   }) async {
     return _safeCallback<Content?>('afterAgentCallback', () async {
+      await _writeMatchingHeldLlmRequests(
+        invocationId: callbackContext.invocationId,
+      );
       final _PopResult popResult = _TraceManager.popSpan(
         callbackContext,
         expectedKind: 'agent',
@@ -1211,6 +1228,7 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     String? errorTraceback,
   }) async {
     await _safeCallback<void>('onAgentErrorCallback', () async {
+      await _writeHeldLlmRequest(invocationId: callbackContext.invocationId);
       final _PopResult popResult = _TraceManager.popSpan(
         callbackContext,
         expectedKind: 'agent',
@@ -1242,60 +1260,126 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
   }) async {
     return _safeCallback<LlmResponse?>('beforeModelCallback', () async {
       _TraceManager.popSpan(callbackContext, expectedKind: 'llm_request');
-      final Map<String, Object?> attributes = <String, Object?>{};
-
-      final GenerateContentConfig llmConfig = llmRequest.config;
-      final Map<String, Object?> configData = <String, Object?>{};
-      _putIfNotNull(configData, 'temperature', llmConfig.temperature);
-      _putIfNotNull(configData, 'top_p', llmConfig.topP);
-      _putIfNotNull(configData, 'max_output_tokens', llmConfig.maxOutputTokens);
-      _putIfNotNull(configData, 'candidate_count', llmConfig.candidateCount);
-      _putIfNotNull(
-        configData,
-        'response_mime_type',
-        llmConfig.responseMimeType,
-      );
-      _putIfNotNull(configData, 'response_schema', llmConfig.responseSchema);
-      _putIfNotNull(configData, 'seed', llmConfig.seed);
-      _putIfNotNull(
-        configData,
-        'response_logprobs',
-        llmConfig.responseLogprobs,
-      );
-      _putIfNotNull(configData, 'logprobs', llmConfig.logprobs);
-      if (configData.isNotEmpty) {
-        attributes['llm_config'] = configData;
-      }
-
-      if (llmConfig.labels.isNotEmpty) {
-        attributes['labels'] = Map<String, String>.from(llmConfig.labels);
-      }
-      bool toolsTruncated = false;
-      if (llmRequest.toolsDict.isNotEmpty) {
-        // Route tool declarations through the shared safety pipeline so
-        // unbounded descriptions / parameter schemas are size-capped and
-        // sensitive keys are redacted, consistent with every other attribute.
-        final _TruncateResult truncatedTools = _recursiveSmartTruncate(
-          _extractToolDeclarations(llmRequest.toolsDict),
-          config.maxContentLength,
-        );
-        attributes['tools'] = truncatedTools.value;
-        toolsTruncated = truncatedTools.isTruncated;
-      }
-
       _TraceManager.pushSpan(callbackContext, 'llm_request');
-      await _logEvent(
-        'LLM_REQUEST',
+      final String? spanId = _TraceManager.getCurrentSpanId(callbackContext);
+      final String? parentSpanId = _TraceManager.getCurrentSpanAndParent(
         callbackContext,
-        rawContent: llmRequest,
-        isTruncated: toolsTruncated,
-        eventData: EventData(
-          model: llmRequest.model,
-          extraAttributes: attributes,
+      ).parentSpanId;
+      final String traceId = _TraceManager.getTraceId(callbackContext);
+
+      if (_heldLlmRequests.length >= _maxHeldLlmRequests) {
+        _heldLlmRequests.removeAt(0);
+      }
+      _heldLlmRequests.add(
+        _HeldLlmRequest(
+          callbackContext: callbackContext,
+          llmRequest: llmRequest,
+          invocationId: callbackContext.invocationId,
+          traceId: traceId,
+          spanId: spanId,
+          parentSpanId: parentSpanId,
+          timestamp: DateTime.now().toUtc(),
         ),
       );
       return null;
     });
+  }
+
+  Future<void> _writeHeldLlmRequest({
+    String? invocationId,
+    Object? responseCacheMetadata,
+  }) async {
+    for (int i = _heldLlmRequests.length - 1; i >= 0; i -= 1) {
+      final _HeldLlmRequest held = _heldLlmRequests[i];
+      if (!held.written &&
+          (invocationId == null || held.invocationId == invocationId)) {
+        held.written = true;
+        _heldLlmRequests.removeAt(i);
+        await _emitHeldLlmRequest(
+          held,
+          responseCacheMetadata: responseCacheMetadata,
+        );
+        return;
+      }
+    }
+  }
+
+  Future<void> _writeMatchingHeldLlmRequests({String? invocationId}) async {
+    final List<_HeldLlmRequest> matching = <_HeldLlmRequest>[];
+    for (int i = 0; i < _heldLlmRequests.length; i += 1) {
+      final _HeldLlmRequest held = _heldLlmRequests[i];
+      if (!held.written &&
+          (invocationId == null || held.invocationId == invocationId)) {
+        held.written = true;
+        matching.add(held);
+      }
+    }
+    _heldLlmRequests.removeWhere((_HeldLlmRequest h) => h.written);
+    for (final _HeldLlmRequest held in matching) {
+      await _emitHeldLlmRequest(held);
+    }
+  }
+
+  Future<void> _emitHeldLlmRequest(
+    _HeldLlmRequest held, {
+    Object? responseCacheMetadata,
+  }) async {
+    final LlmRequest llmRequest = held.llmRequest;
+    final Map<String, Object?> attributes = <String, Object?>{};
+
+    final GenerateContentConfig llmConfig = llmRequest.config;
+    final Map<String, Object?> configData = <String, Object?>{};
+    _putIfNotNull(configData, 'temperature', llmConfig.temperature);
+    _putIfNotNull(configData, 'top_p', llmConfig.topP);
+    _putIfNotNull(configData, 'max_output_tokens', llmConfig.maxOutputTokens);
+    _putIfNotNull(configData, 'candidate_count', llmConfig.candidateCount);
+    _putIfNotNull(
+      configData,
+      'response_mime_type',
+      llmConfig.responseMimeType,
+    );
+    _putIfNotNull(configData, 'response_schema', llmConfig.responseSchema);
+    _putIfNotNull(configData, 'seed', llmConfig.seed);
+    _putIfNotNull(configData, 'response_logprobs', llmConfig.responseLogprobs);
+    _putIfNotNull(configData, 'logprobs', llmConfig.logprobs);
+    if (configData.isNotEmpty) {
+      attributes['llm_config'] = configData;
+    }
+
+    if (llmConfig.labels.isNotEmpty) {
+      attributes['labels'] = Map<String, String>.from(llmConfig.labels);
+    }
+    bool toolsTruncated = false;
+    if (llmRequest.toolsDict.isNotEmpty) {
+      final _TruncateResult truncatedTools = _recursiveSmartTruncate(
+        _extractToolDeclarations(llmRequest.toolsDict),
+        config.maxContentLength,
+      );
+      attributes['tools'] = truncatedTools.value;
+      toolsTruncated = truncatedTools.isTruncated;
+    }
+
+    final String? cachedContent = llmConfig.cachedContent;
+    if (cachedContent != null && cachedContent.isNotEmpty) {
+      attributes['cached_content'] = cachedContent;
+    }
+
+    await _logEvent(
+      'LLM_REQUEST',
+      held.callbackContext,
+      rawContent: llmRequest,
+      isTruncated: toolsTruncated,
+      eventData: EventData(
+        model: llmRequest.model,
+        cacheMetadata: responseCacheMetadata,
+        extraAttributes: attributes,
+        traceIdOverride: held.traceId,
+        spanIdOverride: held.spanId,
+        parentSpanIdOverride: held.parentSpanId,
+        timestampOverride: held.timestamp,
+        skipHeldFlush: true,
+      ),
+    );
   }
 
   /// Logs model responses and captures latency metrics.
@@ -1363,6 +1447,13 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         parentSpanId = popResult.parentSpanId ?? parentSpanId;
       }
 
+      if (config.enabled && !_isShuttingDown) {
+        await _writeHeldLlmRequest(
+          invocationId: callbackContext.invocationId,
+          responseCacheMetadata: llmResponse.cacheMetadata,
+        );
+      }
+
       await _logEvent(
         'LLM_RESPONSE',
         callbackContext,
@@ -1390,6 +1481,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     required Exception error,
   }) async {
     return _safeCallback<LlmResponse?>('onModelErrorCallback', () async {
+      if (config.enabled && !_isShuttingDown) {
+        await _writeHeldLlmRequest(invocationId: callbackContext.invocationId);
+      }
       final _PopResult popResult = _TraceManager.popSpan(
         callbackContext,
         expectedKind: 'llm_request',
@@ -2000,7 +2094,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     }
 
     final Map<String, Object?> row = <String, Object?>{
-      'timestamp': DateTime.now().toUtc().toIso8601String(),
+      'timestamp':
+          (eventData?.timestampOverride ?? DateTime.now().toUtc())
+              .toIso8601String(),
       'event_id': newUuid(),
       'event_type': eventType,
       'agent': callbackContext.agentName,
@@ -2487,4 +2583,25 @@ const Set<String> _skillToolTypeNames = <String>{
   'SearchSkillsTool',
   'UnloadSkillTool',
 };
+
+class _HeldLlmRequest {
+  _HeldLlmRequest({
+    required this.callbackContext,
+    required this.llmRequest,
+    required this.invocationId,
+    required this.traceId,
+    required this.spanId,
+    required this.parentSpanId,
+    required this.timestamp,
+  });
+
+  final CallbackContext callbackContext;
+  final LlmRequest llmRequest;
+  final String invocationId;
+  final String traceId;
+  final String? spanId;
+  final String? parentSpanId;
+  final DateTime timestamp;
+  bool written = false;
+}
 
