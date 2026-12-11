@@ -21,6 +21,24 @@ import 'invocation_context.dart';
 import 'readonly_context.dart';
 import 'run_config.dart';
 
+/// Returns a safe-to-log identifier or type for a managed-agent [environment] config.
+String? environmentLogSummary(Object? environment) {
+  if (environment == null || environment is String) {
+    return environment as String?;
+  }
+  if (environment is Map) {
+    final Object? envId = environment['environment_id'];
+    if (envId is String && envId.isNotEmpty) {
+      return envId;
+    }
+    final Object? type = environment['type'];
+    if (type is String && type.isNotEmpty) {
+      return type;
+    }
+  }
+  return '<config>';
+}
+
 /// An agent backed by the Managed Agents API (interactions.create).
 class ManagedAgent extends BaseAgent {
   /// Creates a Managed Agent.

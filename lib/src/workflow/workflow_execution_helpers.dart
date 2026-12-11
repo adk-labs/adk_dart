@@ -1401,6 +1401,10 @@ Object? _unwrapWorkflowResumeResponse(
   return response;
 }
 
+/// Validates and coerces a workflow resume [value] against JSON [schema].
+Object? validateWorkflowResumeResponse(Object? value, Object? schema) =>
+    _validateWorkflowResumeResponse(value, schema);
+
 Object? _validateWorkflowResumeResponse(Object? value, Object? schema) {
   if (schema == null) {
     return value;
@@ -1435,10 +1439,24 @@ Object? _validateWorkflowResumeResponse(Object? value, Object? schema) {
       throw ArgumentError.value(value, 'response', 'Expected array response.');
     case 'object':
       if (value is Map) {
-        return <String, Object?>{
+        final Map<String, Object?> result = <String, Object?>{
           for (final MapEntry<dynamic, dynamic> entry in value.entries)
             '${entry.key}': entry.value,
         };
+        final Object? properties = schema['properties'];
+        if (properties is Map) {
+          for (final MapEntry<dynamic, dynamic> prop in properties.entries) {
+            final String propName = '${prop.key}';
+            if (result.containsKey(propName)) {
+              continue;
+            }
+            final Object? propSchema = prop.value;
+            if (propSchema is Map && propSchema.containsKey('default')) {
+              result[propName] = propSchema['default'];
+            }
+          }
+        }
+        return result;
       }
       throw ArgumentError.value(value, 'response', 'Expected object response.');
     default:

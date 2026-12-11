@@ -90,7 +90,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts USING fts5(
 );
 ''';
 
-final RegExp _letterOrDigitCharRegex = RegExp(r'[\p{L}\p{N}]', unicode: true);
 final RegExp _letterCharRegex = RegExp(r'\p{L}', unicode: true);
 final RegExp _markCharRegex = RegExp(r'\p{M}', unicode: true);
 
@@ -121,18 +120,6 @@ bool _isAlphaRune(int rune) {
     return false;
   }
   return _letterCharRegex.hasMatch(String.fromCharCode(rune));
-}
-
-bool _isAlphaOrDigitRune(int rune) {
-  if ((rune >= 0x30 && rune <= 0x39) ||
-      (rune >= 0x41 && rune <= 0x5A) ||
-      (rune >= 0x61 && rune <= 0x7A)) {
-    return true;
-  }
-  if (rune < 0xA0) {
-    return false;
-  }
-  return _letterOrDigitCharRegex.hasMatch(String.fromCharCode(rune));
 }
 
 bool _isMarkRune(int rune) {
@@ -218,30 +205,17 @@ List<String> _extractTokens(String text) {
   if (text.isEmpty) {
     return const <String>[];
   }
-  final List<String> tokens = <String>[];
-  final StringBuffer current = StringBuffer();
-  for (final int rune in text.runes) {
-    if (_isAlphaOrDigitRune(rune) || rune == 0x5F) {
-      current.writeCharCode(rune);
-    } else if (_isMarkRune(rune)) {
-      if (current.isNotEmpty) {
-        current.writeCharCode(rune);
-      }
-    } else if (current.isNotEmpty) {
-      final String token = current.toString().toLowerCase();
-      if (token.isNotEmpty) {
-        tokens.add(token);
-      }
-      current.clear();
+  final String normalized = unorm.nfc(text);
+  final List<String> chunks = <String>[];
+  for (final String word in normalized.split(_whitespaceRegex)) {
+    if (word.isEmpty) {
+      continue;
     }
+    chunks.addAll(splitScriptRuns(word));
   }
-  if (current.isNotEmpty) {
-    final String token = current.toString().toLowerCase();
-    if (token.isNotEmpty) {
-      tokens.add(token);
-    }
-  }
-  return tokens;
+  return extractWordTokens(chunks.join(' '), extraChars: '%')
+      .map((String token) => token.toLowerCase())
+      .toList(growable: false);
 }
 
 String _extractPartsText(List<Part> parts) {

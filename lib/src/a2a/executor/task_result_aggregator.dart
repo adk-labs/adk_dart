@@ -52,7 +52,9 @@ class TaskResultAggregator {
       _taskState = A2aTaskState.inputRequired;
       _taskStatusMessage = event.status.message;
     } else if (_taskState == A2aTaskState.working) {
-      _taskStatusMessage = event.status.message;
+      if (event.status.message != null) {
+        _taskStatusMessage = event.status.message;
+      }
     }
 
     event.status.state = A2aTaskState.working;

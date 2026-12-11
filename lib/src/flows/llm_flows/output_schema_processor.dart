@@ -41,6 +41,33 @@ class OutputSchemaRequestProcessor extends BaseLlmRequestProcessor {
   }
 }
 
+Object? _toJsonableValue(Object? value) {
+  if (value == null || value is num || value is bool || value is String) {
+    return value;
+  }
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Enum) {
+    return value.name;
+  }
+  if (value is Map) {
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> entry in value.entries)
+        '${entry.key}': _toJsonableValue(entry.value),
+    };
+  }
+  if (value is Iterable) {
+    return value.map(_toJsonableValue).toList(growable: false);
+  }
+  try {
+    final Object? jsonValue = (value as dynamic).toJson();
+    return _toJsonableValue(jsonValue);
+  } catch (_) {
+    return '$value';
+  }
+}
+
 /// The serialized response payload from `set_model_response` tool output.
 String? getStructuredModelResponse(Event functionResponseEvent) {
   for (final FunctionResponse functionResponse
@@ -50,7 +77,7 @@ String? getStructuredModelResponse(Event functionResponseEvent) {
       if (response == null) {
         return null;
       }
-      return jsonEncode(response);
+      return jsonEncode(_toJsonableValue(response));
     }
   }
   return null;

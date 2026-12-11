@@ -222,42 +222,7 @@ class InMemoryMemoryService extends BaseMemoryService {
 
 (String, String) _userKey(String appName, String userId) => (appName, userId);
 
-bool _isAscii(String str) {
-  for (int i = 0; i < str.length; i += 1) {
-    if (str.codeUnitAt(i) > 127) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool _isLatin(int rune) {
-  if (rune < 0x80) {
-    return (rune >= 0x30 && rune <= 0x39) ||
-        (rune >= 0x41 && rune <= 0x5A) ||
-        (rune >= 0x61 && rune <= 0x7A) ||
-        rune == 0x5F;
-  }
-  if ((rune >= 0x00C0 && rune <= 0x00D6) ||
-      (rune >= 0x00D8 && rune <= 0x00F6) ||
-      (rune >= 0x00F8 && rune <= 0x024F)) {
-    return true;
-  }
-  if ((rune >= 0x1D00 && rune <= 0x1D25) ||
-      (rune >= 0x1D6B && rune <= 0x1D77) ||
-      (rune >= 0x1D79 && rune <= 0x1D9A) ||
-      (rune >= 0x1E00 && rune <= 0x1EFF) ||
-      rune == 0x2071 ||
-      rune == 0x207F ||
-      (rune >= 0x2090 && rune <= 0x209C) ||
-      (rune >= 0x2C60 && rune <= 0x2C7F) ||
-      (rune >= 0xA720 && rune <= 0xA7FF) ||
-      (rune >= 0xAB30 && rune <= 0xAB65) ||
-      (rune >= 0xFB00 && rune <= 0xFB06)) {
-    return true;
-  }
-  return false;
-}
+bool _isAscii(String str) => isAsciiString(str);
 
 const Map<(int, int), int> _commonNfcCompositions = <(int, int), int>{
   // Grave
@@ -353,41 +318,23 @@ String _normalizeCommonNfc(String text) {
   return changed ? String.fromCharCodes(out) : text;
 }
 
-final RegExp _unicodeWordPattern = RegExp(
-  r'[\p{L}\p{N}_][\p{L}\p{N}\p{M}_]*',
-  unicode: true,
-);
-
 Set<String> _extractWordsLower(String text) {
   final String normalized = _normalizeCommonNfc(text);
-  return _unicodeWordPattern
-      .allMatches(normalized)
-      .map((Match match) => match.group(0)!.toLowerCase())
-      .toSet();
+  return extractWordTokens(
+    normalized,
+  ).map((String word) => word.toLowerCase()).toSet();
 }
 
 Set<String> _extractSearchableWords(String text) {
   final String normalized = _normalizeCommonNfc(text);
   final Set<String> words = <String>{};
-  for (final Match match in _unicodeWordPattern.allMatches(normalized)) {
-    final String word = match.group(0)!;
+  for (final String word in extractWordTokens(normalized)) {
     words.add(word.toLowerCase());
     if (!_isAscii(word)) {
       // Split before lowercasing: `'İ'.toLowerCase()` expands to `'i\u0307'`,
       // where `\u0307` is not Latin, which would otherwise yield a stray `'i'`.
-      final StringBuffer run = StringBuffer();
-      bool? currentIsLatin;
-      for (final int rune in word.runes) {
-        final bool runeIsLatin = _isLatin(rune);
-        if (currentIsLatin != null && runeIsLatin != currentIsLatin) {
-          words.add(run.toString().toLowerCase());
-          run.clear();
-        }
-        currentIsLatin = runeIsLatin;
-        run.writeCharCode(rune);
-      }
-      if (run.isNotEmpty) {
-        words.add(run.toString().toLowerCase());
+      for (final String run in splitScriptRuns(word)) {
+        words.add(run.toLowerCase());
       }
     }
   }

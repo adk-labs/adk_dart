@@ -13,3 +13,4 @@ test_app/
 build/
 coverage/
 doc/api/
+var/

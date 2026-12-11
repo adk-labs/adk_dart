@@ -260,6 +260,13 @@ _extractAllMetadataFields(Map<String, Object?>? metadata) {
   final Object? rawErrorCode = _parseAdkMetadataValue(
     metadata[getAdkMetadataKey('error_code')],
   );
+  String? errorCode = rawErrorCode is String ? rawErrorCode : null;
+  if (errorCode == a2aClientErrorCode) {
+    // A2A_CLIENT_ERROR describes a failure on the caller's own client hop, so a
+    // peer must not propagate it through metadata; failed task boundaries map
+    // it to a2aTaskFailedErrorCode via markA2aTaskFailedEvent.
+    errorCode = null;
+  }
   return (
     groundingMetadata: _parseAdkMetadataValue(
       metadata[getAdkMetadataKey('grounding_metadata')],
@@ -271,7 +278,7 @@ _extractAllMetadataFields(Map<String, Object?>? metadata) {
       metadata[getAdkMetadataKey('citation_metadata')],
     ),
     customMetadata: cleanCustom,
-    errorCode: rawErrorCode is String ? rawErrorCode : null,
+    errorCode: errorCode,
   );
 }
 
@@ -477,12 +484,14 @@ String _extractTextFromEvent(Event event) {
 /// Marks [event] with [a2aTaskFailedErrorCode] and a fallback error message
 /// when a remote A2A task or status update is in a failed state.
 Event markA2aTaskFailedEvent(Event event) {
-  if (event.errorCode != null && event.errorMessage != null) {
+  final bool shouldRemapCode =
+      event.errorCode == null || event.errorCode == a2aClientErrorCode;
+  if (!shouldRemapCode && event.errorMessage != null) {
     return event;
   }
   final String text = _extractTextFromEvent(event);
   return event.copyWith(
-    errorCode: event.errorCode ?? a2aTaskFailedErrorCode,
+    errorCode: shouldRemapCode ? a2aTaskFailedErrorCode : event.errorCode,
     errorMessage:
         event.errorMessage ??
         (text.isNotEmpty ? text : a2aTaskFailedErrorMessage),
@@ -826,6 +835,11 @@ A2aTaskStatusUpdateEvent _createStatusUpdateEvent(
   );
 }
 
+bool _hasSessionDelta(Event event) {
+  return event.actions.stateDelta.isNotEmpty ||
+      event.actions.artifactDelta.isNotEmpty;
+}
+
 /// Converts an ADK [Event] into one or more A2A events.
 List<A2aEvent> convertEventToA2aEvents(
   Event event,
@@ -855,6 +869,16 @@ List<A2aEvent> convertEventToA2aEvents(
         event,
         taskId,
         contextId,
+      ),
+    );
+  } else if (events.isEmpty && _hasSessionDelta(event)) {
+    events.add(
+      A2aTaskStatusUpdateEvent(
+        taskId: taskId,
+        contextId: contextId,
+        status: A2aTaskStatus(state: A2aTaskState.working),
+        metadata: _getContextMetadata(event, invocationContext),
+        finalEvent: false,
       ),
     );
   }

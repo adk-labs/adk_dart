@@ -20,6 +20,7 @@ import '../flows/llm_flows/functions.dart';
 import '../platform/uuid.dart';
 import '../sessions/session.dart';
 import '../types/content.dart';
+import '../utils/content_utils.dart';
 import 'base_agent.dart';
 import 'invocation_context.dart';
 import 'llm/task/finish_task_tool.dart';
@@ -256,6 +257,64 @@ String? getOutputWrapperKey(Object? outputSchema) {
     return null;
   }
   return finishTaskDefaultWrapperKey;
+}
+
+bool _schemaExpectsStr(Object? outputSchema) {
+  if (outputSchema == null) {
+    return false;
+  }
+  if (outputSchema == String) {
+    return true;
+  }
+  if (outputSchema is String) {
+    return outputSchema.toLowerCase() == 'string';
+  }
+  if (outputSchema is Map) {
+    final Object? rawType = outputSchema['type'];
+    if (rawType is String) {
+      return rawType.toLowerCase() == 'string';
+    }
+    if (rawType is List) {
+      final List<String> nonNull = rawType
+          .whereType<String>()
+          .map((String s) => s.toLowerCase())
+          .where((String s) => s != 'null')
+          .toList();
+      return nonNull.length == 1 && nonNull.first == 'string';
+    }
+    final Object? anyOf = outputSchema['anyOf'] ?? outputSchema['oneOf'];
+    if (anyOf is List) {
+      final List<Object?> nonNull = anyOf
+          .where((Object? option) => option is! Map || option['type'] != 'null')
+          .toList();
+      return nonNull.length == 1 && _schemaExpectsStr(nonNull.first);
+    }
+  }
+  return false;
+}
+
+Event _createClientErrorEvent({
+  required InvocationContext ctx,
+  required String agentName,
+  required String errorMessage,
+  A2aMessage? a2aRequest,
+  Map<String, Object?>? extraMetadata,
+}) {
+  final Map<String, dynamic> metadata = <String, dynamic>{
+    ...?extraMetadata,
+    '${a2aMetadataPrefix}error': errorMessage,
+    '${a2aMetadataPrefix}request': ?(a2aRequest == null
+        ? null
+        : _pruneNulls(_a2aMessageToJson(a2aRequest))),
+  };
+  return Event(
+    author: agentName,
+    invocationId: ctx.invocationId,
+    branch: ctx.branch,
+    errorCode: a2aClientErrorCode,
+    errorMessage: errorMessage,
+    customMetadata: metadata,
+  );
 }
 
 const Set<A2aTaskState> _unfinishedTaskStates = <A2aTaskState>{
@@ -1083,20 +1142,13 @@ class RemoteA2aAgent extends BaseAgent {
       }
     }
 
-    final List<String> textChunks = <String>[
-      for (final Part part in event.content!.parts)
-        if (part.text != null &&
-            part.text!.isNotEmpty &&
-            !part.thought &&
-            part.functionCall == null &&
-            part.functionResponse == null)
-          part.text!,
-    ];
-    if (textChunks.isEmpty) {
+    final String text =
+        extractTextFromContent(event.content, separator: '') ?? '';
+    if (text.isEmpty) {
       return false;
     }
 
-    event.output = textChunks.join();
+    event.output = text;
     event.nodeInfo = event.nodeInfo.copyWith(messageAsOutput: true);
     return true;
   }
@@ -1800,22 +1852,20 @@ class RemoteA2aAgent extends BaseAgent {
         return event;
       }
 
-      return Event(
-        author: name,
+      return _createClientErrorEvent(
+        ctx: ctx,
+        agentName: name,
         errorMessage: 'Unknown A2A response type',
-        invocationId: ctx.invocationId,
-        branch: ctx.branch,
       );
     } on A2aClientError catch (error) {
       developer.log(
         'Failed to handle A2A response: $error',
         name: 'adk_dart.remote_a2a_agent',
       );
-      return Event(
-        author: name,
+      return _createClientErrorEvent(
+        ctx: ctx,
+        agentName: name,
         errorMessage: 'Failed to process A2A response: $error',
-        invocationId: ctx.invocationId,
-        branch: ctx.branch,
       );
     }
   }
@@ -1900,11 +1950,10 @@ class RemoteA2aAgent extends BaseAgent {
       } catch (error) {
         taskErrorMessage = 'Failed to initialize remote A2A agent: $error';
         shouldReleaseTaskControl = true;
-        yield Event(
-          author: name,
+        yield _createClientErrorEvent(
+          ctx: ctx,
+          agentName: name,
           errorMessage: taskErrorMessage,
-          invocationId: ctx.invocationId,
-          branch: ctx.branch,
         );
         return;
       }
@@ -2050,12 +2099,32 @@ class RemoteA2aAgent extends BaseAgent {
                   event.output = args;
                 }
               } else {
-                event.output = <String, Object?>{};
-                developer.log(
-                  "Could not find finish_task arguments for isolation scope "
-                  "'${ctx.isolationScope}'. Completing the task with an empty output.",
-                  name: 'adk_dart.remote_a2a_agent',
+                String textOut = '';
+                final bool isSuccessFinish = event.getFunctionResponses().any(
+                  (FunctionResponse fr) =>
+                      fr.name == finishTaskToolName &&
+                      fr.response['result'] == finishTaskSuccessResult,
                 );
+                if (isSuccessFinish) {
+                  textOut =
+                      extractTextFromContent(event.content, separator: '') ??
+                      '';
+                }
+                if (textOut.isNotEmpty && outputSchema == null) {
+                  event.output = <String, Object?>{
+                    finishTaskDefaultWrapperKey: textOut,
+                  };
+                } else if (textOut.isNotEmpty &&
+                    _schemaExpectsStr(outputSchema)) {
+                  event.output = textOut;
+                } else {
+                  event.output = <String, Object?>{};
+                  developer.log(
+                    "Could not find finish_task arguments for isolation scope "
+                    "'${ctx.isolationScope}'. Completing the task with an empty output.",
+                    name: 'adk_dart.remote_a2a_agent',
+                  );
+                }
               }
             }
             yield event;
@@ -2096,32 +2165,23 @@ class RemoteA2aAgent extends BaseAgent {
               'A2A response stream ended before task ${lastTask.id} reached a '
               'terminal state.';
           shouldReleaseTaskControl = true;
-          yield Event(
-            author: name,
+          yield _createClientErrorEvent(
+            ctx: ctx,
+            agentName: name,
             errorMessage: taskErrorMessage,
-            invocationId: ctx.invocationId,
-            branch: ctx.branch,
-            customMetadata: <String, dynamic>{
-              '${a2aMetadataPrefix}request': _pruneNulls(
-                _a2aMessageToJson(a2aRequest),
-              ),
-            },
+            a2aRequest: a2aRequest,
           );
         }
       } on A2aClientHttpError catch (error) {
         final String message = 'A2A request failed: $error';
         taskErrorMessage = message;
         shouldReleaseTaskControl = true;
-        yield Event(
-          author: name,
+        yield _createClientErrorEvent(
+          ctx: ctx,
+          agentName: name,
           errorMessage: message,
-          invocationId: ctx.invocationId,
-          branch: ctx.branch,
-          customMetadata: <String, dynamic>{
-            '${a2aMetadataPrefix}request': _pruneNulls(
-              _a2aMessageToJson(a2aRequest),
-            ),
-            '${a2aMetadataPrefix}error': message,
+          a2aRequest: a2aRequest,
+          extraMetadata: <String, Object?>{
             '${a2aMetadataPrefix}status_code': '${error.statusCode ?? ''}',
           },
         );
@@ -2129,17 +2189,11 @@ class RemoteA2aAgent extends BaseAgent {
         final String message = 'A2A request failed: $error';
         taskErrorMessage = message;
         shouldReleaseTaskControl = true;
-        yield Event(
-          author: name,
+        yield _createClientErrorEvent(
+          ctx: ctx,
+          agentName: name,
           errorMessage: message,
-          invocationId: ctx.invocationId,
-          branch: ctx.branch,
-          customMetadata: <String, dynamic>{
-            '${a2aMetadataPrefix}request': _pruneNulls(
-              _a2aMessageToJson(a2aRequest),
-            ),
-            '${a2aMetadataPrefix}error': message,
-          },
+          a2aRequest: a2aRequest,
         );
       }
     } finally {

@@ -9,6 +9,11 @@ const String adkMetadataKeyPrefix = 'adk_';
 /// Error code set on ADK events when a remote A2A task fails.
 const String a2aTaskFailedErrorCode = 'A2A_TASK_FAILED';
 
+/// Error code set on ADK events for client-side A2A exchange failures
+/// (card/auth resolution, HTTP/transport error, truncated stream, or
+/// response-handling error).
+const String a2aClientErrorCode = 'A2A_CLIENT_ERROR';
+
 /// Fallback error message set on ADK events when a remote A2A task fails
 /// without providing status message text.
 const String a2aTaskFailedErrorMessage = 'Remote agent task failed';
