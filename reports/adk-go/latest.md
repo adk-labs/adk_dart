@@ -1,72 +1,57 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-10
+- Date (UTC): 2026-12-11
 - Source: `google/adk-go`
-- Latest SHA: `23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1`
-- Previous SHA: `0e63aaaf44a301766bec36e720892ecffd72c2a5`
+- Latest SHA: `6b5d14f8ae3b67ea092c7ccd244cef447d874eae`
+- Previous SHA: `23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1`
 
 ## Summary
 
-- New commits: 9
+- New commits: 10
 
 ## Commits
 
-- [23dc066](https://github.com/google/adk-go/commit/23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1) fix(openaimodel): point the RetryOptions error at option.WithMaxRetries (#2453) (Karthik Thota, 2026-12-10)
-- [4e58335](https://github.com/google/adk-go/commit/4e583350d811b203e6c05e0e9d97196243dd1c4f) fix(launcher/console): deliver final prompt when stdin ends without newline (#2198) (Abhinav Maurya, 2026-12-09)
-- [a7cae28](https://github.com/google/adk-go/commit/a7cae28c01732c8364bfb32bd6bf155460df3ec7) fix(llminternal,runner): deep-clone LiveRunConfig before starting RunLive (#2890) (Artsiom Shut, 2026-12-09)
-- [b24e7d5](https://github.com/google/adk-go/commit/b24e7d567dd45980e91660276fc12f4fbdafda02) fix(llminternal): skip OutputSchema in live runs (#2886) (Artsiom Shut, 2026-12-09)
-- [a72a9dc](https://github.com/google/adk-go/commit/a72a9dc6367a3e070b69e36d54f4e08f0ee84b00) fix(gemini)!: default projects/ model names to Vertex AI (#2887) (Artsiom Shut, 2026-12-09)
-- [395f39c](https://github.com/google/adk-go/commit/395f39c6a219217591f77cd2e0fdb247ced9c1da) fix(llminternal)!: forward GenerateContentConfig sampling and safety settings to LiveConnectConfig (#2892) (Artsiom Shut, 2026-12-09)
-- [0759cf3](https://github.com/google/adk-go/commit/0759cf309ff654fa6425f046e5ab6041b9c210d8) fix(adka2a)!: check file URIs in A2A parts against a FileURIPolicy (#2901) (Olivier Charrez, 2026-12-09)
-- [5b0ecee](https://github.com/google/adk-go/commit/5b0ecee34c9504147941a6c3d22380459c4c7f45) fix: skip nil parts in the console launcher and logging plugin (#2782) (Olivier Charrez, 2026-12-09)
-- [595fac7](https://github.com/google/adk-go/commit/595fac7b9e82ed1d43adb64181fe776a6c746a79) docs: update pull request template with checkable description fields (#2845) (Sasha, 2026-12-09)
+- [6b5d14f](https://github.com/google/adk-go/commit/6b5d14f8ae3b67ea092c7ccd244cef447d874eae) fix: use the stable OpenTelemetry logger provider API (#2712) (Robert Pająk, 2026-12-10)
+- [4262c2f](https://github.com/google/adk-go/commit/4262c2f00fc2eb0d24877fa1c532b30294c5e412) fix(skilltoolset): accept SKILL.md frontmatter keys outside the spec set (#1958) (Quentin Bisson, 2026-12-10)
+- [16a226f](https://github.com/google/adk-go/commit/16a226f93c263d9e29f6238e4c1f6873f1e929ab) fix(compaction): stop the tool-content cap truncating the rolling summary (#1434) (João Westerberg, 2026-12-10)
+- [7fcd1d5](https://github.com/google/adk-go/commit/7fcd1d5492454ee6bdf5886d4d26861fad7b3218) feat(remoteagent): add DisallowEscalate option to ignore peer escalate metadata (#2910) (Yaroslav, 2026-12-10)
+- [1ddb4c3](https://github.com/google/adk-go/commit/1ddb4c3cc698f40aa0860d39cb63dce6fd86c53d) fix(session/vertexai): validate session before AppendEvent RPC (#2881) (Karthik Thota, 2026-12-10)
+- [3f58616](https://github.com/google/adk-go/commit/3f586165f76b55d81448fd954d7b72e113c9de6d) feat(adkgo): add --secret flag to deploy agentengine (#2040) (Khanh Dinh Nguyen, 2026-12-10)
+- [5f4f02a](https://github.com/google/adk-go/commit/5f4f02ae0855282722e1e255caf4cc138486f077) perf(compaction): scan only later records for subsumption (#2506) (moodbased, 2026-12-10)
+- [022e251](https://github.com/google/adk-go/commit/022e251ba92d096e2d20e2b69e604a514c07d9e4) feat(agent)!: add LiveRunConfig fields and make EnableAffectiveDialog *bool (#2891) (Artsiom Shut, 2026-12-10)
+- [ec41a57](https://github.com/google/adk-go/commit/ec41a57532238e48569aa01ac63accc287b2738b) feat(model/gemini)!: default Live API client to v1alpha on Gemini API and v1beta1 on Vertex AI (#2885) (Artsiom Shut, 2026-12-10)
+- [c2e2205](https://github.com/google/adk-go/commit/c2e22052976445aad15ed823fceba1f57776d3f3) fix(triggers): drop a throttled attempt's events from the retry result (#2780) (Olivier Charrez, 2026-12-10)
 
 ## Changed Files
 
-- `M	.agents/skills/adk-go-self-review/SKILL.md`
-- `M	.github/pull_request_template.md`
-- `M	CONTRIBUTING.md`
 - `M	agent/live.go`
-- `M	agent/llmagent/llmagent.go`
-- `M	agent/llmagent/output_schema_capabilities_test.go`
 - `M	agent/remoteagent/a2a_agent.go`
-- `A	agent/remoteagent/fileuri_compat_test.go`
+- `M	agent/remoteagent/a2a_agent_compat_test.go`
 - `M	agent/remoteagent/v2/a2a_agent.go`
-- `M	agent/remoteagent/v2/a2a_agent_run_processor_test.go`
 - `M	agent/remoteagent/v2/a2a_agent_test.go`
-- `A	agent/remoteagent/v2/fileuri.go`
-- `A	agent/remoteagent/v2/fileuri_test.go`
-- `M	cmd/launcher/console/console.go`
-- `A	cmd/launcher/console/console_nil_part_test.go`
-- `A	cmd/launcher/console/console_test.go`
-- `M	cmd/launcher/console/hitl.go`
-- `M	cmd/launcher/console/hitl_test.go`
-- `M	cmd/launcher/web/a2a/a2a.go`
-- `A	cmd/launcher/web/a2a/fileuri_test.go`
-- `A	internal/fileuriinternal/fileuriinternal.go`
-- `A	internal/fileuriinternal/fileuriinternal_test.go`
+- `M	cmd/adkgo/internal/deploy/agentengine/agentengine.go`
+- `M	cmd/adkgo/internal/deploy/agentengine/agentengine_test.go`
+- `A	examples/compactionrecall/README.md`
+- `M	examples/compactionrecall/main.go`
+- `M	internal/compactioninternal/apply.go`
+- `M	internal/compactioninternal/apply_test.go`
+- `M	internal/compactioninternal/window.go`
 - `M	internal/llminternal/base_flow.go`
 - `M	internal/llminternal/base_flow_live_config_test.go`
-- `M	internal/llminternal/basic_processor.go`
-- `M	internal/llminternal/basic_processor_test.go`
-- `M	internal/llminternal/outputschema_processor.go`
-- `M	internal/llminternal/outputschema_processor_test.go`
+- `M	internal/llminternal/base_flow_telemetry_test.go`
+- `M	internal/telemetry/logger.go`
 - `M	model/gemini/gemini.go`
 - `M	model/gemini/gemini_test.go`
-- `M	model/openaimodel/internal/shared/config.go`
-- `M	model/openaimodel/internal/shared/config_test.go`
-- `M	plugin/loggingplugin/logging_plugin.go`
-- `M	plugin/loggingplugin/logging_plugin_test.go`
-- `M	runner/live_runner_test.go`
-- `M	runner/runner.go`
+- `A	model/gemini/live_client_test.go`
 - `M	server/adka2a/conversions.go`
-- `M	server/adka2a/executor.go`
 - `M	server/adka2a/v2/events.go`
-- `M	server/adka2a/v2/executor.go`
-- `A	server/adka2a/v2/executor_fileuri_test.go`
-- `A	server/adka2a/v2/fileuri.go`
-- `A	server/adka2a/v2/fileuri_test.go`
-- `M	server/adka2a/v2/parts.go`
-- `M	server/adka2a/v2/parts_test.go`
-- `A	server/fileuri/policy.go`
-- `A	server/fileuri/policy_test.go`
+- `M	server/adkrest/controllers/triggers/triggers.go`
+- `A	server/adkrest/controllers/triggers/triggers_test.go`
+- `M	session/compaction/compaction.go`
+- `M	session/compaction/llm_summarizer.go`
+- `M	session/compaction/llm_summarizer_test.go`
+- `M	session/vertexai/service_test.go`
+- `M	session/vertexai/vertexai.go`
+- `M	telemetry/telemetry.go`
+- `M	tool/skilltoolset/skill/frontmatter.go`
+- `M	tool/skilltoolset/skill/frontmatter_test.go`

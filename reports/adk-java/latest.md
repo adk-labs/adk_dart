@@ -1,63 +1,133 @@
 # ADK Java Daily Change Report
 
-- Date (UTC): 2026-12-10
+- Date (UTC): 2026-12-11
 - Source: `google/adk-java`
-- Latest SHA: `35012001a177e4618cfb3ac0af2ea232706fb58e`
-- Previous SHA: `84f2fb5b7a2eb8b14e087139bcbe193459aab821`
+- Latest SHA: `b0d2b76f1884a2ec68c3f618d17c2dccf56795aa`
+- Previous SHA: `35012001a177e4618cfb3ac0af2ea232706fb58e`
 
 ## Summary
 
-- New commits: 10
+- New commits: 12
 
 ## Commits
 
-- [35012001](https://github.com/google/adk-java/commit/35012001a177e4618cfb3ac0af2ea232706fb58e) fix(core): preserve nested null values when deep-merging state deltas (Google Team Member, 2026-12-09)
-- [59f5891c](https://github.com/google/adk-java/commit/59f5891c9cd4a003cfa7262c4748187ded9a3065) fix(tokt): preserve Java-added tools on Kotlin requests (Google Team Member, 2026-12-09)
-- [036cdce4](https://github.com/google/adk-java/commit/036cdce4a9deca0094b92f29cb0da3d47d2f310e) fix(plugins): prevent BigQuery model error self-loops and preserve 0ms latency (Google Team Member, 2026-12-09)
-- [8277beaa](https://github.com/google/adk-java/commit/8277beaac531d67246715149cb76e12c7ee0bb99) feat(tokt): upgrade to ADK Kotlin 2.0.0 and map code execution and response scheduling (Damian Momot, 2026-12-09)
-- [0545e276](https://github.com/google/adk-java/commit/0545e2760d5e8d6e0da3052d2cf386573746603b) fix(models): use the shared StreamingResponseAggregator in Spring AI (Google Team Member, 2026-12-09)
-- [72251594](https://github.com/google/adk-java/commit/722515948565c7c5a4a6486239653c6386ccc1b0) feat(codeexecutors)!: enable ContainerCodeExecutor strict sandbox by default (Marcin Dobosz, 2026-12-09)
-- [280ae211](https://github.com/google/adk-java/commit/280ae211be9b3f237d7d2ee13a896df0a73dd2b5) fix(agents)!: block path traversal in config_path resolution (Marcin Dobosz, 2026-12-09)
-- [e84e8cc8](https://github.com/google/adk-java/commit/e84e8cc832aedce598da3c07d06efcb9467d934c) feat(dev)!: confine CompiledAgentLoader to source-dir by default (Marcin Dobosz, 2026-12-09)
-- [edfe4bdf](https://github.com/google/adk-java/commit/edfe4bdf74a69e829b923346530413490207f6a7) fix(a2a): carry thought signatures on typed data parts (Google Team Member, 2026-12-09)
-- [5fe2bfb4](https://github.com/google/adk-java/commit/5fe2bfb48de8622785efd10ab3402946b0a68e50) fix(a2a): send on parts read from a peer (Google Team Member, 2026-12-09)
+- [b0d2b76f](https://github.com/google/adk-java/commit/b0d2b76f1884a2ec68c3f618d17c2dccf56795aa) feat: let a Runner subclass set the file URI policy (Google Team Member, 2026-12-10)
+- [a1ad1636](https://github.com/google/adk-java/commit/a1ad163666eaef35c9843a2bd6874852014ae35a) fix(dev): show runs without a model call in the session trace view (Miłosz Sobczyk, 2026-12-10)
+- [81bf7b83](https://github.com/google/adk-java/commit/81bf7b83e5bfb2887116cdbd5bba2a830b31c42a) fix(telemetry): describe a failed span's ERROR status as class and message (Miłosz Sobczyk, 2026-12-10)
+- [bf839021](https://github.com/google/adk-java/commit/bf83902127adebb194d5ed8dc7e8bbecf4616738) fix(telemetry): match Python's schema v1 span attributes (Miłosz Sobczyk, 2026-12-10)
+- [7a89f3fd](https://github.com/google/adk-java/commit/7a89f3fddadadd7a010561113c1a9305b2c2d7a3) feat(telemetry): trace each model call in a generate_content span (Miłosz Sobczyk, 2026-12-10)
+- [dc741710](https://github.com/google/adk-java/commit/dc741710bf044f6cb5a3a0184d91d1a960f3b86a) feat(workflow): trace workflows and nodes as invoke_workflow and invoke_node spans (Miłosz Sobczyk, 2026-12-10)
+- [fda71a2e](https://github.com/google/adk-java/commit/fda71a2ea6609c19500b169b7d8896208c0d8c56) fix(workflow): let a reply join any scoped run that waits on the user (Miłosz Sobczyk, 2026-12-10)
+- [d1784885](https://github.com/google/adk-java/commit/d178488573fe32c9808ca1e43caee9fa7fceb238) feat(workflow): default an `LlmAgent` node without a mode to single-turn or chat (Miłosz Sobczyk, 2026-12-10)
+- [e893db0f](https://github.com/google/adk-java/commit/e893db0fd452e9574e14c52338df17c7724d6605) fix: check live content and history against the file URI policy (Google Team Member, 2026-12-10)
+- [84bf62ef](https://github.com/google/adk-java/commit/84bf62efa8d62a995dcda380e05f0905ac2df5ff) fix: check caller file URIs against a policy before they reach the model (Google Team Member, 2026-12-10)
+- [777f98ef](https://github.com/google/adk-java/commit/777f98ef43030f3209ce60eca39e044667bb2a7d) feat(workflow): mark the workflow, node and agent mode APIs stable (Damian Momot, 2026-12-10)
+- [844d7244](https://github.com/google/adk-java/commit/844d7244ac7139234417fa9e678d2b6e7d0cc905) fix(models): leave part metadata out of Vertex AI requests (Google Team Member, 2026-12-10)
 
 ## Changed Files
 
 - `M	a2a/src/main/java/com/google/adk/a2a/converters/PartConverter.java`
-- `M	a2a/src/test/java/com/google/adk/a2a/converters/PartConverterTest.java`
-- `M	core/src/main/java/com/google/adk/agents/ConfigAgentUtils.java`
-- `M	core/src/main/java/com/google/adk/codeexecutors/ContainerCodeExecutor.java`
+- `M	a2a/src/main/java/com/google/adk/a2a/executor/AgentExecutor.java`
+- `M	a2a/src/main/java/com/google/adk/a2a/executor/AgentExecutorConfig.java`
+- `M	a2a/src/test/java/com/google/adk/a2a/executor/AgentExecutorTest.java`
+- `M	core/src/main/java/com/google/adk/agents/AgentMode.java`
+- `M	core/src/main/java/com/google/adk/agents/BaseAgent.java`
+- `M	core/src/main/java/com/google/adk/agents/CallbackContext.java`
+- `M	core/src/main/java/com/google/adk/agents/Context.java`
+- `M	core/src/main/java/com/google/adk/agents/InvocationContext.java`
+- `M	core/src/main/java/com/google/adk/agents/LlmAgent.java`
+- `M	core/src/main/java/com/google/adk/agents/NodeViewAgent.java`
+- `M	core/src/main/java/com/google/adk/apps/App.java`
+- `M	core/src/main/java/com/google/adk/artifacts/BaseArtifactService.java`
+- `M	core/src/main/java/com/google/adk/artifacts/GcsArtifactService.java`
+- `M	core/src/main/java/com/google/adk/classifiers/ClassifierNode.java`
+- `M	core/src/main/java/com/google/adk/events/Event.java`
 - `M	core/src/main/java/com/google/adk/events/EventActions.java`
-- `M	core/src/main/java/com/google/adk/models/StreamingResponseAggregator.java`
-- `M	core/src/main/java/com/google/adk/plugins/agentanalytics/BigQueryAgentAnalyticsPlugin.java`
-- `M	core/src/main/java/com/google/adk/plugins/agentanalytics/TraceManager.java`
-- `M	core/src/test/java/com/google/adk/agents/ConfigAgentUtilsTest.java`
-- `M	core/src/test/java/com/google/adk/codeexecutors/ContainerCodeExecutorTest.java`
-- `M	core/src/test/java/com/google/adk/events/EventActionsTest.java`
-- `M	core/src/test/java/com/google/adk/models/StreamingResponseAggregatorTest.java`
-- `M	core/src/test/java/com/google/adk/plugins/agentanalytics/BigQueryAgentAnalyticsPluginE2ETest.java`
-- `M	core/src/test/java/com/google/adk/plugins/agentanalytics/BigQueryAgentAnalyticsPluginTest.java`
-- `M	core/src/test/java/com/google/adk/plugins/agentanalytics/TraceManagerTest.java`
-- `M	core/src/test/java/com/google/adk/tools/AgentToolTest.java`
-- `M	dev/README.md`
-- `M	dev/src/main/java/com/google/adk/web/CompiledAgentLoader.java`
-- `M	dev/src/main/java/com/google/adk/web/config/AgentLoadingProperties.java`
-- `M	dev/src/test/java/com/google/adk/web/CompiledAgentLoaderTest.java`
-- `M	integrations/spring-ai/src/main/java/com/google/adk/models/springai/SpringAI.java`
-- `M	integrations/spring-ai/src/main/java/com/google/adk/models/springai/StreamingResponseAggregator.java`
-- `M	integrations/spring-ai/src/test/java/com/google/adk/models/springai/SpringAITest.java`
-- `M	integrations/spring-ai/src/test/java/com/google/adk/models/springai/StreamingResponseAggregatorTest.java`
-- `M	integrations/spring-ai/src/test/java/com/google/adk/models/springai/StreamingResponseAggregatorThreadSafetyTest.java`
-- `M	pom.xml`
-- `M	tokt/README.md`
-- `M	tokt/pom.xml`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/KotlinAdkToJava.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/KtRunnerToJava.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/adapters/JavaPluginToKt.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/adapters/JavaToolToKt.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/adapters/JavaToolsetToKt.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/adapters/ProcessLlmRequestBridge.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/codecs/GenerateContentConfigCodec.kt`
-- `M	tokt/src/main/kotlin/com/google/adk/tokt/codecs/PartCodec.kt`
-- `M	tokt/src/test/kotlin/com/google/adk/tokt/KtRunnerInteropTest.kt`
+- `M	core/src/main/java/com/google/adk/flows/llmflows/BaseLlmFlow.java`
+- `A	core/src/main/java/com/google/adk/flows/llmflows/FileUris.java`
+- `M	core/src/main/java/com/google/adk/flows/llmflows/Functions.java`
+- `M	core/src/main/java/com/google/adk/models/FileUriPolicy.java`
+- `M	core/src/main/java/com/google/adk/models/Gemini.java`
+- `M	core/src/main/java/com/google/adk/models/GeminiLlmConnection.java`
+- `M	core/src/main/java/com/google/adk/models/GeminiUtil.java`
+- `A	core/src/main/java/com/google/adk/models/LiveHistory.java`
+- `M	core/src/main/java/com/google/adk/runner/InMemoryRunner.java`
+- `M	core/src/main/java/com/google/adk/runner/Runner.java`
+- `M	core/src/main/java/com/google/adk/sessions/State.java`
+- `M	core/src/main/java/com/google/adk/sessions/StateSchemaException.java`
+- `M	core/src/main/java/com/google/adk/summarizer/TailRetentionEventCompactor.java`
+- `M	core/src/main/java/com/google/adk/telemetry/Instrumentation.java`
+- `M	core/src/main/java/com/google/adk/telemetry/Metrics.java`
+- `M	core/src/main/java/com/google/adk/telemetry/Tracing.java`
+- `M	core/src/main/java/com/google/adk/tools/AgentTool.java`
+- `M	core/src/main/java/com/google/adk/tools/ToolContext.java`
+- `M	core/src/main/java/com/google/adk/workflow/BaseNode.java`
+- `M	core/src/main/java/com/google/adk/workflow/ConfirmationPredicate.java`
+- `M	core/src/main/java/com/google/adk/workflow/DynamicNodeFailedException.java`
+- `M	core/src/main/java/com/google/adk/workflow/Edge.java`
+- `M	core/src/main/java/com/google/adk/workflow/EdgesBuilder.java`
+- `M	core/src/main/java/com/google/adk/workflow/FunctionNode.java`
+- `M	core/src/main/java/com/google/adk/workflow/FunctionNodes.java`
+- `M	core/src/main/java/com/google/adk/workflow/Graph.java`
+- `M	core/src/main/java/com/google/adk/workflow/GraphValidation.java`
+- `M	core/src/main/java/com/google/adk/workflow/GraphValidationException.java`
+- `M	core/src/main/java/com/google/adk/workflow/JoinNode.java`
+- `M	core/src/main/java/com/google/adk/workflow/Node.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeBody.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeConfig.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeExecutionException.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeExecutionState.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeInfo.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeInputValidationException.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeInterruptedException.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeNames.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeRunner.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeState.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeStatus.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeTimeoutException.java`
+- `A	core/src/main/java/com/google/adk/workflow/NodeTracing.java`
+- `M	core/src/main/java/com/google/adk/workflow/NodeValidation.java`
+- `M	core/src/main/java/com/google/adk/workflow/ParallelWorkers.java`
+- `M	core/src/main/java/com/google/adk/workflow/RequestInput.java`
+- `M	core/src/main/java/com/google/adk/workflow/ResumeScan.java`
+- `M	core/src/main/java/com/google/adk/workflow/RetryConfig.java`
+- `M	core/src/main/java/com/google/adk/workflow/Route.java`
+- `M	core/src/main/java/com/google/adk/workflow/RunNodeConfig.java`
+- `M	core/src/main/java/com/google/adk/workflow/Scheduler.java`
+- `M	core/src/main/java/com/google/adk/workflow/Start.java`
+- `M	core/src/main/java/com/google/adk/workflow/ToolNodes.java`
+- `M	core/src/main/java/com/google/adk/workflow/TransferTarget.java`
+- `M	core/src/main/java/com/google/adk/workflow/Trigger.java`
+- `M	core/src/main/java/com/google/adk/workflow/TriggerQueue.java`
+- `M	core/src/main/java/com/google/adk/workflow/Workflow.java`
+- `M	core/src/main/java/com/google/adk/workflow/WorkflowConfigurationException.java`
+- `M	core/src/main/java/com/google/adk/workflow/WorkflowDataException.java`
+- `M	core/src/test/java/com/google/adk/artifacts/GcsArtifactServiceTest.java`
+- `M	core/src/test/java/com/google/adk/classifiers/ClassifierNodeTest.java`
+- `A	core/src/test/java/com/google/adk/flows/llmflows/FakeLiveModel.java`
+- `A	core/src/test/java/com/google/adk/flows/llmflows/FileUrisTest.java`
+- `A	core/src/test/java/com/google/adk/flows/llmflows/LiveFileUrisTest.java`
+- `M	core/src/test/java/com/google/adk/flows/llmflows/LiveModelCallbacksTest.java`
+- `M	core/src/test/java/com/google/adk/models/FileUriPolicyTest.java`
+- `M	core/src/test/java/com/google/adk/models/GeminiLlmConnectionTest.java`
+- `A	core/src/test/java/com/google/adk/models/GeminiPartMetadataTest.java`
+- `A	core/src/test/java/com/google/adk/runner/RunnerFileUriPolicyTest.java`
+- `M	core/src/test/java/com/google/adk/runner/RunnerRootNodeTest.java`
+- `A	core/src/test/java/com/google/adk/telemetry/GenerateContentTracingTest.java`
+- `M	core/src/test/java/com/google/adk/telemetry/MetricsTest.java`
+- `A	core/src/test/java/com/google/adk/telemetry/PythonGoldenParityTest.java`
+- `M	core/src/test/java/com/google/adk/testing/TestLlm.java`
+- `M	core/src/test/java/com/google/adk/workflow/AgentTransferLoopTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/IsolationScopeTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/LlmAgentAsNodeTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/LlmAgentModeTest.java`
+- `A	core/src/test/java/com/google/adk/workflow/NodeTracingTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/RootAgentNodeTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/TaskContinuationTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/TaskDelegationTest.java`
+- `M	core/src/test/java/com/google/adk/workflow/WorkflowHitlTest.java`
+- `M	dev/src/main/java/com/google/adk/web/service/ApiServerSpanExporter.java`
+- `M	dev/src/main/java/com/google/adk/web/service/RunnerService.java`
+- `A	dev/src/test/java/com/google/adk/web/AdkWebServerFileUriTest.java`
+- `A	dev/src/test/java/com/google/adk/web/AdkWebServerLiveFileUriTest.java`
+- `M	dev/src/test/java/com/google/adk/web/service/ApiServerSpanExporterTest.java`

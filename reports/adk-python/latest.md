@@ -1,180 +1,80 @@
 # ADK Python Daily Change Report
 
-- Date (UTC): 2026-12-10
+- Date (UTC): 2026-12-11
 - Source: `google/adk-python`
-- Latest SHA: `e54d6a9d90195aa2d1fd251f4a65b1787e2c821d`
-- Previous SHA: `d2a64cdb7b1934ad4aa2826da1589a164a43b4c4`
+- Latest SHA: `4fcf00dab6b8b7ae099399bdb245818ff72277ae`
+- Previous SHA: `e54d6a9d90195aa2d1fd251f4a65b1787e2c821d`
 
 ## Summary
 
-- New commits: 31
+- New commits: 17
 
 ## Commits
 
-- [e54d6a9d](https://github.com/google/adk-python/commit/e54d6a9d90195aa2d1fd251f4a65b1787e2c821d) docs(classifiers): show full Workflow routing example in GeminiDecisionsClassifier guide (Yuhan Gao, 2026-12-09)
-- [f530127f](https://github.com/google/adk-python/commit/f530127f5478e36083fe5668a07c9075b0beab2e) fix: keep structured output JSON serializable (Jeeho Lee, 2026-12-09)
-- [dae3482a](https://github.com/google/adk-python/commit/dae3482a521dc7ebeafacc562ebd9235fc73c1cf) fix: accept a skill.md manifest in GCS skill directories (Aditya Singh, 2026-12-09)
-- [c4b62feb](https://github.com/google/adk-python/commit/c4b62febbf6b11fb3b460a463e59761e950f983d) fix: allow configurable truncation limits in LoggingPlugin (Manit Kumar, 2026-12-09)
-- [cb046c5f](https://github.com/google/adk-python/commit/cb046c5f74ceb63fe269b44ea2755572214a9295) fix: map OCI finish reasons to LlmResponse.finish_reason (gjija, 2026-12-09)
-- [faa37ee9](https://github.com/google/adk-python/commit/faa37ee9d8db882afd92c2f632cc23690f3c6c56) refactor(evaluation): drop leading underscore from efficiency evaluator classes (Yuhan Gao, 2026-12-09)
-- [6e2c6198](https://github.com/google/adk-python/commit/6e2c61988b890cdc891cab9d2dfc4ba4235b801d) refactor(events): drop leading underscore from shared _abort_events and _isolation_scope helpers (Yuhan Gao, 2026-12-09)
-- [3e708023](https://github.com/google/adk-python/commit/3e708023f5999d1f0798869511a9b2c1233fb497) fix: omit reasoning_content in LiteLlm assistant messages for Groq (Parth-Srivastava-bithub, 2026-12-09)
-- [12a1c0ab](https://github.com/google/adk-python/commit/12a1c0abaa70d6c0d4a2b1e5731b4c50d7942194) refactor: drop leading underscore from ADK-only internal helpers in `telemetry/`, `evaluation/`, `auth/`, `live/`, and `features/` (Yuhan Gao, 2026-12-09)
-- [cd8b40bb](https://github.com/google/adk-python/commit/cd8b40bbdb3ec3c6ccb88c1a298794d15ca853f9) refactor(tools): drop leading underscore from internal helpers in `tools/` (Yuhan Gao, 2026-12-09)
-- [60e567bd](https://github.com/google/adk-python/commit/60e567bd21ae51b7f5cf71f46ce6103eacb68380) fix: keep schema defaults for fields missing from a resume answer (fei, 2026-12-09)
-- [1719d0ed](https://github.com/google/adk-python/commit/1719d0ed42e28a0245806ecab9ff533fa65ec69a) fix(evaluation): revert BaseLlm support in JudgeModelOptions (Yi Liu, 2026-12-09)
-- [c7427d8a](https://github.com/google/adk-python/commit/c7427d8aa61954147282811dbd498ee94f06f318) test: cover parallel check mode and --files-from in the pre-commit runner (George Weale, 2026-12-09)
-- [14f1e5af](https://github.com/google/adk-python/commit/14f1e5af78aa1f0cc032dfcd1142feb3f4868de0) refactor(events): migrate `_apply_rewinds` callers to `get_active_events` (Yuhan Gao, 2026-12-09)
-- [a2602e11](https://github.com/google/adk-python/commit/a2602e1137b1597fe649305c0e19a15f36a23c4d) test(mcp): assert cleanup warning log in test_close_handles_exception_during_cleanup (Google Team Member, 2026-12-09)
-- [72d40be2](https://github.com/google/adk-python/commit/72d40be2597c17079ef335e550bb702ad829096b) test: cover after_model_callback field inheritance contracts (Bruce-Yii, 2026-12-09)
-- [7b4b0335](https://github.com/google/adk-python/commit/7b4b0335f3885f238025e7ca868947f7b3c50b4e) fix(agents): log only environment ID or type in ManagedAgent (George Weale, 2026-12-09)
-- [51d74bac](https://github.com/google/adk-python/commit/51d74bac09986fdf8dbaeaddd757cb0217202ada) fix(eval): retry client-side timeouts in LLM judge evaluators (Rafael Ladeira, 2026-12-09)
-- [2b46f662](https://github.com/google/adk-python/commit/2b46f6625aefdc51e57531f1770572ea1f8e9c5b) feat(classifiers): ask several questions in one ClassifierNode call (Yuhan Gao, 2026-12-09)
-- [89a764e1](https://github.com/google/adk-python/commit/89a764e1b2e842299580245cec494dae79abf1e0) fix: hold back SSE deltas in ModelArmorPlugin until output screening (George Weale, 2026-12-09)
-- [896be7a7](https://github.com/google/adk-python/commit/896be7a76faa9d7c1f8d1f947393fd317a64f7f4) feat(evaluation): accept BaseLlm instances in JudgeModelOptions.judge_model (Anchit Jatana, 2026-12-09)
-- [62b135e8](https://github.com/google/adk-python/commit/62b135e8c61425aefcb0e762e05fc1492033fab1) fix(a2a): give RemoteA2aAgent's own error events an error_code (Ferran Pons Serra, 2026-12-09)
-- [f1017e14](https://github.com/google/adk-python/commit/f1017e14dd3ae0a694457c6efd312b8319589420) refactor(artifacts): share version lookup in FsspecArtifactService (Yonghui Li, 2026-12-08)
-- [72988bf4](https://github.com/google/adk-python/commit/72988bf4bbe697fc39cc78874169ae08ce1385bc) feat(classifiers): call the Decisions API on Vertex AI from GeminiDecisionsClassifier (Yuhan Gao, 2026-12-08)
-- [17717fe3](https://github.com/google/adk-python/commit/17717fe36a298739f35f2d716a2566357d73fca8) fix(events): treat adk_request_confirmation calls as interrupts when long_running_tool_ids is missing (Ron Graf, 2026-12-08)
-- [e280c0fc](https://github.com/google/adk-python/commit/e280c0fc3b38c4935fbf5490e8baec7b7ba1decd) fix: mark Optional tool parameters without a default as required (lisry-1, 2026-12-08)
-- [6b5d1d60](https://github.com/google/adk-python/commit/6b5d1d602cfa7038af811459850b1302b3737cad) test(artifacts): add GCS end-to-end tests for FsspecArtifactService (Yonghui Li, 2026-12-08)
-- [5d64b2ad](https://github.com/google/adk-python/commit/5d64b2aded2260f7d219677b591c29b349c70614) fix: decode XML references in DOCX artifacts (Chenghao Liu, 2026-12-08)
-- [444893eb](https://github.com/google/adk-python/commit/444893ebc738dd652704060fb66a058c336b5611) feat(artifacts): add get_authenticated_url and get_signed_url to FsspecArtifactService (Yonghui Li, 2026-12-08)
-- [85662c99](https://github.com/google/adk-python/commit/85662c9994eef254864d1897f81d2f132c8726c1) fix: keep rewound turns out of Interactions API chaining (Aditya Singh, 2026-12-08)
-- [354f60cc](https://github.com/google/adk-python/commit/354f60cc40960c07b53d0cc76c1b77a2ed83a10d) fix: reject Apigee tool calls with bad argument deltas (George Weale, 2026-12-08)
+- [4fcf00da](https://github.com/google/adk-python/commit/4fcf00dab6b8b7ae099399bdb245818ff72277ae) fix: log finalized LLM_REQUEST after before_model_callbacks in BQAA plugin (Haiyuan Cao, 2026-12-10)
+- [87bf5921](https://github.com/google/adk-python/commit/87bf5921c256ea7df4451fa0656b678bfb36e7e0) fix: skip empty event buckets when converting a session to eval cases (Mohit Sharma, 2026-12-10)
+- [3a5027d8](https://github.com/google/adk-python/commit/3a5027d8d5265a4600507834b09a46135b810e51) fix: keep metadata-only A2A messages in convert_a2a_message_to_event (danieldutu, 2026-12-10)
+- [50d22fcc](https://github.com/google/adk-python/commit/50d22fcc54f1c5c453ac0f3b8fbc06715562eb53) fix(memory): keep combining marks in words in InMemoryMemoryService search (uo278036, 2026-12-10)
+- [6d44e796](https://github.com/google/adk-python/commit/6d44e796578b88b12d380b259132f125145470d0) feat(firestore): add ADK client info to default Firestore clients (Google Team Member, 2026-12-10)
+- [aebfa18a](https://github.com/google/adk-python/commit/aebfa18aa3e6a841f0b27eb0f1052b05220f3a82) fix: tell the model when a RestApiTool response body is empty (elmaroun07-hub, 2026-12-10)
+- [99e8524b](https://github.com/google/adk-python/commit/99e8524bbb1f9d06b270abd0d8d3e88fa76955fa) fix: stop dropping state and artifact deltas in legacy A2A converter (Atul Joshi, 2026-12-10)
+- [da232f88](https://github.com/google/adk-python/commit/da232f88be93d5f3351562daac5fbbaffe1febfc) fix: update GkeCodeExecutor sandbox mode for k8s-agent-sandbox >= 0.5 (Aizaz Ansari, 2026-12-10)
+- [c30a93cd](https://github.com/google/adk-python/commit/c30a93cd67cad4165d19ed2f3a8e8fabe3703a56) chore: merge release v2.16.1 to main (Xuan Yang, 2026-12-10)
+- [5035d67b](https://github.com/google/adk-python/commit/5035d67b41aaa128f24609145ced8f3f7dec32be) chore(a2a): deprecate `a2a_experimental` flag (Xuan Yang, 2026-12-10)
+- [c1326e0f](https://github.com/google/adk-python/commit/c1326e0f1a76bf79a45793c5f090613b4ac198b3) fix: use final text when a finish_task response has no matching call (mangeshraut712, 2026-12-10)
+- [083cbfaf](https://github.com/google/adk-python/commit/083cbfaf693d372eab11b96e72f672b0d5a2a1cf) fix: serialize non-JSON tool values in eval judge prompts (Aditya Singh, 2026-12-10)
+- [c3578d2d](https://github.com/google/adk-python/commit/c3578d2d1e2a1fd3480ef1b204f4422aefc654a0) fix(artifacts): write every GCS bucket type with one pipe_file call (Yonghui Li, 2026-12-10)
+- [e3231dc5](https://github.com/google/adk-python/commit/e3231dc5e5850d992377f55bce67b79481c67f07) feat(artifacts): require gcsfs 2026.12.0 or newer for GCS saves (Yonghui Li, 2026-12-10)
+- [f56cef22](https://github.com/google/adk-python/commit/f56cef22cc58cf1d1bfdc2b8cc9995502f73b3c1) fix(sessions): let an idle BufferedSessionService's closed event loop be garbage collected (Google Team Member, 2026-12-10)
+- [6bcd96fd](https://github.com/google/adk-python/commit/6bcd96fdcd302bcfdba26008e3895372d6dc1bbc) test(mcp): extract _SlowExitMockClient helper in test_session_context (Google Team Member, 2026-12-09)
+- [85690f8b](https://github.com/google/adk-python/commit/85690f8b052989204fce7b1791a8b1c8e5342b4e) fix(mcp): use asyncio.wait in SessionContext.close for clean cancellation (Google Team Member, 2026-12-09)
 
 ## Changed Files
 
-- `M	docs/guides/README.md`
-- `M	docs/guides/integrations/model_armor/index.md`
-- `M	docs/guides/labs/classifiers/classifier_node/index.md`
-- `M	docs/guides/labs/classifiers/gemini_decisions_classifier/index.md`
-- `M	scripts/private_name_import_allowlist.txt`
+- `M	.github/.release-please-manifest.json`
+- `M	CHANGELOG.md`
+- `M	docs/guides/a2a/executor/a2a_agent_executor/index.md`
+- `M	docs/guides/agents/remote_a2a_agent/task.md`
+- `M	pyproject.toml`
 - `M	src/google/adk/a2a/agent/_remote_a2a_agent.py`
 - `M	src/google/adk/a2a/converters/event_converter.py`
 - `M	src/google/adk/a2a/converters/to_adk_event.py`
-- `M	src/google/adk/a2a/converters/utils.py`
-- `M	src/google/adk/agents/_agent_router.py`
-- `M	src/google/adk/agents/_managed_agent.py`
-- `M	src/google/adk/agents/invocation_context.py`
-- `M	src/google/adk/apps/compaction.py`
-- `M	src/google/adk/auth/_auth_resume.py`
-- `M	src/google/adk/auth/_kms_encryptor.py`
-- `M	src/google/adk/evaluation/_efficiency_evaluators.py`
-- `M	src/google/adk/evaluation/_retry_options_utils.py`
+- `M	src/google/adk/a2a/executor/task_result_aggregator.py`
+- `M	src/google/adk/a2a/experimental.py`
+- `M	src/google/adk/code_executors/gke_code_executor.py`
+- `M	src/google/adk/evaluation/evaluation_generator.py`
 - `M	src/google/adk/evaluation/hallucinations_v1.py`
-- `M	src/google/adk/evaluation/llm_as_judge.py`
-- `M	src/google/adk/evaluation/metric_evaluator_registry.py`
-- `M	src/google/adk/evaluation/metric_info_providers.py`
-- `M	src/google/adk/evaluation/simulation/_llm_audio_user_simulator.py`
-- `M	src/google/adk/evaluation/simulation/per_turn_user_simulator_quality_v1.py`
-- `M	src/google/adk/evaluation/simulation/user_simulator_provider.py`
-- `M	src/google/adk/events/_abort_events.py`
-- `M	src/google/adk/events/_interrupts.py`
-- `M	src/google/adk/events/_isolation_scope.py`
-- `M	src/google/adk/events/_rewind_events.py`
-- `M	src/google/adk/features/_feature_decorator.py`
-- `M	src/google/adk/features/_feature_registry.py`
-- `M	src/google/adk/flows/llm_flows/context/_contents.py`
-- `M	src/google/adk/flows/llm_flows/context/_interactions.py`
-- `M	src/google/adk/flows/llm_flows/prompt/_schema.py`
+- `M	src/google/adk/evaluation/rubric_based_multi_turn_trajectory_evaluator.py`
+- `M	src/google/adk/integrations/_google_sdk.py`
+- `A	src/google/adk/integrations/firestore/_client.py`
 - `M	src/google/adk/integrations/firestore/firestore_memory_service.py`
+- `M	src/google/adk/integrations/firestore/firestore_session_service.py`
 - `M	src/google/adk/integrations/fsspec/_backends.py`
-- `M	src/google/adk/integrations/fsspec/_fsspec_artifact_service.py`
-- `M	src/google/adk/integrations/model_armor/_plugin.py`
-- `M	src/google/adk/integrations/oci/_oci_genai_llm.py`
-- `M	src/google/adk/labs/classifiers/__init__.py`
-- `M	src/google/adk/labs/classifiers/_classifier_node.py`
-- `M	src/google/adk/labs/classifiers/_gemini_decisions_classifier.py`
-- `M	src/google/adk/live/_flow_utils.py`
-- `M	src/google/adk/live/_live_llm_flow.py`
 - `M	src/google/adk/memory/_sqlite_memory_service.py`
+- `M	src/google/adk/memory/_utils.py`
 - `M	src/google/adk/memory/in_memory_memory_service.py`
-- `M	src/google/adk/memory/vertex_ai_memory_bank_service.py`
-- `M	src/google/adk/memory/vertex_ai_rag_memory_service.py`
-- `M	src/google/adk/models/apigee_llm.py`
-- `M	src/google/adk/models/lite_llm.py`
-- `M	src/google/adk/plugins/logging_plugin.py`
-- `M	src/google/adk/runners.py`
-- `M	src/google/adk/skills/_utils.py`
-- `M	src/google/adk/telemetry/_agent_engine.py`
-- `M	src/google/adk/telemetry/_agent_engine_metric_exporter.py`
-- `M	src/google/adk/telemetry/_gcp_resource.py`
-- `M	src/google/adk/telemetry/_instrumentation.py`
-- `M	src/google/adk/telemetry/google_cloud.py`
-- `M	src/google/adk/telemetry/node_tracing.py`
-- `M	src/google/adk/tools/_automatic_function_calling_util.py`
-- `M	src/google/adk/tools/_function_tool_declarations.py`
-- `M	src/google/adk/tools/_gemini_schema_util.py`
-- `M	src/google/adk/tools/_google_credentials.py`
-- `M	src/google/adk/tools/_node_tool.py`
-- `M	src/google/adk/tools/_url_validator.py`
-- `M	src/google/adk/tools/agent_tool.py`
-- `M	src/google/adk/tools/computer_use/computer_use_toolset.py`
-- `M	src/google/adk/tools/function_tool.py`
-- `M	src/google/adk/tools/load_artifacts_tool.py`
-- `M	src/google/adk/tools/load_web_page.py`
-- `M	src/google/adk/tools/model_consult/_context.py`
-- `M	src/google/adk/tools/model_consult/_force_escalation_plugin.py`
-- `M	src/google/adk/tools/model_consult/_model_consult_tool.py`
+- `M	src/google/adk/plugins/bigquery_agent_analytics_plugin.py`
+- `M	src/google/adk/sessions/_session_write_buffer.py`
+- `M	src/google/adk/tools/mcp_tool/session_context.py`
 - `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/rest_api_tool.py`
-- `M	src/google/adk/workflow/_function_node.py`
-- `M	src/google/adk/workflow/_llm_agent_wrapper.py`
-- `M	src/google/adk/workflow/_node_runner.py`
-- `M	src/google/adk/workflow/utils/_rehydration_utils.py`
-- `M	src/google/adk/workflow/utils/_replay_manager.py`
-- `M	src/google/adk/workflow/utils/_workflow_hitl_utils.py`
-- `A	tests/integration/integrations/fsspec_artifacts/test_fsspec_gcs_e2e.py`
+- `M	src/google/adk/version.py`
 - `M	tests/unittests/a2a/agent/test_remote_a2a_agent.py`
 - `M	tests/unittests/a2a/converters/test_event_converter.py`
 - `M	tests/unittests/a2a/converters/test_to_adk.py`
-- `M	tests/unittests/agents/test_agent_router.py`
-- `M	tests/unittests/agents/test_managed_agent.py`
-- `M	tests/unittests/apps/test_compaction_rewind_e2e.py`
-- `M	tests/unittests/auth/test_auth_resume.py`
-- `M	tests/unittests/evaluation/simulation/test_llm_audio_user_simulator.py`
-- `M	tests/unittests/evaluation/simulation/test_per_turn_user_simulation_quality_v1.py`
-- `M	tests/unittests/evaluation/simulation/test_user_simulator_provider.py`
-- `M	tests/unittests/evaluation/test_efficiency_evaluators.py`
+- `M	tests/unittests/a2a/executor/test_a2a_agent_executor.py`
+- `M	tests/unittests/a2a/executor/test_task_result_aggregator.py`
+- `M	tests/unittests/a2a/test_experimental.py`
+- `M	tests/unittests/code_executors/test_gke_code_executor.py`
 - `M	tests/unittests/evaluation/test_evaluation_generator.py`
 - `M	tests/unittests/evaluation/test_hallucinations_v1.py`
-- `M	tests/unittests/evaluation/test_llm_as_judge.py`
-- `M	tests/unittests/evaluation/test_metric_evaluator_registry.py`
-- `M	tests/unittests/evaluation/test_retry_options_utils.py`
-- `M	tests/unittests/events/test_abort_events.py`
-- `M	tests/unittests/events/test_interrupts.py`
-- `M	tests/unittests/events/test_rewind_events.py`
-- `M	tests/unittests/features/test_feature_decorator.py`
-- `M	tests/unittests/features/test_feature_registry.py`
-- `M	tests/unittests/flows/llm_flows/context/test_interactions.py`
-- `M	tests/unittests/flows/llm_flows/test_base_llm_flow.py`
-- `M	tests/unittests/flows/llm_flows/test_base_llm_flow_partial_handling.py`
-- `M	tests/unittests/flows/llm_flows/test_live_model_callbacks.py`
+- `M	tests/unittests/evaluation/test_rubric_based_multi_turn_trajectory_evaluator.py`
+- `M	tests/unittests/integrations/firestore/test_firestore_memory_service.py`
+- `M	tests/unittests/integrations/firestore/test_firestore_session_service.py`
 - `M	tests/unittests/integrations/fsspec/test_fsspec_artifact_service.py`
-- `M	tests/unittests/integrations/model_armor/test_model_armor_plugin.py`
-- `M	tests/unittests/integrations/oci/test_oci_genai_llm.py`
-- `M	tests/unittests/labs/classifiers/test_classifier_node.py`
-- `M	tests/unittests/labs/classifiers/test_gemini_decisions_classifier.py`
-- `M	tests/unittests/live/test_live_llm_flow.py`
-- `M	tests/unittests/models/test_completions_http_client.py`
-- `M	tests/unittests/models/test_litellm.py`
-- `M	tests/unittests/plugins/test_logging_plugin.py`
-- `M	tests/unittests/scripts/test_run_precommit_checks.py`
-- `M	tests/unittests/skills/test__utils.py`
-- `M	tests/unittests/streaming/test_live_tool_shutdown.py`
-- `M	tests/unittests/telemetry/test_agent_engine.py`
-- `M	tests/unittests/telemetry/test_agent_engine_metric_exporter.py`
-- `M	tests/unittests/telemetry/test_gcp_resource.py`
-- `M	tests/unittests/telemetry/test_google_cloud.py`
-- `M	tests/unittests/telemetry/test_instrumentation.py`
+- `A	tests/unittests/integrations/test_google_sdk.py`
+- `M	tests/unittests/memory/test_in_memory_memory_service.py`
+- `A	tests/unittests/memory/test_memory_utils.py`
+- `M	tests/unittests/plugins/test_bigquery_agent_analytics_plugin.py`
+- `M	tests/unittests/sessions/test_buffered_session_service.py`
 - `M	tests/unittests/tools/mcp_tool/test_session_context.py`
-- `M	tests/unittests/tools/test_build_function_declaration.py`
-- `M	tests/unittests/tools/test_gemini_schema_util.py`
-- `M	tests/unittests/tools/test_load_artifacts_tool.py`
-- `M	tests/unittests/tools/test_load_web_page.py`
-- `M	tests/unittests/tools/test_set_model_response_tool.py`
-- `M	tests/unittests/tools/test_url_validator.py`
-- `M	tests/unittests/workflow/test_node_runner_ctx.py`
-- `M	tests/unittests/workflow/test_workflow_llm_agent_interruptions.py`
-- `M	tests/unittests/workflow/utils/test_rehydration_utils.py`
-- `M	tests/unittests/workflow/utils/test_replay_manager.py`
+- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_rest_api_tool.py`
