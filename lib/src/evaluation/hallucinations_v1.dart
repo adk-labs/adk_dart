@@ -431,14 +431,102 @@ class HallucinationsV1Evaluator extends Evaluator {
     );
     addDefaultRetryOptionsIfNotPresent(llmRequest);
 
-    await for (final LlmResponse response in _judgeModel.generateContent(
-      llmRequest,
-      stream: false,
-    )) {
-      return response;
-    }
-    return null;
+    return generateContentWithTimeoutRetry(
+      model: _judgeModel,
+      llmRequest: llmRequest,
+    );
   }
+
+Object? _toJsonableEvalValue(
+  Object? value, {
+  bool stripInlineDataBytes = false,
+}) {
+  if (value == null || value is num || value is bool || value is String) {
+    return value;
+  }
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Enum) {
+    return value.name;
+  }
+  if (value is Map) {
+    final Map<String, Object?> out = <String, Object?>{};
+    value.forEach((Object? k, Object? v) {
+      if (v == null) {
+        return;
+      }
+      final String key = '$k';
+      if (stripInlineDataBytes &&
+          key == 'parts' &&
+          v is List) {
+        out[key] = v
+            .map((Object? part) {
+              if (part is Map) {
+                final Map<String, Object?> partCopy = Map<String, Object?>.from(
+                  part.map((Object? pk, Object? pv) => MapEntry('$pk', pv)),
+                );
+                for (final String inlineKey in <String>[
+                  'inline_data',
+                  'inlineData',
+                ]) {
+                  if (partCopy[inlineKey] is Map) {
+                    final Map<String, Object?> inlineCopy =
+                        Map<String, Object?>.from(
+                          (partCopy[inlineKey] as Map).map(
+                            (Object? ik, Object? iv) => MapEntry('$ik', iv),
+                          ),
+                        )..remove('data');
+                    partCopy[inlineKey] = inlineCopy;
+                  }
+                }
+                return _toJsonableEvalValue(partCopy);
+              }
+              return _toJsonableEvalValue(part);
+            })
+            .toList(growable: false);
+        return;
+      }
+      out[key] = _toJsonableEvalValue(
+        v,
+        stripInlineDataBytes: stripInlineDataBytes,
+      );
+    });
+    return out;
+  }
+  if (value is Iterable) {
+    return value
+        .map(
+          (Object? item) => _toJsonableEvalValue(
+            item,
+            stripInlineDataBytes: stripInlineDataBytes,
+          ),
+        )
+        .toList(growable: false);
+  }
+  try {
+    return _toJsonableEvalValue(
+      (value as dynamic).toJson(),
+      stripInlineDataBytes: stripInlineDataBytes,
+    );
+  } catch (_) {
+    return '$value';
+  }
+}
+
+List<Object?> _sanitizeEvalToolPayloads(
+  List<EvalJsonMap> payloads, {
+  bool stripInlineDataBytes = false,
+}) {
+  return payloads
+      .map(
+        (EvalJsonMap item) => _toJsonableEvalValue(
+          item,
+          stripInlineDataBytes: stripInlineDataBytes,
+        ),
+      )
+      .toList(growable: false);
+}
 
   String _createContextForStep(
     AppDetails? appDetails,
@@ -511,13 +599,13 @@ class HallucinationsV1Evaluator extends Evaluator {
       if (toolCalls.isNotEmpty) {
         contextParts.add('tool_calls:');
         contextParts.add(
-          '${const JsonEncoder.withIndent('  ').convert(toolCalls)}\n',
+          '${const JsonEncoder.withIndent('  ').convert(_sanitizeEvalToolPayloads(toolCalls))}\n',
         );
       }
       if (toolResponses.isNotEmpty) {
         contextParts.add('tool_outputs:');
         contextParts.add(
-          '${const JsonEncoder.withIndent('  ').convert(toolResponses)}\n',
+          '${const JsonEncoder.withIndent('  ').convert(_sanitizeEvalToolPayloads(toolResponses, stripInlineDataBytes: true))}\n',
         );
       }
     }

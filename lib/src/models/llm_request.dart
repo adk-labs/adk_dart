@@ -110,6 +110,7 @@ class HttpRetryOptions {
     this.initialDelay,
     this.maxDelay,
     this.expBase,
+    this.jitter,
     List<int>? httpStatusCodes,
   }) : httpStatusCodes = httpStatusCodes ?? <int>[];
 
@@ -125,6 +126,9 @@ class HttpRetryOptions {
   /// Exponential backoff multiplier.
   double? expBase;
 
+  /// Maximum random jitter in seconds added to exponential backoff.
+  double? jitter;
+
   /// HTTP status codes that should be retried.
   List<int> httpStatusCodes;
 
@@ -134,6 +138,7 @@ class HttpRetryOptions {
     Object? initialDelay = _sentinel,
     Object? maxDelay = _sentinel,
     Object? expBase = _sentinel,
+    Object? jitter = _sentinel,
     List<int>? httpStatusCodes,
   }) {
     return HttpRetryOptions(
@@ -149,6 +154,7 @@ class HttpRetryOptions {
       expBase: identical(expBase, _sentinel)
           ? this.expBase
           : expBase as double?,
+      jitter: identical(jitter, _sentinel) ? this.jitter : jitter as double?,
       httpStatusCodes: httpStatusCodes ?? List<int>.from(this.httpStatusCodes),
     );
   }

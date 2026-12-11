@@ -205,13 +205,14 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
   }
 
   Future<AutoRaterScore> _sampleLlm(LlmRequest llmRequest) async {
-    await for (final LlmResponse response in _llm.generateContent(
-      llmRequest,
-      stream: false,
-    )) {
-      return _convertLlmResponseToScore(response);
+    final LlmResponse? response = await generateContentWithTimeoutRetry(
+      model: _llm,
+      llmRequest: llmRequest,
+    );
+    if (response == null) {
+      return AutoRaterScore();
     }
-    return AutoRaterScore();
+    return _convertLlmResponseToScore(response);
   }
 
   AutoRaterScore _convertLlmResponseToScore(LlmResponse llmResponse) {

@@ -88,10 +88,11 @@ abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
     );
     addDefaultRetryOptionsIfNotPresent(llmRequest);
 
-    await for (final LlmResponse response in _judgeModel.generateContent(
-      llmRequest,
-      stream: false,
-    )) {
+    final LlmResponse? response = await generateContentWithTimeoutRetry(
+      model: _judgeModel,
+      llmRequest: llmRequest,
+    );
+    if (response != null) {
       return response;
     }
 

@@ -242,7 +242,9 @@ class RubricBasedMultiTurnTrajectoryEvaluator extends RubricBasedEvaluator {
           }
           for (final EvalJsonMap call in _functionCallsFromContent(content)) {
             final String name = _nameFromPayload(call);
-            final Object args = call['args'] ?? <String, Object?>{};
+            final Object args = _toJsonableEvalField(
+              call['args'] ?? <String, Object?>{},
+            );
             dialogueLines.add(
               '$role TURN $turnNumber (tool call): $name(${jsonEncode(args)})',
             );
@@ -251,7 +253,9 @@ class RubricBasedMultiTurnTrajectoryEvaluator extends RubricBasedEvaluator {
             content,
           )) {
             final String name = _nameFromPayload(response);
-            final Object payload = response['response'] ?? <String, Object?>{};
+            final Object payload = _toJsonableEvalField(
+              response['response'] ?? <String, Object?>{},
+            );
             dialogueLines.add(
               '$role TURN $turnNumber (tool output): $name -> ${jsonEncode(payload)}',
             );
@@ -300,6 +304,36 @@ class RubricBasedMultiTurnTrajectoryEvaluator extends RubricBasedEvaluator {
       }
     });
     _formattedTools = toolParts.join('\n\n');
+  }
+}
+
+Object _toJsonableEvalField(Object value) {
+  if (value is num || value is bool || value is String) {
+    return value;
+  }
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Enum) {
+    return value.name;
+  }
+  if (value is Map) {
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> entry in value.entries)
+        if (entry.value != null)
+          '${entry.key}': _toJsonableEvalField(entry.value!),
+    };
+  }
+  if (value is Iterable) {
+    return value
+        .map((Object? e) => e == null ? null : _toJsonableEvalField(e))
+        .toList(growable: false);
+  }
+  try {
+    final Object? encoded = (value as dynamic).toJson();
+    return encoded == null ? 'null' : _toJsonableEvalField(encoded);
+  } catch (_) {
+    return '$value';
   }
 }
 

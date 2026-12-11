@@ -13,6 +13,7 @@ import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
 import '../artifacts/in_memory_artifact_service.dart';
 import '../events/event.dart';
+import '../events/rewind_events.dart';
 import '../memory/base_memory_service.dart';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -563,7 +564,7 @@ class EvaluationGenerator {
     Map<String, double>? toolDurationsPerInvocation,
   }) {
     final Map<String, List<Event>> eventsByInvocationId =
-        _collectEventsByInvocationId(events);
+        _collectEventsByInvocationId(getActiveEvents(events));
 
     final List<Invocation> invocations = <Invocation>[];
     eventsByInvocationId.forEach((String invocationId, List<Event> bucket) {
@@ -669,6 +670,12 @@ class EvaluationGenerator {
             ),
           );
         }
+      }
+
+      final Object? userParts = userContent?['parts'];
+      final bool hasUserParts = userParts is List && userParts.isNotEmpty;
+      if (!hasUserParts && finalResponse == null && eventsToAdd.isEmpty) {
+        return;
       }
 
       invocations.add(
@@ -823,7 +830,7 @@ class EvaluationGenerator {
     RequestIntercepterPlugin requestIntercepter,
   ) {
     final Map<String, List<Event>> eventsByInvocationId =
-        _collectEventsByInvocationId(events);
+        _collectEventsByInvocationId(getActiveEvents(events));
     final Map<String, AppDetails> appDetailsByInvocationId =
         <String, AppDetails>{};
 
