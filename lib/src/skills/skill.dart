@@ -1380,12 +1380,18 @@ Future<Map<String, Frontmatter>> listSkillsInGcsDir(
   );
 
   final Map<String, Frontmatter> skills = <String, Frontmatter>{};
+  final Map<String, String> loadedManifestNames = <String, String>{};
   for (final String blobName in blobNames) {
     final String? skillId = _skillIdForManifestBlob(
       blobName,
       basePrefix: basePrefix,
     );
     if (skillId == null) {
+      continue;
+    }
+    final String manifestName = blobName.split('/').last;
+    if (loadedManifestNames[skillId] == 'SKILL.md' &&
+        manifestName != 'SKILL.md') {
       continue;
     }
 
@@ -1405,6 +1411,7 @@ Future<Map<String, Frontmatter>> listSkillsInGcsDir(
         );
       }
       skills[skillId] = frontmatter;
+      loadedManifestNames[skillId] = manifestName;
     } catch (error) {
       if (onError != null) {
         onError(skillId, error);

@@ -80,7 +80,17 @@ class SessionContext<T> {
     try {
       if (created != null && _closeSession != null) {
         final Future<void> closing = _closeSession(created);
-        await (timeout != null ? closing.timeout(timeout) : closing);
+        try {
+          await (timeout != null ? closing.timeout(timeout) : closing);
+        } on TimeoutException {
+          // Bounded drain so a stalled close callback does not hang close().
+          const Duration drainTimeout = Duration(seconds: 2);
+          try {
+            await closing.timeout(drainTimeout);
+          } on TimeoutException {
+            // Let background teardown finish on its own.
+          }
+        }
       }
     } finally {
       _session = null;

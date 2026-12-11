@@ -266,6 +266,7 @@ class LiteLlm extends BaseLlm {
           content,
           model: effectiveModel,
           baseUrl: baseUrl,
+          customLlmProvider: customProvider,
         ),
       );
     }

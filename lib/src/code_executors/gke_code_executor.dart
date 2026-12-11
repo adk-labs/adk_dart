@@ -358,9 +358,55 @@ class GkeCodeExecutor extends BaseCodeExecutor {
     this.memLimit = '512Mi',
     this.kubeconfigPath,
     this.kubeconfigContext,
+    this.executorType = 'job',
+    this.sandboxGatewayName,
+    @Deprecated('Use sandboxWarmpool instead.')
+    this.sandboxTemplate = 'python-sandbox-template',
+    this.sandboxWarmpool,
+    this.sandboxConnectionConfig,
     GkeApiClient? apiClient,
   }) : _apiClient = apiClient,
-       super(timeoutSeconds: timeoutSeconds);
+       super(timeoutSeconds: timeoutSeconds) {
+    if (executorType == 'sandbox') {
+      if (sandboxConnectionConfig != null &&
+          sandboxGatewayName != null &&
+          sandboxGatewayName!.isNotEmpty) {
+        throw ArgumentError(
+          'Cannot set both `sandboxConnectionConfig` and `sandboxGatewayName`.',
+        );
+      }
+      resolveSandboxWarmpool();
+    }
+  }
+
+  /// Execution mode (`'job'` or `'sandbox'`).
+  final String executorType;
+
+  /// Kubernetes Gateway name used to reach the Agent Sandbox router.
+  final String? sandboxGatewayName;
+
+  /// Deprecated alias for [sandboxWarmpool].
+  @Deprecated('Use sandboxWarmpool instead.')
+  final String? sandboxTemplate;
+
+  /// Name of the `SandboxWarmPool` to claim sandboxes from in sandbox mode.
+  final String? sandboxWarmpool;
+
+  /// Optional connection configuration passed to `SandboxClient`.
+  final Object? sandboxConnectionConfig;
+
+  /// Resolves the warm pool name to claim sandboxes from in sandbox mode.
+  String resolveSandboxWarmpool() {
+    // ignore: deprecated_member_use_from_same_package
+    final String? warmpool = sandboxWarmpool ?? sandboxTemplate;
+    if (warmpool == null || warmpool.trim().isEmpty) {
+      throw ArgumentError(
+        'A non-empty `sandboxWarmpool` (or deprecated `sandboxTemplate`) is '
+        "required when `executorType == 'sandbox'`.",
+      );
+    }
+    return warmpool;
+  }
 
   /// Kubernetes namespace where jobs are created.
   final String namespace;

@@ -582,10 +582,21 @@ class RestApiTool extends BaseTool {
           }
           return <String, Object?>{'data': decoded};
         } catch (_) {
-          return <String, Object?>{'text': response.text};
+          if (response.text.trim().isNotEmpty) {
+            return <String, Object?>{'text': response.text};
+          }
+          return <String, Object?>{
+            'text': response.text,
+            'message':
+                'The response body was empty. Status Code: ${response.statusCode}',
+          };
         }
       }
-      return <String, Object?>{};
+      return <String, Object?>{
+        'text': response.text,
+        'message':
+            'The response body was empty. Status Code: ${response.statusCode}',
+      };
     }
 
     if (response.statusCode == 401 &&

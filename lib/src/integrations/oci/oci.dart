@@ -879,16 +879,16 @@ class OCIGenAILlm extends BaseLlm {
     }
 
     String? effectiveFinish = finishReason;
-    if (toolAcc.isNotEmpty) {
+    if (toolAcc.isNotEmpty &&
+        (effectiveFinish == null || effectiveFinish.isEmpty)) {
       effectiveFinish = finishReasonToolCalls;
     }
 
-    yield LlmResponse(
-      content: Content(role: 'model', parts: finalParts),
-      finishReason: mapOciFinishReason(effectiveFinish),
+    yield _buildFinalOciLlmResponse(
+      parts: finalParts,
+      finishReason: effectiveFinish,
       usageMetadata: extractOciUsageMetadata(usageData),
       partial: false,
-      turnComplete: true,
     );
   }
 }
@@ -1114,9 +1114,9 @@ Map<String, Object?> functionDeclarationToOciTool(FunctionDeclaration decl) {
 }
 
 /// Maps an OCI finish reason string to an ADK finish reason string.
-String mapOciFinishReason(String? reason) {
+String? mapOciFinishReason(String? reason) {
   if (reason == null || reason.isEmpty) {
-    return 'STOP';
+    return null;
   }
   switch (reason.toLowerCase()) {
     case 'stop':
@@ -1129,8 +1129,40 @@ String mapOciFinishReason(String? reason) {
     case 'safety':
       return 'SAFETY';
     default:
-      return 'OTHER';
+      return 'FINISH_REASON_UNSPECIFIED';
   }
+}
+
+LlmResponse _buildFinalOciLlmResponse({
+  required List<Part> parts,
+  required String? finishReason,
+  required Map<String, Object?>? usageMetadata,
+  String? modelVersion,
+  bool? partial,
+}) {
+  final String? mappedFinishReason = mapOciFinishReason(finishReason);
+  if (parts.isEmpty &&
+      mappedFinishReason != null &&
+      mappedFinishReason != 'STOP') {
+    return LlmResponse(
+      modelVersion: modelVersion,
+      errorCode: mappedFinishReason,
+      errorMessage:
+          "OCI response finished with reason '$finishReason' and no content.",
+      finishReason: mappedFinishReason,
+      usageMetadata: usageMetadata,
+      partial: partial,
+      turnComplete: true,
+    );
+  }
+  return LlmResponse(
+    modelVersion: modelVersion,
+    content: Content(role: 'model', parts: parts),
+    finishReason: mappedFinishReason,
+    usageMetadata: usageMetadata,
+    partial: partial,
+    turnComplete: true,
+  );
 }
 
 /// Extracts ADK usage metadata from an OCI `Usage` map.
@@ -1239,12 +1271,11 @@ LlmResponse ociResponseToLlmResponse(Map<String, Object?> response) {
   final Map<String, Object?>? usage = _asStringMap(chatResponse['usage']);
   final String? finishReason = choice['finishReason'] as String?;
 
-  return LlmResponse(
+  return _buildFinalOciLlmResponse(
     modelVersion: modelVersion,
-    content: Content(role: 'model', parts: parts),
-    finishReason: mapOciFinishReason(finishReason),
+    parts: parts,
+    finishReason: finishReason,
     usageMetadata: extractOciUsageMetadata(usage),
-    turnComplete: true,
   );
 }
 

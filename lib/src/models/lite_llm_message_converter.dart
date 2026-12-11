@@ -489,10 +489,20 @@ bool _looksLikeOpenAiFileId(String uri) {
   return uri.startsWith('file-');
 }
 
+bool _isGroqProvider(String model, {String? customLlmProvider}) {
+  final String custom = (customLlmProvider ?? '').trim().toLowerCase();
+  if (custom == 'groq') {
+    return true;
+  }
+  final String normalized = model.trim().toLowerCase();
+  return normalized == 'groq' || normalized.startsWith('groq/');
+}
+
 List<Map<String, Object?>> _contentToMessages(
   Content content, {
   String model = '',
   String? baseUrl,
+  String? customLlmProvider,
 }) {
   final String role = content.role == 'model' ? 'assistant' : '${content.role}';
   final String toolRole = _toolResponseRoleForModel(model, baseUrl: baseUrl);
@@ -525,6 +535,7 @@ List<Map<String, Object?>> _contentToMessages(
       Content(role: content.role, parts: nonToolParts),
       model: model,
       baseUrl: baseUrl,
+      customLlmProvider: customLlmProvider,
     );
     return <Map<String, Object?>>[...toolResponses, ...followUp];
   }
@@ -693,13 +704,14 @@ List<Map<String, Object?>> _contentToMessages(
         .toList(growable: false);
     if (thinkingBlocks.isNotEmpty) {
       message['thinking_blocks'] = thinkingBlocks;
-    } else {
+    } else if (!_isGroqProvider(model, customLlmProvider: customLlmProvider)) {
       final String reasoningText = _mergeReasoningTexts(reasoningParts);
       if (reasoningText.isNotEmpty) {
         message['reasoning_content'] = reasoningText;
       }
     }
-  } else if (reasoningParts.isNotEmpty) {
+  } else if (reasoningParts.isNotEmpty &&
+      !_isGroqProvider(model, customLlmProvider: customLlmProvider)) {
     final String reasoningText = _mergeReasoningTexts(reasoningParts);
     if (reasoningText.isNotEmpty) {
       message['reasoning_content'] = reasoningText;
