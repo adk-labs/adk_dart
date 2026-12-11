@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.11
+
+- Synced with `adk_dart: ^2026.12.11` and `adk_mcp: ^2026.12.11` (`adk-python` `f1017e14d..4fcf00dab` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
+- Updated `adkPackageVersion` to `'2026.12.11'` and `adkVersion` to `'2.16.1'`.
+
 ## 2026.12.9
 
 - Synced with `adk_dart: ^2026.12.9` and `adk_mcp: ^2026.12.9` (`adk-python` `9438237f7..f1017e14d`; `adk-web` `v1.0.8` / `4b7d115`).

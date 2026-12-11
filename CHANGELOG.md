@@ -1,3 +1,19 @@
+## 2026.12.11
+
+- **Upstream sync baseline (2026-12-11)**:
+  - Ported upstream `adk-python` commits `f1017e14d..4fcf00dab` (39 commits; `adkVersion` bumped to `'2.16.1'` per `c30a93cd6`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.11` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.11`.
+- **A2A, Core, Memory & Workflow (`c30a93cd6`, `62b135e8c`, `5035d67b4`, `c1326e0f1`, `99e8524bb`, `3a5027d8d`, `50d22fcc5`, `7b4b0335f`, `f530127f5`, `60e567bd2`)**:
+  - Added `a2aClientErrorCode` (`'A2A_CLIENT_ERROR'`) for client-side `RemoteA2aAgent` failures with nested-hop remapping to `a2aTaskFailedErrorCode`, marked `a2aExperimental` `@Deprecated` with updated default warning text, added non-thought text fallback when `finish_task` completes without a matching call, preserved `stateDelta`/`artifactDelta` working status updates in `convertEventToA2aEvents` and last status message in `TaskResultAggregator`, and kept metadata-only empty-part A2A messages.
+  - Unified Unicode combining-mark tokenization in `memory/_utils.dart` for `InMemoryMemoryService` and `SqliteMemoryService`, added `environmentLogSummary` in `ManagedAgent`, added JSON-safe sanitization in `getStructuredModelResponse`, and preserved JSON schema `properties` defaults in `validateWorkflowResumeResponse`.
+- **Tools, Skills, Models, OCI, MCP & GKE (`aebfa18aa`, `dae3482a5`, `3e708023f`, `cb046c5f7`, `85690f8b0`, `da232f88b`)**:
+  - Added empty-body `message` + status code in `RestApiTool` 2xx non-JSON responses, preferred `SKILL.md` over `skill.md` in `listSkillsInGcsDir`, omitted `reasoning_content` for Groq in `LiteLlm`, mapped OCI finish reasons (`STOP`/`MAX_TOKENS`/`SAFETY`/`FINISH_REASON_UNSPECIFIED`) with error `LlmResponse` on empty non-STOP replies, added bounded drain on `SessionContext.close` timeouts, and added `GkeCodeExecutor` sandbox warmpool/connection config support.
+- **Evaluation (`87bf5921c`, `083cbfaf6`, `51d74bac0`)**:
+  - Dropped rewound turns and skipped empty state-only buckets in `EvaluationGenerator.convertEventsToEvalInvocations`, serialized non-JSON tool values and stripped inline media bytes in `HallucinationsV1Evaluator` / `RubricBasedMultiTurnTrajectoryEvaluator`, and added `generateContentWithTimeoutRetry` + `HttpRetryOptions.jitter` across LLM-backed evaluators.
+- **Plugins, Integrations & Classifiers (`c4b62febb`, `89a764e1b`, `4fcf00dab`, `6d44e7965`, `c3578d2d1`, `e3231dc5e`, `2b46f6625`)**:
+  - Added configurable `maxContentLength`/`maxArgsLength` to `LoggingPlugin`, held back partial SSE text and grounding metadata in `ModelArmorPlugin`, and staged `LLM_REQUEST` emission in `BigQueryAgentAnalyticsPlugin` until the first subsequent boundary (`afterModelCallback`, `onModelErrorCallback`, `onEventCallback`, `afterAgentCallback`, `onAgentErrorCallback`, `afterRunCallback`, `onRunErrorCallback`, `flush`, `shutdown`).
+  - Added ADK client-info headers (`x-goog-api-client`) to default `HttpFirestoreDatabaseClient` instances, unified `GcsBackendAdapter.createObject` onto a single `pipeFile(..., finalizeOnClose: true)` call with `gcsfs >= 2026.12.0` validation, and added multi-question `questions`, `routeQuestion`, `routeFn`, and `routes` support to `ClassifierNode`.
+
 ## 2026.12.9
 
 - **Upstream sync baseline (2026-12-09)**:
