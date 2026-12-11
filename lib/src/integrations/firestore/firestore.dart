@@ -23,6 +23,9 @@ import '../../sessions/session.dart';
 import '../../sessions/session_util.dart';
 import '../../sessions/state.dart';
 import '../../tools/_google_access_token.dart';
+import '../../utils/client_labels_utils.dart';
+import '../../utils/system_environment/system_environment.dart';
+import '../../version.dart';
 import '../../types/content.dart';
 import '../../types/id.dart';
 
@@ -454,6 +457,30 @@ abstract class FirestoreDatabaseClient {
   );
 }
 
+/// Component name used in client-info headers for [FirestoreSessionService].
+const String firestoreSessionComponent = 'google-adk-firestore-session';
+
+/// Component name used in client-info headers for [FirestoreMemoryService].
+const String firestoreMemoryComponent = 'google-adk-firestore-memory';
+
+/// Builds the ADK user-agent / client-info string for Firestore clients.
+String buildFirestoreClientInfoUserAgent(
+  String component, {
+  Map<String, String>? environment,
+}) {
+  final Map<String, String> env = environment ?? readSystemEnvironment();
+  final bool excludeRuntimeTag =
+      (env['FIRESTORE_EMULATOR_HOST'] ?? '').trim().isNotEmpty;
+  final List<String> labels = getClientLabels(
+    excludeRuntimeTag: excludeRuntimeTag,
+    environment: env,
+  );
+  final String frameworkToken = labels.isNotEmpty
+      ? labels.first
+      : 'google-adk/$adkVersion';
+  return '$frameworkToken $component/$adkVersion';
+}
+
 /// Live Firestore REST v1 implementation of [FirestoreDatabaseClient].
 class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
   /// Creates an [HttpFirestoreDatabaseClient] for [projectId] and [databaseId].
@@ -461,6 +488,7 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
     required this.projectId,
     this.databaseId = '(default)',
     this.accessToken,
+    this.userAgent,
     HttpClient Function()? httpClientFactory,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
@@ -472,6 +500,9 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
 
   /// Optional OAuth2 access token override (defaults to ADC).
   final String? accessToken;
+
+  /// Optional ADK client-info user-agent token sent in `x-goog-api-client`.
+  final String? userAgent;
 
   final HttpClient Function() _httpClientFactory;
 
@@ -504,6 +535,9 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
       );
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (userAgent != null && userAgent!.isNotEmpty) {
+        request.headers.set('x-goog-api-client', userAgent!);
+      }
       if (body != null) {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
@@ -994,6 +1028,9 @@ class FirestoreSessionService extends BaseSessionService {
                    databaseId: (database != null && database.trim().isNotEmpty)
                        ? database.trim()
                        : '(default)',
+                   userAgent: buildFirestoreClientInfoUserAgent(
+                     firestoreSessionComponent,
+                   ),
                  )
                : InMemoryFirestoreDatabaseClient()),
        rootCollection =
@@ -1630,6 +1667,9 @@ class FirestoreMemoryService extends BaseMemoryService {
                    databaseId: (database != null && database.trim().isNotEmpty)
                        ? database.trim()
                        : '(default)',
+                   userAgent: buildFirestoreClientInfoUserAgent(
+                     firestoreMemoryComponent,
+                   ),
                  )
                : InMemoryFirestoreDatabaseClient()),
        eventsCollection = eventsCollection ?? defaultFirestoreEventsCollection,

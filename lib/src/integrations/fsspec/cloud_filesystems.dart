@@ -468,6 +468,7 @@ class GcsFsspecFilesystem extends FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -1115,6 +1116,7 @@ class S3FsspecFilesystem extends FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -1681,6 +1683,7 @@ class AzureBlobFsspecFilesystem extends FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {

@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'fsspec_artifact_service.dart';
@@ -17,18 +16,9 @@ const Set<String> _azureConflictErrorCodes = <String>{
   'BlobAlreadyExists',
   'ConditionNotMet',
 };
-const Set<String> _rapidPreconditionErrorNames = <String>{
-  'FailedPrecondition',
-  'PreconditionFailed',
-};
-const Set<String> _rapidSetxattrsReservedKeys = <String>{
-  'self',
-  'path',
-  'content_type',
-  'content_encoding',
-  'fixed_key_metadata',
-  'timeout',
-};
+// First gcsfs release whose Rapid (gRPC) writes store content type and
+// metadata and honor mode="create".
+const String _minGcsfsVersion = '2026.12.0';
 
 /// Custom-metadata key storing `InlineData.displayName` or `FileData.displayName`.
 const String adkDisplayNameMetadataKey = 'adkDisplayName';
@@ -511,8 +501,6 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
   /// Creates a GCS backend adapter.
   GcsBackendAdapter(super.fs, {super.clock});
 
-  bool _warnedNoBucketLookup = false;
-
   @override
   bool get storesCustomMetadata => true;
 
@@ -545,92 +533,6 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
     );
   }
 
-  bool _isRapidBucket(String key) {
-    final (String, String, Object?)? parts = fs.splitPath(key);
-    if (parts == null) {
-      return false;
-    }
-    final String bucketName = parts.$1;
-    // Newer gcsfs exposes BucketLayout.isZonal via syncLookupBucketLayout.
-    // Older releases (<= 2026.10.1) expose syncLookupBucketType instead.
-    final BucketLayout? layout = fs.syncLookupBucketLayout(bucketName);
-    if (layout != null) {
-      return layout.isZonal;
-    }
-    final String? bucketType = fs.syncLookupBucketType(bucketName);
-    if (bucketType != null) {
-      return bucketType.endsWith('ZONAL_HIERARCHICAL');
-    }
-    if (fs.hasInitAaow && !_warnedNoBucketLookup) {
-      _warnedNoBucketLookup = true;
-      developer.log(
-        "Can't tell whether GCS buckets are Rapid: ${fs.runtimeType} has no "
-        'bucket layout lookup. Saves to Rapid buckets may lose their metadata.',
-        name: 'adk_dart.integrations.fsspec.backends',
-      );
-    }
-    return false;
-  }
-
-  Future<void> _removeFailedVersion(String key) async {
-    try {
-      await fs.rmFile(key);
-    } catch (_) {
-      // Best-effort cleanup; preserve original write error for the caller.
-    }
-    fs.invalidateCache(key);
-  }
-
-  Future<void> _writeRapid(
-    String key,
-    List<int> data,
-    String? contentType,
-    Map<String, String> metadata,
-  ) async {
-    final List<String> reserved =
-        metadata.keys.where(_rapidSetxattrsReservedKeys.contains).toList()
-          ..sort();
-    if (reserved.isNotEmpty) {
-      throw FsspecInputValidationError(
-        'custom_metadata keys are not supported on Rapid GCS buckets: '
-        '${reserved.join(', ')}.',
-      );
-    }
-    final FsspecWriteStream stream = fs.openWrite(
-      key,
-      mode: 'wb',
-      generation: 0,
-      finalizeOnClose: true,
-    );
-    try {
-      if (data.isNotEmpty) {
-        stream.write(data);
-      }
-      await stream.close();
-    } catch (exc) {
-      stream.closed = true;
-      final String excName = exc.runtimeType.toString();
-      if (exc is GcsPreconditionError ||
-          _rapidPreconditionErrorNames.contains(excName)) {
-        throw FsspecFileExistsException(key, cause: exc);
-      }
-      if (stream.aaow != null) {
-        await _removeFailedVersion(key);
-      }
-      rethrow;
-    }
-    try {
-      await fs.setxattrs(
-        key,
-        contentType: contentType ?? _defaultMimeType,
-        metadata: metadata,
-      );
-    } catch (_) {
-      await _removeFailedVersion(key);
-      rethrow;
-    }
-  }
-
   @override
   Future<void> createObject(
     String key,
@@ -638,18 +540,40 @@ class GcsBackendAdapter extends FsspecBackendAdapter {
     String? contentType,
     Map<String, String> metadata = const <String, String>{},
   }) async {
-    if (_isRapidBucket(key)) {
-      await _writeRapid(key, data, contentType, metadata);
-      return;
+    final String? version = fs.gcsfsVersion;
+    if (version != null && !_isVersionAtLeast(version, _minGcsfsVersion)) {
+      throw UnsupportedError(
+        'Saving artifacts on GCS needs gcsfs $_minGcsfsVersion or newer. '
+        'Upgrade it with `pip install -U gcsfs`.',
+      );
     }
     await fs.pipeFile(
       key,
       data,
       mode: 'create',
+      finalizeOnClose: true,
       contentType: contentType,
       metadata: metadata.isEmpty ? null : Map<String, String>.from(metadata),
     );
   }
+}
+
+bool _isVersionAtLeast(String current, String minimum) {
+  List<int> parseParts(String raw) => raw
+      .split('.')
+      .map((String p) => int.tryParse(p.replaceAll(RegExp(r'[^0-9].*$'), '')) ?? 0)
+      .toList(growable: false);
+  final List<int> cur = parseParts(current);
+  final List<int> min = parseParts(minimum);
+  final int maxLen = cur.length > min.length ? cur.length : min.length;
+  for (int i = 0; i < maxLen; i += 1) {
+    final int c = i < cur.length ? cur[i] : 0;
+    final int m = i < min.length ? min[i] : 0;
+    if (c != m) {
+      return c > m;
+    }
+  }
+  return true;
 }
 
 /// Reads and writes object metadata on Amazon S3 (`s3fs`).

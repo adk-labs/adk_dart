@@ -139,6 +139,7 @@ class _FakeAzureObjectStore extends InMemoryFsspecFilesystem {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -234,6 +235,7 @@ class _FakeS3ObjectStore extends InMemoryFsspecFilesystem {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {

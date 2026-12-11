@@ -135,6 +135,7 @@ class _ConflictOnceS3Fs extends InMemoryFsspecFilesystem {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -146,6 +147,7 @@ class _ConflictOnceS3Fs extends InMemoryFsspecFilesystem {
       path,
       data,
       mode: mode,
+      finalizeOnClose: finalizeOnClose,
       contentType: contentType,
       metadata: metadata,
     );

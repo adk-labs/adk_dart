@@ -300,15 +300,11 @@ class _FakeRapidStream extends FsspecWriteStream {
 }
 
 class _FakeRapidGcsStore extends InMemoryFsspecFilesystem {
-  _FakeRapidGcsStore({
-    this.setxattrsError,
-    this.rmError,
-    this.prepopulateOnFirstOpen = false,
-  }) : super(protocol: const <String>['gs', 'gcs']);
+  _FakeRapidGcsStore() : super(protocol: const <String>['gs', 'gcs']);
 
-  final Object? setxattrsError;
-  final Object? rmError;
-  final bool prepopulateOnFirstOpen;
+  final Object? setxattrsError = null;
+  final Object? rmError = null;
+  final bool prepopulateOnFirstOpen = false;
 
   int openCalls = 0;
   int pipeFileCalls = 0;
@@ -334,6 +330,7 @@ class _FakeRapidGcsStore extends InMemoryFsspecFilesystem {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -342,6 +339,7 @@ class _FakeRapidGcsStore extends InMemoryFsspecFilesystem {
       path,
       data,
       mode: mode,
+      finalizeOnClose: finalizeOnClose,
       contentType: contentType,
       metadata: metadata,
     );
@@ -1249,11 +1247,8 @@ void main() {
       );
     });
 
-    test('Rapid GCS bucket uses generation=0 openWrite + setxattrs, retries collisions, and cleans up failed writes', () async {
-      // 1. Happy path + collision retry on generation=0 precondition failure.
-      final _FakeRapidGcsStore rapid = _FakeRapidGcsStore(
-        prepopulateOnFirstOpen: true,
-      );
+    test('Rapid GCS bucket writes via single pipeFile(mode: create, finalizeOnClose: true) call', () async {
+      final _FakeRapidGcsStore rapid = _FakeRapidGcsStore();
       final FsspecArtifactService svc = FsspecArtifactService(
         'gs://rapid-bucket',
         fs: rapid,
@@ -1266,60 +1261,18 @@ void main() {
         artifact: Part.text('hello rapid'),
         customMetadata: const <String, Object?>{'tag': 'v1'},
       );
-      expect(savedVersion, 1);
-      expect(rapid.pipeFileCalls, 0);
-      expect(rapid.openCalls, 2);
-      expect(rapid.openArgs.first.$2, 0);
-      expect(rapid.openArgs.first.$3, isTrue);
+      expect(savedVersion, 0);
+      expect(rapid.pipeFileCalls, 1);
+      expect(rapid.openCalls, 0);
       expect(
         (await svc.loadArtifact(
           appName: 'app',
           userId: 'u',
           sessionId: 's',
           filename: 'doc.txt',
-          version: 1,
+          version: 0,
         ))?.text,
         'hello rapid',
-      );
-
-      // 2. Reserved setxattrs metadata key rejected before creating object.
-      await expectLater(
-        svc.saveArtifact(
-          appName: 'app',
-          userId: 'u',
-          sessionId: 's',
-          filename: 'reserved.txt',
-          artifact: Part.text('x'),
-          customMetadata: const <String, Object?>{'timeout': '5'},
-        ),
-        throwsA(isA<InputValidationError>()),
-      );
-      expect(rapid.objects.containsKey('rapid-bucket/app/u/s/reserved.txt/0'), isFalse);
-
-      // 3. setxattrs failure removes unmetadata'd version and preserves original error even if rmFile fails.
-      final _FakeRapidGcsStore failingSetxattrs = _FakeRapidGcsStore(
-        setxattrsError: StateError('setxattrs boom'),
-        rmError: StateError('cleanup boom'),
-      );
-      final FsspecArtifactService failingSvc = FsspecArtifactService(
-        'gs://rapid-bucket',
-        fs: failingSetxattrs,
-      );
-      await expectLater(
-        failingSvc.saveArtifact(
-          appName: 'app',
-          userId: 'u',
-          sessionId: 's',
-          filename: 'orphan.txt',
-          artifact: Part.text('x'),
-        ),
-        throwsA(
-          isA<StateError>().having(
-            (StateError e) => e.message,
-            'message',
-            'setxattrs boom',
-          ),
-        ),
       );
     });
 

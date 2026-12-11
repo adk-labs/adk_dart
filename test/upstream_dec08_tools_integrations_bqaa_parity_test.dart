@@ -6,11 +6,10 @@ import 'package:adk_dart/adk_dart.dart';
 import 'package:test/test.dart';
 
 class _ZonalBucketFs extends InMemoryFsspecFilesystem {
-  _ZonalBucketFs({this.layout, this.bucketType, this.aaow = false});
+  _ZonalBucketFs({this.layout, this.bucketType});
 
   final BucketLayout? layout;
   final String? bucketType;
-  final bool aaow;
 
   @override
   (String, String, Object?)? splitPath(String path) {
@@ -28,7 +27,7 @@ class _ZonalBucketFs extends InMemoryFsspecFilesystem {
   String? syncLookupBucketType(String bucket) => bucketType;
 
   @override
-  bool get hasInitAaow => aaow;
+  bool get hasInitAaow => false;
 }
 
 class _FakeDockerRuntime implements ContainerRuntimeClient {
@@ -289,7 +288,7 @@ void main() {
       );
     });
 
-    test('GcsBackendAdapter detects Rapid buckets via syncLookupBucketLayout before legacy type lookup', () async {
+    test('GcsBackendAdapter writes every GCS bucket type with a single pipeFile call', () async {
       final GcsBackendAdapter zonalAdapter = GcsBackendAdapter(
         _ZonalBucketFs(layout: const BucketLayout(isZonal: true)),
       );
@@ -299,26 +298,9 @@ void main() {
           bucketType: 'ZONAL_HIERARCHICAL',
         ),
       );
-      final GcsBackendAdapter legacyAdapter = GcsBackendAdapter(
-        _ZonalBucketFs(bucketType: 'ZONAL_HIERARCHICAL'),
-      );
-      final GcsBackendAdapter unknownAaowAdapter = GcsBackendAdapter(
-        _ZonalBucketFs(aaow: true),
-      );
 
-      // Create an object through GcsBackendAdapter.createObject with custom
-      // metadata: Rapid buckets reject custom metadata keys like
-      // content_type/author, while standard buckets allow them.
       await expectLater(
         zonalAdapter.createObject(
-          'my-bucket/file.txt',
-          <int>[1, 2],
-          metadata: <String, String>{'content_type': 'text/plain'},
-        ),
-        throwsA(isA<FsspecInputValidationError>()),
-      );
-      await expectLater(
-        nonZonalAdapter.createObject(
           'my-bucket/file.txt',
           <int>[1, 2],
           metadata: <String, String>{'content_type': 'text/plain'},
@@ -326,16 +308,8 @@ void main() {
         completes,
       );
       await expectLater(
-        legacyAdapter.createObject(
-          'my-bucket/file.txt',
-          <int>[1, 2],
-          metadata: <String, String>{'content_type': 'text/plain'},
-        ),
-        throwsA(isA<FsspecInputValidationError>()),
-      );
-      await expectLater(
-        unknownAaowAdapter.createObject(
-          'my-bucket/file.txt',
+        nonZonalAdapter.createObject(
+          'my-bucket/file2.txt',
           <int>[1, 2],
           metadata: <String, String>{'content_type': 'text/plain'},
         ),

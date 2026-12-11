@@ -582,6 +582,9 @@ abstract class FilesystemProtocol {
   /// Throws a [FileSystemException] when [path] does not exist.
   FutureOr<List<int>> catFile(String path);
 
+  /// Optional `gcsfs` library version reported by GCS filesystems.
+  String? get gcsfsVersion => null;
+
   /// Writes [data] to [path].
   ///
   /// When [mode] is `'create'`, throws [FsspecFileExistsException] (or
@@ -590,6 +593,7 @@ abstract class FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -962,6 +966,7 @@ class InMemoryFsspecFilesystem extends FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
@@ -1283,6 +1288,7 @@ class LocalFsspecFilesystem extends FilesystemProtocol {
     String path,
     List<int> data, {
     String mode = 'overwrite',
+    bool finalizeOnClose = false,
     String? contentType,
     Map<String, String>? metadata,
   }) {
