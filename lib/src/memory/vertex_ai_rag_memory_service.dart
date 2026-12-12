@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import '../events/event.dart';
 import '../events/rewind_events.dart';
@@ -19,10 +20,13 @@ const String _memoryDisplayNamePrefix = 'adk-memory-v1';
 /// One RAG corpus resource reference.
 class VertexRagStoreRagResource {
   /// Creates a RAG resource descriptor.
-  VertexRagStoreRagResource({required this.ragCorpus});
+  VertexRagStoreRagResource({required this.ragCorpus, this.ragFileIds});
 
   /// Full corpus resource name.
   final String ragCorpus;
+
+  /// Optional list of bare RAG file IDs to scope retrieval within [ragCorpus].
+  final List<String>? ragFileIds;
 }
 
 /// RAG store configuration used for retrieval queries.
@@ -77,6 +81,43 @@ class VertexAiRagRetrievalResponse {
   final List<VertexAiRagContext> contexts;
 }
 
+/// Metadata for a single file stored in a Vertex AI RAG corpus.
+class VertexAiRagFile {
+  /// Creates a RAG file descriptor.
+  VertexAiRagFile({required this.name, this.displayName = ''});
+
+  /// Full resource name of the RAG file.
+  final String name;
+
+  /// Source display name attached to the RAG file.
+  final String displayName;
+}
+
+/// Paginated response returned by [VertexAiRagFileListingClient.listFiles].
+class VertexAiRagListFilesResponse {
+  /// Creates a list-files response.
+  VertexAiRagListFilesResponse({
+    List<VertexAiRagFile>? ragFiles,
+    this.nextPageToken,
+  }) : ragFiles = ragFiles ?? <VertexAiRagFile>[];
+
+  /// Listed RAG files for the requested page.
+  final List<VertexAiRagFile> ragFiles;
+
+  /// Token for fetching the next page, if any.
+  final String? nextPageToken;
+}
+
+/// Optional capability interface for RAG clients supporting file listing.
+abstract class VertexAiRagFileListingClient {
+  /// Lists files stored in [corpusName].
+  Future<VertexAiRagListFilesResponse> listFiles({
+    required String corpusName,
+    int pageSize = 100,
+    String? pageToken,
+  });
+}
+
 /// Client contract for interacting with a RAG backend.
 abstract class VertexAiRagClient {
   /// Uploads one text document to a RAG corpus.
@@ -97,9 +138,11 @@ abstract class VertexAiRagClient {
 }
 
 /// In-memory RAG client used for local testing.
-class InMemoryVertexAiRagClient implements VertexAiRagClient {
+class InMemoryVertexAiRagClient
+    implements VertexAiRagClient, VertexAiRagFileListingClient {
   final Map<String, List<_RagDocument>> _docsByCorpus =
       <String, List<_RagDocument>>{};
+  int _nextFileSeq = 0;
 
   @override
   Future<void> uploadFile({
@@ -111,7 +154,44 @@ class InMemoryVertexAiRagClient implements VertexAiRagClient {
       corpusName,
       () => <_RagDocument>[],
     );
-    docs.add(_RagDocument(displayName: displayName, text: text));
+    _nextFileSeq += 1;
+    final String fileId = 'file_$_nextFileSeq';
+    docs.add(
+      _RagDocument(
+        id: fileId,
+        name: '$corpusName/ragFiles/$fileId',
+        displayName: displayName,
+        text: text,
+      ),
+    );
+  }
+
+  @override
+  Future<VertexAiRagListFilesResponse> listFiles({
+    required String corpusName,
+    int pageSize = 100,
+    String? pageToken,
+  }) async {
+    final List<_RagDocument> docs =
+        _docsByCorpus[corpusName] ?? const <_RagDocument>[];
+    final int offset = int.tryParse(pageToken ?? '0') ?? 0;
+    final int end = (offset + pageSize) > docs.length
+        ? docs.length
+        : (offset + pageSize);
+    final List<VertexAiRagFile> page = docs
+        .sublist(offset, end)
+        .map(
+          (_RagDocument doc) => VertexAiRagFile(
+            name: doc.name,
+            displayName: doc.displayName,
+          ),
+        )
+        .toList(growable: false);
+    final String? nextToken = end < docs.length ? '$end' : null;
+    return VertexAiRagListFilesResponse(
+      ragFiles: page,
+      nextPageToken: nextToken,
+    );
   }
 
   @override
@@ -128,6 +208,17 @@ class InMemoryVertexAiRagClient implements VertexAiRagClient {
         (VertexRagStoreRagResource resource) => resource.ragCorpus,
       ),
     };
+    final Map<String, Set<String>> allowedFileIdsByCorpus =
+        <String, Set<String>>{};
+    if (ragResources != null) {
+      for (final VertexRagStoreRagResource resource in ragResources) {
+        if (resource.ragFileIds != null) {
+          allowedFileIdsByCorpus
+              .putIfAbsent(resource.ragCorpus, () => <String>{})
+              .addAll(resource.ragFileIds!);
+        }
+      }
+    }
 
     final List<_RankedContext> ranked = <_RankedContext>[];
     final Iterable<MapEntry<String, List<_RagDocument>>> source =
@@ -140,7 +231,11 @@ class InMemoryVertexAiRagClient implements VertexAiRagClient {
           });
 
     for (final MapEntry<String, List<_RagDocument>> entry in source) {
+      final Set<String>? allowedIds = allowedFileIdsByCorpus[entry.key];
       for (final _RagDocument doc in entry.value) {
+        if (allowedIds != null && !allowedIds.contains(doc.id)) {
+          continue;
+        }
         final double overlap = _tokenOverlap(text, doc.text);
         final double distance = 1.0 - overlap;
         if (vectorDistanceThreshold != null &&
@@ -178,8 +273,15 @@ class InMemoryVertexAiRagClient implements VertexAiRagClient {
 }
 
 class _RagDocument {
-  _RagDocument({required this.displayName, required this.text});
+  _RagDocument({
+    required this.id,
+    required this.name,
+    required this.displayName,
+    required this.text,
+  });
 
+  final String id;
+  final String name;
   final String displayName;
   final String text;
 }
@@ -212,7 +314,7 @@ class VertexAiRagMemoryService extends BaseMemoryService {
        _ragClientFactory = ragClientFactory,
        _similarityTopK = similarityTopK,
        _vertexRagStore = VertexRagStore(
-         ragResources: ragCorpus == null
+         ragResources: (ragCorpus == null || ragCorpus.trim().isEmpty)
              ? <VertexRagStoreRagResource>[]
              : <VertexRagStoreRagResource>[
                  VertexRagStoreRagResource(ragCorpus: ragCorpus),
@@ -344,9 +446,26 @@ class VertexAiRagMemoryService extends BaseMemoryService {
       throw ArgumentError('Rag resources must be set.');
     }
     final VertexAiRagClient client = _getApiClient();
+    List<VertexRagStoreRagResource>? queryResources =
+        _vertexRagStore.ragResources;
+    if (client is VertexAiRagFileListingClient && queryResources != null) {
+      final List<VertexRagStoreRagResource>? scoped =
+          await _scopedRagResources(
+            client: client as VertexAiRagFileListingClient,
+            ragResources: queryResources,
+            appName: appName,
+            userId: userId,
+          );
+      if (scoped != null) {
+        if (scoped.isEmpty) {
+          return SearchMemoryResponse();
+        }
+        queryResources = scoped;
+      }
+    }
     final VertexAiRagRetrievalResponse response = await client.retrievalQuery(
       text: query,
-      ragResources: _vertexRagStore.ragResources,
+      ragResources: queryResources,
       ragCorpora: _vertexRagStore.ragCorpora,
       similarityTopK: _similarityTopK ?? _vertexRagStore.similarityTopK,
       vectorDistanceThreshold: _vertexRagStore.vectorDistanceThreshold,
@@ -396,6 +515,77 @@ class VertexAiRagMemoryService extends BaseMemoryService {
 
     return SearchMemoryResponse(memories: memoryResults);
   }
+}
+
+const int _ragFilePageSize = 100;
+const int _maxRagFilePages = 10;
+
+Future<List<VertexRagStoreRagResource>?> _scopedRagResources({
+  required VertexAiRagFileListingClient client,
+  required List<VertexRagStoreRagResource> ragResources,
+  required String appName,
+  required String userId,
+}) async {
+  final List<VertexRagStoreRagResource> scopedResources =
+      <VertexRagStoreRagResource>[];
+  for (final VertexRagStoreRagResource ragResource in ragResources) {
+    final String ragCorpus = ragResource.ragCorpus;
+    if (ragCorpus.isEmpty) {
+      return null;
+    }
+
+    final List<String> ragFileIds = <String>[];
+    String? pageToken;
+    for (int page = 0; page < _maxRagFilePages; page += 1) {
+      final VertexAiRagListFilesResponse response = await client.listFiles(
+        corpusName: ragCorpus,
+        pageSize: _ragFilePageSize,
+        pageToken: pageToken,
+      );
+      for (final VertexAiRagFile ragFile in response.ragFiles) {
+        final _SourceDisplayName? source = _parseSourceDisplayName(
+          ragFile.displayName,
+        );
+        if (source == null ||
+            source.appName != appName ||
+            source.userId != userId ||
+            ragFile.name.isEmpty) {
+          continue;
+        }
+        final int lastSlash = ragFile.name.lastIndexOf('/');
+        final String fileId = lastSlash >= 0
+            ? ragFile.name.substring(lastSlash + 1)
+            : ragFile.name;
+        if (fileId.isNotEmpty) {
+          ragFileIds.add(fileId);
+        }
+      }
+      pageToken = response.nextPageToken;
+      if (pageToken == null || pageToken.isEmpty) {
+        break;
+      }
+    }
+
+    if (pageToken != null && pageToken.isNotEmpty) {
+      developer.log(
+        'Listing $ragCorpus did not finish within $_maxRagFilePages pages, '
+        'so retrieval is not scoped to the requesting app and user.',
+        name: 'adk_dart.memory.vertex_ai_rag_memory_service',
+        level: 900,
+      );
+      return null;
+    }
+
+    if (ragFileIds.isNotEmpty) {
+      scopedResources.add(
+        VertexRagStoreRagResource(
+          ragCorpus: ragCorpus,
+          ragFileIds: ragFileIds,
+        ),
+      );
+    }
+  }
+  return scopedResources;
 }
 
 class _SourceDisplayName {

@@ -1345,6 +1345,24 @@ void _applyUpdate(Map<String, Object?> doc, Map<String, Object?> update) {
       }
     });
   }
+  final Object? unsetRaw = update[r'$unset'];
+  if (unsetRaw is Map) {
+    unsetRaw.forEach((Object? key, Object? _) {
+      final String k = '$key';
+      final List<String> parts = k.split('.');
+      Map<String, Object?>? current = doc;
+      for (int i = 0; i < parts.length - 1; i += 1) {
+        final Object? next = current?[parts[i]];
+        if (next is Map<String, Object?>) {
+          current = next;
+        } else {
+          current = null;
+          break;
+        }
+      }
+      current?.remove(parts.last);
+    });
+  }
 }
 
 bool _matchesFilter(Map<String, Object?> doc, Map<String, Object?> filter) {

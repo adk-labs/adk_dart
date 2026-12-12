@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
+
 import '../events/event.dart';
 import '../features/_feature_registry.dart';
 import '../sessions/mongodb_session_service.dart';
@@ -183,7 +185,7 @@ class MongoDbMemoryService extends BaseMemoryService {
        memoriesCollection = memoriesCollection.trim(),
        _stopWords = stopWords == null
            ? defaultStopWords
-           : stopWords.map((String w) => w.toLowerCase()).toSet() {
+           : stopWords.map((String w) => unorm.nfc(w).toLowerCase()).toSet() {
     warnFeatureUse(FeatureName.mongodbMemoryService);
 
     if (maxResults <= 0) {
@@ -302,8 +304,9 @@ class MongoDbMemoryService extends BaseMemoryService {
   /// characters without whitespace), both the full token and contiguous Latin
   /// and non-Latin character runs are extracted.
   Set<String> extractKeywords(String text) {
+    final String normalizedText = unorm.nfc(text);
     final Set<String> keywords = <String>{};
-    for (final RegExpMatch match in _wordRegExp.allMatches(text)) {
+    for (final RegExpMatch match in _wordRegExp.allMatches(normalizedText)) {
       final String word = match.group(0)!;
       keywords.add(word.toLowerCase());
       if (!_isAscii(word)) {
@@ -643,7 +646,9 @@ class MongoDbMemoryService extends BaseMemoryService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
-    final String scopedSessionId = sessionId ?? _unknownSessionId;
+    final String scopedSessionId = (sessionId == null || sessionId.isEmpty)
+        ? _unknownSessionId
+        : sessionId;
     final List<(Event, Content, String, List<Part>)> entries =
         <(Event, Content, String, List<Part>)>[];
     for (final Event event in events) {
@@ -730,9 +735,14 @@ class MongoDbMemoryService extends BaseMemoryService {
 
     await _ensureIndexesOnce();
     for (final (Map<String, Object?> docId, Map<String, Object?> doc) in writes) {
+      final Map<String, Object?> update = <String, Object?>{
+        r'$set': doc,
+        if (expireAt == null)
+          r'$unset': const <String, Object?>{'expire_at': ''},
+      };
       await _memories.updateOne(
         <String, Object?>{'_id': docId},
-        <String, Object?>{r'$set': doc},
+        update,
         upsert: true,
       );
     }
@@ -777,13 +787,21 @@ class MongoDbMemoryService extends BaseMemoryService {
         continue;
       }
       final Content content = _deserializeContent(rawContent);
-      final double? timestampNum = doc['timestamp'] is num
+      final double timestampNum = doc['timestamp'] is num
           ? (doc['timestamp'] as num).toDouble()
-          : null;
+          : 0.0;
+      final Object? rawId = doc['_id'];
+      String? entryId;
+      if (rawId is Map) {
+        entryId = rawId['event_id']?.toString();
+      } else if (rawId != null) {
+        entryId = '$rawId';
+      }
       final MemoryEntry entry = MemoryEntry(
+        id: entryId,
         content: content,
         author: doc['author']?.toString(),
-        timestamp: timestampNum != null ? formatTimestamp(timestampNum) : null,
+        timestamp: formatTimestamp(timestampNum),
       );
       final String contentText = (entry.content.parts)
           .where((Part part) => part.text != null && part.text!.isNotEmpty)
@@ -816,7 +834,7 @@ class MongoDbMemoryService extends BaseMemoryService {
         'keywords': <String, Object?>{r'$in': queryKeywords},
       },
       projection: const <String, Object?>{
-        '_id': 0,
+        '_id': 1,
         'content': 1,
         'author': 1,
         'timestamp': 1,
@@ -1102,33 +1120,12 @@ bool _isAscii(String value) {
   return true;
 }
 
-bool _isLatinRune(int rune) {
-  if ((rune >= 0x30 && rune <= 0x39) ||
-      (rune >= 0x41 && rune <= 0x5A) ||
-      (rune >= 0x61 && rune <= 0x7A) ||
-      rune == 0x5F) {
-    return true;
-  }
-  // Latin-1 Supplement letters, Latin Extended-A/B, IPA, Phonetic, Latin Extended Additional,
-  // Latin Extended-C/D/E, Fullwidth Latin letters.
-  return (rune >= 0x00C0 && rune <= 0x00D6) ||
-      (rune >= 0x00D8 && rune <= 0x00F6) ||
-      (rune >= 0x00F8 && rune <= 0x02AF) ||
-      (rune >= 0x1D00 && rune <= 0x1DBF) ||
-      (rune >= 0x1E00 && rune <= 0x1EFF) ||
-      (rune >= 0x2C60 && rune <= 0x2C7F) ||
-      (rune >= 0xA720 && rune <= 0xA7FF) ||
-      (rune >= 0xAB30 && rune <= 0xAB6F) ||
-      (rune >= 0xFF21 && rune <= 0xFF3A) ||
-      (rune >= 0xFF41 && rune <= 0xFF5A);
-}
-
 List<String> _splitByLatinScript(String word) {
   final List<String> parts = <String>[];
   StringBuffer? current;
   bool? currentIsLatin;
   for (final int rune in word.runes) {
-    final bool isLatin = _isLatinRune(rune);
+    final bool isLatin = isLatinRune(rune);
     if (currentIsLatin == null || currentIsLatin != isLatin) {
       if (current != null && current.isNotEmpty) {
         parts.add(current.toString());
@@ -1171,6 +1168,44 @@ Map<String, Object?> _serializeContent(Content content) {
           (Part part) => <String, Object?>{
             if (part.text != null) 'text': part.text,
             if (part.thought) 'thought': part.thought,
+            if (part.thoughtSignature != null)
+              'thoughtSignature': List<int>.from(part.thoughtSignature!),
+            if (part.functionCall != null)
+              'functionCall': <String, Object?>{
+                'name': part.functionCall!.name,
+                'args': part.functionCall!.args,
+                if (part.functionCall!.id != null) 'id': part.functionCall!.id,
+                if (part.functionCall!.partialArgs != null)
+                  'partialArgs': part.functionCall!.partialArgs,
+                if (part.functionCall!.willContinue != null)
+                  'willContinue': part.functionCall!.willContinue,
+              },
+            if (part.functionResponse != null)
+              'functionResponse': <String, Object?>{
+                'name': part.functionResponse!.name,
+                'response': part.functionResponse!.response,
+                if (part.functionResponse!.id != null)
+                  'id': part.functionResponse!.id,
+              },
+            if (part.inlineData != null)
+              'inlineData': <String, Object?>{
+                'mimeType': part.inlineData!.mimeType,
+                'data': part.inlineData!.data,
+                if (part.inlineData!.displayName != null)
+                  'displayName': part.inlineData!.displayName,
+              },
+            if (part.fileData != null)
+              'fileData': <String, Object?>{
+                'fileUri': part.fileData!.fileUri,
+                if (part.fileData!.mimeType != null)
+                  'mimeType': part.fileData!.mimeType,
+                if (part.fileData!.displayName != null)
+                  'displayName': part.fileData!.displayName,
+              },
+            if (part.executableCode != null)
+              'executableCode': part.executableCode,
+            if (part.codeExecutionResult != null)
+              'codeExecutionResult': part.codeExecutionResult,
           },
         )
         .toList(growable: false),
@@ -1184,10 +1219,118 @@ Content _deserializeContent(Map<Object?, Object?> map) {
   if (rawParts is Iterable) {
     for (final Object? item in rawParts) {
       if (item is Map) {
+        final Map<String, Object?> partMap = item.map(
+          (Object? k, Object? v) => MapEntry('$k', v),
+        );
+        FunctionCall? functionCall;
+        final Object? rawFc =
+            partMap['functionCall'] ?? partMap['function_call'];
+        if (rawFc is Map) {
+          final Map<String, Object?> fcMap = rawFc.map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          );
+          final Object? rawPartialArgs =
+              fcMap['partialArgs'] ?? fcMap['partial_args'];
+          final List<Map<String, Object?>>? partialArgs = rawPartialArgs is List
+              ? rawPartialArgs
+                    .whereType<Map>()
+                    .map(
+                      (Map e) =>
+                          e.map((Object? k, Object? v) => MapEntry('$k', v)),
+                    )
+                    .toList()
+              : null;
+          functionCall = FunctionCall(
+            name: '${fcMap['name'] ?? ''}',
+            args: fcMap['args'] is Map
+                ? (fcMap['args'] as Map).map(
+                    (Object? k, Object? v) => MapEntry('$k', v),
+                  )
+                : <String, dynamic>{},
+            id: fcMap['id'] as String?,
+            partialArgs: partialArgs,
+            willContinue:
+                (fcMap['willContinue'] ?? fcMap['will_continue']) as bool?,
+          );
+        }
+        FunctionResponse? functionResponse;
+        final Object? rawFr =
+            partMap['functionResponse'] ?? partMap['function_response'];
+        if (rawFr is Map) {
+          final Map<String, Object?> frMap = rawFr.map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          );
+          functionResponse = FunctionResponse(
+            name: '${frMap['name'] ?? ''}',
+            response: frMap['response'] is Map
+                ? (frMap['response'] as Map).map(
+                    (Object? k, Object? v) => MapEntry('$k', v),
+                  )
+                : <String, dynamic>{},
+            id: frMap['id'] as String?,
+          );
+        }
+        InlineData? inlineData;
+        final Object? rawInline =
+            partMap['inlineData'] ?? partMap['inline_data'];
+        if (rawInline is Map) {
+          final Map<String, Object?> inlineMap = rawInline.map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          );
+          final List<int> bytes = <int>[];
+          if (inlineMap['data'] is Iterable) {
+            for (final Object? b in inlineMap['data'] as Iterable) {
+              if (b is num) {
+                bytes.add(b.toInt());
+              }
+            }
+          }
+          inlineData = InlineData(
+            mimeType:
+                '${inlineMap['mimeType'] ?? inlineMap['mime_type'] ?? ''}',
+            data: bytes,
+            displayName:
+                (inlineMap['displayName'] ?? inlineMap['display_name'])
+                    as String?,
+          );
+        }
+        FileData? fileData;
+        final Object? rawFile = partMap['fileData'] ?? partMap['file_data'];
+        if (rawFile is Map) {
+          final Map<String, Object?> fileMap = rawFile.map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          );
+          fileData = FileData(
+            fileUri: '${fileMap['fileUri'] ?? fileMap['file_uri'] ?? ''}',
+            mimeType:
+                (fileMap['mimeType'] ?? fileMap['mime_type']) as String?,
+            displayName:
+                (fileMap['displayName'] ?? fileMap['display_name']) as String?,
+          );
+        }
+        List<int>? thoughtSignature;
+        final Object? rawSig =
+            partMap['thoughtSignature'] ?? partMap['thought_signature'];
+        if (rawSig is Iterable) {
+          thoughtSignature = rawSig
+              .whereType<num>()
+              .map((num n) => n.toInt())
+              .toList();
+        }
         parts.add(
           Part(
-            text: item['text']?.toString(),
-            thought: item['thought'] == true,
+            text: partMap['text']?.toString(),
+            thought: partMap['thought'] == true,
+            thoughtSignature: thoughtSignature,
+            functionCall: functionCall,
+            functionResponse: functionResponse,
+            inlineData: inlineData,
+            fileData: fileData,
+            executableCode:
+                partMap['executableCode'] ?? partMap['executable_code'],
+            codeExecutionResult:
+                partMap['codeExecutionResult'] ??
+                partMap['code_execution_result'],
           ),
         );
       }

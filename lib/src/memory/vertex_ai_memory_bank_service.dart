@@ -47,7 +47,35 @@ const Set<String> _createMemoryConfigFallbackKeys = <String>{
   'wait_for_completion',
 };
 
+const Set<String> _ingestEventsConfigFallbackKeys = <String>{
+  'expire_time',
+  'force_flush',
+  'generation_trigger_config',
+  'http_options',
+  'memory_topics',
+  'metadata',
+  'metadata_merge_strategy',
+  'revision_expire_time',
+  'revision_labels',
+  'revision_ttl',
+  'ttl',
+  'wait_for_completion',
+};
+
 const String _enableConsolidationKey = 'enable_consolidation';
+
+bool _shouldUseGenerateMemories(Map<String, Object?>? customMetadata) {
+  if (customMetadata == null || customMetadata.isEmpty) {
+    return false;
+  }
+  for (final String key in customMetadata.keys) {
+    if (!_ingestEventsConfigFallbackKeys.contains(key) &&
+        _generateMemoriesConfigFallbackKeys.contains(key)) {
+      return true;
+    }
+  }
+  return false;
+}
 const int _maxDirectMemoriesPerGenerateCall = 5;
 
 bool _supportsGenerateMemoriesMetadata() => true;
@@ -159,6 +187,18 @@ abstract class VertexAiMemoryBankApiClient {
   });
 }
 
+/// Optional capability interface for Memory Bank clients supporting `ingest_events`.
+abstract class VertexAiMemoryBankIngestApiClient {
+  /// Ingests structured event payloads via the `memories:ingestEvents` path.
+  Future<void> ingestEvents({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+    required List<Map<String, Object?>> events,
+    required Map<String, Object?> config,
+  });
+}
+
 /// Factory signature for creating Memory Bank API clients.
 typedef VertexAiMemoryBankApiClientFactory =
     VertexAiMemoryBankApiClient Function({
@@ -208,6 +248,7 @@ typedef VertexAiMemoryBankUriBuilder =
 class VertexAiMemoryBankHttpApiClient
     implements
         VertexAiMemoryBankApiClient,
+        VertexAiMemoryBankIngestApiClient,
         VertexAiMemoryBankProfileApiClient {
   /// Creates an HTTP Memory Bank API client.
   VertexAiMemoryBankHttpApiClient({
@@ -241,6 +282,23 @@ class VertexAiMemoryBankHttpApiClient
   final http.Client _httpClient;
   final VertexAiMemoryBankAccessTokenProvider _accessTokenProvider;
   final VertexAiMemoryBankUriBuilder _uriBuilder;
+
+  @override
+  Future<void> ingestEvents({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+    required List<Map<String, Object?>> events,
+    required Map<String, Object?> config,
+  }) {
+    return generateFromEvents(
+      agentEngineId: agentEngineId,
+      appName: appName,
+      userId: userId,
+      events: events,
+      config: config,
+    );
+  }
 
   @override
   Future<void> generateFromEvents({
@@ -607,11 +665,18 @@ DateTime? _readDateTimeByKeys(Map<String, Object?> json, List<String> keys) {
 class InMemoryVertexAiMemoryBankApiClient
     implements
         VertexAiMemoryBankApiClient,
+        VertexAiMemoryBankIngestApiClient,
         VertexAiMemoryBankProfileApiClient {
   static final Map<String, List<_StoredMemory>> _storeByScope =
       <String, List<_StoredMemory>>{};
   static final Map<String, List<VertexAiMemoryProfile>> _profilesByScope =
       <String, List<VertexAiMemoryProfile>>{};
+
+  /// Clears all stored memories and profiles from the in-memory store.
+  void clear() {
+    _storeByScope.clear();
+    _profilesByScope.clear();
+  }
 
   /// Replaces stored structured profiles for an engine, app, and user scope.
   void setProfiles({
@@ -688,6 +753,23 @@ class InMemoryVertexAiMemoryBankApiClient
         ),
       );
     }
+  }
+
+  @override
+  Future<void> ingestEvents({
+    required String agentEngineId,
+    required String appName,
+    required String userId,
+    required List<Map<String, Object?>> events,
+    required Map<String, Object?> config,
+  }) {
+    return generateFromEvents(
+      agentEngineId: agentEngineId,
+      appName: appName,
+      userId: userId,
+      events: events,
+      config: config,
+    );
   }
 
   @override
@@ -811,9 +893,11 @@ class VertexAiMemoryBankService extends BaseMemoryService {
     }
 
     if (agentEngineId.contains('/')) {
-      print(
+      developer.log(
         "agent_engine_id appears to be a full resource path: '$agentEngineId'. "
         "Expected just the ID (e.g., '456').",
+        name: 'adk_dart.memory.vertex_ai_memory_bank_service',
+        level: 900,
       );
     }
   }
@@ -944,6 +1028,17 @@ class VertexAiMemoryBankService extends BaseMemoryService {
     final Map<String, Object?> config = _buildGenerateMemoriesConfig(
       customMetadata,
     );
+    if (!_shouldUseGenerateMemories(customMetadata) &&
+        apiClient is VertexAiMemoryBankIngestApiClient) {
+      await (apiClient as VertexAiMemoryBankIngestApiClient).ingestEvents(
+        agentEngineId: _agentEngineId,
+        appName: appName,
+        userId: userId,
+        events: directEvents,
+        config: config,
+      );
+      return;
+    }
     await apiClient.generateFromEvents(
       agentEngineId: _agentEngineId,
       appName: appName,
@@ -1036,6 +1131,9 @@ class VertexAiMemoryBankService extends BaseMemoryService {
             userId: userId,
             query: query,
           )) {
+        if (retrievedMemory.fact.trim().isEmpty) {
+          continue;
+        }
         memoryEvents.add(
           MemoryEntry(
             author: 'user',
@@ -1437,20 +1535,31 @@ Map<String, Object?> _fromVertexMetadata(Object? rawMetadata) {
       final Map<String, Object?> entry = rawValue.map(
         (Object? k, Object? v) => MapEntry('$k', v),
       );
-      if (entry.containsKey('bool_value')) {
-        customMetadata[key] = entry['bool_value'];
+      if (entry.containsKey('bool_value') || entry.containsKey('boolValue')) {
+        customMetadata[key] = entry.containsKey('bool_value')
+            ? entry['bool_value']
+            : entry['boolValue'];
         return;
       }
-      if (entry.containsKey('double_value')) {
-        customMetadata[key] = entry['double_value'];
+      if (entry.containsKey('double_value') ||
+          entry.containsKey('doubleValue')) {
+        customMetadata[key] = entry.containsKey('double_value')
+            ? entry['double_value']
+            : entry['doubleValue'];
         return;
       }
-      if (entry.containsKey('string_value')) {
-        customMetadata[key] = entry['string_value'];
+      if (entry.containsKey('string_value') ||
+          entry.containsKey('stringValue')) {
+        customMetadata[key] = entry.containsKey('string_value')
+            ? entry['string_value']
+            : entry['stringValue'];
         return;
       }
-      if (entry.containsKey('timestamp_value')) {
-        final Object? tsValue = entry['timestamp_value'];
+      if (entry.containsKey('timestamp_value') ||
+          entry.containsKey('timestampValue')) {
+        final Object? tsValue = entry.containsKey('timestamp_value')
+            ? entry['timestamp_value']
+            : entry['timestampValue'];
         if (tsValue is DateTime) {
           customMetadata[key] = tsValue.toUtc().toIso8601String();
         } else if (tsValue is String) {
@@ -1462,9 +1571,7 @@ Map<String, Object?> _fromVertexMetadata(Object? rawMetadata) {
         return;
       }
     }
-    if (rawValue != null) {
-      customMetadata[key] = rawValue;
-    }
+    customMetadata[key] = rawValue;
   });
   return customMetadata;
 }

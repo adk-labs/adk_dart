@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -1674,9 +1675,14 @@ class FirestoreMemoryService extends BaseMemoryService {
                    ),
                  )
                : InMemoryFirestoreDatabaseClient()),
-       eventsCollection = eventsCollection ?? defaultFirestoreEventsCollection,
+       eventsCollection =
+           (eventsCollection == null || eventsCollection.trim().isEmpty)
+           ? defaultFirestoreEventsCollection
+           : eventsCollection,
        memoriesCollection =
-           memoriesCollection ?? defaultFirestoreMemoriesCollection,
+           (memoriesCollection == null || memoriesCollection.trim().isEmpty)
+           ? defaultFirestoreMemoriesCollection
+           : memoriesCollection,
        stopWords = stopWords ?? englishStopWords;
 
   /// Underlying Firestore database client.
@@ -1759,9 +1765,7 @@ class FirestoreMemoryService extends BaseMemoryService {
     required List<MemoryEntry> memories,
     Map<String, Object?>? customMetadata,
   }) async {
-    int index = 0;
     for (final MemoryEntry memory in memories) {
-      index += 1;
       final Content content = memory.content;
       if (content.parts.isEmpty) {
         continue;
@@ -1787,10 +1791,9 @@ class FirestoreMemoryService extends BaseMemoryService {
         role: content.role,
         parts: nonThoughtParts,
       );
-      final String entryId =
-          (memory.id != null && memory.id!.isNotEmpty)
+      final String entryId = (memory.id != null && memory.id!.isNotEmpty)
           ? memory.id!
-          : 'mem_${index}_${text.hashCode}';
+          : 'mem_${sha256.convert(utf8.encode('${memory.author ?? ''}:${memory.timestamp ?? ''}:$text')).toString().substring(0, 32)}';
       final String docId = _memoryDocId(
         appName: appName,
         userId: userId,
@@ -1916,8 +1919,14 @@ class FirestoreMemoryService extends BaseMemoryService {
               timestamp: formatTimestamp(ts),
             ),
           );
-        } catch (_) {
-          // Skip malformed memory entries.
+        } catch (error, stackTrace) {
+          developer.log(
+            'Skipping malformed Firestore memory entry.',
+            name: 'adk_dart.integrations.firestore',
+            level: 900,
+            error: error,
+            stackTrace: stackTrace,
+          );
         }
       }
     }
@@ -1939,7 +1948,14 @@ class FirestoreMemoryService extends BaseMemoryService {
       keywords.map((String keyword) async {
         try {
           return await _searchByKeyword(appName, userId, keyword);
-        } catch (_) {
+        } catch (error, stackTrace) {
+          developer.log(
+            'Firestore memory keyword search failed for keyword "$keyword".',
+            name: 'adk_dart.integrations.firestore',
+            level: 900,
+            error: error,
+            stackTrace: stackTrace,
+          );
           return const <MemoryEntry>[];
         }
       }),
