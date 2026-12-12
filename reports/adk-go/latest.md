@@ -1,57 +1,62 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-11
+- Date (UTC): 2026-12-12
 - Source: `google/adk-go`
-- Latest SHA: `6b5d14f8ae3b67ea092c7ccd244cef447d874eae`
-- Previous SHA: `23dc06614b2c3f1e0ca0c0be7b0200a4936fe2e1`
+- Latest SHA: `a412439bdfcd755dc03dd97a62464b3efa879c14`
+- Previous SHA: `6b5d14f8ae3b67ea092c7ccd244cef447d874eae`
 
 ## Summary
 
-- New commits: 10
+- New commits: 6
 
 ## Commits
 
-- [6b5d14f](https://github.com/google/adk-go/commit/6b5d14f8ae3b67ea092c7ccd244cef447d874eae) fix: use the stable OpenTelemetry logger provider API (#2712) (Robert Pająk, 2026-12-10)
-- [4262c2f](https://github.com/google/adk-go/commit/4262c2f00fc2eb0d24877fa1c532b30294c5e412) fix(skilltoolset): accept SKILL.md frontmatter keys outside the spec set (#1958) (Quentin Bisson, 2026-12-10)
-- [16a226f](https://github.com/google/adk-go/commit/16a226f93c263d9e29f6238e4c1f6873f1e929ab) fix(compaction): stop the tool-content cap truncating the rolling summary (#1434) (João Westerberg, 2026-12-10)
-- [7fcd1d5](https://github.com/google/adk-go/commit/7fcd1d5492454ee6bdf5886d4d26861fad7b3218) feat(remoteagent): add DisallowEscalate option to ignore peer escalate metadata (#2910) (Yaroslav, 2026-12-10)
-- [1ddb4c3](https://github.com/google/adk-go/commit/1ddb4c3cc698f40aa0860d39cb63dce6fd86c53d) fix(session/vertexai): validate session before AppendEvent RPC (#2881) (Karthik Thota, 2026-12-10)
-- [3f58616](https://github.com/google/adk-go/commit/3f586165f76b55d81448fd954d7b72e113c9de6d) feat(adkgo): add --secret flag to deploy agentengine (#2040) (Khanh Dinh Nguyen, 2026-12-10)
-- [5f4f02a](https://github.com/google/adk-go/commit/5f4f02ae0855282722e1e255caf4cc138486f077) perf(compaction): scan only later records for subsumption (#2506) (moodbased, 2026-12-10)
-- [022e251](https://github.com/google/adk-go/commit/022e251ba92d096e2d20e2b69e604a514c07d9e4) feat(agent)!: add LiveRunConfig fields and make EnableAffectiveDialog *bool (#2891) (Artsiom Shut, 2026-12-10)
-- [ec41a57](https://github.com/google/adk-go/commit/ec41a57532238e48569aa01ac63accc287b2738b) feat(model/gemini)!: default Live API client to v1alpha on Gemini API and v1beta1 on Vertex AI (#2885) (Artsiom Shut, 2026-12-10)
-- [c2e2205](https://github.com/google/adk-go/commit/c2e22052976445aad15ed823fceba1f57776d3f3) fix(triggers): drop a throttled attempt's events from the retry result (#2780) (Olivier Charrez, 2026-12-10)
+- [a412439](https://github.com/google/adk-go/commit/a412439bdfcd755dc03dd97a62464b3efa879c14) fix(adkrest): keep client state out of app- and user-scoped state (#2820) (João Westerberg, 2026-12-11)
+- [02e26aa](https://github.com/google/adk-go/commit/02e26aa07541437622045cc8c088c00e66ca6acd) fix(plugin/functioncallmodifier): add arguments to ParametersJsonSchema declarations (#2439) (Karthik Thota, 2026-12-11)
+- [25764b7](https://github.com/google/adk-go/commit/25764b7ef853ea9e5560425acd6b96bc68a3d636) fix(workflow): rerun a resumed node with the input that triggered it (#2329) (Melon, 2026-12-11)
+- [72aa35b](https://github.com/google/adk-go/commit/72aa35b47a106a93d87d9c67dcbcf413e5cf03c9) fix(llminternal)!: harden live audio cache and align flush order with adk-python (#2888) (Artsiom Shut, 2026-12-11)
+- [6442b20](https://github.com/google/adk-go/commit/6442b200514c3a418a22450af409bdd7746b0a41) fix(workflow): wait for detached dynamic children, as adk-python does (#2493) (João Westerberg, 2026-12-11)
+- [594af66](https://github.com/google/adk-go/commit/594af665e4aae3b57ea387b003a42fb68c9d1887) fix(server)!: check caller file URIs on REST and Agent Engine (#2915) (Olivier Charrez, 2026-12-11)
 
 ## Changed Files
 
-- `M	agent/live.go`
-- `M	agent/remoteagent/a2a_agent.go`
-- `M	agent/remoteagent/a2a_agent_compat_test.go`
-- `M	agent/remoteagent/v2/a2a_agent.go`
-- `M	agent/remoteagent/v2/a2a_agent_test.go`
-- `M	cmd/adkgo/internal/deploy/agentengine/agentengine.go`
-- `M	cmd/adkgo/internal/deploy/agentengine/agentengine_test.go`
-- `A	examples/compactionrecall/README.md`
-- `M	examples/compactionrecall/main.go`
-- `M	internal/compactioninternal/apply.go`
-- `M	internal/compactioninternal/apply_test.go`
-- `M	internal/compactioninternal/window.go`
+- `M	cmd/launcher/launcher.go`
+- `M	cmd/launcher/web/api/api.go`
+- `M	cmd/launcher/web/api/api_test.go`
+- `A	internal/fileuriinternal/content.go`
+- `A	internal/fileuriinternal/content_test.go`
+- `M	internal/fileuriinternal/fileuriinternal.go`
+- `M	internal/llminternal/audio_cache_manager.go`
+- `M	internal/llminternal/audio_cache_manager_test.go`
 - `M	internal/llminternal/base_flow.go`
-- `M	internal/llminternal/base_flow_live_config_test.go`
-- `M	internal/llminternal/base_flow_telemetry_test.go`
-- `M	internal/telemetry/logger.go`
-- `M	model/gemini/gemini.go`
-- `M	model/gemini/gemini_test.go`
-- `A	model/gemini/live_client_test.go`
-- `M	server/adka2a/conversions.go`
-- `M	server/adka2a/v2/events.go`
-- `M	server/adkrest/controllers/triggers/triggers.go`
-- `A	server/adkrest/controllers/triggers/triggers_test.go`
-- `M	session/compaction/compaction.go`
-- `M	session/compaction/llm_summarizer.go`
-- `M	session/compaction/llm_summarizer_test.go`
-- `M	session/vertexai/service_test.go`
-- `M	session/vertexai/vertexai.go`
-- `M	telemetry/telemetry.go`
-- `M	tool/skilltoolset/skill/frontmatter.go`
-- `M	tool/skilltoolset/skill/frontmatter_test.go`
+- `M	internal/llminternal/base_flow_live_test.go`
+- `A	internal/schemautil/schemautil.go`
+- `A	internal/schemautil/schemautil_test.go`
+- `M	plugin/functioncallmodifier/plugin.go`
+- `M	plugin/functioncallmodifier/plugin_test.go`
+- `M	runner/workflow_function_response_test.go`
+- `A	server/adka2a/v2/workflow_trigger_test.go`
+- `M	server/adkrest/controllers/runtime.go`
+- `M	server/adkrest/controllers/runtime_live_test.go`
+- `M	server/adkrest/controllers/runtime_test.go`
+- `M	server/adkrest/controllers/sessions.go`
+- `M	server/adkrest/controllers/sessions_test.go`
+- `M	server/adkrest/handler.go`
+- `A	server/adkrest/scoped_state_integration_test.go`
+- `M	server/agentengine/controllers/method/stream_query.go`
+- `M	server/agentengine/controllers/method/streaming_agent_run_with_events.go`
+- `M	server/fileuri/policy.go`
+- `A	server/fileuri/servers_test.go`
+- `M	tool/mcptoolset/conversion.go`
+- `M	tool/mcptoolset/conversion_test.go`
+- `A	workflow/detached.go`
+- `A	workflow/detached_test.go`
+- `M	workflow/dynamic_node.go`
+- `M	workflow/dynamic_scheduler.go`
+- `M	workflow/function_node.go`
+- `M	workflow/persistence.go`
+- `M	workflow/persistence_test.go`
+- `M	workflow/resume.go`
+- `M	workflow/scheduler.go`
+- `M	workflow/workflow.go`
+- `M	workflow/workflow_node.go`
