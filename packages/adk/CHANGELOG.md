@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.12
+
+- Synced with `adk_dart: ^2026.12.12` and `adk_mcp: ^2026.12.12` (`adk-python` `4fcf00dab..5b3096eb3` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
+- Added optional `ADK_API_TOKEN` Bearer authentication middleware across `AdkWebServer` / `AdkApiServer` (HTTP 401 + `WWW-Authenticate`, WebSocket close `1008`, public `/health` & `/version` bypass, `OPTIONS` preflight, and conditional trigger route exemption).
+- Preserved config `env_vars` when `--otel_to_cloud` is enabled in `deployToAgentEngine` and emitted `--otel_to_cloud` in `toAgentEngine`.
+
 ## 2026.12.11
 
 - Synced with `adk_dart: ^2026.12.11` and `adk_mcp: ^2026.12.11` (`adk-python` `f1017e14d..4fcf00dab` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).

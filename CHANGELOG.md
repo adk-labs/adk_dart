@@ -1,3 +1,23 @@
+## 2026.12.12
+
+- **Upstream sync baseline (2026-12-12)**:
+  - Ported upstream `adk-python` commits `4fcf00dab..5b3096eb3` (23 commits; `adkVersion` remains `'2.16.1'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.12` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.12`.
+- **Core, Artifacts, Sessions & A2A (`af5986850`, `2e7259dec`, `8834257be`, `978e460fc`, `2139500aa`)**:
+  - Updated `Runner.runAsync` to reject empty root `LlmAgent` sessions without `newMessage`, `invocationId`, or alternate input sources (and avoid auto-creating empty sessions on invalid calls), while keeping source `partial` flags when `onEventCallback` returns `partial: null`.
+  - Normalized `sessionId == null` in `InMemoryArtifactService` and `GcsArtifactService` to address the `user:` namespace consistently with `FileArtifactService`.
+  - Implemented `SqliteSessionService.appendEvents` (`supportsBatchAppendEvents => true`) to persist batched non-partial events and derived state deltas in a single atomic SQLite transaction.
+  - Hardened JSON-mode serialization in `EventActions` (`_coerceBytesInValue`) and A2A `event_converter` (`_serializeMetadataValue`) for `DateTime`, `Uint8List`, `Set`/`Iterable`, `Enum`, `Uri`, and `toJson()` objects.
+- **Flows, Auth, MCP & OpenAPI (`055991835`, `5b3096eb3`, `3100b9f05`, `cecb9de85`, `f8ae18ed0`, `44eda109c`, `d78434ee4`)**:
+  - Added `hasRelayableOtherAgentParts` and updated `getCurrentTurnContents` to skip non-relayable peer events when `includeContents == 'none'`.
+  - Extracted `resolveToolsetCredentials` and wired it into `AuthLlmRequestProcessor` and `RequestConfirmationLlmRequestProcessor` so toolset credentials are populated before resuming paused tool calls.
+  - Added `credentialKey` and `includeOutputSchema` (with 16,384-char cap and bounded warning cache) on `McpTool`, `McpToolset`, and `McpToolsetConfig`, and ensured `adkToMcpToolType` emits valid object `inputSchema` for parameterless tools.
+  - Normalized parameterized media types and `text/plain` / `application/octet-stream` charset encoding in `RestApiTool`.
+- **Evaluation & Workflow (`5d9f3dfc2`, `00c2a6f55`, `a007a1ff5`, `c806aed79`, `5c67a37b9`, `ae27ff8b6`)**:
+  - Exported `defaultEfficiencyMetrics` and updated `aggregateEvalCaseResults` to treat efficiency metrics as lower-is-better (including `min_over_runs`) while preserving `EvalStatus.informational`.
+  - Updated `LocalEvalService.evaluate` to clone invocations and rubrics before evaluation so caller `InferenceResult` objects are never mutated, and updated `DefaultAutoRaterResponseParser` to match verdicts strictly by first token.
+  - Added `shouldRetry` and `getRetryDelay` methods to `WorkflowRetryConfig`, updated `ToolNode` to pause when `beforeToolCallback` requests confirmation or auth (and skip already-consumed auth resumes), and narrowed `_schemaExpectsText` / `_validateWorkflowResumeResponse` for list/union schemas.
+
 ## 2026.12.11
 
 - **Upstream sync baseline (2026-12-11)**:
