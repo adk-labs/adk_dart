@@ -293,12 +293,14 @@ void main() {
 
       final String? indexSql = _readSqliteIndexSql(
         dbPath,
-        'idx_events_app_user_session_ts',
+        'idx_events_app_user_session_ts_id',
       );
       expect(indexSql, isNotNull);
       expect(
         indexSql,
-        contains('ON events (app_name, user_id, session_id, timestamp DESC)'),
+        contains(
+          'ON events (app_name, user_id, session_id, timestamp DESC, id DESC)',
+        ),
       );
     });
 
@@ -324,12 +326,12 @@ void main() {
 
         final sqlite.Database database = sqlite.sqlite3.open(dbPath);
         try {
-          database.execute('DROP INDEX idx_events_app_user_session_ts');
+          database.execute('DROP INDEX idx_events_app_user_session_ts_id');
         } finally {
           database.close();
         }
         expect(
-          _readSqliteIndexSql(dbPath, 'idx_events_app_user_session_ts'),
+          _readSqliteIndexSql(dbPath, 'idx_events_app_user_session_ts_id'),
           isNull,
         );
 
@@ -342,7 +344,7 @@ void main() {
 
         expect(session, isNotNull);
         expect(
-          _readSqliteIndexSql(dbPath, 'idx_events_app_user_session_ts'),
+          _readSqliteIndexSql(dbPath, 'idx_events_app_user_session_ts_id'),
           isNotNull,
         );
       },
@@ -2227,7 +2229,9 @@ CREATE TABLE events (
           ),
         ),
       );
-      expect(appendCalls, 1);
+      // One initial attempt + one fallback attempt without raw_event on 400;
+      // no further 429-style retries.
+      expect(appendCalls, 2);
     });
 
     test('appendEvent does not retry on network error or timeout', () async {
