@@ -693,7 +693,7 @@ class RedisSessionService extends BaseSessionService {
     String? sessionId,
   }) async {
     final String sid = (sessionId != null && sessionId.trim().isNotEmpty)
-        ? sessionId.trim()
+        ? sessionId
         : newAdkId(prefix: 'session_');
     final String key = _sessionKey(appName, userId, sid);
 
@@ -1103,10 +1103,41 @@ Map<String, Object?> _redisEventToJson(Event event) {
     if (event.errorMessage != null) 'errorMessage': event.errorMessage,
     if (event.interrupted != null) 'interrupted': event.interrupted,
     if (event.customMetadata != null) 'customMetadata': event.customMetadata,
+    if (event.usageMetadata != null) 'usageMetadata': event.usageMetadata,
+    if (event.inputTranscription != null)
+      'inputTranscription': event.inputTranscription,
+    if (event.outputTranscription != null)
+      'outputTranscription': event.outputTranscription,
+    if (event.avgLogprobs != null) 'avgLogprobs': event.avgLogprobs,
+    if (event.logprobsResult != null) 'logprobsResult': event.logprobsResult,
+    if (event.cacheMetadata != null) 'cacheMetadata': event.cacheMetadata,
+    if (event.citationMetadata != null)
+      'citationMetadata': event.citationMetadata,
+    if (event.groundingMetadata != null)
+      'groundingMetadata': event.groundingMetadata,
+    if (event.interactionId != null) 'interactionId': event.interactionId,
+    if (event.environmentId != null) 'environmentId': event.environmentId,
+    if (event.liveSessionId != null) 'liveSessionId': event.liveSessionId,
+    if (event.liveSessionResumptionUpdate != null)
+      'liveSessionResumptionUpdate': event.liveSessionResumptionUpdate,
+    if (event.goAway != null) 'goAway': event.goAway,
+    if (event.cacheCreationTokenCount != null)
+      'cacheCreationTokenCount': event.cacheCreationTokenCount,
+    if (event.turnCompleteReason != null)
+      'turnCompleteReason': event.turnCompleteReason,
+    if (event.interactionStatus != null)
+      'interactionStatus': event.interactionStatus,
+    if (event.voiceActivity != null)
+      'voiceActivity': event.voiceActivity!.toJson(),
+    if (event.customFields.isNotEmpty) 'customFields': event.customFields,
   };
 }
 
 Event _redisEventFromJson(Map<String, Object?> json) {
+  final Object? rawVoiceActivity =
+      json['voiceActivity'] ?? json['voice_activity'];
+  final Object? rawCacheCreationCount =
+      json['cacheCreationTokenCount'] ?? json['cache_creation_token_count'];
   final Event event = Event(
     invocationId: '${json['invocationId'] ?? json['invocation_id'] ?? ''}',
     author: '${json['author'] ?? ''}',
@@ -1139,10 +1170,50 @@ Event _redisEventFromJson(Map<String, Object?> json) {
             (Object? k, Object? v) => MapEntry('$k', v),
           )
         : null,
+    usageMetadata: json['usageMetadata'] ?? json['usage_metadata'],
+    inputTranscription:
+        json['inputTranscription'] ?? json['input_transcription'],
+    outputTranscription:
+        json['outputTranscription'] ?? json['output_transcription'],
+    avgLogprobs: (json['avgLogprobs'] is num)
+        ? (json['avgLogprobs'] as num).toDouble()
+        : ((json['avg_logprobs'] is num)
+              ? (json['avg_logprobs'] as num).toDouble()
+              : null),
+    logprobsResult: json['logprobsResult'] ?? json['logprobs_result'],
+    cacheMetadata: json['cacheMetadata'] ?? json['cache_metadata'],
+    citationMetadata: json['citationMetadata'] ?? json['citation_metadata'],
+    groundingMetadata:
+        json['groundingMetadata'] ?? json['grounding_metadata'],
+    interactionId:
+        (json['interactionId'] ?? json['interaction_id']) as String?,
+    environmentId:
+        (json['environmentId'] ?? json['environment_id']) as String?,
+    liveSessionId:
+        (json['liveSessionId'] ?? json['live_session_id']) as String?,
+    liveSessionResumptionUpdate:
+        json['liveSessionResumptionUpdate'] ??
+        json['live_session_resumption_update'],
+    goAway: json['goAway'] ?? json['go_away'],
+    cacheCreationTokenCount: rawCacheCreationCount is num
+        ? rawCacheCreationCount.toInt()
+        : null,
+    turnCompleteReason:
+        (json['turnCompleteReason'] ?? json['turn_complete_reason']) as String?,
+    interactionStatus:
+        (json['interactionStatus'] ?? json['interaction_status']) as String?,
+    voiceActivity: rawVoiceActivity is Map
+        ? VoiceActivity.fromJson(_castMap(rawVoiceActivity))
+        : null,
   );
   if (json.containsKey('output')) {
     event.output = json['output'];
     event.hasOutput = true;
+  }
+  final Object? rawCustomFields =
+      json['customFields'] ?? json['custom_fields'];
+  if (rawCustomFields is Map) {
+    event.customFields.addAll(_castMap(rawCustomFields));
   }
   return event;
 }
@@ -1206,6 +1277,37 @@ EventActions _redisEventActionsFromJson(Map<String, Object?> json) {
       }
     });
   }
+  final Map<String, Object> requestedAuthConfigs = <String, Object>{};
+  final Object? rawAuthConfigs =
+      json['requestedAuthConfigs'] ?? json['requested_auth_configs'];
+  if (rawAuthConfigs is Map) {
+    rawAuthConfigs.forEach((Object? k, Object? v) {
+      if (v != null) {
+        requestedAuthConfigs['$k'] = v;
+      }
+    });
+  }
+  final Map<String, Object> requestedToolConfirmations = <String, Object>{};
+  final Object? rawToolConfirmations =
+      json['requestedToolConfirmations'] ??
+      json['requested_tool_confirmations'];
+  if (rawToolConfirmations is Map) {
+    rawToolConfirmations.forEach((Object? k, Object? v) {
+      if (v != null) {
+        requestedToolConfirmations['$k'] = v;
+      }
+    });
+  }
+  final List<UiWidget> widgets = <UiWidget>[];
+  final Object? rawWidgets =
+      json['renderUiWidgets'] ?? json['render_ui_widgets'];
+  if (rawWidgets is List) {
+    for (final Object? item in rawWidgets) {
+      if (item is Map) {
+        widgets.add(UiWidget.fromJson(_castMap(item)));
+      }
+    }
+  }
   return EventActions(
     skipSummarization:
         (json['skipSummarization'] ?? json['skip_summarization']) as bool?,
@@ -1214,6 +1316,9 @@ EventActions _redisEventActionsFromJson(Map<String, Object?> json) {
     transferToAgent:
         (json['transferToAgent'] ?? json['transfer_to_agent']) as String?,
     escalate: json['escalate'] as bool?,
+    requestedAuthConfigs: requestedAuthConfigs,
+    requestedToolConfirmations: requestedToolConfirmations,
+    renderUiWidgets: widgets,
     compaction: compaction,
     endOfAgent: (json['endOfAgent'] ?? json['end_of_agent']) as bool?,
     agentState: json['agentState'] is Map ? _castMap(json['agentState']) : null,
@@ -1247,11 +1352,17 @@ Map<String, Object?> _redisPartToJson(Part part) {
   return <String, Object?>{
     if (part.text != null) 'text': part.text,
     'thought': part.thought,
+    if (part.thoughtSignature != null)
+      'thoughtSignature': List<int>.from(part.thoughtSignature!),
     if (part.functionCall != null)
       'functionCall': <String, Object?>{
         'name': part.functionCall!.name,
         'args': part.functionCall!.args,
         if (part.functionCall!.id != null) 'id': part.functionCall!.id,
+        if (part.functionCall!.partialArgs != null)
+          'partialArgs': part.functionCall!.partialArgs,
+        if (part.functionCall!.willContinue != null)
+          'willContinue': part.functionCall!.willContinue,
       },
     if (part.functionResponse != null)
       'functionResponse': <String, Object?>{
@@ -1259,6 +1370,24 @@ Map<String, Object?> _redisPartToJson(Part part) {
         'response': part.functionResponse!.response,
         if (part.functionResponse!.id != null) 'id': part.functionResponse!.id,
       },
+    if (part.inlineData != null)
+      'inlineData': <String, Object?>{
+        'mimeType': part.inlineData!.mimeType,
+        'data': part.inlineData!.data,
+        if (part.inlineData!.displayName != null)
+          'displayName': part.inlineData!.displayName,
+      },
+    if (part.fileData != null)
+      'fileData': <String, Object?>{
+        'fileUri': part.fileData!.fileUri,
+        if (part.fileData!.mimeType != null)
+          'mimeType': part.fileData!.mimeType,
+        if (part.fileData!.displayName != null)
+          'displayName': part.fileData!.displayName,
+      },
+    if (part.executableCode != null) 'executableCode': part.executableCode,
+    if (part.codeExecutionResult != null)
+      'codeExecutionResult': part.codeExecutionResult,
   };
 }
 
@@ -1267,6 +1396,14 @@ Part _redisPartFromJson(Map<String, Object?> json) {
   final Object? rawFc = json['functionCall'] ?? json['function_call'];
   if (rawFc is Map) {
     final Map<String, Object?> fcMap = _castMap(rawFc);
+    final Object? rawPartialArgs =
+        fcMap['partialArgs'] ?? fcMap['partial_args'];
+    final List<Map<String, Object?>>? partialArgs = rawPartialArgs is List
+        ? rawPartialArgs
+              .whereType<Map>()
+              .map((Map item) => _castMap(item))
+              .toList()
+        : null;
     functionCall = FunctionCall(
       name: '${fcMap['name'] ?? ''}',
       args: fcMap['args'] is Map
@@ -1275,6 +1412,9 @@ Part _redisPartFromJson(Map<String, Object?> json) {
             )
           : <String, dynamic>{},
       id: fcMap['id'] as String?,
+      partialArgs: partialArgs,
+      willContinue:
+          (fcMap['willContinue'] ?? fcMap['will_continue']) as bool?,
     );
   }
   FunctionResponse? functionResponse;
@@ -1291,10 +1431,54 @@ Part _redisPartFromJson(Map<String, Object?> json) {
       id: frMap['id'] as String?,
     );
   }
+  InlineData? inlineData;
+  final Object? rawInline = json['inlineData'] ?? json['inline_data'];
+  if (rawInline is Map) {
+    final Map<String, Object?> inlineMap = _castMap(rawInline);
+    final List<int> bytes = <int>[];
+    if (inlineMap['data'] is List) {
+      for (final Object? item in inlineMap['data'] as List) {
+        if (item is num) {
+          bytes.add(item.toInt());
+        }
+      }
+    }
+    inlineData = InlineData(
+      mimeType: '${inlineMap['mimeType'] ?? inlineMap['mime_type'] ?? ''}',
+      data: bytes,
+      displayName:
+          (inlineMap['displayName'] ?? inlineMap['display_name']) as String?,
+    );
+  }
+  FileData? fileData;
+  final Object? rawFile = json['fileData'] ?? json['file_data'];
+  if (rawFile is Map) {
+    final Map<String, Object?> fileMap = _castMap(rawFile);
+    fileData = FileData(
+      fileUri: '${fileMap['fileUri'] ?? fileMap['file_uri'] ?? ''}',
+      mimeType: (fileMap['mimeType'] ?? fileMap['mime_type']) as String?,
+      displayName:
+          (fileMap['displayName'] ?? fileMap['display_name']) as String?,
+    );
+  }
+  List<int>? thoughtSignature;
+  final Object? rawSig = json['thoughtSignature'] ?? json['thought_signature'];
+  if (rawSig is List) {
+    thoughtSignature = rawSig
+        .whereType<num>()
+        .map((num n) => n.toInt())
+        .toList();
+  }
   return Part(
     text: json['text'] as String?,
     thought: (json['thought'] as bool?) ?? false,
+    thoughtSignature: thoughtSignature,
     functionCall: functionCall,
     functionResponse: functionResponse,
+    inlineData: inlineData,
+    fileData: fileData,
+    executableCode: json['executableCode'] ?? json['executable_code'],
+    codeExecutionResult:
+        json['codeExecutionResult'] ?? json['code_execution_result'],
   );
 }

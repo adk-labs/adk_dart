@@ -1618,7 +1618,9 @@ class FirestoreSessionService extends BaseSessionService {
           final String eventPath =
               '${_eventsCollectionPath(session.appName, session.userId, session.id)}/${trimmedEvent.id}';
           await txn.setDocument(eventPath, <String, Object?>{
-            'event_data': jsonEncode(_firestoreEventToJson(trimmedEvent)),
+            'event_data': jsonEncode(
+              makeJsonSafeValue(_firestoreEventToJson(trimmedEvent)),
+            ),
             'timestamp': trimmedEvent.timestamp,
             'appName': session.appName,
             'userId': session.userId,
@@ -1979,7 +1981,8 @@ double? _toEpochSeconds(Object? value) {
     return value.toDouble();
   }
   if (value is DateTime) {
-    return value.toUtc().millisecondsSinceEpoch / 1000.0;
+    return value.toUtc().microsecondsSinceEpoch /
+        Duration.microsecondsPerSecond;
   }
   if (value is String) {
     final double? parsed = double.tryParse(value);
@@ -1988,7 +1991,8 @@ double? _toEpochSeconds(Object? value) {
     }
     final DateTime? dt = DateTime.tryParse(value);
     if (dt != null) {
-      return dt.toUtc().millisecondsSinceEpoch / 1000.0;
+      return dt.toUtc().microsecondsSinceEpoch /
+          Duration.microsecondsPerSecond;
     }
   }
   return null;
@@ -2048,37 +2052,7 @@ Map<String, Object?> _decodeSessionState(Object? rawState) {
 }
 
 Map<String, Object?> _makeJsonSafeMap(Map<String, Object?> state) {
-  final Map<String, Object?> result = <String, Object?>{};
-  state.forEach((String key, Object? value) {
-    result[key] = _makeJsonSafeValue(value);
-  });
-  return result;
-}
-
-Object? _makeJsonSafeValue(Object? value) {
-  if (value == null || value is bool || value is num || value is String) {
-    return value;
-  }
-  if (value is DateTime) {
-    return value.toIso8601String();
-  }
-  if (value is List) {
-    return value.map(_makeJsonSafeValue).toList();
-  }
-  if (value is Set) {
-    return value.map(_makeJsonSafeValue).toList();
-  }
-  if (value is Map) {
-    return value.map(
-      (Object? k, Object? v) => MapEntry('$k', _makeJsonSafeValue(v)),
-    );
-  }
-  try {
-    jsonEncode(value);
-    return value;
-  } catch (_) {
-    return '$value';
-  }
+  return makeJsonSafeState(state);
 }
 
 Map<String, Object?> _deepCopyMap(Map<String, Object?> source) {
@@ -2150,10 +2124,21 @@ Map<String, Object?> _firestoreEventToJson(Event event) {
     if (event.liveSessionResumptionUpdate != null)
       'liveSessionResumptionUpdate': event.liveSessionResumptionUpdate,
     if (event.goAway != null) 'goAway': event.goAway,
+    if (event.cacheCreationTokenCount != null)
+      'cacheCreationTokenCount': event.cacheCreationTokenCount,
+    if (event.turnCompleteReason != null)
+      'turnCompleteReason': event.turnCompleteReason,
+    if (event.interactionStatus != null)
+      'interactionStatus': event.interactionStatus,
+    if (event.voiceActivity != null)
+      'voiceActivity': event.voiceActivity!.toJson(),
+    if (event.customFields.isNotEmpty) 'customFields': event.customFields,
   };
 }
 
 Event _firestoreEventFromJson(Map<String, Object?> json) {
+  final Object? rawVoiceActivity =
+      json['voiceActivity'] ?? json['voice_activity'];
   final Event event = Event(
     invocationId: '${json['invocationId'] ?? json['invocation_id'] ?? ''}',
     author: '${json['author'] ?? ''}',
@@ -2201,10 +2186,25 @@ Event _firestoreEventFromJson(Map<String, Object?> json) {
     liveSessionId: json['liveSessionId'] as String?,
     liveSessionResumptionUpdate: json['liveSessionResumptionUpdate'],
     goAway: json['goAway'],
+    cacheCreationTokenCount: _asInt(
+      json['cacheCreationTokenCount'] ?? json['cache_creation_token_count'],
+    ),
+    turnCompleteReason:
+        (json['turnCompleteReason'] ?? json['turn_complete_reason']) as String?,
+    interactionStatus:
+        (json['interactionStatus'] ?? json['interaction_status']) as String?,
+    voiceActivity: rawVoiceActivity is Map
+        ? VoiceActivity.fromJson(_castStringObjectMap(rawVoiceActivity))
+        : null,
   );
   if (json.containsKey('output')) {
     event.output = json['output'];
     event.hasOutput = true;
+  }
+  final Object? rawCustomFields =
+      json['customFields'] ?? json['custom_fields'];
+  if (rawCustomFields is Map) {
+    event.customFields.addAll(_castStringObjectMap(rawCustomFields));
   }
   return event;
 }
@@ -2343,6 +2343,10 @@ Map<String, Object?> _firestorePartToJson(Part part) {
         'name': part.functionCall!.name,
         'args': part.functionCall!.args,
         if (part.functionCall!.id != null) 'id': part.functionCall!.id,
+        if (part.functionCall!.partialArgs != null)
+          'partialArgs': part.functionCall!.partialArgs,
+        if (part.functionCall!.willContinue != null)
+          'willContinue': part.functionCall!.willContinue,
       },
     if (part.functionResponse != null)
       'functionResponse': <String, Object?>{
@@ -2376,6 +2380,14 @@ Part _firestorePartFromJson(Map<String, Object?> json) {
   final Object? rawFc = json['functionCall'] ?? json['function_call'];
   if (rawFc is Map) {
     final Map<String, Object?> fcMap = _castStringObjectMap(rawFc);
+    final Object? rawPartialArgs =
+        fcMap['partialArgs'] ?? fcMap['partial_args'];
+    final List<Map<String, Object?>>? partialArgs = rawPartialArgs is List
+        ? rawPartialArgs
+              .whereType<Map>()
+              .map((Map item) => _castStringObjectMap(item))
+              .toList()
+        : null;
     functionCall = FunctionCall(
       name: '${fcMap['name'] ?? ''}',
       args: fcMap['args'] is Map
@@ -2384,6 +2396,9 @@ Part _firestorePartFromJson(Map<String, Object?> json) {
             )
           : <String, dynamic>{},
       id: fcMap['id'] as String?,
+      partialArgs: partialArgs,
+      willContinue:
+          (fcMap['willContinue'] ?? fcMap['will_continue']) as bool?,
     );
   }
 

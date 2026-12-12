@@ -70,7 +70,7 @@ void main() {
       await service.appendEvent(session: created, event: event);
       expect(created.state['app:shared'], 'v2');
       expect(created.state['user:pref'], 'light');
-      expect(created.state.containsKey('temp:scratch'), isFalse);
+      expect(created.state['temp:scratch'], 99);
       expect(created.state['counter'], 2);
 
       final Session? fetched = await service.getSession(
@@ -82,6 +82,7 @@ void main() {
       expect(fetched!.events, hasLength(1));
       expect(fetched.state['app:shared'], 'v2');
       expect(fetched.state['user:pref'], 'light');
+      expect(fetched.state.containsKey('temp:scratch'), isFalse);
       expect(fetched.state['counter'], 2);
 
       // Optimistic concurrency: appending with an older lastUpdateTime throws StaleSessionError.

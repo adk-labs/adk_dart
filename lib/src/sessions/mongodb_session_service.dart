@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
+import 'dart:developer' as developer;
 
 import '../errors/already_exists_error.dart';
 import '../errors/session_not_found_error.dart';
@@ -414,6 +414,7 @@ class MongoDbSessionService extends BaseSessionService {
     this.eventsCollection = _defaultEventsCollection,
     this.appStatesCollection = _defaultAppStatesCollection,
     this.userStatesCollection = _defaultUserStatesCollection,
+    this.ensureIndexes = true,
     Map<String, Object?>? mongoClientKwargs,
   }) : mongoClientKwargs = mongoClientKwargs == null
            ? null
@@ -516,6 +517,9 @@ class MongoDbSessionService extends BaseSessionService {
   /// Collection name used for user-level state documents.
   final String userStatesCollection;
 
+  /// Whether to create MongoDB indexes automatically on first access.
+  final bool ensureIndexes;
+
   /// Optional extra options forwarded to the MongoDB client constructor.
   final Map<String, Object?>? mongoClientKwargs;
 
@@ -571,7 +575,7 @@ class MongoDbSessionService extends BaseSessionService {
   }
 
   Future<void> _ensureIndexes() async {
-    if (_indexesEnsured) {
+    if (!ensureIndexes || _indexesEnsured) {
       return;
     }
     if (_ensureIndexesFuture != null) {
@@ -587,6 +591,7 @@ class MongoDbSessionService extends BaseSessionService {
           ('user_id', 1),
           ('session_id', 1),
           ('timestamp', -1),
+          ('revision', -1),
         ],
         name: 'app_user_session_ts',
       );
@@ -601,9 +606,17 @@ class MongoDbSessionService extends BaseSessionService {
       _indexesEnsured = true;
       completer.complete();
     } catch (error, stackTrace) {
+      developer.log(
+        'Failed to ensure MongoDB session indexes; continuing without index creation.',
+        name: 'adk_dart.sessions.mongodb_session_service',
+        level: 900,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      _indexesEnsured = true;
+      completer.complete();
+    } finally {
       _ensureIndexesFuture = null;
-      completer.completeError(error, stackTrace);
-      rethrow;
     }
   }
 
@@ -643,7 +656,7 @@ class MongoDbSessionService extends BaseSessionService {
     if (doc == null) {
       return <String, Object?>{};
     }
-    return _deepCopyMap(_asStringObjectMap(doc['state']));
+    return _decodeStateBucket(doc['state']);
   }
 
   Future<Map<String, Object?>> _fetchUserState(
@@ -657,7 +670,7 @@ class MongoDbSessionService extends BaseSessionService {
     if (doc == null) {
       return <String, Object?>{};
     }
-    return _deepCopyMap(_asStringObjectMap(doc['state']));
+    return _decodeStateBucket(doc['state']);
   }
 
   /// Returns the stored user-scoped state map for [appName] and [userId].
@@ -684,15 +697,17 @@ class MongoDbSessionService extends BaseSessionService {
     if (delta.isEmpty) {
       return;
     }
-    final Map<String, Object?> setFields = <String, Object?>{
-      'app_name': appName,
-      'update_time': now,
-      for (final MapEntry<String, Object?> entry in delta.entries)
-        'state.${entry.key}': _deepCopyValue(entry.value),
-    };
+    final Map<String, Object?> current = await _fetchAppState(appName);
+    current.addAll(delta);
     await _appStates.updateOne(
       <String, Object?>{'_id': _appStateDocId(appName)},
-      <String, Object?>{r'$set': setFields},
+      <String, Object?>{
+        r'$set': <String, Object?>{
+          'app_name': appName,
+          'update_time': now,
+          'state': jsonEncode(makeJsonSafeState(current)),
+        },
+      },
       upsert: true,
     );
   }
@@ -706,16 +721,18 @@ class MongoDbSessionService extends BaseSessionService {
     if (delta.isEmpty) {
       return;
     }
-    final Map<String, Object?> setFields = <String, Object?>{
-      'app_name': appName,
-      'user_id': userId,
-      'update_time': now,
-      for (final MapEntry<String, Object?> entry in delta.entries)
-        'state.${entry.key}': _deepCopyValue(entry.value),
-    };
+    final Map<String, Object?> current = await _fetchUserState(appName, userId);
+    current.addAll(delta);
     await _userStates.updateOne(
       <String, Object?>{'_id': _userStateDocId(appName, userId)},
-      <String, Object?>{r'$set': setFields},
+      <String, Object?>{
+        r'$set': <String, Object?>{
+          'app_name': appName,
+          'user_id': userId,
+          'update_time': now,
+          'state': jsonEncode(makeJsonSafeState(current)),
+        },
+      },
       upsert: true,
     );
   }
@@ -727,14 +744,6 @@ class MongoDbSessionService extends BaseSessionService {
     Map<String, Object?>? state,
     String? sessionId,
   }) async {
-    if (sessionId != null && sessionId.trim().isEmpty) {
-      throw ArgumentError.value(
-        sessionId,
-        'sessionId',
-        'sessionId cannot be an empty or whitespace-only string.',
-      );
-    }
-
     await _ensureIndexes();
 
     final String resolvedSessionId =
@@ -752,10 +761,11 @@ class MongoDbSessionService extends BaseSessionService {
       'app_name': appName,
       'user_id': userId,
       'id': resolvedSessionId,
-      'state': _deepCopyMap(deltas.session),
+      'state': jsonEncode(makeJsonSafeState(deltas.session)),
       'create_time': now,
       'update_time': now,
       'revision_id': revisionId,
+      'event_revision': 0,
     };
 
     try {
@@ -831,7 +841,7 @@ class MongoDbSessionService extends BaseSessionService {
           'timestamp': 1,
           'event_data': 1,
         },
-        sort: const <(String, int)>[('timestamp', -1)],
+        sort: const <(String, int)>[('timestamp', -1), ('revision', -1)],
         limit: config?.numRecentEvents,
       );
     }
@@ -845,7 +855,7 @@ class MongoDbSessionService extends BaseSessionService {
       appName,
       userId,
     );
-    final Map<String, Object?> sessionState = _asStringObjectMap(
+    final Map<String, Object?> sessionState = _decodeStateBucket(
       sessionDoc['state'],
     );
     final Map<String, Object?> mergedState = _mergeState(
@@ -905,7 +915,7 @@ class MongoDbSessionService extends BaseSessionService {
         final String? docUserId =
             (idMap['user_id'] ?? userDoc['user_id'])?.toString();
         if (docUserId != null) {
-          userStatesByUser[docUserId] = _asStringObjectMap(userDoc['state']);
+          userStatesByUser[docUserId] = _decodeStateBucket(userDoc['state']);
         }
       }
     }
@@ -914,7 +924,7 @@ class MongoDbSessionService extends BaseSessionService {
     for (final Map<String, Object?> doc in sessionDocs) {
       final String docUserId = '${doc['user_id'] ?? ''}';
       final String docSessionId = '${doc['id'] ?? ''}';
-      final Map<String, Object?> sessionState = _asStringObjectMap(
+      final Map<String, Object?> sessionState = _decodeStateBucket(
         doc['state'],
       );
       final Map<String, Object?> userState =
@@ -995,7 +1005,12 @@ class MongoDbSessionService extends BaseSessionService {
 
     final Map<String, Object?>? storedSession = await _sessions.findOne(
       <String, Object?>{'_id': sessionDocId},
-      projection: const <String, Object?>{'update_time': 1, 'revision_id': 1},
+      projection: const <String, Object?>{
+        'update_time': 1,
+        'revision_id': 1,
+        'state': 1,
+        'event_revision': 1,
+      },
     );
     if (storedSession == null) {
       throw SessionNotFoundError(
@@ -1019,10 +1034,6 @@ class MongoDbSessionService extends BaseSessionService {
         if (!matchesRevision && !matchesTimestampMarker) {
           throw StaleSessionError(_staleSessionErrorMessage);
         }
-        if (matchesRevision &&
-            (storedUpdateTime - session.lastUpdateTime).abs() > 1e-6) {
-          throw StaleSessionError(_staleSessionErrorMessage);
-        }
       } else if (session.storageUpdateMarker != storedUpdateTimeMarker) {
         throw StaleSessionError(_staleSessionErrorMessage);
       }
@@ -1030,21 +1041,53 @@ class MongoDbSessionService extends BaseSessionService {
       throw StaleSessionError(_staleSessionErrorMessage);
     }
 
+    final Map<String, Object?> eventDocId = _eventDocId(
+      session.appName,
+      session.userId,
+      session.id,
+      trimmedEvent.id,
+    );
+    final int nextEventRevision =
+        ((storedSession['event_revision'] is num)
+            ? (storedSession['event_revision'] as num).toInt()
+            : 0) +
+        1;
+    final Map<String, Object?> eventDoc = <String, Object?>{
+      '_id': eventDocId,
+      'id': trimmedEvent.id,
+      'app_name': session.appName,
+      'user_id': session.userId,
+      'session_id': session.id,
+      'invocation_id': trimmedEvent.invocationId,
+      'timestamp': trimmedEvent.timestamp,
+      'revision': nextEventRevision,
+      'event_data': encodeEventData(trimmedEvent),
+    };
+    try {
+      await _events.insertOne(eventDoc);
+    } on MongoDbDuplicateKeyException {
+      throw AlreadyExistsError(
+        'Event with id ${trimmedEvent.id} already exists in session ${session.id}.',
+      );
+    }
+
     final SessionStateDelta deltas = extractStateDelta(
       trimmedEvent.actions.stateDelta,
     );
 
-    final double updateTime = math.max(
-      trimmedEvent.timestamp,
-      storedUpdateTime,
-    );
+    final double updateTime = trimmedEvent.timestamp;
     final String nextRevisionId = newUuid();
+    final Map<String, Object?> currentSessionState = _decodeStateBucket(
+      storedSession['state'],
+    );
+    currentSessionState.addAll(deltas.session);
 
     final Map<String, Object?> sessionSet = <String, Object?>{
       'update_time': updateTime,
       'revision_id': nextRevisionId,
-      for (final MapEntry<String, Object?> entry in deltas.session.entries)
-        'state.${entry.key}': _deepCopyValue(entry.value),
+      'event_revision': nextEventRevision,
+      if (deltas.session.isNotEmpty)
+        'state': jsonEncode(makeJsonSafeState(currentSessionState)),
     };
 
     final Map<String, Object?> conditionalFilter = <String, Object?>{
@@ -1058,6 +1101,7 @@ class MongoDbSessionService extends BaseSessionService {
       <String, Object?>{r'$set': sessionSet},
     );
     if (updateResult.matchedCount == 0) {
+      await _events.deleteMany(<String, Object?>{'_id': eventDocId});
       throw StaleSessionError(_staleSessionErrorMessage);
     }
 
@@ -1069,31 +1113,10 @@ class MongoDbSessionService extends BaseSessionService {
       updateTime,
     );
 
-    final Map<String, Object?> eventDoc = <String, Object?>{
-      '_id': _eventDocId(
-        session.appName,
-        session.userId,
-        session.id,
-        trimmedEvent.id,
-      ),
-      'id': trimmedEvent.id,
-      'app_name': session.appName,
-      'user_id': session.userId,
-      'session_id': session.id,
-      'invocation_id': trimmedEvent.invocationId,
-      'timestamp': trimmedEvent.timestamp,
-      'event_data': encodeEventData(trimmedEvent),
-    };
-    await _events.updateOne(
-      <String, Object?>{'_id': eventDoc['_id']},
-      <String, Object?>{r'$set': eventDoc},
-      upsert: true,
-    );
-
     session.lastUpdateTime = updateTime;
     session.storageUpdateMarker = nextRevisionId;
 
-    return super.appendEvent(session: session, event: trimmedEvent);
+    return super.appendEvent(session: session, event: event);
   }
 
   /// Closes the underlying MongoDB client if owned by this service.
@@ -1177,6 +1200,20 @@ String? _formatUpdateMarker(Object? value) {
     return value.toDouble().toStringAsFixed(6);
   }
   return '$value';
+}
+
+Map<String, Object?> _decodeStateBucket(Object? raw) {
+  if (raw is String) {
+    if (raw.trim().isEmpty) {
+      return <String, Object?>{};
+    }
+    final Object? decoded = jsonDecode(raw);
+    return _deepCopyMap(_asStringObjectMap(decoded));
+  }
+  if (raw is Map) {
+    return _deepCopyMap(_asStringObjectMap(raw));
+  }
+  return <String, Object?>{};
 }
 
 Map<String, Object?> _asStringObjectMap(Object? value) {
