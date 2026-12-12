@@ -211,6 +211,7 @@ class AdkWebServer {
     this.tearDownObserver,
     Object? evalSetsManager = defaultEvalManagerSentinel,
     Object? evalSetResultsManager = defaultEvalManagerSentinel,
+    this.apiToken,
   }) : _evalSetsManagerArg = evalSetsManager,
        _evalSetResultsManagerArg = evalSetResultsManager;
 
@@ -294,6 +295,9 @@ class AdkWebServer {
 
   /// Optional allowlist of service account emails permitted as OIDC token subjects.
   final List<String> triggerOidcServiceAccounts;
+
+  /// Optional bearer token overriding `ADK_API_TOKEN` for API authentication.
+  final String? apiToken;
 
   /// Resource name of the Gemini Enterprise App to read settings from.
   final String? geminiEnterpriseAppName;
@@ -480,6 +484,7 @@ class AdkWebServer {
       environment: environment,
       evalSetsManager: _evalSetsManagerArg,
       evalSetResultsManager: _evalSetResultsManagerArg,
+      apiToken: apiToken,
     );
     _runtime = runtime;
     _server = server;

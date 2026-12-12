@@ -195,6 +195,7 @@ Future<HttpServer> startAdkDevWebServer({
   Set<String>? runnersToClean,
   Object? evalSetsManager = defaultEvalManagerSentinel,
   Object? evalSetResultsManager = defaultEvalManagerSentinel,
+  String? apiToken,
 }) async {
   if (port < 0 || port > 65535) {
     throw ArgumentError.value(port, 'port', 'Port must be between 0 and 65535');
@@ -289,6 +290,7 @@ Future<HttpServer> startAdkDevWebServer({
     runnersToClean: runnersToClean,
     evalSetsManager: evalSetsManager,
     evalSetResultsManager: evalSetResultsManager,
+    apiToken: apiToken,
   );
 
   final HttpServer server = await HttpServer.bind(resolvedHost, port);
@@ -495,6 +497,7 @@ class _AdkDevWebContext {
     this.maxLiveSessions = 0,
     double Function()? a2aTaskClock,
     Set<String>? runnersToClean,
+    this.apiToken,
   }) : a2aTaskClock = a2aTaskClock ?? _defaultA2aMonotonicClockSeconds,
        runnersToClean = runnersToClean ?? <String>{};
 
@@ -548,6 +551,7 @@ class _AdkDevWebContext {
   final Duration terminalA2aTaskTtl = BoundedA2aTaskStore.defaultTerminalTaskTtl;
   final double Function() a2aTaskClock;
   final Set<String> runnersToClean;
+  final String? apiToken;
   int activeLiveSessions = 0;
 
   // Address the server is bound to, set once [HttpServer.bind] resolves.
@@ -621,6 +625,7 @@ class _AdkDevWebContext {
     Set<String>? runnersToClean,
   Object? evalSetsManager = defaultEvalManagerSentinel,
     Object? evalSetResultsManager = defaultEvalManagerSentinel,
+    String? apiToken,
   }) async {
     final bool hasLogoText = logoText != null && logoText.isNotEmpty;
     final bool hasLogoImage = logoImageUrl != null && logoImageUrl.isNotEmpty;
@@ -741,6 +746,9 @@ class _AdkDevWebContext {
               ));
     final Map<String, String> resolvedEnvironment =
         environment ?? Platform.environment;
+    final String? resolvedApiToken =
+        apiToken ?? resolvedEnvironment['ADK_API_TOKEN'];
+
     context = _AdkDevWebContext(
       runtime: runtime,
       project: project,
@@ -793,6 +801,9 @@ class _AdkDevWebContext {
       liveKeepaliveTimeout: liveKeepaliveTimeout,
       maxLiveSessions: maxLiveSessions,
       runnersToClean: runnersToClean,
+      apiToken: (resolvedApiToken != null && resolvedApiToken.isNotEmpty)
+          ? resolvedApiToken
+          : null,
     );
     context._startA2aPushDeliveryLoop();
     return context;
@@ -1822,6 +1833,10 @@ Future<void> _handleRequest(
     return;
   }
 
+  if (!await _checkBearerAuth(request, context, routedPath)) {
+    return;
+  }
+
   if (context.a2a &&
       request.method == 'GET' &&
       (routedPath == '/.well-known/agent.json' ||
@@ -2364,5 +2379,76 @@ Future<bool> _handlePythonStyleRoutes(
     return true;
   }
 
+  return false;
+}
+
+const Set<String> _bearerPublicPaths = <String>{'/health', '/version'};
+final RegExp _bearerTriggerPathPattern = RegExp(
+  r'^(?:/apps/[^/]+)?/trigger(?:/.*)?$',
+);
+
+bool _constantTimeUtf8Equals(String a, String b) {
+  final List<int> bytesA = utf8.encode(a);
+  final List<int> bytesB = utf8.encode(b);
+  if (bytesA.length != bytesB.length) {
+    return false;
+  }
+  int diff = 0;
+  for (int i = 0; i < bytesA.length; i += 1) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff == 0;
+}
+
+Future<bool> _checkBearerAuth(
+  HttpRequest request,
+  _AdkDevWebContext context,
+  String routedPath,
+) async {
+  final String? expectedToken = context.apiToken;
+  if (expectedToken == null || expectedToken.isEmpty) {
+    return true;
+  }
+  if (_bearerPublicPaths.contains(routedPath)) {
+    return true;
+  }
+  final bool hasTriggerVerifier =
+      context.triggerSources.isNotEmpty &&
+      (context.triggerRouter?.verifyAuth != null ||
+          (context.triggerOidcAudience != null &&
+              context.triggerOidcAudience!.isNotEmpty));
+  if (hasTriggerVerifier && _bearerTriggerPathPattern.hasMatch(routedPath)) {
+    return true;
+  }
+
+  final String? authHeader = request.headers.value(
+    HttpHeaders.authorizationHeader,
+  );
+  if (authHeader != null) {
+    final String trimmed = authHeader.trim();
+    final int sep = trimmed.indexOf(' ');
+    if (sep > 0) {
+      final String scheme = trimmed.substring(0, sep);
+      if (scheme.toLowerCase() == 'bearer') {
+        final String token = trimmed.substring(sep + 1).trimLeft();
+        if (_constantTimeUtf8Equals(token, expectedToken)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  if (WebSocketTransformer.isUpgradeRequest(request)) {
+    final WebSocket socket = await WebSocketTransformer.upgrade(request);
+    await socket.close(1008, 'authentication required');
+    return false;
+  }
+
+  _setCorsHeaders(request, request.response, context);
+  request.response.statusCode = HttpStatus.unauthorized;
+  request.response.headers.contentType = ContentType.json;
+  request.response.headers.set('www-authenticate', 'Bearer realm="adk"');
+  request.response.write('{"error":"authentication required"}');
+  await request.response.close();
   return false;
 }

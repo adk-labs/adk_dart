@@ -1149,6 +1149,8 @@ Future<int> runDeployCommand(
           adkVersion: options.adkVersion,
           pythonVersion: options.pythonVersion,
           validateAgentImport: options.validateAgentImport,
+          otelToCloud: options.otelToCloud,
+          envVars: _parseDeployEnvVars(options.envVars),
           out: out,
           err: err,
         );
@@ -2443,6 +2445,8 @@ Future<String> deployToAgentEngine({
   String? adkVersion,
   String? pythonVersion,
   bool validateAgentImport = true,
+  bool otelToCloud = false,
+  Map<String, String>? envVars,
   IOSink? out,
   IOSink? err,
   Future<void> Function(String resourceName, Map<String, Object?> agentConfig)?
@@ -2483,6 +2487,43 @@ Future<String> deployToAgentEngine({
     out: out,
     err: err,
   );
+  if (envVars != null && envVars.isNotEmpty) {
+    if (agentConfig.containsKey('env_vars')) {
+      final List<String> sortedKeys = envVars.keys.toList()..sort();
+      out?.writeln(
+        'Overriding env_vars in agent platform config with $sortedKeys',
+      );
+    }
+    agentConfig['env_vars'] = Map<String, String>.from(envVars);
+  }
+  if (!agentConfig.containsKey('env_vars')) {
+    agentConfig['env_vars'] = envVars != null && envVars.isNotEmpty
+        ? Map<String, String>.from(envVars)
+        : null;
+  }
+  if (otelToCloud) {
+    final Object? rawExisting = agentConfig['env_vars'];
+    final Map<String, Object?> deployedEnvVars = rawExisting is Map
+        ? Map<String, Object?>.from(rawExisting)
+        : <String, Object?>{};
+    agentConfig['env_vars'] = deployedEnvVars;
+    if (deployedEnvVars.containsKey('GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY')) {
+      out?.writeln(
+        'Ignoring GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY in env_vars '
+        'as `--otel_to_cloud` was explicitly passed and takes precedence',
+      );
+    }
+    deployedEnvVars['GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY'] = 'true';
+    if (!deployedEnvVars.containsKey('ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS')) {
+      deployedEnvVars['ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS'] = 'false';
+    }
+  } else if (envVars != null) {
+    final String? enableTelemetry =
+        envVars['GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY']?.toLowerCase();
+    if (enableTelemetry == 'true' || enableTelemetry == '1') {
+      out?.writeln('`--otel_to_cloud` is set to True by env_vars');
+    }
+  }
   agentConfig['agent_framework'] = 'google-adk';
 
   final String? normalizedProject =
@@ -2573,6 +2614,23 @@ Future<String> deployToAgentEngine({
   return resourceName;
 }
 
+Map<String, String>? _parseDeployEnvVars(List<String> entries) {
+  if (entries.isEmpty) {
+    return null;
+  }
+  final Map<String, String> parsed = <String, String>{};
+  for (final String entry in entries) {
+    final int eqIdx = entry.indexOf('=');
+    if (eqIdx <= 0) {
+      throw ArgumentError(
+        'Invalid env var "$entry": expected KEY=VALUE format.',
+      );
+    }
+    parsed[entry.substring(0, eqIdx).trim()] = entry.substring(eqIdx + 1);
+  }
+  return parsed;
+}
+
 /// The `adk deploy agent_engine` command preview from [command].
 List<String> toAgentEngine(
   DeployCommand command, {
@@ -2637,6 +2695,7 @@ List<String> toAgentEngine(
       command.agentEngineId!,
     ],
     if (command.updateIfExists) '--update_if_exists',
+    if (command.otelToCloud) '--otel_to_cloud',
     if (command.serviceAccount != null) ...<String>[
       '--service_account',
       command.serviceAccount!,

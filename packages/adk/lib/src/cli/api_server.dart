@@ -873,6 +873,7 @@ class AdkApiServer extends AdkWebServer {
     super.geminiEnterpriseAppName,
     super.expressMode,
     super.maxLiveMessageBytes,
+    super.apiToken,
     super.liveKeepaliveTimeout,
     super.maxLiveSessions,
     super.agentLoader,
