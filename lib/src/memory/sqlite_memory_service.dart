@@ -59,40 +59,6 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_events_fts USING fts5(
 );
 ''';
 
-const String _createMemoryEntriesTableSql = '''
-CREATE TABLE IF NOT EXISTS memory_entries (
-  app_name TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  event_id TEXT NOT NULL,
-  author TEXT,
-  event_timestamp REAL NOT NULL,
-  content_json TEXT NOT NULL,
-  search_text TEXT NOT NULL,
-  custom_metadata_json TEXT,
-  PRIMARY KEY (app_name, user_id, session_id, event_id)
-);
-''';
-
-const String _createMemoryEntriesLookupIndexSql = '''
-CREATE INDEX IF NOT EXISTS idx_memory_entries_lookup
-ON memory_entries (app_name, user_id, event_timestamp DESC);
-''';
-
-const String _createMemoryEntriesFtsTableSql = '''
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts USING fts5(
-  search_text,
-  app_name UNINDEXED,
-  user_id UNINDEXED,
-  session_id UNINDEXED,
-  event_id UNINDEXED,
-  tokenize='unicode61'
-);
-''';
-
-final RegExp _letterCharRegex = RegExp(r'\p{L}', unicode: true);
-final RegExp _markCharRegex = RegExp(r'\p{M}', unicode: true);
-
 final RegExp _whitespaceRegex = RegExp(r'\s+');
 
 const List<(int, int)> _unspacedScriptRanges = <(int, int)>[
@@ -112,23 +78,6 @@ const List<(int, int)> _unspacedScriptRanges = <(int, int)>[
   (0x2F800, 0x2FA1F), // CJK Compatibility Ideographs Supplement
 ];
 
-bool _isAlphaRune(int rune) {
-  if ((rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A)) {
-    return true;
-  }
-  if (rune < 0xA0) {
-    return false;
-  }
-  return _letterCharRegex.hasMatch(String.fromCharCode(rune));
-}
-
-bool _isMarkRune(int rune) {
-  if (rune < 0x0300) {
-    return false;
-  }
-  return _markCharRegex.hasMatch(String.fromCharCode(rune));
-}
-
 bool _hasUnspacedScript(String token) {
   for (final int rune in token.runes) {
     if (rune < 0x0E00) {
@@ -143,49 +92,19 @@ bool _hasUnspacedScript(String token) {
   return false;
 }
 
-bool _isLatinRune(int rune) {
-  if ((rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A)) {
-    return true;
-  }
-  if ((rune >= 0x00C0 && rune <= 0x024F) ||
-      (rune >= 0x1E00 && rune <= 0x1EFF)) {
-    return true;
-  }
-  return false;
-}
-
-String _splitScriptRuns(String text) {
-  if (text.isEmpty) {
-    return text;
-  }
-  final StringBuffer out = StringBuffer();
-  bool? prevLatin;
-  for (final int rune in text.runes) {
-    if (_isAlphaRune(rune)) {
-      final bool currLatin = _isLatinRune(rune);
-      if (prevLatin != null && currLatin != prevLatin) {
-        out.write(' ');
-      }
-      prevLatin = currLatin;
-    } else if (_isMarkRune(rune)) {
-      if (prevLatin == null) {
-        continue;
-      }
-    } else {
-      prevLatin = null;
-    }
-    out.writeCharCode(rune);
-  }
-  return out.toString();
-}
-
 String _normalizeText(String text, {int maxBytes = 262144}) {
   if (text.isEmpty) {
     return '';
   }
-  String normalized = unorm.nfc(text);
-  normalized = _splitScriptRuns(normalized);
-  normalized = normalized.toLowerCase();
+  final String nfcText = unorm.nfc(text);
+  final List<String> chunks = <String>[];
+  for (final String word in nfcText.split(_whitespaceRegex)) {
+    if (word.isEmpty) {
+      continue;
+    }
+    chunks.addAll(splitScriptRuns(word));
+  }
+  String normalized = chunks.join(' ').toLowerCase();
   normalized = normalized.replaceAll(_whitespaceRegex, ' ').trim();
   final Uint8List encoded = utf8.encode(normalized);
   if (encoded.length > maxBytes) {
@@ -213,9 +132,19 @@ List<String> _extractTokens(String text) {
     }
     chunks.addAll(splitScriptRuns(word));
   }
-  return extractWordTokens(chunks.join(' '), extraChars: '%')
-      .map((String token) => token.toLowerCase())
-      .toList(growable: false);
+  final List<String> rawTokens = extractWordTokens(
+    chunks.join(' '),
+    extraChars: '%',
+  );
+  final Set<String> seen = <String>{};
+  final List<String> uniqueTokens = <String>[];
+  for (final String token in rawTokens) {
+    final String lower = token.toLowerCase();
+    if (seen.add(lower)) {
+      uniqueTokens.add(lower);
+    }
+  }
+  return uniqueTokens;
 }
 
 String _extractPartsText(List<Part> parts) {
@@ -252,11 +181,13 @@ String _extractEventText(Event event) {
   if (trimmed == ':memory:') {
     return (path: ':memory:', isUri: false);
   }
-  if (trimmed.startsWith('sqlite')) {
+  if (trimmed.startsWith('file:')) {
+    return (path: trimmed, isUri: true);
+  }
+  final String lowerTrimmed = trimmed.toLowerCase();
+  if (lowerTrimmed.startsWith('sqlite:') ||
+      lowerTrimmed.startsWith('sqlite+aiosqlite:')) {
     final int colonIndex = trimmed.indexOf(':');
-    if (colonIndex < 0) {
-      throw ArgumentError('Unsupported database URL scheme in $dbPath');
-    }
     final String scheme = trimmed.substring(0, colonIndex).toLowerCase();
     if (scheme != 'sqlite' && scheme != 'sqlite+aiosqlite') {
       throw ArgumentError('Unsupported database URL scheme in $dbPath');
@@ -366,6 +297,24 @@ class SqliteMemoryService extends BaseMemoryService {
         throw ArgumentError('db_path $resolvedPath is a directory.');
       }
       file.parent.createSync(recursive: true);
+    } else if (isUri &&
+        !resolvedPath.contains(':memory:') &&
+        !resolvedPath.contains('mode=memory') &&
+        !resolvedPath.contains('mode=ro')) {
+      String filePart = resolvedPath.startsWith('file:')
+          ? resolvedPath.substring(5)
+          : resolvedPath;
+      final int qIdx = filePart.indexOf('?');
+      if (qIdx >= 0) {
+        filePart = filePart.substring(0, qIdx);
+      }
+      if (filePart.isNotEmpty) {
+        final File file = File(filePart).absolute;
+        if (Directory(file.path).existsSync()) {
+          throw ArgumentError('db_path ${file.path} is a directory.');
+        }
+        file.parent.createSync(recursive: true);
+      }
     }
 
     if (!const <String>{'auto', 'on', 'off'}.contains(fts)) {
@@ -457,8 +406,13 @@ class SqliteMemoryService extends BaseMemoryService {
     return db;
   }
 
+  bool get _isReadOnlyUri => _isUri && _dbPath.contains('mode=ro');
+
   void _configureConnection(sqlite3.Database db) {
     db.execute('PRAGMA busy_timeout=3000;');
+    if (_isReadOnlyUri) {
+      return;
+    }
     try {
       db.execute('PRAGMA journal_mode=WAL;');
     } on sqlite3.SqliteException {
@@ -495,6 +449,29 @@ class SqliteMemoryService extends BaseMemoryService {
       }
     }
 
+    if (_isReadOnlyUri) {
+      if (_ftsMode != 'off') {
+        final sqlite3.ResultSet ftsCheck = db.select(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_events_fts'",
+        );
+        if (ftsCheck.isNotEmpty) {
+          _ftsEnabled = true;
+        } else if (_ftsMode == 'on') {
+          throw sqlite3.SqliteException(
+            extendedResultCode: 0,
+            message:
+                'FTS5 is set to "on", but FTS table does not exist in read-only database.',
+          );
+        } else {
+          _ftsEnabled = false;
+        }
+      } else {
+        _ftsEnabled = false;
+      }
+      _initialized = true;
+      return;
+    }
+
     try {
       db.execute(_createMetadataTableSql);
       db.execute(
@@ -514,13 +491,23 @@ class SqliteMemoryService extends BaseMemoryService {
       }
       db.execute(_createMemoryEventsTableSql);
       db.execute(_createMemoryEventsLookupIndexSql);
-      db.execute(_createMemoryEntriesTableSql);
-      db.execute(_createMemoryEntriesLookupIndexSql);
 
       if (_ftsMode != 'off') {
         try {
+          final sqlite3.ResultSet existingFts = db.select(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_events_fts'",
+          );
+          final bool ftsExisted = existingFts.isNotEmpty;
           db.execute(_createMemoryEventsFtsTableSql);
-          db.execute(_createMemoryEntriesFtsTableSql);
+          if (!ftsExisted) {
+            db.execute('''
+              INSERT INTO memory_events_fts (
+                search_text, app_name, user_id, session_id, event_id
+              )
+              SELECT search_text, app_name, user_id, session_id, event_id
+              FROM memory_events
+              ''');
+          }
           _ftsEnabled = true;
         } on sqlite3.SqliteException catch (error) {
           if (_ftsMode == 'on') {
@@ -542,7 +529,7 @@ class SqliteMemoryService extends BaseMemoryService {
       }
       if (_ftsMode != 'off') {
         final sqlite3.ResultSet ftsCheck = db.select(
-          "SELECT name FROM sqlite_master WHERE type='table' AND (name='memory_events_fts' OR name='memory_entries_fts')",
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_events_fts'",
         );
         if (ftsCheck.isNotEmpty) {
           _ftsEnabled = true;
@@ -587,17 +574,9 @@ class SqliteMemoryService extends BaseMemoryService {
             'DELETE FROM memory_events WHERE app_name = ? AND user_id = ? AND session_id = ? AND event_id = ?',
             <Object?>[session.appName, session.userId, session.id, eventId],
           );
-          db.execute(
-            'DELETE FROM memory_entries WHERE app_name = ? AND user_id = ? AND session_id = ? AND event_id = ?',
-            <Object?>[session.appName, session.userId, session.id, eventId],
-          );
           if (_ftsEnabled) {
             db.execute(
               'DELETE FROM memory_events_fts WHERE app_name = ? AND user_id = ? AND session_id = ? AND event_id = ?',
-              <Object?>[session.appName, session.userId, session.id, eventId],
-            );
-            db.execute(
-              'DELETE FROM memory_entries_fts WHERE app_name = ? AND user_id = ? AND session_id = ? AND event_id = ?',
               <Object?>[session.appName, session.userId, session.id, eventId],
             );
           }
@@ -626,7 +605,9 @@ class SqliteMemoryService extends BaseMemoryService {
     Map<String, Object?>? customMetadata,
   }) async {
     _ensureInitialized();
-    final String effectiveSessionId = sessionId ?? _unknownSessionId;
+    final String effectiveSessionId = (sessionId == null || sessionId.isEmpty)
+        ? _unknownSessionId
+        : sessionId;
     final String customMetadataJson = _encodeCustomMetadata(customMetadata);
     final sqlite3.Database db = _openDatabase();
 
@@ -761,48 +742,22 @@ class SqliteMemoryService extends BaseMemoryService {
     required String userId,
     String? memoryId,
   }) async {
+    if (memoryId == null || memoryId.isEmpty) {
+      return;
+    }
     _ensureInitialized();
     final sqlite3.Database db = _openDatabase();
     db.execute('BEGIN IMMEDIATE');
     try {
-      if (memoryId != null && memoryId.isNotEmpty) {
+      db.execute(
+        'DELETE FROM memory_events WHERE app_name = ? AND user_id = ? AND event_id = ?',
+        <Object?>[appName, userId, memoryId],
+      );
+      if (_ftsEnabled) {
         db.execute(
-          'DELETE FROM memory_events WHERE app_name = ? AND user_id = ? AND event_id = ?',
+          'DELETE FROM memory_events_fts WHERE app_name = ? AND user_id = ? AND event_id = ?',
           <Object?>[appName, userId, memoryId],
         );
-        db.execute(
-          'DELETE FROM memory_entries WHERE app_name = ? AND user_id = ? AND event_id = ?',
-          <Object?>[appName, userId, memoryId],
-        );
-        if (_ftsEnabled) {
-          db.execute(
-            'DELETE FROM memory_events_fts WHERE app_name = ? AND user_id = ? AND event_id = ?',
-            <Object?>[appName, userId, memoryId],
-          );
-          db.execute(
-            'DELETE FROM memory_entries_fts WHERE app_name = ? AND user_id = ? AND event_id = ?',
-            <Object?>[appName, userId, memoryId],
-          );
-        }
-      } else {
-        db.execute(
-          'DELETE FROM memory_events WHERE app_name = ? AND user_id = ?',
-          <Object?>[appName, userId],
-        );
-        db.execute(
-          'DELETE FROM memory_entries WHERE app_name = ? AND user_id = ?',
-          <Object?>[appName, userId],
-        );
-        if (_ftsEnabled) {
-          db.execute(
-            'DELETE FROM memory_events_fts WHERE app_name = ? AND user_id = ?',
-            <Object?>[appName, userId],
-          );
-          db.execute(
-            'DELETE FROM memory_entries_fts WHERE app_name = ? AND user_id = ?',
-            <Object?>[appName, userId],
-          );
-        }
       }
       db.execute('COMMIT');
     } catch (_) {
@@ -874,25 +829,32 @@ class SqliteMemoryService extends BaseMemoryService {
         tokens.length,
         r"search_text LIKE ? ESCAPE '\'",
       );
+      final List<String> scoreCases = List<String>.filled(
+        tokens.length,
+        r"(CASE WHEN search_text LIKE ? ESCAPE '\' THEN 1 ELSE 0 END)",
+      );
       final String whereLikes = likeClauses.join(' OR ');
+      final String orderScores = scoreCases.join(' + ');
       final String sql = '''
         SELECT session_id, event_id, author, event_timestamp, content_json, custom_metadata_json
         FROM memory_events
         WHERE app_name = ?
           AND user_id = ?
           AND ($whereLikes)
-        ORDER BY event_timestamp DESC, rowid DESC
+        ORDER BY ($orderScores) DESC, event_timestamp DESC, rowid DESC
         LIMIT ?
       ''';
-      final List<Object?> params = <Object?>[appName, userId];
-      for (final String token in tokens) {
-        final String escaped = token
-            .replaceAll(r'\', r'\\')
-            .replaceAll('%', r'\%')
-            .replaceAll('_', r'\_');
-        params.add('%$escaped%');
-      }
-      params.add(_maxResults);
+      final List<String> likePatterns = <String>[
+        for (final String token in tokens)
+          '%${token.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_')}%',
+      ];
+      final List<Object?> params = <Object?>[
+        appName,
+        userId,
+        ...likePatterns,
+        ...likePatterns,
+        _maxResults,
+      ];
       rows = db.select(sql, params);
     }
 
@@ -936,10 +898,7 @@ class SqliteMemoryService extends BaseMemoryService {
       }
       content = content.copyWith(parts: visibleParts);
 
-      final Map<String, Object?> customMetadata = <String, Object?>{
-        'session_id': sessionId,
-        'event_id': eventId,
-      };
+      final Map<String, Object?> customMetadata = <String, Object?>{};
       if (customMetaJson != null && customMetaJson.isNotEmpty) {
         try {
           final Object? parsedMeta = jsonDecode(customMetaJson);
@@ -957,6 +916,8 @@ class SqliteMemoryService extends BaseMemoryService {
           );
         }
       }
+      customMetadata['session_id'] = sessionId;
+      customMetadata['event_id'] = eventId;
 
       memories.add(
         MemoryEntry(
@@ -1016,18 +977,6 @@ class SqliteMemoryService extends BaseMemoryService {
         custom_metadata_json = excluded.custom_metadata_json
       ''', params);
 
-    db.execute('''
-      INSERT INTO memory_entries (
-        app_name, user_id, session_id, event_id, author, event_timestamp, content_json, search_text, custom_metadata_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (app_name, user_id, session_id, event_id) DO UPDATE SET
-        author = excluded.author,
-        event_timestamp = excluded.event_timestamp,
-        content_json = excluded.content_json,
-        search_text = excluded.search_text,
-        custom_metadata_json = excluded.custom_metadata_json
-      ''', params);
-
     if (_ftsEnabled) {
       db.execute(
         '''
@@ -1039,21 +988,6 @@ class SqliteMemoryService extends BaseMemoryService {
       db.execute(
         '''
         INSERT INTO memory_events_fts (search_text, app_name, user_id, session_id, event_id)
-        VALUES (?, ?, ?, ?, ?)
-        ''',
-        <Object?>[searchText, appName, userId, sessionId, eventId],
-      );
-
-      db.execute(
-        '''
-        DELETE FROM memory_entries_fts
-        WHERE app_name = ? AND user_id = ? AND session_id = ? AND event_id = ?
-        ''',
-        <Object?>[appName, userId, sessionId, eventId],
-      );
-      db.execute(
-        '''
-        INSERT INTO memory_entries_fts (search_text, app_name, user_id, session_id, event_id)
         VALUES (?, ?, ?, ?, ?)
         ''',
         <Object?>[searchText, appName, userId, sessionId, eventId],

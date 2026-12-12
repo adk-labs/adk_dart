@@ -30,19 +30,19 @@ bool isLatinRune(int rune) {
   }
   if ((rune >= 0x00C0 && rune <= 0x00D6) ||
       (rune >= 0x00D8 && rune <= 0x00F6) ||
-      (rune >= 0x00F8 && rune <= 0x024F)) {
+      (rune >= 0x00F8 && rune <= 0x02AF)) {
     return true;
   }
   if ((rune >= 0x1D00 && rune <= 0x1D25) ||
-      (rune >= 0x1D6B && rune <= 0x1D77) ||
-      (rune >= 0x1D79 && rune <= 0x1D9A) ||
+      (rune >= 0x1D2C && rune <= 0x1D77) ||
+      (rune >= 0x1D79 && rune <= 0x1DBF) ||
       (rune >= 0x1E00 && rune <= 0x1EFF) ||
       rune == 0x2071 ||
       rune == 0x207F ||
       (rune >= 0x2090 && rune <= 0x209C) ||
       (rune >= 0x2C60 && rune <= 0x2C7F) ||
       (rune >= 0xA720 && rune <= 0xA7FF) ||
-      (rune >= 0xAB30 && rune <= 0xAB65) ||
+      (rune >= 0xAB30 && rune <= 0xAB6B) ||
       (rune >= 0xFB00 && rune <= 0xFB06)) {
     return true;
   }
