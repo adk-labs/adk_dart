@@ -489,7 +489,7 @@ class Event extends LlmResponse {
       voiceActivity: identical(voiceActivity, _sentinel)
           ? this.voiceActivity?.copyWith()
           : voiceActivity as VoiceActivity?,
-    );
+    )..customFields.addAll(customFields);
   }
 
   /// Creates a new runtime event identifier.

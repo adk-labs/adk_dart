@@ -2,10 +2,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../events/event.dart';
 import 'state.dart';
 
 /// Recursively coerces raw [Uint8List] byte buffers into JSON-compatible
@@ -25,10 +27,10 @@ Object? coerceBytesForJson(Object? value) {
     };
   }
   if (value is List) {
-    return value.map(coerceBytesForJson).toList(growable: false);
+    return value.map(coerceBytesForJson).toList();
   }
   if (value is Set) {
-    return value.map(coerceBytesForJson).toList(growable: false);
+    return value.map(coerceBytesForJson).toList();
   }
   return value;
 }
@@ -139,7 +141,7 @@ Object? makeJsonSafeValue(Object? value) {
     };
   }
   if (value is Iterable) {
-    return value.map(makeJsonSafeValue).toList(growable: false);
+    return value.map(makeJsonSafeValue).toList();
   }
   try {
     final Object? jsonValue = (value as dynamic).toJson();
@@ -169,6 +171,95 @@ Map<String, Object?> makeJsonSafeState(Map<String, Object?>? state) {
     for (final MapEntry<String, Object?> entry in state.entries)
       entry.key: makeJsonSafeValue(entry.value),
   };
+}
+
+/// Extracts and JSON-normalizes app, user, and session state deltas.
+SessionStateDelta extractJsonSafeStateDelta(Map<String, Object?>? stateDelta) {
+  final SessionStateDelta delta = extractStateDelta(stateDelta);
+  return SessionStateDelta(
+    app: makeJsonSafeState(delta.app),
+    user: makeJsonSafeState(delta.user),
+    session: makeJsonSafeState(delta.session),
+  );
+}
+
+/// Returns names of non-null fields on [event] that limited storage backends
+/// (such as Vertex AI without `raw_event`) do not store natively.
+Set<String> eventFieldsNotStored(Event event) {
+  final Set<String> fields = <String>{};
+  if (event.customMetadata != null && event.customMetadata!.isNotEmpty) {
+    fields.add('customMetadata');
+  }
+  if (event.usageMetadata != null) {
+    fields.add('usageMetadata');
+  }
+  if (event.cacheCreationTokenCount != null) {
+    fields.add('cacheCreationTokenCount');
+  }
+  if (event.citationMetadata != null) {
+    fields.add('citationMetadata');
+  }
+  if (event.groundingMetadata != null) {
+    fields.add('groundingMetadata');
+  }
+  if (event.cacheMetadata != null) {
+    fields.add('cacheMetadata');
+  }
+  if (event.avgLogprobs != null) {
+    fields.add('avgLogprobs');
+  }
+  if (event.logprobsResult != null) {
+    fields.add('logprobsResult');
+  }
+  if (event.inputTranscription != null) {
+    fields.add('inputTranscription');
+  }
+  if (event.outputTranscription != null) {
+    fields.add('outputTranscription');
+  }
+  if (event.interactionId != null) {
+    fields.add('interactionId');
+  }
+  if (event.environmentId != null) {
+    fields.add('environmentId');
+  }
+  if (event.liveSessionId != null) {
+    fields.add('liveSessionId');
+  }
+  if (event.liveSessionResumptionUpdate != null) {
+    fields.add('liveSessionResumptionUpdate');
+  }
+  if (event.goAway != null) {
+    fields.add('goAway');
+  }
+  if (event.voiceActivity != null) {
+    fields.add('voiceActivity');
+  }
+  if (event.turnCompleteReason != null) {
+    fields.add('turnCompleteReason');
+  }
+  if (event.interactionStatus != null) {
+    fields.add('interactionStatus');
+  }
+  if (event.customFields.isNotEmpty) {
+    fields.add('customFields');
+  }
+  return fields;
+}
+
+/// Logs a warning when [event] carries fields listed by [eventFieldsNotStored].
+void warnEventFieldsNotStored(Event event, {String serviceName = ''}) {
+  final Set<String> omitted = eventFieldsNotStored(event);
+  if (omitted.isEmpty) {
+    return;
+  }
+  final String prefix = serviceName.isEmpty ? '' : '$serviceName: ';
+  developer.log(
+    '${prefix}Persisting event ${event.id} without raw_event; the following '
+    'fields are not stored natively: ${(omitted.toList()..sort()).join(', ')}',
+    name: 'adk_dart.session_util',
+    level: 900,
+  );
 }
 
 /// Derives a collision-resistant execution/thread identifier scoped to

@@ -547,22 +547,26 @@ Uri _defaultVertexAiSessionUriBuilder({
 /// Optional test hook to override the 429 retry delay in [VertexAiSessionService.appendEvent].
 Duration? vertexAiAppendRetryDelayForTest;
 
-bool _is429Error(Object error) {
+bool _hasHttpStatusCode(Object error, int targetStatus) {
   if (error is _VertexAiHttpException) {
-    return error.statusCode == 429;
+    return error.statusCode == targetStatus;
   }
+  final dynamic dyn = error;
   try {
-    final dynamic dyn = error;
     final Object? code = dyn.code;
-    if (code == 429 || code == '429') {
+    if (code == targetStatus || code == '$targetStatus') {
       return true;
     }
+  } catch (_) {}
+  try {
     final Object? statusCode = dyn.statusCode;
-    if (statusCode == 429 || statusCode == '429') {
+    if (statusCode == targetStatus || statusCode == '$targetStatus') {
       return true;
     }
+  } catch (_) {}
+  try {
     final Object? status = dyn.status;
-    if (status == 429 || status == '429') {
+    if (status == targetStatus || status == '$targetStatus') {
       return true;
     }
   } catch (_) {}
@@ -572,12 +576,18 @@ bool _is429Error(Object error) {
       r'^\s*Vertex Session API call failed \((\d+)\):',
     ).firstMatch(msg);
     if (apiPrefixMatch != null) {
-      return apiPrefixMatch.group(1) == '429';
+      return apiPrefixMatch.group(1) == '$targetStatus';
     }
-    return RegExp(r'\(429\)|\bHTTP\s*429\b|\b429\b').hasMatch(msg);
+    return RegExp(
+      '\\($targetStatus\\)|\\bHTTP\\s*$targetStatus\\b|\\b$targetStatus\\b',
+    ).hasMatch(msg);
   }
   return false;
 }
+
+bool _is429Error(Object error) => _hasHttpStatusCode(error, 429);
+
+bool _is400BadRequestError(Object error) => _hasHttpStatusCode(error, 400);
 
 /// Session service implementation backed by Vertex AI.
 class VertexAiSessionService extends BaseSessionService {
@@ -751,7 +761,7 @@ class VertexAiSessionService extends BaseSessionService {
         ? (requestedSessionId ?? '')
         : name.split('/').last;
     final Map<String, Object?> sessionState = trimTempState(
-      _asStringMap(created['session_state']),
+      _asStringMap(created['session_state'] ?? created['sessionState']),
     );
     final double updateTime =
         _parseTimestamp(created['update_time'] ?? created['updateTime']) ??
@@ -859,7 +869,9 @@ class VertexAiSessionService extends BaseSessionService {
       id: shortSessionId,
       appName: appName,
       userId: userId,
-      state: _asStringMap(sessionJson['session_state']),
+      state: _asStringMap(
+        sessionJson['session_state'] ?? sessionJson['sessionState'],
+      ),
       events: events,
       lastUpdateTime: updateTime,
     );
@@ -890,7 +902,7 @@ class VertexAiSessionService extends BaseSessionService {
           id: id,
           appName: appName,
           userId: rowUserId,
-          state: _asStringMap(row['session_state']),
+          state: _asStringMap(row['session_state'] ?? row['sessionState']),
           events: <Event>[],
           lastUpdateTime: updateTime,
         ),
@@ -1081,7 +1093,8 @@ class VertexAiSessionService extends BaseSessionService {
     }
     config['raw_event'] = rawEvent;
 
-    for (int attempt = 0; attempt < 2; attempt++) {
+    bool retriedWithoutRawEvent = false;
+    for (int attempt = 0; attempt < 3; attempt++) {
       try {
         await apiClient.appendEvent(
           reasoningEngineId: reasoningEngineId,
@@ -1094,6 +1107,17 @@ class VertexAiSessionService extends BaseSessionService {
         session.lastUpdateTime = persistedEvent.timestamp;
         return commitEventToSession(session: session, event: persistedEvent);
       } catch (e) {
+        if (!retriedWithoutRawEvent &&
+            config.containsKey('raw_event') &&
+            _is400BadRequestError(e)) {
+          retriedWithoutRawEvent = true;
+          warnEventFieldsNotStored(
+            persistedEvent,
+            serviceName: 'VertexAiSessionService',
+          );
+          config.remove('raw_event');
+          continue;
+        }
         if (attempt == 0 && _is429Error(e)) {
           final Duration delay =
               vertexAiAppendRetryDelayForTest ??
@@ -1683,7 +1707,8 @@ double? _parseTimestamp(Object? value) {
   if (value is String && value.isNotEmpty) {
     final DateTime? parsed = DateTime.tryParse(value);
     if (parsed != null) {
-      return parsed.toUtc().millisecondsSinceEpoch / 1000;
+      return parsed.toUtc().microsecondsSinceEpoch /
+          Duration.microsecondsPerSecond;
     }
     return double.tryParse(value);
   }

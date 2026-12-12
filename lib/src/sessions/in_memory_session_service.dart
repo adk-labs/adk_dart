@@ -8,6 +8,7 @@ import '../errors/session_not_found_error.dart';
 import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../events/ui_widget.dart';
+import '../features/_feature_registry.dart';
 import '../platform/time.dart';
 import '../types/content.dart';
 import '../types/id.dart';
@@ -117,7 +118,23 @@ class InMemorySessionService extends BaseSessionService {
       return null;
     }
 
+    final bool lightCopy = isFeatureEnabled(
+      FeatureName.inMemorySessionServiceLightCopy,
+    );
+
     if (config == null) {
+      if (lightCopy) {
+        final Session shallow = Session(
+          id: session.id,
+          appName: session.appName,
+          userId: session.userId,
+          state: _deepCopyStateMap(session.state),
+          events: List<Event>.from(session.events),
+          lastUpdateTime: session.lastUpdateTime,
+          storageUpdateMarker: session.storageUpdateMarker,
+        );
+        return _mergeState(appName: appName, userId: userId, session: shallow);
+      }
       return _mergeState(
         appName: appName,
         userId: userId,
@@ -129,11 +146,11 @@ class InMemorySessionService extends BaseSessionService {
     if (config.afterTimestamp != null) {
       events = events
           .where((Event event) => event.timestamp >= config.afterTimestamp!)
-          .toList(growable: false);
+          .toList();
     }
 
     if (config.numRecentEvents != null && config.numRecentEvents! == 0) {
-      events = const <Event>[];
+      events = <Event>[];
     } else if (config.numRecentEvents != null && config.numRecentEvents! > 0) {
       final int count = config.numRecentEvents!;
       if (events.length > count) {
@@ -141,9 +158,19 @@ class InMemorySessionService extends BaseSessionService {
       }
     }
 
-    final Session copied = session.copyWith(
-      events: events.map((Event event) => event.copyWith()).toList(),
-    );
+    final Session copied = lightCopy
+        ? Session(
+            id: session.id,
+            appName: session.appName,
+            userId: session.userId,
+            state: _deepCopyStateMap(session.state),
+            events: List<Event>.from(events),
+            lastUpdateTime: session.lastUpdateTime,
+            storageUpdateMarker: session.storageUpdateMarker,
+          )
+        : session.copyWith(
+            events: events.map((Event event) => event.copyWith()).toList(),
+          );
     return _mergeState(appName: appName, userId: userId, session: copied);
   }
 
@@ -251,8 +278,11 @@ class InMemorySessionService extends BaseSessionService {
       throw SessionNotFoundError('Session with id ${session.id} not found.');
     }
 
+    final Event persistedCandidate = eventForPersistence(event);
     for (final Event existing in stored.events) {
-      if (existing.id == event.id && _eventsEqual(existing, event)) {
+      if (existing.id == event.id &&
+          (_eventsEqual(existing, event) ||
+              _eventsEqual(existing, persistedCandidate))) {
         return event;
       }
     }
@@ -371,6 +401,8 @@ bool _eventsEqual(Event a, Event b) {
       a.modelVersion == b.modelVersion &&
       a.partial == b.partial &&
       a.turnComplete == b.turnComplete &&
+      a.turnCompleteReason == b.turnCompleteReason &&
+      a.interactionStatus == b.interactionStatus &&
       a.finishReason == b.finishReason &&
       a.errorCode == b.errorCode &&
       a.errorMessage == b.errorMessage &&

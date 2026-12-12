@@ -17,6 +17,39 @@ const String schemaVersion1Json = '1';
 /// The latest schema version supported by this migration implementation.
 const String latestSchemaVersion = schemaVersion1Json;
 
+/// Redacts credentials and sensitive query parameters from [dbUrl].
+String redactDbUrl(String dbUrl) {
+  final Uri? parsed = Uri.tryParse(dbUrl);
+  if (parsed == null || !parsed.hasScheme) {
+    return dbUrl;
+  }
+  String redactedUserInfo = parsed.userInfo;
+  if (redactedUserInfo.contains(':')) {
+    final String user = redactedUserInfo.split(':').first;
+    redactedUserInfo = '$user:***';
+  } else if (redactedUserInfo.isNotEmpty) {
+    redactedUserInfo = '***';
+  }
+  final Map<String, String> query = <String, String>{};
+  parsed.queryParameters.forEach((String k, String v) {
+    final String lower = k.toLowerCase();
+    final bool isSensitive =
+        lower.contains('password') ||
+        lower.contains('pass') ||
+        lower.contains('token') ||
+        lower.contains('secret') ||
+        lower.contains('key') ||
+        lower.contains('auth');
+    query[k] = isSensitive ? '***' : v;
+  });
+  return parsed
+      .replace(
+        userInfo: redactedUserInfo,
+        queryParameters: query.isEmpty ? null : query,
+      )
+      .toString();
+}
+
 /// The synchronous-driver variant of [dbUrl].
 ///
 /// SQLAlchemy URLs such as `sqlite+aiosqlite://...` are rewritten to use only

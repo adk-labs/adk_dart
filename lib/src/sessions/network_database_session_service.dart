@@ -70,8 +70,8 @@ CREATE TABLE IF NOT EXISTS events (
 ''';
 
 const String _postgresCreateEventsLookupIndex = '''
-CREATE INDEX IF NOT EXISTS idx_events_app_user_session_ts
-ON events (app_name, user_id, session_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_events_app_user_session_ts_id
+ON events (app_name, user_id, session_id, timestamp DESC, id DESC);
 ''';
 
 const String _mysqlCreateAppStatesTable = '''
@@ -122,8 +122,8 @@ CREATE TABLE IF NOT EXISTS events (
 ''';
 
 const String _mysqlCreateEventsLookupIndex = '''
-CREATE INDEX idx_events_app_user_session_ts
-ON events (app_name, user_id, session_id, timestamp DESC);
+CREATE INDEX idx_events_app_user_session_ts_id
+ON events (app_name, user_id, session_id, timestamp DESC, id DESC);
 ''';
 
 enum _NetworkDriver { postgres, mysql }
@@ -170,7 +170,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
       final SessionStateDelta deltas = extractStateDelta(state);
       final String resolvedSessionId =
           (sessionId != null && sessionId.trim().isNotEmpty)
-          ? sessionId.trim()
+          ? sessionId
           : newAdkId(prefix: 'session_');
       final double now = getTime();
 
@@ -229,18 +229,32 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           );
         }
 
-        await db.execute(
-          'INSERT INTO sessions (app_name, user_id, id, state, create_time, update_time) '
-          'VALUES (?, ?, ?, ?, ?, ?)',
-          <Object?>[
-            appName,
-            userId,
-            resolvedSessionId,
-            jsonEncode(makeJsonSafeState(deltas.session)),
-            now,
-            now,
-          ],
-        );
+        try {
+          await db.execute(
+            'INSERT INTO sessions (app_name, user_id, id, state, create_time, update_time) '
+            'VALUES (?, ?, ?, ?, ?, ?)',
+            <Object?>[
+              appName,
+              userId,
+              resolvedSessionId,
+              jsonEncode(makeJsonSafeState(deltas.session)),
+              now,
+              now,
+            ],
+          );
+        } catch (error) {
+          final String msg = '$error'.toLowerCase();
+          if (msg.contains('23505') ||
+              msg.contains('1062') ||
+              msg.contains('duplicate key') ||
+              msg.contains('unique constraint') ||
+              msg.contains('primary')) {
+            throw AlreadyExistsError(
+              'Session with id $resolvedSessionId already exists.',
+            );
+          }
+          rethrow;
+        }
 
         return Session(
           id: resolvedSessionId,
@@ -332,7 +346,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
                 timestamp: _asDouble(row['timestamp']),
               ),
             )
-            .toList(growable: false);
+            .toList();
 
         final Map<String, Object?> appState = await _getAppState(
           db: db,
@@ -438,7 +452,7 @@ class NetworkDatabaseSessionService extends BaseSessionService {
                 storageUpdateMarker: _storageUpdateMarker(row['update_time']),
               );
             })
-            .toList(growable: false);
+            .toList();
 
         return ListSessionsResponse(sessions: sessions);
       });
@@ -616,6 +630,11 @@ class NetworkDatabaseSessionService extends BaseSessionService {
       session.storageUpdateMarker = _storageUpdateMarker(event.timestamp);
       return super.appendEvent(session: session, event: event);
     });
+  }
+
+  @override
+  Future<void> prepareTables() {
+    return _withLock<void>(_ensureInitialized);
   }
 
   /// Closes any open database connections held by this service.

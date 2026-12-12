@@ -156,7 +156,7 @@ class DatabaseSessionService extends BaseSessionService {
   }) {
     final String? normalizedSessionId =
         (sessionId != null && sessionId.trim().isNotEmpty)
-        ? sessionId.trim()
+        ? sessionId
         : null;
     return _delegate.createSession(
       appName: appName,
@@ -247,5 +247,17 @@ class DatabaseSessionService extends BaseSessionService {
   @override
   Future<void> prepareTables() {
     return _delegate.prepareTables();
+  }
+
+  /// Closes underlying database resources held by the active delegate.
+  Future<void> close() async {
+    final BaseSessionService delegate = _delegate;
+    if (delegate is SqliteSessionService) {
+      await delegate.close();
+    } else if (delegate is NetworkDatabaseSessionService) {
+      await delegate.close();
+    } else {
+      await delegate.flush();
+    }
   }
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../../events/event.dart';
 import '../../events/event_actions.dart';
+import '../../events/ui_widget.dart';
 import '../../platform/time.dart';
 import '../../sessions/session.dart';
 import '../../types/content.dart';
@@ -152,9 +153,14 @@ class StorageEventV0 {
     this.logprobsResult,
     this.cacheMetadata,
     this.interactionId,
+    this.environmentId,
     this.liveSessionId,
     this.liveSessionResumptionUpdate,
     this.goAway,
+    this.voiceActivity,
+    this.turnCompleteReason,
+    this.interactionStatus,
+    this.customFields,
   }) : actions = actions ?? EventActions(),
        nodeInfo = nodeInfo ?? NodeInfo(),
        output = identical(output, _eventOutputSentinel) ? null : output,
@@ -260,6 +266,9 @@ class StorageEventV0 {
   /// Interaction identifier.
   final String? interactionId;
 
+  /// Environment identifier.
+  final String? environmentId;
+
   /// Live session identifier.
   final String? liveSessionId;
 
@@ -268,6 +277,18 @@ class StorageEventV0 {
 
   /// Live go-away control payload.
   final Object? goAway;
+
+  /// Voice activity payload.
+  final Object? voiceActivity;
+
+  /// Turn completion reason.
+  final String? turnCompleteReason;
+
+  /// Interaction status.
+  final String? interactionStatus;
+
+  /// Extra custom fields.
+  final Map<String, dynamic>? customFields;
 
   /// Creates a schema-v0 storage event from JSON.
   factory StorageEventV0.fromJson(Map<String, Object?> json) {
@@ -323,12 +344,23 @@ class StorageEventV0 {
       cacheMetadata: json['cache_metadata'] ?? json['cacheMetadata'],
       interactionId: (json['interaction_id'] ?? json['interactionId'])
           ?.toString(),
+      environmentId: (json['environment_id'] ?? json['environmentId'])
+          ?.toString(),
       liveSessionId: (json['live_session_id'] ?? json['liveSessionId'])
           ?.toString(),
       liveSessionResumptionUpdate:
           json['live_session_resumption_update'] ??
           json['liveSessionResumptionUpdate'],
       goAway: json['go_away'] ?? json['goAway'],
+      voiceActivity: json['voice_activity'] ?? json['voiceActivity'],
+      turnCompleteReason:
+          (json['turn_complete_reason'] ?? json['turnCompleteReason'])
+              ?.toString(),
+      interactionStatus:
+          (json['interaction_status'] ?? json['interactionStatus'])?.toString(),
+      customFields: _castDynamicMap(
+        json['custom_fields'] ?? json['customFields'],
+      ),
     );
   }
 
@@ -374,9 +406,16 @@ class StorageEventV0 {
       logprobsResult: event.logprobsResult,
       cacheMetadata: event.cacheMetadata,
       interactionId: event.interactionId,
+      environmentId: event.environmentId,
       liveSessionId: event.liveSessionId,
       liveSessionResumptionUpdate: event.liveSessionResumptionUpdate,
       goAway: event.goAway,
+      voiceActivity: event.voiceActivity?.toJson(),
+      turnCompleteReason: event.turnCompleteReason,
+      interactionStatus: event.interactionStatus,
+      customFields: event.customFields.isEmpty
+          ? null
+          : Map<String, dynamic>.from(event.customFields),
     );
   }
 
@@ -395,6 +434,13 @@ class StorageEventV0 {
 
   /// Converts this storage model into runtime [Event].
   Event toEvent() {
+    final VoiceActivity? parsedVoiceActivity = voiceActivity is VoiceActivity
+        ? voiceActivity as VoiceActivity
+        : (voiceActivity is Map
+              ? VoiceActivity.fromJson(
+                  Map<String, dynamic>.from(voiceActivity as Map),
+                )
+              : null);
     final Event event = Event(
       id: id,
       invocationId: invocationId,
@@ -426,10 +472,17 @@ class StorageEventV0 {
       logprobsResult: logprobsResult,
       cacheMetadata: cacheMetadata,
       interactionId: interactionId,
+      environmentId: environmentId,
       liveSessionId: liveSessionId,
       liveSessionResumptionUpdate: liveSessionResumptionUpdate,
       goAway: goAway,
+      voiceActivity: parsedVoiceActivity,
+      turnCompleteReason: turnCompleteReason,
+      interactionStatus: interactionStatus,
     );
+    if (customFields != null && customFields!.isNotEmpty) {
+      event.customFields.addAll(customFields!);
+    }
     if (hasOutput) {
       event.output = output;
       event.hasOutput = true;
@@ -479,10 +532,16 @@ class StorageEventV0 {
       if (logprobsResult != null) 'logprobs_result': logprobsResult,
       if (cacheMetadata != null) 'cache_metadata': cacheMetadata,
       if (interactionId != null) 'interaction_id': interactionId,
+      if (environmentId != null) 'environment_id': environmentId,
       if (liveSessionId != null) 'live_session_id': liveSessionId,
       if (liveSessionResumptionUpdate != null)
         'live_session_resumption_update': liveSessionResumptionUpdate,
       if (goAway != null) 'go_away': goAway,
+      if (voiceActivity != null) 'voice_activity': voiceActivity,
+      if (turnCompleteReason != null)
+        'turn_complete_reason': turnCompleteReason,
+      if (interactionStatus != null) 'interaction_status': interactionStatus,
+      if (customFields != null) 'custom_fields': customFields,
     };
   }
 }
@@ -597,7 +656,23 @@ EventActions _eventActionsFromJson(Map<String, Object?> json) {
     agentState: _castMap(json['agentState']),
     rewindBeforeInvocationId: json['rewindBeforeInvocationId'] as String?,
     route: json['route'],
+    renderUiWidgets: _parseUiWidgets(
+      json['renderUiWidgets'] ?? json['render_ui_widgets'],
+    ),
   );
+}
+
+List<UiWidget> _parseUiWidgets(Object? raw) {
+  if (raw is! List) {
+    return const <UiWidget>[];
+  }
+  final List<UiWidget> widgets = <UiWidget>[];
+  for (final Object? item in raw) {
+    if (item is Map) {
+      widgets.add(UiWidget.fromJson(Map<String, Object?>.from(item)));
+    }
+  }
+  return widgets;
 }
 
 Map<String, Object?> _eventActionsToJson(EventActions actions) {
@@ -626,6 +701,10 @@ Map<String, Object?> _eventActionsToJson(EventActions actions) {
     if (actions.rewindBeforeInvocationId != null)
       'rewindBeforeInvocationId': actions.rewindBeforeInvocationId,
     if (actions.route != null) 'route': actions.route,
+    if (actions.renderUiWidgets.isNotEmpty)
+      'renderUiWidgets': actions.renderUiWidgets
+          .map((UiWidget w) => w.toJson())
+          .toList(),
   };
 }
 

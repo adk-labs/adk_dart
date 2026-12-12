@@ -69,8 +69,8 @@ CREATE TABLE IF NOT EXISTS events (
 ''';
 
 const String _eventsLookupIndexSchema = '''
-CREATE INDEX IF NOT EXISTS idx_events_app_user_session_ts
-ON events (app_name, user_id, session_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_events_app_user_session_ts_id
+ON events (app_name, user_id, session_id, timestamp DESC, id DESC);
 ''';
 
 /// Session service that stores sessions and events in SQLite.
@@ -173,9 +173,9 @@ class SqliteSessionService extends BaseSessionService {
     String? sessionId,
   }) {
     return _withLock<Session>(() async {
-      final String resolvedSessionId =
+      final String requestedSessionId =
           (sessionId != null && sessionId.trim().isNotEmpty)
-          ? sessionId.trim()
+          ? sessionId
           : newAdkId(prefix: 'session_');
       final SessionStateDelta deltas = extractStateDelta(state);
       final Map<String, Object?> sanitizedSessionState = makeJsonSafeState(
@@ -184,6 +184,12 @@ class SqliteSessionService extends BaseSessionService {
       final double now = getTime();
 
       return _withDatabase<Session>((_SqliteDatabase db) {
+        final String resolvedSessionId = _resolveSessionId(
+          db,
+          appName: appName,
+          userId: userId,
+          sessionId: requestedSessionId,
+        );
         final List<Map<String, Object?>> existing = db.query(
           'SELECT 1 FROM sessions WHERE app_name=? AND user_id=? AND id=? LIMIT 1',
           <Object?>[appName, userId, resolvedSessionId],
@@ -569,14 +575,11 @@ class SqliteSessionService extends BaseSessionService {
             if (session.storageUpdateMarker != storedUpdateMarker) {
               throw StaleSessionError(_staleSessionErrorMessage);
             }
-            session.lastUpdateTime = storedLastUpdateTime;
           } else if (storedLastUpdateTime > session.lastUpdateTime) {
             if (!_sessionMatchesStorageRevision(db, session: session)) {
               throw StaleSessionError(_staleSessionErrorMessage);
             }
-            session.lastUpdateTime = storedLastUpdateTime;
           }
-          session.storageUpdateMarker = storedUpdateMarker;
 
           if (appStateDelta.isNotEmpty) {
             _upsertAppState(
@@ -653,6 +656,13 @@ class SqliteSessionService extends BaseSessionService {
         );
       }
       return processed;
+    });
+  }
+
+  @override
+  Future<void> prepareTables() {
+    return _withLock<void>(() async {
+      _withDatabase<void>((_) {});
     });
   }
 
@@ -1219,6 +1229,8 @@ Map<String, Object?> _eventToJson(Event event) {
     if (event.interrupted != null) 'interrupted': event.interrupted,
     if (event.customMetadata != null) 'customMetadata': event.customMetadata,
     if (event.usageMetadata != null) 'usageMetadata': event.usageMetadata,
+    if (event.cacheCreationTokenCount != null)
+      'cacheCreationTokenCount': event.cacheCreationTokenCount,
     if (event.inputTranscription != null)
       'inputTranscription': event.inputTranscription,
     if (event.outputTranscription != null)
@@ -1236,10 +1248,25 @@ Map<String, Object?> _eventToJson(Event event) {
     if (event.liveSessionResumptionUpdate != null)
       'liveSessionResumptionUpdate': event.liveSessionResumptionUpdate,
     if (event.goAway != null) 'goAway': event.goAway,
+    if (event.voiceActivity != null)
+      'voiceActivity': event.voiceActivity!.toJson(),
+    if (event.turnCompleteReason != null)
+      'turnCompleteReason': event.turnCompleteReason,
+    if (event.interactionStatus != null)
+      'interactionStatus': event.interactionStatus,
+    if (event.customFields.isNotEmpty) 'customFields': event.customFields,
   };
 }
 
 Event _eventFromJson(Map<String, Object?> json) {
+  final Object? rawVoiceActivity = json['voiceActivity'];
+  final VoiceActivity? voiceActivity = rawVoiceActivity is VoiceActivity
+      ? rawVoiceActivity
+      : (rawVoiceActivity is Map
+            ? VoiceActivity.fromJson(
+                Map<String, dynamic>.from(rawVoiceActivity),
+              )
+            : null);
   final Event event = Event(
     invocationId: (json['invocationId'] ?? '') as String,
     author: (json['author'] ?? '') as String,
@@ -1265,6 +1292,7 @@ Event _eventFromJson(Map<String, Object?> json) {
     interrupted: json['interrupted'] as bool?,
     customMetadata: _castDynamicMap(json['customMetadata']),
     usageMetadata: json['usageMetadata'],
+    cacheCreationTokenCount: (json['cacheCreationTokenCount'] as num?)?.toInt(),
     inputTranscription: json['inputTranscription'],
     outputTranscription: json['outputTranscription'],
     avgLogprobs: _asNullableDouble(json['avgLogprobs']),
@@ -1277,7 +1305,16 @@ Event _eventFromJson(Map<String, Object?> json) {
     liveSessionId: json['liveSessionId'] as String?,
     liveSessionResumptionUpdate: json['liveSessionResumptionUpdate'],
     goAway: json['goAway'],
+    voiceActivity: voiceActivity,
+    turnCompleteReason: json['turnCompleteReason'] as String?,
+    interactionStatus: json['interactionStatus'] as String?,
   );
+  final Map<String, dynamic>? customFields = _castDynamicMap(
+    json['customFields'],
+  );
+  if (customFields != null && customFields.isNotEmpty) {
+    event.customFields.addAll(customFields);
+  }
   if (json.containsKey('output')) {
     event.output = json['output'];
     event.hasOutput = true;
