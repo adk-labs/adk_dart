@@ -43,14 +43,56 @@ typedef AdkEventToA2AEventsConverter =
       GenAIPartToA2APartConverter partConverter,
     );
 
-Object _serializeMetadataValue(Object value) {
+Object? _toJsonSafeMetadataValue(Object? value) {
+  if (value == null || value is bool || value is String) {
+    return value;
+  }
+  if (value is num) {
+    if (value is double && (value.isNaN || value.isInfinite)) {
+      return null;
+    }
+    return value;
+  }
   if (value is EventActions) {
     return eventActionsToJson(value);
   }
-  if (value is Map || value is List || value is num || value is bool) {
-    return value;
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Uri) {
+    return value.toString();
+  }
+  if (value is Enum) {
+    return value.name;
+  }
+  if (value is Uint8List) {
+    try {
+      return utf8.decode(value);
+    } on FormatException {
+      return base64.encode(value);
+    }
+  }
+  if (value is Map) {
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> entry in value.entries)
+        '${entry.key}': _toJsonSafeMetadataValue(entry.value),
+    };
+  }
+  if (value is Iterable) {
+    return value.map(_toJsonSafeMetadataValue).toList(growable: false);
+  }
+  try {
+    final dynamic dyn = value;
+    final Object? dumped = dyn.toJson();
+    return _toJsonSafeMetadataValue(dumped);
+  } catch (_) {
+    // Fall back to string representation when toJson() is not defined.
   }
   return '$value';
+}
+
+Object _serializeMetadataValue(Object value) {
+  return _toJsonSafeMetadataValue(value) ?? '';
 }
 
 Object? _parseAdkMetadataValue(Object? value) {

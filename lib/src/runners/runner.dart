@@ -249,6 +249,36 @@ bool _isEmptyEventActions(EventActions actions) {
 ///   // Process streamed events.
 /// }
 /// ```
+bool _hasAlternateLlmInputSource(
+  LlmAgent agent, {
+  Map<String, Object?>? stateDelta,
+  required RunConfig runConfig,
+}) {
+  if (agent.includeContents == 'none') {
+    return true;
+  }
+  if (runConfig.modelInputContext != null &&
+      runConfig.modelInputContext!.isNotEmpty) {
+    return true;
+  }
+  if (stateDelta != null && stateDelta.isNotEmpty) {
+    return true;
+  }
+  if (agent.staticInstruction != null) {
+    final Object instruction = agent.instruction;
+    if (instruction is Function ||
+        (instruction is String && instruction.isNotEmpty)) {
+      return true;
+    }
+  }
+  if (agent.beforeAgentCallback != null || agent.beforeModelCallback != null) {
+    return true;
+  }
+  return agent.runtimeType != LlmAgent;
+}
+
+/// Orchestrates agent execution against session, artifact, memory, and plugin
+/// services.
 class Runner {
   /// Creates a runner from an [app] or direct [appName]/[agent] pair.
   Runner({
@@ -435,20 +465,63 @@ class Runner {
       newMessage = newMessage.copyWith(role: 'user');
     }
 
-    final Session session = await _getOrCreateSession(
-      userId: userId,
-      sessionId: sessionId,
-      getSessionConfig: config.getSessionConfig,
-    );
+    final String missingInputError =
+        'Running an agent requires either a new_message or an '
+        'invocation_id to resume a previous invocation. '
+        'Session: $sessionId, User: $userId';
 
-    if (invocationId == null && newMessage == null) {
-      throw ArgumentError(
-        'Running an agent requires either newMessage or invocationId.',
+    final Session session;
+    if (agent is LlmAgent) {
+      final LlmAgent llmAgent = agent as LlmAgent;
+      final bool requiresSessionInput =
+          (invocationId == null || invocationId.isEmpty) &&
+          newMessage == null &&
+          !_hasAlternateLlmInputSource(
+            llmAgent,
+            stateDelta: stateDelta,
+            runConfig: config,
+          );
+      if (requiresSessionInput && autoCreateSession) {
+        final Session? existingSession = await sessionService.getSession(
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+          config: config.getSessionConfig,
+        );
+        if (existingSession == null) {
+          throw ArgumentError(missingInputError);
+        }
+        session = existingSession;
+      } else {
+        session = await _getOrCreateSession(
+          userId: userId,
+          sessionId: sessionId,
+          getSessionConfig: config.getSessionConfig,
+        );
+      }
+      if (requiresSessionInput &&
+          getActiveEvents(session.events).isEmpty &&
+          session.state.isEmpty) {
+        throw ArgumentError(missingInputError);
+      }
+    } else {
+      if ((invocationId == null || invocationId.isEmpty) &&
+          newMessage == null &&
+          autoCreateSession) {
+        throw ArgumentError(missingInputError);
+      }
+      session = await _getOrCreateSession(
+        userId: userId,
+        sessionId: sessionId,
+        getSessionConfig: config.getSessionConfig,
       );
+      if (invocationId == null && newMessage == null) {
+        throw ArgumentError(missingInputError);
+      }
     }
 
     final bool isResumable = resumabilityConfigOrDefault;
-    if (!isResumable && newMessage == null) {
+    if (!isResumable && newMessage == null && agent is! LlmAgent) {
       throw ArgumentError(
         'Running an agent requires newMessage when app is not resumable.',
       );
@@ -456,12 +529,13 @@ class Runner {
 
     InvocationContext context;
     if (!isResumable) {
-      final String? resolvedInvocationId =
-          _resolveInvocationIdFromFunctionResponses(
-            session: session,
-            newMessage: newMessage!,
-            strict: false,
-          );
+      final String? resolvedInvocationId = newMessage == null
+          ? null
+          : _resolveInvocationIdFromFunctionResponses(
+              session: session,
+              newMessage: newMessage,
+              strict: false,
+            );
       final String? effectiveInvocationId = resolvedInvocationId ?? invocationId;
       context = await _setupContextForNewInvocation(
         session: session,
@@ -480,7 +554,7 @@ class Runner {
       if (resolvedInvocationId == null) {
         context = await _setupContextForNewInvocation(
           session: session,
-          newMessage: newMessage!,
+          newMessage: newMessage,
           stateDelta: stateDelta,
           runConfig: config,
           abortSignal: abortSignal,
@@ -901,7 +975,7 @@ class Runner {
 
   Future<InvocationContext> _setupContextForNewInvocation({
     required Session session,
-    required Content newMessage,
+    required Content? newMessage,
     required RunConfig runConfig,
     String? invocationId,
     Map<String, Object?>? stateDelta,
@@ -925,25 +999,32 @@ class Runner {
       abortSignal: abortSignal,
     );
 
-    await _handleNewMessage(
-      session: session,
-      newMessage: newMessage,
-      context: context,
-      runConfig: runConfig,
-      stateDelta: stateDelta,
-      continuesPausedTask: continuesPausedTask,
-    );
-    if (context.isAborted) {
-      return context;
+    if (newMessage != null) {
+      await _handleNewMessage(
+        session: session,
+        newMessage: newMessage,
+        context: context,
+        runConfig: runConfig,
+        stateDelta: stateDelta,
+        continuesPausedTask: continuesPausedTask,
+      );
+      if (context.isAborted) {
+        return context;
+      }
+    } else if (stateDelta != null && stateDelta.isNotEmpty) {
+      await _appendStateDeltaEvent(context, stateDelta);
     }
 
     context.agent = _findAgentToRun(context.session, agent);
     if (!identical(context.agent, agent)) {
-      final String? frInvocationId = _resolveInvocationIdFromFunctionResponses(
-        session: context.session,
-        newMessage: context.userContent ?? newMessage,
-        strict: false,
-      );
+      final Content? responseMessage = context.userContent ?? newMessage;
+      final String? frInvocationId = responseMessage == null
+          ? null
+          : _resolveInvocationIdFromFunctionResponses(
+              session: context.session,
+              newMessage: responseMessage,
+              strict: false,
+            );
       _restoreBranchFromHistory(
         context,
         context.agent,

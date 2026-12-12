@@ -478,18 +478,76 @@ class SqliteSessionService extends BaseSessionService {
     });
   }
 
+  @override
+  bool get supportsBatchAppendEvents => true;
+
   /// Appends [event] to [session] and persists derived state updates.
   @override
-  Future<Event> appendEvent({required Session session, required Event event}) {
-    return _withLock<Event>(() async {
-      if (event.partial == true) {
-        return event;
+  Future<Event> appendEvent({required Session session, required Event event}) async {
+    final List<Event> appended = await _appendEvents(
+      session: session,
+      events: <Event>[event],
+    );
+    return appended.first;
+  }
+
+  /// Appends [events] to [session] in a single SQLite transaction.
+  @override
+  Future<List<Event>> appendEvents({
+    required Session session,
+    required List<Event> events,
+  }) {
+    return _appendEvents(session: session, events: events);
+  }
+
+  Future<List<Event>> _appendEvents({
+    required Session session,
+    required List<Event> events,
+  }) {
+    return _withLock<List<Event>>(() async {
+      final List<Event> stored = <Event>[
+        for (final Event event in events)
+          if (event.partial != true) event,
+      ];
+      if (stored.isEmpty) {
+        return List<Event>.from(events);
       }
 
-      final Event persistedEvent = eventForPersistence(event);
-      final SessionStateDelta delta = extractStateDelta(
-        persistedEvent.actions.stateDelta,
-      );
+      final Map<String, Object?> appStateDelta = <String, Object?>{};
+      double appUpdateTime = 0.0;
+      final Map<String, Object?> userStateDelta = <String, Object?>{};
+      double userUpdateTime = 0.0;
+      final Map<String, Object?> sessionStateDelta = <String, Object?>{};
+      final List<List<Object?>> eventRows = <List<Object?>>[];
+
+      for (final Event event in stored) {
+        final Event persistedEvent = eventForPersistence(event);
+        final SessionStateDelta delta = extractStateDelta(
+          persistedEvent.actions.stateDelta,
+        );
+        if (delta.app.isNotEmpty) {
+          appStateDelta.addAll(delta.app);
+          appUpdateTime = event.timestamp;
+        }
+        if (delta.user.isNotEmpty) {
+          userStateDelta.addAll(delta.user);
+          userUpdateTime = event.timestamp;
+        }
+        if (delta.session.isNotEmpty) {
+          sessionStateDelta.addAll(delta.session);
+        }
+        eventRows.add(<Object?>[
+          event.id,
+          session.appName,
+          session.userId,
+          session.id,
+          event.invocationId,
+          event.timestamp,
+          jsonEncode(makeJsonSafeValue(_eventToJson(persistedEvent))),
+        ]);
+      }
+
+      final double lastTimestamp = stored.last.timestamp;
 
       _withDatabase<void>((_SqliteDatabase db) {
         _runTransaction(db, () {
@@ -520,28 +578,28 @@ class SqliteSessionService extends BaseSessionService {
           }
           session.storageUpdateMarker = storedUpdateMarker;
 
-          if (delta.app.isNotEmpty) {
+          if (appStateDelta.isNotEmpty) {
             _upsertAppState(
               db,
               appName: session.appName,
-              delta: delta.app,
-              updateTime: event.timestamp,
+              delta: appStateDelta,
+              updateTime: appUpdateTime,
             );
           }
 
-          if (delta.user.isNotEmpty) {
+          if (userStateDelta.isNotEmpty) {
             _upsertUserState(
               db,
               appName: session.appName,
               userId: session.userId,
-              delta: delta.user,
-              updateTime: event.timestamp,
+              delta: userStateDelta,
+              updateTime: userUpdateTime,
             );
           }
 
-          if (delta.session.isNotEmpty) {
+          if (sessionStateDelta.isNotEmpty) {
             final String deltaJson = jsonEncode(
-              makeJsonSafeState(delta.session),
+              makeJsonSafeState(sessionStateDelta),
             );
             db.execute(
               'UPDATE sessions '
@@ -551,7 +609,7 @@ class SqliteSessionService extends BaseSessionService {
               <Object?>[
                 deltaJson,
                 deltaJson,
-                event.timestamp,
+                lastTimestamp,
                 session.appName,
                 session.userId,
                 session.id,
@@ -563,7 +621,7 @@ class SqliteSessionService extends BaseSessionService {
               'SET update_time=? '
               'WHERE app_name=? AND user_id=? AND id=?',
               <Object?>[
-                event.timestamp,
+                lastTimestamp,
                 session.appName,
                 session.userId,
                 session.id,
@@ -571,30 +629,30 @@ class SqliteSessionService extends BaseSessionService {
             );
           }
 
-          db.execute(
-            'INSERT INTO events '
-            '(id, app_name, user_id, session_id, invocation_id, timestamp, event_data) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            <Object?>[
-              event.id,
-              session.appName,
-              session.userId,
-              session.id,
-              event.invocationId,
-              event.timestamp,
-              jsonEncode(makeJsonSafeValue(_eventToJson(persistedEvent))),
-            ],
-          );
+          for (final List<Object?> row in eventRows) {
+            db.execute(
+              'INSERT INTO events '
+              '(id, app_name, user_id, session_id, invocation_id, timestamp, event_data) '
+              'VALUES (?, ?, ?, ?, ?, ?, ?)',
+              row,
+            );
+          }
         });
       });
 
-      session.lastUpdateTime = event.timestamp;
-      session.storageUpdateMarker = _storageUpdateMarker(event.timestamp);
-      final Event appended = await super.appendEvent(
-        session: session,
-        event: event,
-      );
-      return appended;
+      session.lastUpdateTime = lastTimestamp;
+      session.storageUpdateMarker = _storageUpdateMarker(lastTimestamp);
+      final List<Event> processed = <Event>[];
+      for (final Event event in events) {
+        if (event.partial == true) {
+          processed.add(event);
+          continue;
+        }
+        processed.add(
+          await super.appendEvent(session: session, event: event),
+        );
+      }
+      return processed;
     });
   }
 

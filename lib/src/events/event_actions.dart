@@ -223,8 +223,23 @@ Map<String, Object?> _coerceBytesMap(Map<String, Object?> source) {
 }
 
 Object? _coerceBytesInValue(Object? value) {
-  if (value == null || value is bool || value is num || value is String) {
+  if (value == null || value is bool || value is String) {
     return value;
+  }
+  if (value is num) {
+    if (value is double && (value.isNaN || value.isInfinite)) {
+      return null;
+    }
+    return value;
+  }
+  if (value is DateTime) {
+    return value.toIso8601String();
+  }
+  if (value is Uri) {
+    return value.toString();
+  }
+  if (value is Enum) {
+    return value.name;
   }
   if (value is Uint8List) {
     try {
@@ -245,8 +260,15 @@ Object? _coerceBytesInValue(Object? value) {
         '${entry.key}': _coerceBytesInValue(entry.value),
     };
   }
-  if (value is List) {
+  if (value is Iterable) {
     return value.map(_coerceBytesInValue).toList(growable: false);
+  }
+  try {
+    final dynamic dyn = value;
+    final Object? dumped = dyn.toJson();
+    return _coerceBytesInValue(dumped);
+  } catch (_) {
+    // Ignore when the object does not expose toJson().
   }
   try {
     jsonEncode(value);

@@ -46,7 +46,10 @@ class InMemoryArtifactService extends BaseArtifactService {
       return '$scope/user/$filename';
     }
 
-    if (sessionId == null || sessionId.isEmpty) {
+    if (sessionId == null) {
+      return '$scope/user/user:$filename';
+    }
+    if (sessionId.isEmpty) {
       throw InputValidationError(
         'Session ID must be provided for session-scoped artifacts.',
       );
@@ -66,8 +69,12 @@ class InMemoryArtifactService extends BaseArtifactService {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
-    if (!_fileHasUserNamespace(filename)) {
-      if (sessionId == null || sessionId.isEmpty) {
+    if (sessionId == null) {
+      if (!_fileHasUserNamespace(filename)) {
+        filename = 'user:$filename';
+      }
+    } else if (!_fileHasUserNamespace(filename)) {
+      if (sessionId.isEmpty) {
         throw InputValidationError(
           'Session ID must be provided for session-scoped artifacts.',
         );
