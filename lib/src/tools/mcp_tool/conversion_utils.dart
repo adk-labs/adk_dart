@@ -4,16 +4,39 @@ library;
 import '../../models/llm_request.dart';
 import '../base_tool.dart';
 
+Object? _normalizeMcpInputSchema(Object? inputSchema) {
+  if (inputSchema == null || (inputSchema is Map && inputSchema.isEmpty)) {
+    return <String, Object?>{
+      'type': 'object',
+      'properties': <String, Object?>{},
+    };
+  }
+  if (inputSchema is! Map) {
+    return inputSchema;
+  }
+  final Map<String, Object?> normalized = Map<String, Object?>.from(
+    inputSchema,
+  );
+  final Object? typeValue = normalized['type'];
+  if (typeValue == null || (typeValue is String && typeValue.isEmpty)) {
+    normalized['type'] = 'object';
+  }
+  if (normalized['type'] == 'object' && normalized['properties'] == null) {
+    normalized['properties'] = <String, Object?>{};
+  }
+  return normalized;
+}
+
 /// The MCP tool descriptor map converted from ADK [tool].
 Map<String, Object?> adkToMcpToolType(BaseTool tool) {
   final FunctionDeclaration? declaration = tool.getDeclaration();
-  final Map<String, Object?> inputSchema = declaration == null
+  final Map<String, Object?> rawInputSchema = declaration == null
       ? <String, Object?>{}
       : geminiToJsonSchema(declaration.parameters);
   return <String, Object?>{
     'name': tool.name,
     'description': tool.description,
-    'inputSchema': inputSchema,
+    'inputSchema': _normalizeMcpInputSchema(rawInputSchema),
   };
 }
 

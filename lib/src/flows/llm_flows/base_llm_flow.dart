@@ -1874,47 +1874,8 @@ class BaseLlmFlow {
       return;
     }
 
-    final Map<String, AuthConfig> pendingAuthRequests = <String, AuthConfig>{};
-    final Context callbackContext = Context(context);
-
-    for (final Object toolUnion in current.tools) {
-      if (toolUnion is! BaseToolset) {
-        continue;
-      }
-
-      final AuthConfig? authConfig = toolUnion.getAuthConfig()?.copyWith();
-      if (authConfig == null) {
-        continue;
-      }
-
-      AuthCredential? credential;
-      try {
-        credential = await CredentialManager(
-          authConfig: authConfig,
-        ).getAuthCredential(callbackContext);
-      } catch (_) {
-        // Keep toolset execution tolerant to auth validation errors.
-        continue;
-      }
-
-      if (credential != null) {
-        context.credentialByKey[authConfig.credentialKey] = credential
-            .copyWith();
-        continue;
-      }
-
-      final String toolsetCredentialId =
-          '$toolsetAuthCredentialIdPrefix${toolUnion.runtimeType}';
-      try {
-        pendingAuthRequests[toolsetCredentialId] = AuthHandler(
-          authConfig: authConfig,
-        ).generateAuthRequest();
-      } on ArgumentError {
-        // Invalid auth config should not block tools that can still run unauthenticated.
-        continue;
-      }
-    }
-
+    final Map<String, AuthConfig> pendingAuthRequests =
+        await resolveToolsetCredentials(context, current);
     if (pendingAuthRequests.isEmpty) {
       return;
     }
@@ -2842,4 +2803,59 @@ bool hasMeaningfulContent(LlmResponse? response) {
   }
 
   return false;
+}
+
+/// Resolves credentials for every `BaseToolset` with auth on [agent].
+///
+/// Populates `context.credentialByKey` for resolved credentials and returns
+/// pending [AuthConfig] requests keyed by toolset auth credential ID for
+/// toolsets whose credential is not yet available.
+Future<Map<String, AuthConfig>> resolveToolsetCredentials(
+  InvocationContext context,
+  BaseAgent agent,
+) async {
+  final Map<String, AuthConfig> pendingAuthRequests = <String, AuthConfig>{};
+  if (agent is! LlmAgent || agent.tools.isEmpty) {
+    return pendingAuthRequests;
+  }
+
+  final Context callbackContext = Context(context);
+  for (final Object toolUnion in agent.tools) {
+    if (toolUnion is! BaseToolset) {
+      continue;
+    }
+
+    final AuthConfig? authConfig = toolUnion.getAuthConfig()?.copyWith();
+    if (authConfig == null) {
+      continue;
+    }
+
+    AuthCredential? credential;
+    try {
+      credential = await CredentialManager(
+        authConfig: authConfig,
+      ).getAuthCredential(callbackContext);
+    } catch (_) {
+      // Keep toolset execution tolerant to auth validation errors.
+      continue;
+    }
+
+    if (credential != null) {
+      context.credentialByKey[authConfig.credentialKey] = credential.copyWith();
+      continue;
+    }
+
+    final String toolsetCredentialId =
+        '$toolsetAuthCredentialIdPrefix${toolUnion.runtimeType}';
+    try {
+      pendingAuthRequests[toolsetCredentialId] = AuthHandler(
+        authConfig: authConfig,
+      ).generateAuthRequest();
+    } on ArgumentError {
+      // Invalid auth config should not block tools that can still run unauthenticated.
+      continue;
+    }
+  }
+
+  return pendingAuthRequests;
 }

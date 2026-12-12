@@ -47,7 +47,8 @@ class McpToolset extends BaseToolset {
     super.toolFilter,
     super.toolNamePrefix,
     super.disableInvocationCache,
-    this.authConfig,
+    AuthConfig? authConfig,
+    String? credentialKey,
     this.headerProvider,
     this.samplingCallback,
     this.elicitationCallback,
@@ -57,7 +58,11 @@ class McpToolset extends BaseToolset {
     this.propagateGroundingMetadata = false,
     this.useMcpResources = false,
     this.requireConfirmation = false,
-  }) : messageHandler = messageHandler ?? notificationHandler,
+    this.includeOutputSchema,
+  }) : authConfig = (credentialKey != null && authConfig != null)
+           ? authConfig.copyWith(credentialKey: credentialKey)
+           : authConfig,
+       messageHandler = messageHandler ?? notificationHandler,
        samplingCapabilities = samplingCapabilities ?? <String, Object?>{} {
     McpSessionManager.instance.configureConnection(
       connectionParams: connectionParams,
@@ -104,6 +109,9 @@ class McpToolset extends BaseToolset {
   /// Confirmation policy applied to generated [McpTool] instances.
   final Object requireConfirmation;
 
+  /// Whether generated [McpTool] instances include `outputSchema` in declarations.
+  final bool? includeOutputSchema;
+
   /// Builds an [McpToolset] from [config], guarding stdio servers behind
   /// `ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS=true`.
   static McpToolset fromConfig(McpToolsetConfig config) {
@@ -135,7 +143,9 @@ class McpToolset extends BaseToolset {
       toolFilter: config.toolFilter,
       toolNamePrefix: config.toolNamePrefix,
       disableInvocationCache: config.disableInvocationCache,
+      credentialKey: config.credentialKey,
       useMcpResources: config.useMcpResources,
+      includeOutputSchema: config.includeOutputSchema,
     );
   }
 
@@ -194,9 +204,11 @@ class McpToolset extends BaseToolset {
               connectionParams: connectionParams,
               sessionManager: manager,
               authConfig: authConfig?.copyWith(),
+              credentialKey: authConfig?.credentialKey,
               requireConfirmation: requireConfirmation,
               headerProvider: headerProvider,
               propagateGroundingMetadata: propagateGroundingMetadata,
+              includeOutputSchema: includeOutputSchema,
             );
           })
           .whereType<BaseTool>()
@@ -362,7 +374,9 @@ class McpToolsetConfig {
     this.toolFilter,
     this.toolNamePrefix,
     this.disableInvocationCache = false,
+    this.credentialKey,
     this.useMcpResources = false,
+    this.includeOutputSchema,
   });
 
   /// Legacy stdio server parameters.
@@ -386,6 +400,12 @@ class McpToolsetConfig {
   /// Whether to opt out of caching tools per invocation.
   final bool disableInvocationCache;
 
+  /// Optional credential key forwarded to [McpToolset].
+  final String? credentialKey;
+
   /// Whether to expose the built-in `load_mcp_resource` tool.
   final bool useMcpResources;
+
+  /// Whether generated tools include `outputSchema` in declarations.
+  final bool? includeOutputSchema;
 }

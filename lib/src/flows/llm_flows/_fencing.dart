@@ -270,3 +270,33 @@ Object? fenceSchemaDescriptions(
   }
   return schema;
 }
+
+bool _isRelayableOtherAgentPart(
+  Part part, {
+  bool includeThoughts = false,
+}) {
+  if (part.thought == true) {
+    return includeThoughts &&
+        part.text != null &&
+        part.text!.trim().isNotEmpty;
+  }
+  return (part.text != null && part.text!.trim().isNotEmpty) ||
+      part.functionCall != null ||
+      part.functionResponse != null ||
+      part.inlineData != null ||
+      part.fileData != null ||
+      part.executableCode != null ||
+      part.codeExecutionResult != null;
+}
+
+/// Whether any part in [parts] from another agent contributes content after
+/// cross-agent fencing.
+bool hasRelayableOtherAgentParts(
+  List<Part> parts, {
+  bool includeThoughts = false,
+}) {
+  return parts.any(
+    (Part part) =>
+        _isRelayableOtherAgentPart(part, includeThoughts: includeThoughts),
+  );
+}

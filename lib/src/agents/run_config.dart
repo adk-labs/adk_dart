@@ -82,6 +82,10 @@ int _defaultMaxLlmCalls() {
 }
 
 /// Thread-pool configuration for concurrent tool execution.
+///
+/// Mirrors Python's `ToolThreadPoolConfig`, where synchronous Google Cloud
+/// toolset functions run off the main loop by default and `maxWorkers` controls
+/// the worker pool size.
 class ToolThreadPoolConfig {
   /// Creates tool thread-pool configuration.
   ToolThreadPoolConfig({this.maxWorkers = 4}) {

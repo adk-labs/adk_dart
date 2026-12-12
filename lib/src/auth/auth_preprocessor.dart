@@ -1,6 +1,8 @@
 /// Shared utility and helper APIs for ADK runtime behavior.
 library;
 
+import 'dart:developer' as developer;
+
 import '../agents/invocation_context.dart';
 import '../agents/readonly_context.dart';
 import '../events/event.dart';
@@ -65,7 +67,35 @@ class AuthLlmRequestProcessor extends BaseLlmRequestProcessor {
       return;
     }
 
+    final Map<String, AuthConfig> missingCredentials =
+        await resolveToolsetCredentials(context, context.agent);
     final Map<String, BaseTool> toolsDict = await _buildToolsDict(context);
+    if (missingCredentials.isNotEmpty) {
+      final bool missingCalledTool = events.any(
+        (Event event) =>
+            event.author == context.agent.name &&
+            event.getFunctionCalls().any(
+              (FunctionCall call) =>
+                  call.id != null &&
+                  toolsToResume.contains(call.id!) &&
+                  !toolsDict.containsKey(call.name),
+            ),
+      );
+      if (missingCalledTool) {
+        final String missingNames = missingCredentials.keys
+            .map(
+              (String id) => id.startsWith(toolsetAuthCredentialIdPrefix)
+                  ? id.substring(toolsetAuthCredentialIdPrefix.length)
+                  : id,
+            )
+            .join(', ');
+        developer.log(
+          'Resuming a call whose tool is not listed. Toolsets with no '
+          'credential, whose tools may be missing: $missingNames.',
+          name: 'adk_dart.auth_preprocessor',
+        );
+      }
+    }
     if (toolsDict.isEmpty) {
       return;
     }

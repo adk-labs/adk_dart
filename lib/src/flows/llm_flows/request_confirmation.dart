@@ -8,6 +8,7 @@ import '../../agents/context.dart';
 import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
 import '../../agents/readonly_context.dart';
+import '../../auth/auth_tool.dart';
 import '../../events/event.dart';
 import '../../models/llm_request.dart';
 import '../../tools/base_tool.dart';
@@ -135,6 +136,16 @@ class RequestConfirmationLlmRequestProcessor extends BaseLlmRequestProcessor {
       return;
     }
 
+    final Map<String, AuthConfig> missingCredentials =
+        await resolveToolsetCredentials(invocationContext, agent);
+    final List<String> toolsetsMissingCredential = missingCredentials.keys
+        .map(
+          (String id) => id.startsWith(toolsetAuthCredentialIdPrefix)
+              ? id.substring(toolsetAuthCredentialIdPrefix.length)
+              : id,
+        )
+        .toList(growable: false);
+
     final List<BaseTool> tools = await agent.canonicalTools(
       ReadonlyContext(invocationContext),
     );
@@ -160,6 +171,7 @@ class RequestConfirmationLlmRequestProcessor extends BaseLlmRequestProcessor {
       events: events,
       confirmationByRequestId: confirmationByRequestId,
       toolsDict: toolsDict,
+      toolsetsMissingCredential: toolsetsMissingCredential,
     );
 
     if (toolsToResumeWithConfirmation.isEmpty) {
@@ -186,6 +198,7 @@ class RequestConfirmationLlmRequestProcessor extends BaseLlmRequestProcessor {
     required List<Event> events,
     required Map<String, ToolConfirmation> confirmationByRequestId,
     required Map<String, BaseTool> toolsDict,
+    List<String> toolsetsMissingCredential = const <String>[],
   }) async {
     final Map<String, ToolConfirmation> toolConfirmationDict =
         <String, ToolConfirmation>{};
@@ -270,7 +283,16 @@ class RequestConfirmationLlmRequestProcessor extends BaseLlmRequestProcessor {
 
         final BaseTool? tool = toolsDict[toolName];
         if (tool == null) {
-          throw ArgumentError("Tool '$toolName' is not registered.");
+          final StringBuffer message = StringBuffer(
+            "Tool '$toolName' is not registered.",
+          );
+          if (toolsetsMissingCredential.isNotEmpty) {
+            message.write(
+              ' Toolsets with no credential, whose tools may be missing: '
+              '${toolsetsMissingCredential.join(', ')}.',
+            );
+          }
+          throw ArgumentError(message.toString());
         }
 
         // Check 2: Does the tool require confirmation statically or dynamically?

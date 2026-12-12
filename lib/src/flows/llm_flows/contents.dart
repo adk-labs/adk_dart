@@ -289,6 +289,25 @@ List<Content> getContents({
   return contents;
 }
 
+bool _hasRelayableOtherAgentContent(
+  Event event, {
+  bool includeThoughts = false,
+}) {
+  if (event.actions.compaction != null) {
+    return true;
+  }
+  final Content? content = event.content;
+  if (content == null || content.parts.isEmpty) {
+    final String outText = _extractTranscriptionText(event.outputTranscription);
+    final String inText = _extractTranscriptionText(event.inputTranscription);
+    return outText.trim().isNotEmpty || inText.trim().isNotEmpty;
+  }
+  return hasRelayableOtherAgentParts(
+    content.parts,
+    includeThoughts: includeThoughts,
+  );
+}
+
 /// Returns the current-turn subset of contents for [events].
 List<Content> getCurrentTurnContents({
   required String? currentBranch,
@@ -307,6 +326,7 @@ List<Content> getCurrentTurnContents({
     isSingleTurn: isSingleTurn,
     nodePath: nodePath,
   );
+  int? turnStart;
   final Set<String> toolCallIds = _collectFunctionCallIds(scopedEvents);
   final Set<String> unmatchedResponseIds = <String>{};
 
@@ -330,6 +350,7 @@ List<Content> getCurrentTurnContents({
     if (unmatchedResponseIds.isEmpty) {
       final _TranscriptionKind? kind = _transcriptionKind(event);
       int start = -1;
+      final bool isOtherReply = _isOtherAgentReply(agentName, event);
       if (kind != null) {
         start = _spokenTurnStart(
           currentBranch,
@@ -343,11 +364,9 @@ List<Content> getCurrentTurnContents({
             currentBranch,
             event,
             isolationScope: isolationScope,
-            includeThoughts:
-                includeThoughtsFromOtherAgents &&
-                _isOtherAgentReply(agentName, event),
+            includeThoughts: includeThoughtsFromOtherAgents && isOtherReply,
           ) &&
-          (event.author == 'user' || _isOtherAgentReply(agentName, event)) &&
+          (event.author == 'user' || isOtherReply) &&
           !_isDirectTransfer(event) &&
           !isSubmittedResult &&
           !isToolSubBranchEvent(
@@ -359,21 +378,35 @@ List<Content> getCurrentTurnContents({
         start = i;
       }
       if (start >= 0) {
-        return getContents(
-          currentBranch: currentBranch,
-          events: scopedEvents.sublist(start),
-          agentName: agentName,
-          preserveFunctionCallIds: preserveFunctionCallIds,
-          isolationScope: isolationScope,
-          isSingleTurn: isSingleTurn,
-          userContent: userContent,
-          includeThoughtsFromOtherAgents: includeThoughtsFromOtherAgents,
-          nodePath: nodePath,
-        );
+        // Keep the newest qualifying event as a fallback of last resort so
+        // scoped agents still enter getContents and receive userContent when
+        // no earlier relayable start exists.
+        turnStart ??= start;
+        if (!isOtherReply ||
+            _hasRelayableOtherAgentContent(
+              event,
+              includeThoughts: includeThoughtsFromOtherAgents,
+            )) {
+          turnStart = start;
+          break;
+        }
       }
     }
   }
-  return const <Content>[];
+  if (turnStart == null) {
+    return const <Content>[];
+  }
+  return getContents(
+    currentBranch: currentBranch,
+    events: scopedEvents.sublist(turnStart),
+    agentName: agentName,
+    preserveFunctionCallIds: preserveFunctionCallIds,
+    isolationScope: isolationScope,
+    isSingleTurn: isSingleTurn,
+    userContent: userContent,
+    includeThoughtsFromOtherAgents: includeThoughtsFromOtherAgents,
+    nodePath: nodePath,
+  );
 }
 
 /// Inserts instruction-related [instructionContents] at the proper position in

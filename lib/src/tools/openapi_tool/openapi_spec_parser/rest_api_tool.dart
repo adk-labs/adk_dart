@@ -425,20 +425,44 @@ class RestApiTool extends BaseTool {
         }
       }
 
-      if ((mimeType == 'application/json' || mimeType.endsWith('+json')) &&
+      final String baseMimeType = mimeType.split(';').first.trim().toLowerCase();
+      if ((baseMimeType == 'application/json' ||
+              baseMimeType.endsWith('+json')) &&
           bodyData != null) {
         bodyKwargs['json'] = bodyData;
-      } else if (mimeType == 'application/x-www-form-urlencoded') {
+      } else if (baseMimeType == 'application/x-www-form-urlencoded') {
         bodyKwargs['data'] = bodyData;
-      } else if (mimeType == 'multipart/form-data') {
+      } else if (baseMimeType == 'multipart/form-data') {
         bodyKwargs['files'] = bodyData;
-      } else if (mimeType == 'application/octet-stream') {
-        bodyKwargs['data'] = bodyData;
-      } else if (mimeType == 'text/plain') {
-        bodyKwargs['data'] = bodyData;
+      } else if (baseMimeType == 'application/octet-stream' ||
+          baseMimeType == 'text/plain') {
+        if (bodyData is String) {
+          final String? charset = _extractCharsetFromMimeType(mimeType);
+          if (charset == null || charset.isEmpty) {
+            bodyKwargs['content'] = bodyData;
+          } else {
+            final Encoding? encoding = _resolveCharsetEncoding(charset);
+            if (encoding == null) {
+              throw InputValidationError(
+                "Request body cannot be encoded as '$charset'.",
+              );
+            }
+            try {
+              bodyKwargs['content'] = encoding.encode(bodyData);
+            } catch (_) {
+              throw InputValidationError(
+                "Request body cannot be encoded as '$charset'.",
+              );
+            }
+          }
+        } else if (bodyData is List<int>) {
+          bodyKwargs['content'] = bodyData;
+        } else {
+          bodyKwargs['data'] = bodyData;
+        }
       }
 
-      if (mimeType.isNotEmpty && mimeType != 'multipart/form-data') {
+      if (baseMimeType.isNotEmpty && baseMimeType != 'multipart/form-data') {
         headerParams['Content-Type'] = mimeType;
       }
     }
@@ -892,6 +916,13 @@ Future<RestApiResponse> _request({
         if (requestParams.containsKey('json')) {
           request.headers.contentType ??= ContentType.json;
           request.write(jsonEncode(requestParams['json']));
+        } else if (requestParams.containsKey('content')) {
+          final Object? content = requestParams['content'];
+          if (content is List<int>) {
+            request.add(content);
+          } else if (content != null) {
+            request.write('$content');
+          }
         } else if (requestParams.containsKey('data')) {
           final Object? data = requestParams['data'];
           if (data is Map) {
@@ -1365,4 +1396,46 @@ bool _readBool(Object? value) {
     return normalized == 'true' || normalized == '1';
   }
   return false;
+}
+
+String? _extractCharsetFromMimeType(String mimeType) {
+  try {
+    final ContentType parsed = ContentType.parse(mimeType);
+    if (parsed.charset != null && parsed.charset!.trim().isNotEmpty) {
+      return parsed.charset!.trim();
+    }
+  } catch (_) {
+    // Fall back to manual parameter parsing below.
+  }
+  final RegExpMatch? match = RegExp(
+    r';\s*charset\s*=\s*"?([^";\s]+)"?',
+    caseSensitive: false,
+  ).firstMatch(mimeType);
+  return match?.group(1)?.trim();
+}
+
+Encoding? _resolveCharsetEncoding(String charset) {
+  final String normalized = charset.trim().toLowerCase();
+  if (normalized.isEmpty) {
+    return null;
+  }
+  final Encoding? byName = Encoding.getByName(normalized);
+  if (byName != null) {
+    return byName;
+  }
+  switch (normalized) {
+    case 'utf8':
+    case 'utf-8':
+      return utf8;
+    case 'latin1':
+    case 'latin-1':
+    case 'iso-8859-1':
+    case 'iso_8859-1':
+      return latin1;
+    case 'ascii':
+    case 'us-ascii':
+      return ascii;
+    default:
+      return null;
+  }
 }

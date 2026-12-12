@@ -1,6 +1,7 @@
 /// MCP tool wrappers and normalized descriptor models.
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
 
@@ -150,6 +151,19 @@ Map<String, String> mergeMcpAuthAndProviderHeaders({
   return headers;
 }
 
+/// Maximum serialized character length for an MCP `outputSchema` sent as
+/// `x-response-json-schema` when `includeOutputSchema` is `null`.
+const int _maxResponseJsonSchemaLength = 16 * 1024;
+
+const int _maxWarnedOutputSchemaDrops = 1024;
+final LinkedHashMap<String, void> _warnedOutputSchemaDrops =
+    LinkedHashMap<String, void>();
+
+/// Clears the bounded warning cache for oversized MCP output schemas.
+void resetWarnedOutputSchemaDropsForTesting() {
+  _warnedOutputSchemaDrops.clear();
+}
+
 /// Auth-aware MCP tool wrapper that delegates calls through [McpSessionManager].
 class McpTool extends BaseAuthenticatedTool {
   /// Creates an MCP-backed tool.
@@ -157,19 +171,27 @@ class McpTool extends BaseAuthenticatedTool {
     required McpBaseTool mcpTool,
     required McpConnectionParams connectionParams,
     required McpSessionManager sessionManager,
-    super.authConfig,
+    AuthConfig? authConfig,
+    String? credentialKey,
     Object requireConfirmation = false,
     this.headerProvider,
     this.propagateGroundingMetadata = false,
+    bool? includeOutputSchema,
   }) : _mcpTool = mcpTool,
        _connectionParams = connectionParams,
        _sessionManager = sessionManager,
-       _authConfig = authConfig,
+       _authConfig = (credentialKey != null && authConfig != null)
+           ? authConfig.copyWith(credentialKey: credentialKey)
+           : authConfig,
        _requireConfirmation = requireConfirmation,
+       _includeOutputSchema = includeOutputSchema,
        super(
          name: mcpTool.name,
          description: mcpTool.description,
          title: extractMcpToolTitle(mcpTool),
+         authConfig: (credentialKey != null && authConfig != null)
+             ? authConfig.copyWith(credentialKey: credentialKey)
+             : authConfig,
        ) {
     if (mcpReservedToolNames.contains(mcpTool.name)) {
       throw ArgumentError(
@@ -183,6 +205,7 @@ class McpTool extends BaseAuthenticatedTool {
   final McpSessionManager _sessionManager;
   final AuthConfig? _authConfig;
   final Object _requireConfirmation;
+  final bool? _includeOutputSchema;
 
   /// Optional provider for dynamic per-request headers.
   final McpToolHeaderProvider? headerProvider;
@@ -235,17 +258,51 @@ class McpTool extends BaseAuthenticatedTool {
 
     if (isFeatureEnabled(FeatureName.jsonSchemaForFuncDecl)) {
       final Map<String, dynamic> rawOutputSchema =
-          Map<String, dynamic>.from(_mcpTool.outputSchema);
-      final Object? fencedOutput =
-          fenced && _mcpTool.outputSchema.isNotEmpty
+          _includeOutputSchema == false
+              ? const <String, dynamic>{}
+              : Map<String, dynamic>.from(_mcpTool.outputSchema);
+      Map<String, dynamic>? outputSchema;
+      if (rawOutputSchema.isNotEmpty) {
+        bool dropOutputSchema = false;
+        if (_includeOutputSchema == null) {
+          final String serialized = jsonEncode(rawOutputSchema);
+          if (serialized.length > _maxResponseJsonSchemaLength) {
+            final String warnKey = _mcpTool.name;
+            final bool alreadyWarned = _warnedOutputSchemaDrops.containsKey(
+              warnKey,
+            );
+            if (alreadyWarned) {
+              _warnedOutputSchemaDrops.remove(warnKey);
+              _warnedOutputSchemaDrops[warnKey] = null;
+            } else {
+              _warnedOutputSchemaDrops[warnKey] = null;
+              if (_warnedOutputSchemaDrops.length >
+                  _maxWarnedOutputSchemaDrops) {
+                _warnedOutputSchemaDrops.remove(
+                  _warnedOutputSchemaDrops.keys.first,
+                );
+              }
+              developer.log(
+                'Dropping output_schema for MCP tool $name: serialized length '
+                '${serialized.length} exceeds $_maxResponseJsonSchemaLength '
+                'characters; pass includeOutputSchema: true to always send it, '
+                'or false to never send it.',
+                name: 'adk_dart.mcp_tool',
+                level: 900,
+              );
+            }
+            dropOutputSchema = true;
+          }
+        }
+        if (!dropOutputSchema) {
+          final Object? fencedOutput = fenced
               ? fenceSchemaDescriptions(rawOutputSchema)
               : null;
-      final Map<String, dynamic>? outputSchema =
-          _mcpTool.outputSchema.isEmpty
-              ? null
-              : (fencedOutput is Map
-                  ? Map<String, dynamic>.from(fencedOutput)
-                  : rawOutputSchema);
+          outputSchema = fencedOutput is Map
+              ? Map<String, dynamic>.from(fencedOutput)
+              : rawOutputSchema;
+        }
+      }
       return buildFunctionDeclarationWithJsonSchema(
         name: name,
         description: resolvedDescription,
