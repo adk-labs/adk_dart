@@ -374,6 +374,7 @@ export 'src/sessions/migration/migrate_from_sqlalchemy_sqlite.dart';
 export 'src/sessions/migration/migration_runner.dart';
 export 'src/sessions/migration/schema_check_utils.dart';
 export 'src/sessions/mongodb_session_service.dart';
+export 'src/sessions/network_database_session_service.dart';
 export 'src/sessions/session.dart';
 export 'src/sessions/session_util.dart';
 export 'src/sessions/schemas/shared.dart';

@@ -158,5 +158,14 @@ class LoadMemoryResponse {
   }
 }
 
+/// Loads memories matching [query] for the active user via [toolContext].
+Future<LoadMemoryResponse> loadMemory({
+  required String query,
+  required ToolContext toolContext,
+}) async {
+  final searchMemoryResponse = await toolContext.searchMemory(query);
+  return LoadMemoryResponse(memories: searchMemoryResponse.memories);
+}
+
 /// Default global [LoadMemoryTool] singleton instance.
 final LoadMemoryTool loadMemoryTool = LoadMemoryTool();

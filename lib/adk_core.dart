@@ -79,6 +79,7 @@ export 'src/events/structured_events.dart';
 export 'src/events/interrupts.dart';
 export 'src/events/ui_widget.dart';
 
+export 'src/memory/_utils.dart';
 export 'src/memory/base_memory_service.dart';
 export 'src/memory/in_memory_memory_service.dart';
 export 'src/memory/memory_entry.dart';
@@ -129,6 +130,7 @@ export 'src/platform/random.dart';
 export 'src/platform/time.dart';
 export 'src/platform/uuid.dart';
 
+export 'src/tools/_memory_entry_utils.dart';
 export 'src/tools/base_tool.dart';
 export 'src/tools/agent_tool.dart';
 export 'src/tools/node_tool.dart';
@@ -136,6 +138,8 @@ export 'src/tools/function_tool.dart';
 export 'src/tools/get_user_choice_tool.dart';
 export 'src/tools/google_search_tool.dart';
 export 'src/tools/load_mcp_resource_tool.dart';
+export 'src/tools/load_memory_tool.dart';
+export 'src/tools/preload_memory_tool.dart';
 export 'src/tools/mcp_tool/mcp_session_manager.dart';
 export 'src/tools/mcp_tool/mcp_tool.dart';
 export 'src/tools/mcp_tool/mcp_toolset.dart';

@@ -307,7 +307,7 @@ class InvocationContext {
   BaseSessionService sessionService;
 
   /// Memory service backing long-term memory APIs.
-  Object? memoryService;
+  BaseMemoryService? memoryService;
 
   /// Credential service used for auth token persistence.
   Object? credentialService;
@@ -607,8 +607,8 @@ class InvocationContext {
   ///
   /// Throws a [StateError] when memory services are unavailable.
   Future<SearchMemoryResponse> searchMemory({required String query}) async {
-    final Object? service = memoryService;
-    if (service is! BaseMemoryService) {
+    final BaseMemoryService? service = memoryService;
+    if (service == null) {
       throw StateError('Memory service is not initialized.');
     }
     return service.searchMemory(appName: appName, userId: userId, query: query);
@@ -622,8 +622,8 @@ class InvocationContext {
     String? sessionId,
     Map<String, Object?>? customMetadata,
   }) async {
-    final Object? service = memoryService;
-    if (service is! BaseMemoryService) {
+    final BaseMemoryService? service = memoryService;
+    if (service == null) {
       throw StateError('Memory service is not initialized.');
     }
     await service.addEventsToMemory(
@@ -642,8 +642,8 @@ class InvocationContext {
     required List<MemoryEntry> memories,
     Map<String, Object?>? customMetadata,
   }) async {
-    final Object? service = memoryService;
-    if (service is! BaseMemoryService) {
+    final BaseMemoryService? service = memoryService;
+    if (service == null) {
       throw StateError('Memory service is not initialized.');
     }
     await service.addMemory(
@@ -660,8 +660,8 @@ class InvocationContext {
   Future<void> addSessionToMemory({
     Map<String, Object?>? customMetadata,
   }) async {
-    final Object? service = memoryService;
-    if (service is! BaseMemoryService) {
+    final BaseMemoryService? service = memoryService;
+    if (service == null) {
       throw StateError('Memory service is not initialized.');
     }
     await service.addSessionToMemory(session, customMetadata: customMetadata);
@@ -671,8 +671,8 @@ class InvocationContext {
   ///
   /// Throws a [StateError] when memory services are unavailable.
   Future<void> deleteMemory({String? memoryId}) async {
-    final Object? service = memoryService;
-    if (service is! BaseMemoryService) {
+    final BaseMemoryService? service = memoryService;
+    if (service == null) {
       throw StateError('Memory service is not initialized.');
     }
     await service.deleteMemory(

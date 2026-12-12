@@ -18,7 +18,7 @@ class PreloadMemoryTool extends BaseTool {
   PreloadMemoryTool()
     : super(
         name: 'preload_memory',
-        description: 'Preloads relevant memories into system instructions.',
+        description: 'preload_memory',
       );
 
   /// Returns `null` because this tool is not directly model-invokable.
@@ -29,13 +29,15 @@ class PreloadMemoryTool extends BaseTool {
     return null;
   }
 
-  /// Returns a no-op success payload.
+  /// Throws [UnsupportedError] because [PreloadMemoryTool] is internal-only.
   @override
   Future<Object?> run({
     required Map<String, dynamic> args,
     required ToolContext toolContext,
   }) async {
-    return <String, Object?>{'status': 'ok'};
+    throw UnsupportedError(
+      'PreloadMemoryTool is an internal request-preprocessing tool and cannot be invoked directly.',
+    );
   }
 
   /// Inserts relevant past-conversation context into [llmRequest].

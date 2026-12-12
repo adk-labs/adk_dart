@@ -32,7 +32,7 @@ class _RecordingMemoryService extends BaseMemoryService {
 Context _newContext({
   String? functionCallId,
   Object? credentialService,
-  Object? memoryService,
+  BaseMemoryService? memoryService,
 }) {
   final InvocationContext invocationContext = InvocationContext(
     sessionService: InMemorySessionService(),

@@ -31,6 +31,7 @@ import '../flows/llm_flows/agent_transfer.dart';
 import '../flows/llm_flows/persist_barrier.dart';
 import '../flows/llm_flows/functions.dart' as flow_functions;
 import '../flows/llm_flows/resume.dart';
+import '../memory/base_memory_service.dart';
 import '../memory/in_memory_memory_service.dart';
 import '../plugins/base_plugin.dart';
 import '../plugins/plugin_manager.dart';
@@ -331,8 +332,8 @@ class Runner {
   /// Session service used for reads/writes during execution.
   final BaseSessionService sessionService;
 
-  /// Memory service implementation or adapter payload.
-  final Object? memoryService;
+  /// Memory service implementation backing long-term memory operations.
+  final BaseMemoryService? memoryService;
 
   /// Credential service implementation used by auth-aware tools.
   final Object? credentialService;
