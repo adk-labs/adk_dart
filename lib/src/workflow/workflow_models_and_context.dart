@@ -203,6 +203,46 @@ class RetryConfig {
   /// never retried. An empty list retries none.
   final List<Object>? exceptions;
 
+  /// Checks if a failed [attemptCount] (1-based) raising [exception] should be
+  /// retried under this policy.
+  bool shouldRetry(Object exception, int attemptCount) {
+    if (exception is WorkflowConfigurationError ||
+        exception is WorkflowInvariantError) {
+      return false;
+    }
+    final int normalizedAttempt = math.max(1, attemptCount);
+    if (normalizedAttempt >= maxAttempts) {
+      return false;
+    }
+    return _matchesRetryExceptionFilters(exception, exceptions);
+  }
+
+  /// Calculates the delay before retrying after a failed [attemptCount]
+  /// (1-based), capped at [maxDelay].
+  Duration getRetryDelay(int attemptCount, {math.Random? random}) {
+    if (initialDelay <= Duration.zero || maxDelay <= Duration.zero) {
+      return Duration.zero;
+    }
+    final double factor = backoffMultiplier <= 0 ? 1 : backoffMultiplier;
+    final int attemptForCalc = math.max(1, attemptCount) - 1;
+    final double maxDelayMs = maxDelay.inMilliseconds.toDouble();
+    double delayMs =
+        initialDelay.inMilliseconds * math.pow(factor, attemptForCalc).toDouble();
+    if (!delayMs.isFinite || delayMs.isNaN) {
+      delayMs = maxDelayMs;
+    }
+    if (jitter > 0) {
+      // Cap before jittering so the widest positive offset lands on maxDelay.
+      delayMs = math.min(delayMs, maxDelayMs / (1.0 + jitter));
+      final double spread = delayMs * jitter;
+      final math.Random rng = random ?? math.Random();
+      final double offset = (rng.nextDouble() * spread * 2) - spread;
+      delayMs = math.max(0.0, delayMs + offset);
+    }
+    final double clampedMs = math.max(0.0, math.min(delayMs, maxDelayMs));
+    return Duration(microseconds: (clampedMs * 1000).round());
+  }
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) {

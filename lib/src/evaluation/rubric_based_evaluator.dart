@@ -58,6 +58,9 @@ class DefaultAutoRaterResponseParser implements AutoRaterResponseParser {
     r'^\s*Verdict:\s*(.*)$',
     multiLine: true,
   );
+  static final RegExp _verdictTokenPattern = RegExp(
+    r'''^[\s*_`'"\[(]*(yes|no)(?![^\W_])(?!\s*[|/])''',
+  );
 
   @override
   List<RubricResponse> parse(String autoRaterResponse) {
@@ -74,14 +77,14 @@ class DefaultAutoRaterResponseParser implements AutoRaterResponseParser {
     final List<double?> scores = _verdictPattern
         .allMatches(autoRaterResponse)
         .map((RegExpMatch match) {
-          final String verdict = (match.group(1) ?? '').toLowerCase();
-          if (verdict.contains('yes')) {
-            return 1.0;
+          final String normalized = (match.group(1) ?? '').trim().toLowerCase();
+          final RegExpMatch? tokenMatch = _verdictTokenPattern.firstMatch(
+            normalized,
+          );
+          if (tokenMatch == null) {
+            return null;
           }
-          if (verdict.contains('no')) {
-            return 0.0;
-          }
-          return null;
+          return tokenMatch.group(1) == 'yes' ? 1.0 : 0.0;
         })
         .toList();
 

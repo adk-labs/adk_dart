@@ -988,34 +988,46 @@ class ToolNode extends BaseNode {
         final List<Event> liveEvents = getActiveEvents(
           invocationContext.session.events,
         );
-        final AuthToolArguments? requested = findWorkflowAuthRequestConfig(
-          liveEvents,
-          authId,
-        );
-        AuthConfig? authConfig = tool is BaseAuthenticatedTool
-            ? (tool as BaseAuthenticatedTool).authConfig
-            : null;
-        authConfig ??= requested?.authConfig;
-        if (authConfig == null) {
-          throw WorkflowDataError(
-            'Cannot resume auth for tool node ${context.nodePath}: '
-            'no AuthConfig found for interrupt $authId.',
+        if (!_isAuthResumeConsumed(liveEvents, context.nodePath, authId)) {
+          final AuthToolArguments? requested = findWorkflowAuthRequestConfig(
+            liveEvents,
+            authId,
           );
-        }
-        final String? expectedOauthState =
-            requested?.authConfig.exchangedAuthCredential?.oauth2?.state;
-        final AuthConfig? stored = await storeAuthResponse(
-          requested: authConfig,
-          response: authResponse,
-          state: toolContext.state,
-          interruptId: authId,
-          expectedOauthState: expectedOauthState,
-        );
-        if (stored == null) {
-          throw WorkflowDataError(
-            'The auth response is malformed or does not carry back the state '
-            'generated for this auth request.',
+          final AuthConfig? toolAuthConfig = tool is BaseAuthenticatedTool
+              ? (tool as BaseAuthenticatedTool).authConfig
+              : null;
+          final AuthConfig? authConfig;
+          if (requested != null) {
+            if (toolAuthConfig != null &&
+                _matchesToolAuthConfig(requested.authConfig, toolAuthConfig)) {
+              authConfig = toolAuthConfig;
+            } else {
+              authConfig = requested.authConfig;
+            }
+          } else {
+            authConfig = toolAuthConfig;
+          }
+          if (authConfig == null) {
+            throw WorkflowDataError(
+              'Cannot resume auth for tool node ${context.nodePath}: '
+              'no AuthConfig found for interrupt $authId.',
+            );
+          }
+          final String? expectedOauthState =
+              requested?.authConfig.exchangedAuthCredential?.oauth2?.state;
+          final AuthConfig? stored = await storeAuthResponse(
+            requested: authConfig,
+            response: authResponse,
+            state: toolContext.state,
+            interruptId: authId,
+            expectedOauthState: expectedOauthState,
           );
+          if (stored == null) {
+            throw WorkflowDataError(
+              'The auth response is malformed or does not carry back the state '
+              'generated for this auth request.',
+            );
+          }
         }
       }
     }
@@ -1026,6 +1038,28 @@ class ToolNode extends BaseNode {
           toolArgs: args,
           toolContext: toolContext,
         );
+
+    final RequestInput? beforeToolConfirmation = _takeRequestedConfirmation(
+      context: context,
+      toolContext: toolContext,
+      invocationContext: invocationContext,
+      callId: callId,
+      confInterruptId: confInterruptId,
+      args: args,
+    );
+    if (beforeToolConfirmation != null) {
+      return beforeToolConfirmation;
+    }
+    final Event? beforeToolAuth = _takeRequestedAuth(
+      context: context,
+      toolContext: toolContext,
+      invocationContext: invocationContext,
+      callId: callId,
+      authId: authId,
+    );
+    if (beforeToolAuth != null) {
+      return beforeToolAuth;
+    }
 
     if (result == null) {
       try {
@@ -1056,53 +1090,27 @@ class ToolNode extends BaseNode {
 
         result ??= await tool.run(args: args, toolContext: toolContext);
 
-        final Object? requestedConfirmation =
-            toolContext.actions.requestedToolConfirmations.remove(callId);
+        final RequestInput? requestedConfirmation = _takeRequestedConfirmation(
+          context: context,
+          toolContext: toolContext,
+          invocationContext: invocationContext,
+          callId: callId,
+          confInterruptId: confInterruptId,
+          args: args,
+        );
         if (requestedConfirmation != null) {
-          final ToolConfirmation? conf =
-              requestedConfirmation is ToolConfirmation
-              ? requestedConfirmation
-              : null;
-          final Map<String, Object?> payload = <String, Object?>{
-            'tool_name': tool.name,
-            'args': args,
-            if (conf?.payload != null) 'confirmation_payload': conf!.payload,
-          };
-          _syncToolContextDeltas(context, toolContext, invocationContext);
-          return RequestInput(
-            interruptId: confInterruptId,
-            message:
-                (conf?.hint?.isNotEmpty == true ? conf!.hint : null) ??
-                'Please approve or reject the tool call ${tool.name}().',
-            payload: payload,
-            responseSchema: <String, Object?>{
-              'type': 'object',
-              'properties': <String, Object?>{
-                'hint': <String, Object?>{'type': 'string'},
-                'confirmed': <String, Object?>{'type': 'boolean'},
-                'payload': <String, Object?>{},
-              },
-            },
-          );
+          return requestedConfirmation;
         }
 
-        final Object? requestedAuth = toolContext.actions.requestedAuthConfigs
-            .remove(callId);
+        final Event? requestedAuth = _takeRequestedAuth(
+          context: context,
+          toolContext: toolContext,
+          invocationContext: invocationContext,
+          callId: callId,
+          authId: authId,
+        );
         if (requestedAuth != null) {
-          final AuthConfig? authConfig = requestedAuth is AuthConfig
-              ? requestedAuth
-              : (requestedAuth is AuthHandler ? requestedAuth.authConfig : null);
-          if (authConfig != null) {
-            final Event authEvent = _createWorkflowAuthRequestEvent(
-              invocationContext: invocationContext,
-              authConfig: authConfig,
-              interruptId: authId,
-              state: toolContext.state,
-              author: name,
-            );
-            _syncToolContextDeltas(context, toolContext, invocationContext);
-            return authEvent;
-          }
+          return requestedAuth;
         }
       } catch (error) {
         toolContext.actions.requestedToolConfirmations.remove(callId);
@@ -1161,6 +1169,156 @@ class ToolNode extends BaseNode {
         toolContext.actions.artifactDelta,
       );
     }
+  }
+
+  RequestInput? _takeRequestedConfirmation({
+    required WorkflowContext context,
+    required Context toolContext,
+    required InvocationContext invocationContext,
+    required String callId,
+    required String confInterruptId,
+    required Map<String, dynamic> args,
+  }) {
+    final Object? requestedConfirmation =
+        toolContext.actions.requestedToolConfirmations.remove(callId);
+    if (requestedConfirmation == null) {
+      return null;
+    }
+    final ToolConfirmation? conf = requestedConfirmation is ToolConfirmation
+        ? requestedConfirmation
+        : null;
+    final Map<String, Object?> payload = <String, Object?>{
+      'tool_name': tool.name,
+      'args': args,
+      if (conf?.payload != null) 'confirmation_payload': conf!.payload,
+    };
+    _syncToolContextDeltas(context, toolContext, invocationContext);
+    return RequestInput(
+      interruptId: confInterruptId,
+      message:
+          (conf?.hint?.isNotEmpty == true ? conf!.hint : null) ??
+          'Please approve or reject the tool call ${tool.name}().',
+      payload: payload,
+      responseSchema: <String, Object?>{
+        'type': 'object',
+        'properties': <String, Object?>{
+          'hint': <String, Object?>{'type': 'string'},
+          'confirmed': <String, Object?>{'type': 'boolean'},
+          'payload': <String, Object?>{},
+        },
+      },
+    );
+  }
+
+  Event? _takeRequestedAuth({
+    required WorkflowContext context,
+    required Context toolContext,
+    required InvocationContext invocationContext,
+    required String callId,
+    required String authId,
+  }) {
+    final Object? requestedAuth = toolContext.actions.requestedAuthConfigs
+        .remove(callId);
+    if (requestedAuth == null) {
+      return null;
+    }
+    final AuthConfig? authConfig = requestedAuth is AuthConfig
+        ? requestedAuth
+        : (requestedAuth is AuthHandler ? requestedAuth.authConfig : null);
+    if (authConfig == null) {
+      return null;
+    }
+    final Event authEvent = _createWorkflowAuthRequestEvent(
+      invocationContext: invocationContext,
+      authConfig: authConfig,
+      interruptId: authId,
+      state: toolContext.state,
+      author: name,
+    );
+    _syncToolContextDeltas(context, toolContext, invocationContext);
+    return authEvent;
+  }
+
+  static String? _oauth2ClientId(AuthConfig authConfig) {
+    for (final AuthCredential? cred in <AuthCredential?>[
+      authConfig.exchangedAuthCredential,
+      authConfig.rawAuthCredential,
+    ]) {
+      if (cred != null && cred.oauth2 != null) {
+        return cred.oauth2!.clientId;
+      }
+    }
+    return null;
+  }
+
+  static bool _matchesToolAuthConfig(
+    AuthConfig requested,
+    AuthConfig toolAuthConfig,
+  ) {
+    if (requested.credentialKey != toolAuthConfig.credentialKey) {
+      return false;
+    }
+    if (requested.authScheme != toolAuthConfig.authScheme) {
+      return false;
+    }
+    return _oauth2ClientId(requested) == _oauth2ClientId(toolAuthConfig);
+  }
+
+  static bool _isAuthResumeConsumed(
+    List<Event> events,
+    String nodePath,
+    String interruptId,
+  ) {
+    int? lastAuthReqIdx;
+    for (int idx = 0; idx < events.length; idx += 1) {
+      final Event event = events[idx];
+      final String eventPath = event.nodeInfo.path;
+      if (eventPath != nodePath) {
+        continue;
+      }
+      final Set<String>? longRunningIds = event.longRunningToolIds;
+      if (longRunningIds == null || !longRunningIds.contains(interruptId)) {
+        continue;
+      }
+      if (event.getFunctionCalls().any(
+        (FunctionCall fc) =>
+            fc.id == interruptId && fc.name == requestEucFunctionCallName,
+      )) {
+        lastAuthReqIdx = idx;
+      }
+    }
+    if (lastAuthReqIdx == null) {
+      return false;
+    }
+
+    bool sawAuthResponse = false;
+    for (final Event event in events.sublist(lastAuthReqIdx + 1)) {
+      if (event.author == 'user') {
+        if (event.getFunctionResponses().any(
+          (FunctionResponse fr) => fr.id == interruptId,
+        )) {
+          sawAuthResponse = true;
+        }
+        continue;
+      }
+      if (!sawAuthResponse) {
+        continue;
+      }
+      final String eventPath = event.nodeInfo.path;
+      final Set<String>? longRunningIds = event.longRunningToolIds;
+      if (eventPath != nodePath ||
+          longRunningIds == null ||
+          longRunningIds.isEmpty) {
+        continue;
+      }
+      if (event.getFunctionCalls().any(
+        (FunctionCall fc) =>
+            fc.id != null && longRunningIds.contains(fc.id),
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 

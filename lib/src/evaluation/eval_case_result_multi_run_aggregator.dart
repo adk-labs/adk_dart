@@ -1,6 +1,9 @@
 /// Multi-run aggregation of per-repetition [EvalCaseResult]s.
 library;
 
+import 'dart:math' as math;
+
+import 'efficiency_evaluators.dart';
 import 'eval_config.dart';
 import 'eval_metric.dart';
 import 'eval_metrics.dart';
@@ -300,25 +303,109 @@ String describeRunStatuses(List<EvalStatus> statuses, {int crashed = 0}) {
   return parts.isNotEmpty ? parts.join(', ') : '0 runs';
 }
 
+EvalStatus _compareScore(
+  double? value,
+  double threshold, {
+  bool higherIsBetter = true,
+}) {
+  if (value == null) {
+    return EvalStatus.notEvaluated;
+  }
+  final bool meetsThreshold = higherIsBetter
+      ? value >= threshold
+      : value <= threshold;
+  return meetsThreshold ? EvalStatus.passed : EvalStatus.failed;
+}
+
+bool _higherIsBetter(
+  List<EvalCaseResult> runs,
+  String metricName,
+  double threshold,
+) {
+  Set<bool> directions(Iterable<EvalMetricResultSpec> results) {
+    final Set<bool> shown = <bool>{};
+    for (final EvalMetricResultSpec result in results) {
+      final double? score = result.score;
+      if (score == null ||
+          score == threshold ||
+          (result.evalStatus != EvalStatus.passed &&
+              result.evalStatus != EvalStatus.failed)) {
+        continue;
+      }
+      shown.add((score > threshold) == (result.evalStatus == EvalStatus.passed));
+    }
+    return shown;
+  }
+
+  final Set<bool> invDirections = directions(<EvalMetricResultSpec>[
+    for (final EvalCaseResult run in runs)
+      for (final EvalMetricResultPerInvocation inv
+          in run.evalMetricResultPerInvocation)
+        for (final EvalMetricResultSpec m in inv.evalMetricResults)
+          if (m.metricName == metricName) m,
+  ]);
+  final Set<bool> shown = invDirections.isNotEmpty
+      ? invDirections
+      : directions(<EvalMetricResultSpec>[
+          for (final EvalCaseResult run in runs)
+            for (final EvalMetricResultSpec m in run.overallEvalMetricResults)
+              if (m.metricName == metricName) m,
+        ]);
+  return !(shown.length == 1 && shown.contains(false));
+}
+
+double? _computeMetricMethod(
+  AggregationMethod method,
+  List<RunResult> runResults, {
+  required bool higherIsBetter,
+}) {
+  if ((identical(method.compute, minOverRuns) ||
+          method.name == 'min_over_runs') &&
+      !higherIsBetter) {
+    final List<double> scores = <double>[
+      for (final RunResult run in runResults)
+        if (run.score != null && run.score!.isFinite) run.score!,
+    ];
+    return scores.isEmpty ? null : scores.reduce(math.max);
+  }
+  return method.compute(runResults);
+}
+
+bool _isInformationalMetric(
+  EvalMetricResultSpec template,
+  List<RunResult> runs,
+) {
+  if (template.evalStatus == EvalStatus.informational) {
+    return true;
+  }
+  if (template.threshold == null &&
+      template.criterion?.threshold == null &&
+      runs.any((RunResult r) => r.status == EvalStatus.informational)) {
+    return true;
+  }
+  return false;
+}
+
 MethodResult _runAggregationMethod(
   AggregationMethod method,
   List<RunResult> runs,
   double? threshold, {
   String? note,
   bool informationalWhenNoThreshold = false,
+  bool higherIsBetter = true,
 }) {
-  final double? value = method.compute(runs);
+  final double? value = _computeMetricMethod(
+    method,
+    runs,
+    higherIsBetter: higherIsBetter,
+  );
   final EvalStatus status;
   if (threshold == null && informationalWhenNoThreshold) {
     status = EvalStatus.informational;
-  } else if (value == null) {
-    status = EvalStatus.notEvaluated;
   } else if (threshold == null) {
     status = EvalStatus.informational;
-  } else if (value >= threshold) {
-    status = EvalStatus.passed;
   } else {
-    status = EvalStatus.failed;
+    status = _compareScore(value, threshold, higherIsBetter: higherIsBetter);
   }
   return MethodResult(
     name: method.name,
@@ -365,7 +452,7 @@ List<RunResult> _buildMetricRuns(
   return runs;
 }
 
-(AggregationMethod, double?) _resolveMetricRule(
+(AggregationMethod, double?, bool) _resolveMetricRule(
   String metricName,
   EvalMetricResultSpec template,
   MultiRunConfig? multiRunConfig,
@@ -381,12 +468,12 @@ List<RunResult> _buildMetricRuns(
     }
   }
   if (rule is MultiRunCriterion) {
-    return (methods[rule.method]!, rule.threshold);
+    return (methods[rule.method]!, rule.threshold, true);
   }
   final String ruleName = rule as String;
   final double? metricThreshold =
       template.threshold ?? template.criterion?.threshold;
-  return (methods[ruleName]!, metricThreshold);
+  return (methods[ruleName]!, metricThreshold, false);
 }
 
 (List<EvalMetricResultSpec>, Map<String, MethodResult>)
@@ -412,23 +499,46 @@ _aggregateMetricsForCase(
     final String metricName = entry.key;
     final EvalMetricResultSpec template = entry.value;
     final List<RunResult> runs = _buildMetricRuns(metricName, perCaseResults);
-    final (AggregationMethod method, double? threshold) = _resolveMetricRule(
+    final bool informational = _isInformationalMetric(template, runs);
+    final (AggregationMethod resolvedMethod, double? resolvedThreshold, bool isCriterionRule) =
+        _resolveMetricRule(
       metricName,
       template,
       multiRunConfig,
       methods,
     );
-    final String? note = method.usesScores
-        ? null
-        : describeRunStatuses(
-            <EvalStatus>[for (final RunResult r in runs) r.status],
-            crashed: crashed,
-          );
+    final AggregationMethod method =
+        informational && isCriterionRule
+        ? defaultAggregationMethod
+        : resolvedMethod;
+    final double? threshold = informational ? null : resolvedThreshold;
+
+    bool higherIsBetter = true;
+    if (informational && defaultEfficiencyMetrics.contains(metricName)) {
+      higherIsBetter = false;
+    } else if (threshold != null && !isCriterionRule) {
+      higherIsBetter = _higherIsBetter(perCaseResults, metricName, threshold);
+    }
+
+    final String? note;
+    if (!method.usesScores && threshold != null) {
+      note = describeRunStatuses(
+        <EvalStatus>[for (final RunResult r in runs) r.status],
+        crashed: crashed,
+      );
+    } else if (!higherIsBetter) {
+      note = 'lower is better';
+    } else {
+      note = null;
+    }
+
     final MethodResult methodResult = _runAggregationMethod(
       method,
       runs,
       threshold,
       note: note,
+      informationalWhenNoThreshold: informational,
+      higherIsBetter: higherIsBetter,
     );
     metricMethods[metricName] = methodResult;
 
@@ -439,16 +549,17 @@ _aggregateMetricsForCase(
       for (final RunResult r in runs)
         if (r.status != EvalStatus.notEvaluated) r.status,
     ];
-    final EvalStatus evalStatus =
-        methodResult.status == EvalStatus.informational
-        ? (evaluatedRunStatuses.isEmpty
-              ? EvalStatus.notEvaluated
-              : (evaluatedRunStatuses.every(
-                      (EvalStatus s) => s == EvalStatus.passed,
-                    )
-                    ? EvalStatus.passed
-                    : EvalStatus.failed))
-        : methodResult.status;
+    final EvalStatus evalStatus = informational
+        ? EvalStatus.informational
+        : (methodResult.status == EvalStatus.informational
+              ? (evaluatedRunStatuses.isEmpty
+                    ? EvalStatus.notEvaluated
+                    : (evaluatedRunStatuses.every(
+                            (EvalStatus s) => s == EvalStatus.passed,
+                          )
+                          ? EvalStatus.passed
+                          : EvalStatus.failed))
+              : methodResult.status);
 
     aggregatedMetrics.add(
       EvalMetricResultSpec(

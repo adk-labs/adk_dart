@@ -23,6 +23,14 @@ import 'eval_metrics.dart';
 import 'eval_result.dart';
 import 'evaluator.dart';
 
+/// Informational efficiency metrics reported automatically for every eval.
+const List<String> defaultEfficiencyMetrics = <String>[
+  PrebuiltMetricNames.toolCallCountV1,
+  PrebuiltMetricNames.inferenceCallCountV1,
+  PrebuiltMetricNames.tokenUsageV1,
+  PrebuiltMetricNames.invocationDurationV1,
+];
+
 class _PerInvocationEfficiencyDetails {
   TokenUsageDetails? tokenUsageDetails;
   DurationDetails? durationDetails;

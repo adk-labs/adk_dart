@@ -529,13 +529,7 @@ final Map<String, bool Function(Object)> _baseExceptionNameMatchers =
         entry.key.toString(): entry.value,
     };
 
-bool _shouldRetryError(Object error, RetryConfig? retry) {
-  if (retry == null ||
-      error is WorkflowConfigurationError ||
-      error is WorkflowInvariantError) {
-    return false;
-  }
-  final List<Object>? filters = retry.exceptions;
+bool _matchesRetryExceptionFilters(Object error, List<Object>? filters) {
   if (filters == null) {
     return true;
   }
@@ -569,29 +563,15 @@ bool _shouldRetryError(Object error, RetryConfig? retry) {
   return false;
 }
 
+bool _shouldRetryError(Object error, RetryConfig? retry) {
+  if (retry == null) {
+    return false;
+  }
+  return retry.shouldRetry(error, 1);
+}
+
 Duration _retryDelay(RetryConfig retry, int attempt) {
-  if (retry.initialDelay == Duration.zero || retry.maxDelay <= Duration.zero) {
-    return Duration.zero;
-  }
-  final double factor = retry.backoffMultiplier <= 0
-      ? 1
-      : retry.backoffMultiplier;
-  final double maxDelayMs = retry.maxDelay.inMilliseconds.toDouble();
-  double delayMs =
-      retry.initialDelay.inMilliseconds *
-      math.pow(factor, math.max(0, attempt - 1)).toDouble();
-  if (retry.jitter > 0) {
-    // Cap before jittering so the widest positive offset lands on maxDelay.
-    delayMs = math.min(delayMs, maxDelayMs / (1.0 + retry.jitter));
-    final double spread = delayMs * retry.jitter;
-    final double offset = (math.Random().nextDouble() * spread * 2) - spread;
-    delayMs = math.max(0.0, delayMs + offset);
-  }
-  final int clampedMs = math.min(
-    retry.maxDelay.inMilliseconds,
-    math.max(0, delayMs.round()),
-  );
-  return Duration(milliseconds: clampedMs);
+  return retry.getRetryDelay(attempt);
 }
 
 _NodeRunResult _resultFromRawNodeOutput(
@@ -1285,10 +1265,7 @@ Object? _workflowOutputFromEvent(Event event, {BaseNode? node}) {
     if (raw is String) {
       final Object? schema = _effectiveNodeOutputSchema(node);
       final bool isNonStringSchema =
-          schema != null &&
-          schema != String &&
-          schema != 'string' &&
-          !(schema is Map && schema['type'] == 'string');
+          schema != null && !_schemaExpectsText(schema);
       if (isNonStringSchema) {
         final String stripped = _stripJsonCodeFence(raw);
         try {
@@ -1307,10 +1284,7 @@ Object? _workflowOutputFromEvent(Event event, {BaseNode? node}) {
   if (raw is String) {
     final Object? schema = _effectiveNodeOutputSchema(node);
     final bool isNonStringSchema =
-        schema != null &&
-        schema != String &&
-        schema != 'string' &&
-        !(schema is Map && schema['type'] == 'string');
+        schema != null && !_schemaExpectsText(schema);
     if (isNonStringSchema) {
       final String stripped = _stripJsonCodeFence(raw);
       try {
@@ -1351,6 +1325,20 @@ Object? _responseSchemaFromEvent(Event event, String interruptId) {
   return null;
 }
 
+Set<String>? _schemaTypeNames(Object? node) {
+  if (node is! Map) {
+    return null;
+  }
+  final Object? raw = node['type'];
+  if (raw is String) {
+    return <String>{raw.toLowerCase()};
+  }
+  if (raw is List && raw.isNotEmpty && raw.every((Object? t) => t is String)) {
+    return <String>{for (final Object? t in raw) (t as String).toLowerCase()};
+  }
+  return null;
+}
+
 bool _schemaExpectsText(Object? schema) {
   if (schema == String || schema == 'string') {
     return true;
@@ -1358,25 +1346,23 @@ bool _schemaExpectsText(Object? schema) {
   if (schema is! Map) {
     return false;
   }
-  final Object? typeValue = schema['type'];
-  if (typeValue == 'string') {
-    return true;
-  }
-  if (typeValue is List && typeValue.isNotEmpty) {
-    final Set<Object?> types = typeValue.toSet();
-    if (types.contains('string') &&
-        types.difference(const <Object?>{'string', 'null'}).isEmpty) {
-      return true;
-    }
+  final Set<String>? directTypes = _schemaTypeNames(schema);
+  if (directTypes != null) {
+    return directTypes.contains('string') &&
+        directTypes.difference(const <String>{'string', 'null'}).isEmpty;
   }
   final Object? options = schema['anyOf'] ?? schema['oneOf'];
   if (options is List && options.isNotEmpty) {
-    final Set<Object?> optionTypes = <Object?>{
-      for (final Object? option in options)
-        option is Map ? option['type'] : null,
-    };
+    final Set<String> optionTypes = <String>{};
+    for (final Object? option in options) {
+      final Set<String>? names = _schemaTypeNames(option);
+      if (names == null || names.isEmpty) {
+        return false;
+      }
+      optionTypes.addAll(names);
+    }
     return optionTypes.contains('string') &&
-        optionTypes.difference(const <Object?>{'string', 'null'}).isEmpty;
+        optionTypes.difference(const <String>{'string', 'null'}).isEmpty;
   }
   return false;
 }
@@ -1422,7 +1408,8 @@ Object? _validateWorkflowResumeResponse(Object? value, Object? schema) {
     }
     return value is String ? value : '$value';
   }
-  final Object? type = schema['type'];
+  final Object? rawType = schema['type'];
+  final String? type = rawType is String ? rawType : null;
   switch (type) {
     case 'integer':
       return _coerceWorkflowInt(value);
@@ -1931,7 +1918,8 @@ void _validateNodeValue(
   required String path,
   required List<String> errors,
 }) {
-  final Object? type = schema['type'];
+  final Object? rawType = schema['type'];
+  final String? type = rawType is String ? rawType : null;
   switch (type) {
     case 'object':
       if (value is! Map) {

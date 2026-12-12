@@ -6,6 +6,7 @@ import '../utils/platform_io/file_io.dart';
 
 import '../agents/common_configs.dart';
 import 'constants.dart';
+import 'efficiency_evaluators.dart';
 import 'eval_metrics.dart';
 import 'multi_run_aggregation_methods.dart';
 
@@ -790,12 +791,7 @@ EvalConfig getEvaluationCriteriaOrDefault(String? evalConfigFilePath) {
   return _defaultEvalConfig;
 }
 
-const List<String> _defaultEfficiencyMetrics = <String>[
-  PrebuiltMetricNames.toolCallCountV1,
-  PrebuiltMetricNames.inferenceCallCountV1,
-  PrebuiltMetricNames.tokenUsageV1,
-  PrebuiltMetricNames.invocationDurationV1,
-];
+const List<String> _defaultEfficiencyMetrics = defaultEfficiencyMetrics;
 
 /// Returns [evalMetrics] with the informational efficiency metrics added.
 List<EvalMetricSpec> appendDefaultEfficiencyMetrics(

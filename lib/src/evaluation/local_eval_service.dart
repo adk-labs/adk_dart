@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import '../agents/base_agent.dart';
 import '../apps/app.dart';
@@ -82,57 +83,107 @@ EvalCase _withoutPinnedSessionId(EvalCase evalCase) {
   );
 }
 
-void _addRubricsToInvocation(
-  Invocation invocation,
-  List<EvalJsonMap> rubricsToAdd,
-) {
-  final Set<String> existingIds = <String>{
-    for (final EvalJsonMap r in invocation.rubrics)
-      if ((r['rubric_id'] ?? r['rubricId']) != null)
-        '${r['rubric_id'] ?? r['rubricId']}',
-  };
-  for (final EvalJsonMap rubric in rubricsToAdd) {
+EvalJsonMap _copyRubricMap(EvalJsonMap source) {
+  return EvalJsonMap.from(
+    jsonDecode(jsonEncode(source)) as Map<String, Object?>,
+  );
+}
+
+bool _rubricMapsEqual(EvalJsonMap a, EvalJsonMap b) {
+  if (a.length != b.length) {
+    return false;
+  }
+  return jsonEncode(a) == jsonEncode(b);
+}
+
+List<Invocation> _prepareActualInvocationsWithRubrics({
+  required EvalCase? evalCase,
+  required List<Invocation>? expectedInvocations,
+  required List<Invocation> actualInvocations,
+}) {
+  final List<EvalJsonMap> caseRubrics = evalCase?.rubrics ?? const <EvalJsonMap>[];
+  final Set<String> caseRubricIds = <String>{};
+  for (final EvalJsonMap rubric in caseRubrics) {
     final String rubricId = '${rubric['rubric_id'] ?? rubric['rubricId'] ?? ''}';
-    if (rubricId.isNotEmpty && existingIds.contains(rubricId)) {
+    if (rubricId.isNotEmpty && !caseRubricIds.add(rubricId)) {
       throw ArgumentError("Rubric with rubric_id '$rubricId' already exists.");
     }
-    invocation.rubrics.add(rubric);
-    if (rubricId.isNotEmpty) {
-      existingIds.add(rubricId);
-    }
   }
-}
 
-void _copyEvalCaseRubricsToActualInvocations(
-  EvalCase? evalCase,
-  List<Invocation> actualInvocations,
-) {
-  if (evalCase == null || evalCase.rubrics.isEmpty) {
-    return;
-  }
-  for (final Invocation invocation in actualInvocations) {
-    _addRubricsToInvocation(invocation, evalCase.rubrics);
-  }
-}
+  final List<Invocation> prepared = <Invocation>[];
+  for (int i = 0; i < actualInvocations.length; i += 1) {
+    final Invocation actual = actualInvocations[i];
+    final Invocation? expected =
+        expectedInvocations != null && i < expectedInvocations.length
+        ? expectedInvocations[i]
+        : null;
+    final List<EvalJsonMap> turnRubrics =
+        expected?.rubrics ?? const <EvalJsonMap>[];
 
-void _copyInvocationRubricsToActualInvocations(
-  List<Invocation>? expectedInvocations,
-  List<Invocation> actualInvocations,
-) {
-  if (expectedInvocations == null) {
-    return;
-  }
-  final int count = actualInvocations.length < expectedInvocations.length
-      ? actualInvocations.length
-      : expectedInvocations.length;
-  for (int i = 0; i < count; i += 1) {
-    if (expectedInvocations[i].rubrics.isNotEmpty) {
-      _addRubricsToInvocation(
-        actualInvocations[i],
-        expectedInvocations[i].rubrics,
-      );
+    final List<EvalJsonMap> evalRubrics = <EvalJsonMap>[...caseRubrics];
+    final Set<String> seenEvalIds = Set<String>.from(caseRubricIds);
+    for (final EvalJsonMap rubric in turnRubrics) {
+      final String rubricId =
+          '${rubric['rubric_id'] ?? rubric['rubricId'] ?? ''}';
+      if (rubricId.isNotEmpty && !seenEvalIds.add(rubricId)) {
+        throw ArgumentError(
+          "Rubric with rubric_id '$rubricId' already exists.",
+        );
+      }
+      evalRubrics.add(rubric);
     }
+
+    final Map<String, EvalJsonMap> existingById = <String, EvalJsonMap>{};
+    final List<EvalJsonMap> mergedRubrics = <EvalJsonMap>[];
+    for (final EvalJsonMap rubric in actual.rubrics) {
+      final String rubricId =
+          '${rubric['rubric_id'] ?? rubric['rubricId'] ?? ''}';
+      if (rubricId.isNotEmpty) {
+        if (existingById.containsKey(rubricId)) {
+          throw ArgumentError(
+            "Rubric with rubric_id '$rubricId' already exists.",
+          );
+        }
+        existingById[rubricId] = rubric;
+      }
+      mergedRubrics.add(_copyRubricMap(rubric));
+    }
+
+    for (final EvalJsonMap rubric in evalRubrics) {
+      final String rubricId =
+          '${rubric['rubric_id'] ?? rubric['rubricId'] ?? ''}';
+      if (rubricId.isEmpty) {
+        mergedRubrics.add(_copyRubricMap(rubric));
+        continue;
+      }
+      final EvalJsonMap? existing = existingById[rubricId];
+      if (existing == null) {
+        final EvalJsonMap copy = _copyRubricMap(rubric);
+        existingById[rubricId] = copy;
+        mergedRubrics.add(copy);
+      } else if (!_rubricMapsEqual(existing, rubric)) {
+        throw ArgumentError(
+          "Rubric with rubric_id '$rubricId' already exists.",
+        );
+      }
+    }
+
+    prepared.add(
+      Invocation(
+        invocationId: actual.invocationId,
+        userContent: actual.userContent,
+        finalResponse: actual.finalResponse,
+        intermediateData: actual.intermediateData,
+        creationTimestamp: actual.creationTimestamp,
+        rubrics: mergedRubrics,
+        duration: actual.duration,
+        modelDuration: actual.modelDuration,
+        toolDuration: actual.toolDuration,
+        appDetails: actual.appDetails,
+      ),
+    );
   }
+  return prepared;
 }
 
 /// Local evaluation service that runs eval cases with an in-memory runner.
@@ -558,10 +609,17 @@ class LocalEvalService extends BaseEvalService {
         );
       }
 
-      for (int idx = 0; idx < actualInvocations.length; idx += 1) {
+      final List<Invocation> scoringInvocations =
+          _prepareActualInvocationsWithRubrics(
+            evalCase: evalCase,
+            expectedInvocations: expectedInvocations,
+            actualInvocations: actualInvocations,
+          );
+
+      for (int idx = 0; idx < scoringInvocations.length; idx += 1) {
         evalMetricResultPerInvocation.add(
           EvalMetricResultPerInvocation(
-            actualInvocation: actualInvocations[idx],
+            actualInvocation: scoringInvocations[idx],
             expectedInvocation:
                 expectedInvocations != null && idx < expectedInvocations.length
                 ? expectedInvocations[idx]
@@ -571,12 +629,6 @@ class LocalEvalService extends BaseEvalService {
         );
       }
 
-      _copyEvalCaseRubricsToActualInvocations(evalCase, actualInvocations);
-      _copyInvocationRubricsToActualInvocations(
-        expectedInvocations,
-        actualInvocations,
-      );
-
       for (final EvalMetricSpec spec
           in request.evaluateConfig.evalMetricSpecs) {
         EvaluationResult evaluationResult;
@@ -584,7 +636,7 @@ class LocalEvalService extends BaseEvalService {
           evaluationResult = await _runWithEvalClientLabel(
             () => _evaluateMetric(
               evalMetric: spec,
-              actualInvocations: actualInvocations,
+              actualInvocations: scoringInvocations,
               expectedInvocations: expectedInvocations,
               conversationScenario: evalCase?.conversationScenario,
             ),
