@@ -98,14 +98,89 @@ abstract class GeminiRestTransport {
 
 /// HTTP implementation of [GeminiRestTransport].
 class GeminiRestHttpTransport implements GeminiRestTransport {
+  /// Default timeout for non-streaming requests and establishing stream headers.
+  static const Duration defaultRequestTimeout = Duration(seconds: 120);
+
   /// Creates an HTTP transport with an optional injected [httpClient].
-  GeminiRestHttpTransport({http.Client? httpClient})
-    : _httpClient = httpClient ?? http.Client();
+  GeminiRestHttpTransport({
+    http.Client? httpClient,
+    this.requestTimeout = defaultRequestTimeout,
+    this.streamIdleTimeout = defaultRequestTimeout,
+  }) : _httpClient = httpClient ?? http.Client();
 
   /// Default Gemini API base URL.
   static const String defaultBaseUrl =
       'https://generativelanguage.googleapis.com';
   final http.Client _httpClient;
+
+  /// Optional timeout for non-streaming requests and stream response headers.
+  final Duration? requestTimeout;
+
+  /// Optional idle timeout between SSE stream chunks.
+  final Duration? streamIdleTimeout;
+
+  Duration? _effectiveTimeout(Duration? value) =>
+      value != null && value > Duration.zero ? value : null;
+
+  Stream<T> _streamWithIdleTimeout<T>(Stream<T> source, Duration timeout) {
+    final StreamController<T> controller = StreamController<T>();
+    StreamSubscription<T>? sub;
+    Timer? timer;
+
+    void resetTimer() {
+      timer?.cancel();
+      timer = Timer(timeout, () {
+        if (!controller.isClosed) {
+          controller.addError(
+            TimeoutException(
+              'Gemini SSE stream idle timeout after ${timeout.inMilliseconds}ms',
+              timeout,
+            ),
+          );
+          unawaited(controller.close());
+        }
+        final StreamSubscription<T>? currentSub = sub;
+        if (currentSub != null) {
+          unawaited(currentSub.cancel());
+        }
+      });
+    }
+
+    controller.onListen = () {
+      resetTimer();
+      sub = source.listen(
+        (T event) {
+          if (!controller.isClosed) {
+            resetTimer();
+            controller.add(event);
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          timer?.cancel();
+          if (!controller.isClosed) {
+            controller.addError(error, stackTrace);
+          }
+        },
+        onDone: () {
+          timer?.cancel();
+          if (!controller.isClosed) {
+            unawaited(controller.close());
+          }
+        },
+        cancelOnError: false,
+      );
+    };
+
+    controller.onCancel = () {
+      timer?.cancel();
+      final StreamSubscription<T>? currentSub = sub;
+      if (currentSub != null) {
+        unawaited(currentSub.cancel());
+      }
+    };
+
+    return controller.stream;
+  }
 
   /// Sends a non-streaming Gemini generation request.
   @override
@@ -196,12 +271,16 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
     final Uri base = Uri.parse(normalizedBase);
     final Uri uri = base.resolve('$apiVersion/interactions/$interactionId');
     final _ResolvedRetryConfig resolved = _resolveRetryConfig(retryOptions);
+    final Duration? reqTimeout = _effectiveTimeout(requestTimeout);
     for (int attempt = 1; attempt <= resolved.attempts; attempt += 1) {
       try {
-        final http.Response response = await _httpClient.get(
+        final Future<http.Response> pendingGet = _httpClient.get(
           uri,
           headers: _buildHeaders(apiKey: apiKey, headers: headers),
         );
+        final http.Response response = reqTimeout != null
+            ? await pendingGet.timeout(reqTimeout)
+            : await pendingGet;
         if (response.statusCode >= 400) {
           final GeminiRestApiException exception = GeminiRestApiException(
             response.statusCode,
@@ -342,13 +421,17 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
     required HttpRetryOptions? retryOptions,
   }) async {
     final _ResolvedRetryConfig resolved = _resolveRetryConfig(retryOptions);
+    final Duration? reqTimeout = _effectiveTimeout(requestTimeout);
     for (int attempt = 1; attempt <= resolved.attempts; attempt += 1) {
       try {
-        final http.Response response = await _httpClient.post(
+        final Future<http.Response> pendingPost = _httpClient.post(
           uri,
           headers: _buildHeaders(apiKey: apiKey, headers: headers),
           body: jsonEncode(payload),
         );
+        final http.Response response = reqTimeout != null
+            ? await pendingPost.timeout(reqTimeout)
+            : await pendingPost;
         if (response.statusCode >= 400) {
           final GeminiRestApiException exception = GeminiRestApiException(
             response.statusCode,
@@ -392,6 +475,8 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
     required bool includeEventName,
   }) async* {
     final _ResolvedRetryConfig resolved = _resolveRetryConfig(retryOptions);
+    final Duration? reqTimeout = _effectiveTimeout(requestTimeout);
+    final Duration? idleTimeout = _effectiveTimeout(streamIdleTimeout);
     for (int attempt = 1; attempt <= resolved.attempts; attempt += 1) {
       bool emittedChunks = false;
       try {
@@ -405,9 +490,17 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
           )
           ..body = jsonEncode(payload);
 
-        final http.StreamedResponse response = await _httpClient.send(request);
+        final Future<http.StreamedResponse> pendingSend = _httpClient.send(
+          request,
+        );
+        final http.StreamedResponse response = reqTimeout != null
+            ? await pendingSend.timeout(reqTimeout)
+            : await pendingSend;
         if (response.statusCode >= 400) {
-          final String body = await _readStreamedBody(response);
+          final Future<String> pendingBody = _readStreamedBody(response);
+          final String body = reqTimeout != null
+              ? await pendingBody.timeout(reqTimeout)
+              : await pendingBody;
           final GeminiRestApiException exception = GeminiRestApiException(
             response.statusCode,
             _extractErrorMessage(body),
@@ -431,9 +524,12 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
         bool sawRecognizedSseField = false;
         bool sawUnexpectedContent = false;
         bool isFirstLine = true;
-        final Stream<String> lines = response.stream
+        final Stream<String> rawLines = response.stream
             .transform(utf8.decoder)
             .transform(const LineSplitter());
+        final Stream<String> lines = idleTimeout != null
+            ? _streamWithIdleTimeout(rawLines, idleTimeout)
+            : rawLines;
 
         await for (final String rawLine in lines) {
           String line = rawLine;

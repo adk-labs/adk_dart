@@ -110,6 +110,8 @@ class Gemini extends BaseLlm {
     this.liveWebSocketConnector,
     this.enableLiveWebSocket = true,
     this.restTransport,
+    this.requestTimeout,
+    this.streamIdleTimeout,
     GeminiGenerateHook? generateHook,
   }) : _generateHook = generateHook;
 
@@ -163,10 +165,24 @@ class Gemini extends BaseLlm {
 
   /// Optional REST transport override.
   final GeminiRestTransport? restTransport;
+
+  /// Optional timeout for non-streaming REST requests and stream response headers.
+  final Duration? requestTimeout;
+
+  /// Optional idle timeout between SSE stream chunks.
+  final Duration? streamIdleTimeout;
+
   final GeminiGenerateHook? _generateHook;
 
   late final GeminiRestTransport _defaultRestTransport =
-      GeminiRestHttpTransport();
+      GeminiRestHttpTransport(
+        requestTimeout:
+            requestTimeout ?? GeminiRestHttpTransport.defaultRequestTimeout,
+        streamIdleTimeout:
+            streamIdleTimeout ??
+            requestTimeout ??
+            GeminiRestHttpTransport.defaultRequestTimeout,
+      );
 
   GeminiRestTransport get _resolvedRestTransport =>
       restTransport ?? _defaultRestTransport;
@@ -194,6 +210,8 @@ class Gemini extends BaseLlm {
       liveWebSocketConnector: liveWebSocketConnector,
       enableLiveWebSocket: enableLiveWebSocket,
       restTransport: restTransport,
+      requestTimeout: requestTimeout,
+      streamIdleTimeout: streamIdleTimeout,
       generateHook: _generateHook,
     );
   }

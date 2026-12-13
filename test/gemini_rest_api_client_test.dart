@@ -477,6 +477,133 @@ void main() {
       expect(events, hasLength(1));
       expect(events.single['eventType'], 'content.delta');
     });
+
+    test(
+      'generateContent throws TimeoutException promptly when send stalls',
+      () async {
+        final _HangingClient client = _HangingClient();
+        final GeminiRestHttpTransport transport = GeminiRestHttpTransport(
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 50),
+        );
+
+        final Stopwatch sw = Stopwatch()..start();
+        await expectLater(
+          transport.generateContent(
+            model: 'gemini-2.5-flash',
+            apiKey: 'test-key',
+            payload: <String, Object?>{
+              'contents': <Object?>[
+                <String, Object?>{
+                  'parts': <Object?>[
+                    <String, Object?>{'text': 'hello'},
+                  ],
+                },
+              ],
+            },
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        sw.stop();
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      },
+    );
+
+    test(
+      'streamGenerateContent throws TimeoutException promptly when send stalls',
+      () async {
+        final _HangingClient client = _HangingClient();
+        final GeminiRestHttpTransport transport = GeminiRestHttpTransport(
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 50),
+          streamIdleTimeout: const Duration(milliseconds: 50),
+        );
+
+        final Stopwatch sw = Stopwatch()..start();
+        await expectLater(
+          transport
+              .streamGenerateContent(
+                model: 'gemini-2.5-flash',
+                apiKey: 'test-key',
+                payload: <String, Object?>{
+                  'contents': <Object?>[
+                    <String, Object?>{
+                      'parts': <Object?>[
+                        <String, Object?>{'text': 'hello'},
+                      ],
+                    },
+                  ],
+                },
+              )
+              .toList(),
+          throwsA(isA<TimeoutException>()),
+        );
+        sw.stop();
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      },
+    );
+
+    test(
+      'streamGenerateContent throws TimeoutException promptly when SSE stream stalls mid-response',
+      () async {
+        final StreamController<List<int>> sseController =
+            StreamController<List<int>>();
+        addTearDown(() async {
+          if (!sseController.isClosed) {
+            await sseController.close();
+          }
+        });
+        final _SequencedClient client = _SequencedClient(
+          responses: <http.StreamedResponse>[
+            http.StreamedResponse(
+              sseController.stream,
+              200,
+              headers: <String, String>{'content-type': 'text/event-stream'},
+            ),
+          ],
+        );
+        final GeminiRestHttpTransport transport = GeminiRestHttpTransport(
+          httpClient: client,
+          requestTimeout: const Duration(milliseconds: 200),
+          streamIdleTimeout: const Duration(milliseconds: 50),
+        );
+
+        sseController.add(
+          utf8.encode(
+            'data: {"candidates":[{"content":{"parts":[{"text":"part1"}]}}]}\n\n',
+          ),
+        );
+
+        final List<Map<String, Object?>> received = <Map<String, Object?>>[];
+        final Stopwatch sw = Stopwatch()..start();
+        Object? caughtError;
+        try {
+          await for (final Map<String, Object?> chunk
+              in transport.streamGenerateContent(
+                model: 'gemini-2.5-flash',
+                apiKey: 'test-key',
+                payload: <String, Object?>{
+                  'contents': <Object?>[
+                    <String, Object?>{
+                      'parts': <Object?>[
+                        <String, Object?>{'text': 'hello'},
+                      ],
+                    },
+                  ],
+                },
+              )) {
+            received.add(chunk);
+          }
+        } catch (error) {
+          caughtError = error;
+        }
+        sw.stop();
+
+        expect(received, hasLength(1));
+        expect(caughtError, isA<TimeoutException>());
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      },
+    );
   });
 }
 
@@ -534,5 +661,12 @@ class _SequencedClient extends http.BaseClient {
       throw StateError('No queued response for request #$requestCount.');
     }
     return _responses.removeFirst();
+  }
+}
+
+class _HangingClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    return Completer<http.StreamedResponse>().future;
   }
 }
