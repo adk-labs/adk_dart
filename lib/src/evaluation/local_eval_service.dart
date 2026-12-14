@@ -77,6 +77,7 @@ EvalCase _withoutPinnedSessionId(EvalCase evalCase) {
       userId: sessionInput.userId,
       state: sessionInput.state,
       sessionId: null,
+      events: sessionInput.events,
     ),
     creationTimestamp: evalCase.creationTimestamp,
     rubrics: evalCase.rubrics,

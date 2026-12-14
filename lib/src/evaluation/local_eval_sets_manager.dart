@@ -56,11 +56,7 @@ EvalSet convertEvalSetToModernSchema(
 
     SessionInput? sessionInput;
     if (initialSession.isNotEmpty) {
-      sessionInput = SessionInput(
-        appName: (initialSession['app_name'] ?? '') as String,
-        userId: (initialSession['user_id'] ?? '') as String,
-        state: _castJsonMap(initialSession['state']),
-      );
+      sessionInput = SessionInput.fromJson(initialSession);
     }
 
     evalCases.add(

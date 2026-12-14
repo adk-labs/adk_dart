@@ -1,6 +1,8 @@
 /// Evaluation case and invocation data models.
 library;
 
+import '../events/event.dart';
+import '../sessions/schemas/v1.dart';
 import '../utils/function_call_names.dart';
 import 'app_details.dart';
 import 'common.dart';
@@ -321,6 +323,7 @@ class SessionInput {
     required this.userId,
     EvalJsonMap? state,
     this.sessionId,
+    this.events,
   }) : state = state ?? <String, Object?>{};
 
   /// App name for session creation.
@@ -335,8 +338,28 @@ class SessionInput {
   /// Optional pinned session ID for single-run evaluation.
   final String? sessionId;
 
+  /// Optional pre-populated events to initialize the session with.
+  ///
+  /// Events are marked as restored (stripping any ADK-internal metadata) and
+  /// appended through `sessionService.appendEvent` after the session is
+  /// created, so `partial` events are dropped and each `stateDelta` is applied.
+  /// Events are ignored when a pinned `sessionId` names an existing session.
+  final List<Event>? events;
+
   /// Creates session input from JSON.
   factory SessionInput.fromJson(EvalJsonMap json) {
+    final Object? rawEvents = json['events'];
+    List<Event>? parsedEvents;
+    if (rawEvents is List) {
+      parsedEvents = <Event>[];
+      for (final Object? item in rawEvents) {
+        if (item is Event) {
+          parsedEvents.add(item.copyWith());
+        } else if (item is Map) {
+          parsedEvents.add(decodeEventData(asEvalJson(item)));
+        }
+      }
+    }
     return SessionInput(
       appName:
           asNullableString(json['appName']) ??
@@ -350,6 +373,7 @@ class SessionInput {
       sessionId:
           asNullableString(json['sessionId']) ??
           asNullableString(json['session_id']),
+      events: parsedEvents,
     );
   }
 
@@ -360,6 +384,8 @@ class SessionInput {
       'user_id': userId,
       'state': state,
       if (sessionId != null) 'session_id': sessionId,
+      if (events != null)
+        'events': events!.map(encodeEventData).toList(growable: false),
     };
   }
 }

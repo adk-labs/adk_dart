@@ -13,6 +13,7 @@ import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
 import '../artifacts/in_memory_artifact_service.dart';
 import '../events/event.dart';
+import '../events/internal_metadata.dart';
 import '../events/rewind_events.dart';
 import '../memory/base_memory_service.dart';
 import '../models/llm_request.dart';
@@ -278,12 +279,21 @@ class EvaluationGenerator {
         sessionId: effectiveSessionId,
       );
       if (existing == null) {
-        await resolvedSessionService.createSession(
+        final created = await resolvedSessionService.createSession(
           appName: runner.appName,
           userId: resolvedUserId,
           sessionId: effectiveSessionId,
           state: initialSession?.state,
         );
+        final List<Event>? seedEvents = initialSession?.events;
+        if (seedEvents != null && seedEvents.isNotEmpty) {
+          for (final Event event in seedEvents) {
+            await resolvedSessionService.appendEvent(
+              session: created,
+              event: markRestored(event.copyWith()),
+            );
+          }
+        }
       }
 
       final List<Event> allEvents = <Event>[];
@@ -409,12 +419,21 @@ class EvaluationGenerator {
         sessionId: effectiveSessionId,
       );
       if (existing == null) {
-        await resolvedSessionService.createSession(
+        final created = await resolvedSessionService.createSession(
           appName: runner.appName,
           userId: resolvedUserId,
           sessionId: effectiveSessionId,
           state: initialSession?.state,
         );
+        final List<Event>? seedEvents = initialSession?.events;
+        if (seedEvents != null && seedEvents.isNotEmpty) {
+          for (final Event event in seedEvents) {
+            await resolvedSessionService.appendEvent(
+              session: created,
+              event: markRestored(event.copyWith()),
+            );
+          }
+        }
       }
 
       final List<Event> allEvents = <Event>[];
