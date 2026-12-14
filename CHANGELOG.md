@@ -1,3 +1,18 @@
+## 2026.12.14
+
+- **Upstream sync baseline (2026-12-14)**:
+  - Ported upstream `adk-python` commits `5b3096eb3..9101195ae` (`adkVersion` remains `'2.16.1'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.14` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.14`.
+- **Evaluation (`9101195ae`)**:
+  - Added optional `SessionInput.events` to seed prior conversation turns directly into newly created evaluation sessions (deep-copied, marked restored via `markRestored`, dropped if `partial`, state deltas applied via `appendEvent`, and skipped when a pinned `sessionId` reuses an existing session).
+  - Forwarded `initial_session.events` in `convertEvalSetToModernSchema` (`local_eval_sets_manager.dart`) and preserved `events` in `LocalEvalService` `_withoutPinnedSessionId`.
+- **Models & Transport (`ca937f769`, `9b74f855`)**:
+  - Added `FunctionCallingConfigMode.validated` and refactored `ApigeeLlm.buildChatCompletionsPayload` (`_buildToolChoice`) to map `allowedFunctionNames` and `VALIDATED` (single-name `ANY` -> named function `tool_choice`, multi-name/restricted `AUTO`/`VALIDATED` -> `allowed_tools`, ordered deduplication, undeclared-name `ArgumentError` validation, and prompt-cache-safe `tools` preservation).
+  - Added request and SSE idle timeouts to `GeminiRestHttpTransport`.
+- **Session & Memory Audit Hardening (`d3aea819..a2f8276d`)**:
+  - Hardened `InMemorySessionService`, `SqliteSessionService`, `NetworkDatabaseSessionService`, `DatabaseSessionService`, `VertexAiSessionService`, `MongoDbSessionService`, `FirestoreSessionService`, and `RedisSessionService` (`prepareTables`, `close`, growable collections, full `Event`/`Part` field round-trips, MongoDB JSON state buckets and `AlreadyExistsError` pre-checks, Vertex 400 `raw_event` fallback retry, microsecond timestamps, and `redactDbUrl`).
+  - Hardened `InMemoryMemoryService`, `SqliteMemoryService`, `VertexAiMemoryBankService`, `VertexAiRagMemoryService`, `MongoDbMemoryService`, and `FirestoreMemoryService` (`unorm.nfc` normalization, LIKE matched-token ranking, FTS rebuild on enable, read-only guards, `ingestEvents` default path, pre-retrieval `ragFileIds` scoping, `$unset expire_at`, deterministic SHA-256 fallback IDs, strong `BaseMemoryService?` typing, `loadMemory` top-level helper, `PreloadMemoryTool` alignment, and complete barrel exports).
+
 ## 2026.12.12
 
 - **Upstream sync baseline (2026-12-12)**:
