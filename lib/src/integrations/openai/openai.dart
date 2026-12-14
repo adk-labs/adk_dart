@@ -269,6 +269,7 @@ String? toolChoice(GenerateContentConfig? config) {
     case FunctionCallingConfigMode.none:
       return 'none';
     case FunctionCallingConfigMode.auto:
+    case FunctionCallingConfigMode.validated:
       return 'auto';
     case FunctionCallingConfigMode.modeUnspecified:
       return null;

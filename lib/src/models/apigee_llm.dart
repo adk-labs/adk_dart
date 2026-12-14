@@ -1064,21 +1064,138 @@ class ApigeeLlm extends Gemini {
     }
 
     final List<Map<String, Object?>> tools = _mapTools(request.config);
+    final Set<String> declaredToolNames = <String>{
+      for (final Map<String, Object?> tool in tools)
+        if (tool['function'] is Map &&
+            '${(tool['function'] as Map)['name'] ?? ''}'.isNotEmpty)
+          '${(tool['function'] as Map)['name']}',
+    };
     if (tools.isNotEmpty) {
       payload['tools'] = tools;
-      final LlmToolConfig? toolConfig = request.config.toolConfig;
-      final FunctionCallingConfigMode? mode =
-          toolConfig?.functionCallingConfig?.mode;
-      if (mode == FunctionCallingConfigMode.any) {
-        payload['tool_choice'] = 'required';
-      } else if (mode == FunctionCallingConfigMode.none) {
-        payload['tool_choice'] = 'none';
-      } else if (mode == FunctionCallingConfigMode.auto) {
-        payload['tool_choice'] = 'auto';
+    }
+    final FunctionCallingConfig? functionCallingConfig =
+        request.config.toolConfig?.functionCallingConfig;
+    if (functionCallingConfig != null) {
+      final Object? toolChoice = _buildToolChoice(
+        functionCallingConfig,
+        declaredToolNames,
+        hasTools: tools.isNotEmpty,
+      );
+      if (toolChoice != null) {
+        payload['tool_choice'] = toolChoice;
       }
     }
 
     return payload;
+  }
+
+  static Object? _buildToolChoice(
+    FunctionCallingConfig functionCallingConfig,
+    Set<String> declaredToolNames, {
+    bool hasTools = true,
+  }) {
+    final FunctionCallingConfigMode mode = functionCallingConfig.mode;
+    final List<String> allowedNames = <String>[];
+    final Set<String> seenNames = <String>{};
+    for (final String name in functionCallingConfig.allowedFunctionNames) {
+      if (seenNames.add(name)) {
+        allowedNames.add(name);
+      }
+    }
+
+    if (mode == FunctionCallingConfigMode.none) {
+      if (allowedNames.isNotEmpty) {
+        developer.log(
+          'Ignoring allowed_function_names when FunctionCallingConfigMode is NONE.',
+          name: 'adk_dart.models.apigee_llm',
+          level: 900,
+        );
+      }
+      return hasTools ? 'none' : null;
+    }
+
+    if (mode != FunctionCallingConfigMode.any &&
+        mode != FunctionCallingConfigMode.auto &&
+        mode != FunctionCallingConfigMode.validated) {
+      if (allowedNames.isNotEmpty) {
+        developer.log(
+          'Ignoring allowed_function_names when FunctionCallingConfigMode is $mode.',
+          name: 'adk_dart.models.apigee_llm',
+          level: 900,
+        );
+      }
+      return null;
+    }
+
+    if (allowedNames.isNotEmpty) {
+      final List<String> unknown = allowedNames
+          .where((String name) => !declaredToolNames.contains(name))
+          .toList(growable: false);
+      if (unknown.isNotEmpty) {
+        final String unknownList = unknown
+            .map((String name) => "'$name'")
+            .join(', ');
+        throw ArgumentError(
+          'allowed_function_names contains undeclared function(s): $unknownList',
+        );
+      }
+    }
+
+    if (!hasTools) {
+      if (mode == FunctionCallingConfigMode.any) {
+        developer.log(
+          'Ignoring FunctionCallingConfigMode.ANY when no function declarations are provided.',
+          name: 'adk_dart.models.apigee_llm',
+          level: 900,
+        );
+      }
+      return null;
+    }
+
+    if (mode == FunctionCallingConfigMode.any) {
+      if (allowedNames.isEmpty) {
+        return 'required';
+      }
+      if (allowedNames.length == 1) {
+        return <String, Object?>{
+          'type': 'function',
+          'function': <String, Object?>{'name': allowedNames.first},
+        };
+      }
+      return <String, Object?>{
+        'type': 'allowed_tools',
+        'allowed_tools': <String, Object?>{
+          'mode': 'required',
+          'tools': allowedNames
+              .map(
+                (String name) => <String, Object?>{
+                  'type': 'function',
+                  'function': <String, Object?>{'name': name},
+                },
+              )
+              .toList(growable: false),
+        },
+      };
+    }
+
+    // mode is AUTO or VALIDATED.
+    if (allowedNames.isEmpty) {
+      return 'auto';
+    }
+    return <String, Object?>{
+      'type': 'allowed_tools',
+      'allowed_tools': <String, Object?>{
+        'mode': 'auto',
+        'tools': allowedNames
+            .map(
+              (String name) => <String, Object?>{
+                'type': 'function',
+                'function': <String, Object?>{'name': name},
+              },
+            )
+            .toList(growable: false),
+      },
+    };
   }
 
   /// Parses an Apigee chat-completions response into [LlmResponse].

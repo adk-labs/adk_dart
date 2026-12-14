@@ -390,6 +390,7 @@ class LiteLlm extends BaseLlm {
         case FunctionCallingConfigMode.none:
           payload['tool_choice'] = 'none';
         case FunctionCallingConfigMode.auto:
+        case FunctionCallingConfigMode.validated:
         case FunctionCallingConfigMode.modeUnspecified:
           break;
       }

@@ -213,4 +213,181 @@ void main() {
       );
     });
   });
+
+  group('ApigeeLlm allowedFunctionNames and VALIDATED parity (ca937f769)', () {
+    List<ToolDeclaration> sampleTools() => <ToolDeclaration>[
+      ToolDeclaration(
+        functionDeclarations: <FunctionDeclaration>[
+          FunctionDeclaration(name: 'alpha', description: 'Alpha tool'),
+          FunctionDeclaration(name: 'beta', description: 'Beta tool'),
+          FunctionDeclaration(name: 'gamma', description: 'Gamma tool'),
+        ],
+      ),
+    ];
+
+    LlmRequest buildRequest({
+      required FunctionCallingConfigMode mode,
+      List<String>? allowedFunctionNames,
+      bool includeTools = true,
+    }) {
+      return LlmRequest(
+        model: 'apigee/gemini-2.5-flash',
+        contents: <Content>[Content.userText('run tool')],
+        config: GenerateContentConfig(
+          tools: includeTools ? sampleTools() : null,
+          toolConfig: LlmToolConfig(
+            functionCallingConfig: FunctionCallingConfig(
+              mode: mode,
+              allowedFunctionNames: allowedFunctionNames,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Map<String, Object?> buildPayload(LlmRequest req, {bool stream = false}) =>
+        ApigeeLlm.buildChatCompletionsPayload(req, stream: stream);
+
+    test('maps ANY mode with 0, 1, and multiple deduplicated allowed names while preserving tools', () {
+      final Map<String, Object?> anyAll = buildPayload(
+        buildRequest(mode: FunctionCallingConfigMode.any),
+      );
+      expect(anyAll['tool_choice'], 'required');
+      expect((anyAll['tools'] as List), hasLength(3));
+
+      final Map<String, Object?> anySingle = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.any,
+          allowedFunctionNames: <String>['beta', 'beta'],
+        ),
+      );
+      expect(anySingle['tool_choice'], <String, Object?>{
+        'type': 'function',
+        'function': <String, Object?>{'name': 'beta'},
+      });
+      expect((anySingle['tools'] as List), hasLength(3));
+
+      final Map<String, Object?> anyMulti = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.any,
+          allowedFunctionNames: <String>['alpha', 'gamma', 'alpha'],
+        ),
+        stream: true,
+      );
+      expect(anyMulti['tool_choice'], <String, Object?>{
+        'type': 'allowed_tools',
+        'allowed_tools': <String, Object?>{
+          'mode': 'required',
+          'tools': <Map<String, Object?>>[
+            <String, Object?>{
+              'type': 'function',
+              'function': <String, Object?>{'name': 'alpha'},
+            },
+            <String, Object?>{
+              'type': 'function',
+              'function': <String, Object?>{'name': 'gamma'},
+            },
+          ],
+        },
+      });
+      expect((anyMulti['tools'] as List), hasLength(3));
+    });
+
+    test('maps AUTO and VALIDATED modes and NONE/modeUnspecified edge cases', () {
+      for (final FunctionCallingConfigMode mode in <FunctionCallingConfigMode>[
+        FunctionCallingConfigMode.auto,
+        FunctionCallingConfigMode.validated,
+      ]) {
+        final Map<String, Object?> unfiltered = buildPayload(
+          buildRequest(mode: mode),
+        );
+        expect(unfiltered['tool_choice'], 'auto');
+
+        final Map<String, Object?> restricted = buildPayload(
+          buildRequest(
+            mode: mode,
+            allowedFunctionNames: <String>['alpha'],
+          ),
+        );
+        expect(restricted['tool_choice'], <String, Object?>{
+          'type': 'allowed_tools',
+          'allowed_tools': <String, Object?>{
+            'mode': 'auto',
+            'tools': <Map<String, Object?>>[
+              <String, Object?>{
+                'type': 'function',
+                'function': <String, Object?>{'name': 'alpha'},
+              },
+            ],
+          },
+        });
+      }
+
+      final Map<String, Object?> noneWithTools = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.none,
+          allowedFunctionNames: <String>['undeclared_ignored'],
+        ),
+      );
+      expect(noneWithTools['tool_choice'], 'none');
+
+      final Map<String, Object?> noneWithoutTools = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.none,
+          includeTools: false,
+        ),
+      );
+      expect(noneWithoutTools.containsKey('tool_choice'), isFalse);
+
+      final Map<String, Object?> unspecified = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.modeUnspecified,
+          allowedFunctionNames: <String>['alpha'],
+        ),
+      );
+      expect(unspecified.containsKey('tool_choice'), isFalse);
+    });
+
+    test('throws ArgumentError on undeclared allowedFunctionNames and omits tool_choice when ANY has no tools', () {
+      expect(
+        () => buildPayload(
+          buildRequest(
+            mode: FunctionCallingConfigMode.any,
+            allowedFunctionNames: <String>['missing_fn'],
+          ),
+        ),
+        throwsArgumentError,
+      );
+
+      expect(
+        () => buildPayload(
+          buildRequest(
+            mode: FunctionCallingConfigMode.validated,
+            allowedFunctionNames: <String>['missing_fn'],
+            includeTools: false,
+          ),
+        ),
+        throwsArgumentError,
+      );
+
+      final Map<String, Object?> anyNoTools = buildPayload(
+        buildRequest(
+          mode: FunctionCallingConfigMode.any,
+          includeTools: false,
+        ),
+      );
+      expect(anyNoTools.containsKey('tool_choice'), isFalse);
+    });
+
+    test('serializes FunctionCallingConfigMode.validated in GenerateContentBody', () {
+      final Map<String, dynamic> body = toGenerateContentBody(
+        buildRequest(mode: FunctionCallingConfigMode.validated),
+      );
+      final Map<String, dynamic> toolConfig =
+          body['toolConfig'] as Map<String, dynamic>;
+      final Map<String, dynamic> fcc =
+          toolConfig['functionCallingConfig'] as Map<String, dynamic>;
+      expect(fcc['mode'], 'VALIDATED');
+    });
+  });
 }

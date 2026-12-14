@@ -530,6 +530,7 @@ Map<String, dynamic> _serializeToolConfig(LlmToolConfig toolConfig) {
           FunctionCallingConfigMode.auto => 'AUTO',
           FunctionCallingConfigMode.any => 'ANY',
           FunctionCallingConfigMode.none => 'NONE',
+          FunctionCallingConfigMode.validated => 'VALIDATED',
           FunctionCallingConfigMode.modeUnspecified => 'MODE_UNSPECIFIED',
         },
       if (fcc.allowedFunctionNames.isNotEmpty)

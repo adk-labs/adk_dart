@@ -675,6 +675,8 @@ FunctionCallingConfigMode _asFunctionCallingMode(
         return FunctionCallingConfigMode.any;
       case 'NONE':
         return FunctionCallingConfigMode.none;
+      case 'VALIDATED':
+        return FunctionCallingConfigMode.validated;
       case 'MODE_UNSPECIFIED':
       case 'MODEUNSPECIFIED':
         return FunctionCallingConfigMode.modeUnspecified;

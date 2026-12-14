@@ -381,6 +381,7 @@ Map<String, Object?> _buildToolChoice(
       }
       return <String, Object?>{'type': 'any'};
     case FunctionCallingConfigMode.auto:
+    case FunctionCallingConfigMode.validated:
     case FunctionCallingConfigMode.modeUnspecified:
       if (allowed.isNotEmpty) {
         throw ArgumentError(

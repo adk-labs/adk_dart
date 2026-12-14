@@ -295,6 +295,9 @@ enum FunctionCallingConfigMode {
 
   /// Disables function calling for the request.
   none,
+
+  /// Validates tool calls strictly against declared schemas and allowed functions.
+  validated,
 }
 
 /// Function-calling configuration attached to tool settings.
