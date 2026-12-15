@@ -74,42 +74,83 @@ CREATE INDEX IF NOT EXISTS idx_events_app_user_session_ts_id
 ON events (app_name, user_id, session_id, timestamp DESC, id DESC);
 ''';
 
-const String _mysqlCreateAppStatesTable = '''
+const Set<String> _mysqlValidCollations = <String>{
+  'utf8mb4_nopad_bin',
+  'utf8mb4_0900_bin',
+  'utf8mb4_bin',
+};
+
+/// Resolves the exact-comparison binary `utf8mb4` collation for MySQL/MariaDB.
+String mysqlExactCollationForVersion({
+  String? serverVersion,
+  bool isMariaDb = false,
+}) {
+  if (isMariaDb ||
+      (serverVersion != null &&
+          serverVersion.toLowerCase().contains('mariadb'))) {
+    return 'utf8mb4_nopad_bin';
+  }
+  if (serverVersion != null) {
+    final RegExpMatch? match = RegExp(
+      r'(\d+)\.(\d+)\.(\d+)',
+    ).firstMatch(serverVersion);
+    if (match != null) {
+      final int major = int.parse(match.group(1)!);
+      final int minor = int.parse(match.group(2)!);
+      final int patch = int.parse(match.group(3)!);
+      if (major > 8 || (major == 8 && (minor > 0 || patch >= 17))) {
+        return 'utf8mb4_0900_bin';
+      }
+    }
+  }
+  return 'utf8mb4_bin';
+}
+
+/// Builds the MySQL/MariaDB `CREATE TABLE IF NOT EXISTS` statements using
+/// [collation] on primary- and foreign-key session columns.
+List<String> buildMysqlCreateTableStatements(String collation) {
+  if (!_mysqlValidCollations.contains(collation)) {
+    throw ArgumentError.value(
+      collation,
+      'collation',
+      'Unsupported MySQL exact collation.',
+    );
+  }
+  final String keyCol = 'VARCHAR(191) CHARACTER SET utf8mb4 COLLATE $collation';
+  return <String>[
+    '''
 CREATE TABLE IF NOT EXISTS app_states (
-    app_name VARCHAR(191) PRIMARY KEY,
+    app_name $keyCol PRIMARY KEY,
     state LONGTEXT NOT NULL,
     update_time DOUBLE NOT NULL
 ) ENGINE=InnoDB;
-''';
-
-const String _mysqlCreateUserStatesTable = '''
+''',
+    '''
 CREATE TABLE IF NOT EXISTS user_states (
-    app_name VARCHAR(191) NOT NULL,
-    user_id VARCHAR(191) NOT NULL,
+    app_name $keyCol NOT NULL,
+    user_id $keyCol NOT NULL,
     state LONGTEXT NOT NULL,
     update_time DOUBLE NOT NULL,
     PRIMARY KEY (app_name, user_id)
 ) ENGINE=InnoDB;
-''';
-
-const String _mysqlCreateSessionsTable = '''
+''',
+    '''
 CREATE TABLE IF NOT EXISTS sessions (
-    app_name VARCHAR(191) NOT NULL,
-    user_id VARCHAR(191) NOT NULL,
-    id VARCHAR(191) NOT NULL,
+    app_name $keyCol NOT NULL,
+    user_id $keyCol NOT NULL,
+    id $keyCol NOT NULL,
     state LONGTEXT NOT NULL,
     create_time DOUBLE NOT NULL,
     update_time DOUBLE NOT NULL,
     PRIMARY KEY (app_name, user_id, id)
 ) ENGINE=InnoDB;
-''';
-
-const String _mysqlCreateEventsTable = '''
+''',
+    '''
 CREATE TABLE IF NOT EXISTS events (
-    id VARCHAR(191) NOT NULL,
-    app_name VARCHAR(191) NOT NULL,
-    user_id VARCHAR(191) NOT NULL,
-    session_id VARCHAR(191) NOT NULL,
+    id $keyCol NOT NULL,
+    app_name $keyCol NOT NULL,
+    user_id $keyCol NOT NULL,
+    session_id $keyCol NOT NULL,
     invocation_id VARCHAR(191) NOT NULL,
     timestamp DOUBLE NOT NULL,
     event_data LONGTEXT NOT NULL,
@@ -119,7 +160,9 @@ CREATE TABLE IF NOT EXISTS events (
       REFERENCES sessions(app_name, user_id, id)
       ON DELETE CASCADE
 ) ENGINE=InnoDB;
-''';
+''',
+  ];
+}
 
 const String _mysqlCreateEventsLookupIndex = '''
 CREATE INDEX idx_events_app_user_session_ts_id
@@ -666,10 +709,26 @@ class NetworkDatabaseSessionService extends BaseSessionService {
       } else {
         _mysqlConnection = await _openMysqlConnection(_normalizedDbUrl);
         final _MySqlExecutor db = _MySqlExecutor(_mysqlConnection!);
-        await db.execute(_mysqlCreateAppStatesTable);
-        await db.execute(_mysqlCreateUserStatesTable);
-        await db.execute(_mysqlCreateSessionsTable);
-        await db.execute(_mysqlCreateEventsTable);
+        final bool isMariaDbScheme =
+            Uri.parse(_normalizedDbUrl).scheme.toLowerCase() == 'mariadb';
+        String? serverVersion;
+        try {
+          final List<Map<String, Object?>> versionRows = await db.query(
+            'SELECT VERSION() AS version',
+          );
+          if (versionRows.isNotEmpty && versionRows.first.isNotEmpty) {
+            serverVersion = versionRows.first.values.first?.toString();
+          }
+        } catch (_) {
+          // Fall back to default utf8mb4_bin when version query is unavailable.
+        }
+        final String collation = mysqlExactCollationForVersion(
+          serverVersion: serverVersion,
+          isMariaDb: isMariaDbScheme,
+        );
+        for (final String ddl in buildMysqlCreateTableStatements(collation)) {
+          await db.execute(ddl);
+        }
         try {
           await db.execute(_mysqlCreateEventsLookupIndex);
         } catch (_) {

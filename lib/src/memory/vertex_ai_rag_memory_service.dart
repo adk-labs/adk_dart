@@ -693,11 +693,22 @@ double _parseTimestamp(Object? value) {
 }
 
 List<List<Event>> _mergeEventLists(List<List<Event>> eventLists) {
+  (double, String, String?) eventKey(Event event) {
+    final Content? content = event.content;
+    final String? text = (content != null && content.parts.isNotEmpty)
+        ? content.parts.first.text
+        : null;
+    return (event.timestamp, event.author, text);
+  }
+
   final List<List<Event>> merged = <List<Event>>[];
   while (eventLists.isNotEmpty) {
     final List<Event> current = eventLists.removeAt(0);
     final Set<double> currentTs = current
         .map((Event event) => event.timestamp)
+        .toSet();
+    final Set<(double, String, String?)> currentKeys = current
+        .map(eventKey)
         .toSet();
 
     bool mergeFound = true;
@@ -710,10 +721,11 @@ List<List<Event>> _mergeEventLists(List<List<Event>> eventLists) {
             .toSet();
         if (currentTs.intersection(otherTs).isNotEmpty) {
           final List<Event> newEvents = other
-              .where((Event event) => !currentTs.contains(event.timestamp))
+              .where((Event event) => !currentKeys.contains(eventKey(event)))
               .toList(growable: false);
           current.addAll(newEvents);
           currentTs.addAll(newEvents.map((Event event) => event.timestamp));
+          currentKeys.addAll(newEvents.map(eventKey));
           mergeFound = true;
         } else {
           remaining.add(other);

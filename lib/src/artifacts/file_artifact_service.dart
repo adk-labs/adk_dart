@@ -705,7 +705,7 @@ class FileArtifactService extends BaseArtifactService {
     if (!versionsDir.existsSync()) {
       return;
     }
-    versionsDir.deleteSync(recursive: true);
+    _deleteDirTreeToleratingMissing(versionsDir);
     final Directory scopeRoot = _scopeRoot(
       appName,
       userId,
@@ -859,6 +859,51 @@ class FileArtifactService extends BaseArtifactService {
       createTime: createTime,
       mimeType: mimeType,
     );
+  }
+}
+
+bool _isNotFoundFsError(FileSystemException error) {
+  if (error is PathNotFoundException) {
+    return true;
+  }
+  final int? code = error.osError?.errorCode;
+  if (code == 2) {
+    return true;
+  }
+  return Platform.isWindows && code == 3;
+}
+
+void _deleteDirTreeToleratingMissing(Directory dir) {
+  final List<FileSystemEntity> entries;
+  try {
+    entries = dir.listSync(followLinks: false);
+  } on FileSystemException catch (error) {
+    if (_isNotFoundFsError(error)) {
+      return;
+    }
+    rethrow;
+  }
+
+  for (final FileSystemEntity entity in entries) {
+    if (entity is Directory) {
+      _deleteDirTreeToleratingMissing(entity);
+    } else {
+      try {
+        entity.deleteSync();
+      } on FileSystemException catch (error) {
+        if (!_isNotFoundFsError(error)) {
+          rethrow;
+        }
+      }
+    }
+  }
+
+  try {
+    dir.deleteSync();
+  } on FileSystemException catch (error) {
+    if (!_isNotFoundFsError(error)) {
+      rethrow;
+    }
   }
 }
 

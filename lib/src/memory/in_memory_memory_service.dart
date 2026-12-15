@@ -37,12 +37,15 @@ class InMemoryMemoryService extends BaseMemoryService {
     Session session, {
     Map<String, Object?>? customMetadata,
   }) async {
-    _addEventsToMemory(
-      appName: session.appName,
-      userId: session.userId,
-      sessionId: session.id,
-      events: applyRewinds(session.events),
-      replaceSessionEvents: true,
+    final (String, String) key = _userKey(session.appName, session.userId);
+    final Set<String> deletedIds =
+        _deletedMemoryIdsByUserKey[key] ?? const <String>{};
+    final Map<String?, List<Event>> sessions = _sessionEventsByUserKey[key] ??=
+        <String?, List<Event>>{};
+    sessions[session.id] = _mergeEvents(
+      const <Event>[],
+      session.events,
+      deletedIds,
     );
   }
 
@@ -56,57 +59,16 @@ class InMemoryMemoryService extends BaseMemoryService {
   }) async {
     final String? normalizedSessionId =
         (sessionId == null || sessionId.isEmpty) ? null : sessionId;
-    _addEventsToMemory(
-      appName: appName,
-      userId: userId,
-      sessionId: normalizedSessionId,
-      events: events,
-      replaceSessionEvents: false,
-    );
-  }
-
-  void _addEventsToMemory({
-    required String appName,
-    required String userId,
-    required String? sessionId,
-    required List<Event> events,
-    required bool replaceSessionEvents,
-  }) {
     final (String, String) key = _userKey(appName, userId);
     final Set<String> deletedIds =
         _deletedMemoryIdsByUserKey[key] ?? const <String>{};
     final Map<String?, List<Event>> sessions = _sessionEventsByUserKey[key] ??=
         <String?, List<Event>>{};
-
-    if (replaceSessionEvents) {
-      final List<Event> replaced = <Event>[];
-      for (final Event event in events) {
-        if (event.content == null || event.content!.parts.isEmpty) {
-          continue;
-        }
-        if (deletedIds.contains(event.id)) {
-          continue;
-        }
-        replaced.add(event.copyWith());
-      }
-      sessions[sessionId] = replaced;
-      return;
-    }
-
-    final List<Event> target = sessions[sessionId] ??= <Event>[];
-    final Set<String> existingIds = target
-        .map((Event event) => event.id)
-        .toSet();
-    for (final Event event in events) {
-      if (event.content == null || event.content!.parts.isEmpty) {
-        continue;
-      }
-      if (existingIds.contains(event.id) || deletedIds.contains(event.id)) {
-        continue;
-      }
-      target.add(event.copyWith());
-      existingIds.add(event.id);
-    }
+    sessions[normalizedSessionId] = _mergeEvents(
+      sessions[normalizedSessionId] ?? const <Event>[],
+      events,
+      deletedIds,
+    );
   }
 
   @override
@@ -210,12 +172,25 @@ class InMemoryMemoryService extends BaseMemoryService {
     final Map<String?, List<Event>>? sessions = _sessionEventsByUserKey[key];
     if (sessions != null) {
       for (final MapEntry<String?, List<Event>> entry in sessions.entries) {
-        final List<Event> kept = entry.value
-            .where((Event event) => event.id != memoryId)
-            .toList();
-        if (kept.length != entry.value.length) {
-          sessions[entry.key] = kept;
+        final List<Event> events = entry.value;
+        if (events.any(
+          (Event event) => event.id == memoryId && event.content != null,
+        )) {
           (_deletedMemoryIdsByUserKey[key] ??= <String>{}).add(memoryId);
+          final List<Event> kept = <Event>[];
+          final Set<String> invocationIds = <String>{};
+          for (final Event event in events) {
+            final bool startsInvocation = !invocationIds.contains(
+              event.invocationId,
+            );
+            invocationIds.add(event.invocationId);
+            if (event.id != memoryId || event.content == null) {
+              kept.add(event);
+            } else if (event.invocationId.isNotEmpty && startsInvocation) {
+              kept.add(_anchor(event));
+            }
+          }
+          sessions[entry.key] = kept;
         }
       }
     }
@@ -223,6 +198,47 @@ class InMemoryMemoryService extends BaseMemoryService {
 }
 
 (String, String) _userKey(String appName, String userId) => (appName, userId);
+
+Event _anchor(Event event) {
+  return Event(id: event.id, invocationId: event.invocationId);
+}
+
+List<Event> _mergeEvents(
+  List<Event> storedEvents,
+  List<Event> events,
+  Set<String> deletedIds,
+) {
+  // Stored events are already copies or anchors; identify them by reference.
+  final Set<Event> storedRefs = Set<Event>.identity()..addAll(storedEvents);
+  final List<Event> merged = <Event>[];
+  final Set<String> payloadIds = <String>{};
+  final Set<String> invocationIds = <String>{};
+  for (final Event event in getActiveEvents(<Event>[
+    ...storedEvents,
+    ...events,
+  ])) {
+    if (storedRefs.contains(event)) {
+      merged.add(event);
+      if (event.content != null) {
+        payloadIds.add(event.id);
+      }
+      invocationIds.add(event.invocationId);
+    } else if (payloadIds.contains(event.id)) {
+      continue;
+    } else if (event.content != null &&
+        event.content!.parts.isNotEmpty &&
+        !deletedIds.contains(event.id)) {
+      merged.add(event.copyWith());
+      payloadIds.add(event.id);
+      invocationIds.add(event.invocationId);
+    } else if (event.invocationId.isNotEmpty &&
+        !invocationIds.contains(event.invocationId)) {
+      merged.add(_anchor(event));
+      invocationIds.add(event.invocationId);
+    }
+  }
+  return merged;
+}
 
 bool _isAscii(String str) => isAsciiString(str);
 

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -55,12 +56,40 @@ const String _staleSessionErrorMessage =
 const String _nestedListKey = '_adk_list';
 const String _escapedDictKey = '_adk_dict';
 
-/// Wraps arrays nested in arrays, which Firestore rejects, in one-key maps.
+// Firestore allows at most 30 comparison values in an array_contains_any filter.
+const int _maxQueryKeywords = 30;
+// Firestore Standard Edition rejects query filter strings over 1500 bytes
+// (UTF-8 length plus 1 byte), so cap ASCII [A-Za-z]+ tokens at 1499 chars.
+const int _maxQueryKeywordLength = 1499;
+
+bool _isFirestoreNative(Object? value) {
+  return value == null ||
+      value is bool ||
+      value is int ||
+      value is double ||
+      value is String ||
+      value is Uint8List ||
+      value is DateTime;
+}
+
+String _encodeFirestoreKey(Object? key) {
+  if (key is String) {
+    return key;
+  }
+  final Object? safeKey = makeJsonSafeValue(key);
+  return safeKey is String ? safeKey : '$safeKey';
+}
+
+/// Wraps arrays nested in arrays, which Firestore rejects, in one-key maps,
+/// and coerces non-native values into JSON-safe forms.
 Object? _encodeFirestoreValue(Object? value, {bool inList = false}) {
+  if (value is Uint8List) {
+    return value;
+  }
   if (value is Map) {
     final Map<String, Object?> encoded = <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in value.entries)
-        '${entry.key}': _encodeFirestoreValue(entry.value),
+        _encodeFirestoreKey(entry.key): _encodeFirestoreValue(entry.value),
     };
     if (inList &&
         encoded.length == 1 &&
@@ -76,7 +105,10 @@ Object? _encodeFirestoreValue(Object? value, {bool inList = false}) {
         .toList();
     return inList ? <String, Object?>{_nestedListKey: items} : items;
   }
-  return value;
+  if (_isFirestoreNative(value)) {
+    return value;
+  }
+  return _encodeFirestoreValue(makeJsonSafeValue(value), inList: inList);
 }
 
 /// Encodes a Firestore document map so nested lists are wrapped in one-key maps.
@@ -89,6 +121,9 @@ Map<String, Object?> _encodeFirestoreMap(Map<String, Object?> data) {
 
 /// Unwraps nested-array and escaped-dict wrappers from a Firestore value.
 Object? _decodeFirestoreValue(Object? value, {bool inList = false}) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
   if (value is List) {
     return value
         .map((Object? item) => _decodeFirestoreValue(item, inList: true))
@@ -130,6 +165,9 @@ Map<String, Object?> _decodeFirestoreMap(Map<String, Object?>? data) {
 }
 
 void _rejectDirectlyNestedLists(Object? value, {bool inList = false}) {
+  if (value is Uint8List) {
+    return;
+  }
   if (value is List) {
     if (inList) {
       throw ArgumentError(
@@ -593,6 +631,14 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
     if (value is String) {
       return <String, Object?>{'stringValue': value};
     }
+    if (value is Uint8List) {
+      return <String, Object?>{'bytesValue': base64.encode(value)};
+    }
+    if (value is DateTime) {
+      return <String, Object?>{
+        'timestampValue': value.toUtc().toIso8601String(),
+      };
+    }
     if (value is List) {
       return <String, Object?>{
         'arrayValue': <String, Object?>{
@@ -641,6 +687,13 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
     }
     if (raw.containsKey('stringValue')) {
       return raw['stringValue'] as String;
+    }
+    if (raw.containsKey('bytesValue')) {
+      return base64.decode('${raw['bytesValue']}');
+    }
+    if (raw.containsKey('timestampValue')) {
+      return DateTime.tryParse('${raw['timestampValue']}')?.toUtc() ??
+          raw['timestampValue'];
     }
     if (raw.containsKey('arrayValue')) {
       final Object? arr = raw['arrayValue'];
@@ -729,6 +782,39 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
     await _requestJson('DELETE', uri, allowStatus: const <int>{404});
   }
 
+  static Map<String, Object?>? _toFirestoreWhereClause(
+    List<FirestoreFieldFilter> filters,
+  ) {
+    if (filters.isEmpty) {
+      return null;
+    }
+    Map<String, Object?> encodeFilter(FirestoreFieldFilter filter) {
+      final String op = switch (filter.operator) {
+        FirestoreFilterOperator.equal => 'EQUAL',
+        FirestoreFilterOperator.greaterThanOrEqual => 'GREATER_THAN_OR_EQUAL',
+        FirestoreFilterOperator.arrayContains => 'ARRAY_CONTAINS',
+        FirestoreFilterOperator.arrayContainsAny => 'ARRAY_CONTAINS_ANY',
+      };
+      return <String, Object?>{
+        'fieldFilter': <String, Object?>{
+          'field': <String, Object?>{'fieldPath': filter.field},
+          'op': op,
+          'value': _toFirestoreFieldValue(filter.value),
+        },
+      };
+    }
+
+    if (filters.length == 1) {
+      return encodeFilter(filters.first);
+    }
+    return <String, Object?>{
+      'compositeFilter': <String, Object?>{
+        'op': 'AND',
+        'filters': filters.map(encodeFilter).toList(),
+      },
+    };
+  }
+
   @override
   Future<List<FirestoreDocumentSnapshot>> queryCollection(
     String collectionPath, {
@@ -743,10 +829,12 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
         ? '$_documentsBase/${parts.sublist(0, parts.length - 1).join('/')}'
         : _documentsBase;
     final Uri uri = Uri.parse('$parent:runQuery');
+    final Map<String, Object?>? whereClause = _toFirestoreWhereClause(filters);
     final Map<String, Object?> structuredQuery = <String, Object?>{
       'from': <Map<String, Object?>>[
         <String, Object?>{'collectionId': collectionId},
       ],
+      'where': ?whereClause,
       if (orderByField != null && orderByField.isNotEmpty)
         'orderBy': <Map<String, Object?>>[
           <String, Object?>{
@@ -785,6 +873,7 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
     List<FirestoreFieldFilter> filters = const <FirestoreFieldFilter>[],
   }) async {
     final Uri uri = Uri.parse('$_documentsBase:runQuery');
+    final Map<String, Object?>? whereClause = _toFirestoreWhereClause(filters);
     final Map<String, Object?> resp = await _requestJson(
       'POST',
       uri,
@@ -796,6 +885,7 @@ class HttpFirestoreDatabaseClient extends FirestoreDatabaseClient {
               'allDescendants': true,
             },
           ],
+          'where': ?whereClause,
         },
       },
     );
@@ -1204,20 +1294,26 @@ class FirestoreSessionService extends BaseSessionService {
       final FirestoreDocumentSnapshot appSnap = await txn.getDocument(appPath);
       final FirestoreDocumentSnapshot userSnap = await txn.getDocument(userPath);
 
-      final Map<String, Object?> currentApp = appSnap.exists
+      Map<String, Object?> currentApp = appSnap.exists
           ? _decodeFirestoreMap(appSnap.toMap())
           : <String, Object?>{};
-      final Map<String, Object?> currentUser = userSnap.exists
+      Map<String, Object?> currentUser = userSnap.exists
           ? _decodeFirestoreMap(userSnap.toMap())
           : <String, Object?>{};
 
       if (appStateDelta.isNotEmpty) {
         currentApp.addAll(appStateDelta);
-        await txn.setDocument(appPath, _encodeFirestoreMap(currentApp));
+        final Map<String, Object?> encodedApp = _encodeFirestoreMap(currentApp);
+        await txn.setDocument(appPath, encodedApp);
+        currentApp = _decodeFirestoreMap(encodedApp);
       }
       if (userStateDelta.isNotEmpty) {
         currentUser.addAll(userStateDelta);
-        await txn.setDocument(userPath, _encodeFirestoreMap(currentUser));
+        final Map<String, Object?> encodedUser = _encodeFirestoreMap(
+          currentUser,
+        );
+        await txn.setDocument(userPath, encodedUser);
+        currentUser = _decodeFirestoreMap(encodedUser);
       }
 
       await txn.setDocument(sessionPath, sessionData);
@@ -1867,11 +1963,36 @@ class FirestoreMemoryService extends BaseMemoryService {
     }
   }
 
-  Future<List<MemoryEntry>> _searchByKeyword(
-    String appName,
-    String userId,
-    String keyword,
-  ) async {
+  List<String> _extractQueryKeywords(String text) {
+    final List<String> keywords = <String>[];
+    final Set<String> seen = <String>{};
+    for (final RegExpMatch match in RegExp(r'[A-Za-z]+').allMatches(text)) {
+      if (match.end - match.start > _maxQueryKeywordLength) {
+        continue;
+      }
+      final String word = match.group(0)!.toLowerCase();
+      if (stopWords.contains(word) || !seen.add(word)) {
+        continue;
+      }
+      keywords.add(word);
+      if (keywords.length == _maxQueryKeywords) {
+        break;
+      }
+    }
+    return keywords;
+  }
+
+  @override
+  Future<SearchMemoryResponse> searchMemory({
+    required String appName,
+    required String userId,
+    required String query,
+  }) async {
+    final List<String> keywords = _extractQueryKeywords(query);
+    if (keywords.isEmpty) {
+      return SearchMemoryResponse();
+    }
+
     final List<FirestoreDocumentSnapshot> docs = await client.queryCollection(
       memoriesCollection,
       filters: <FirestoreFieldFilter>[
@@ -1887,96 +2008,65 @@ class FirestoreMemoryService extends BaseMemoryService {
         ),
         FirestoreFieldFilter(
           field: 'keywords',
-          operator: FirestoreFilterOperator.arrayContains,
-          value: keyword,
+          operator: FirestoreFilterOperator.arrayContainsAny,
+          value: keywords,
         ),
       ],
     );
-
-    final List<MemoryEntry> entries = <MemoryEntry>[];
-    for (final FirestoreDocumentSnapshot doc in docs) {
-      final Map<String, Object?>? data = doc.toMap();
-      if (data != null && data['content'] is Map) {
-        try {
-          final Content decodedContent = _firestoreContentFromJson(
-            _castStringObjectMap(data['content']),
-          );
-          final List<Part> visibleParts = decodedContent.parts
-              .where((Part part) => !part.thought)
-              .toList(growable: false);
-          if (visibleParts.isEmpty) {
-            continue;
-          }
-          final Content content = Content(
-            role: decodedContent.role,
-            parts: visibleParts,
-          );
-          final double ts = _toEpochSeconds(data['timestamp']) ?? 0.0;
-          entries.add(
-            MemoryEntry(
-              content: content,
-              author: '${data['author'] ?? ''}',
-              timestamp: formatTimestamp(ts),
-            ),
-          );
-        } catch (error, stackTrace) {
-          developer.log(
-            'Skipping malformed Firestore memory entry.',
-            name: 'adk_dart.integrations.firestore',
-            level: 900,
-            error: error,
-            stackTrace: stackTrace,
-          );
-        }
-      }
-    }
-    return entries;
-  }
-
-  @override
-  Future<SearchMemoryResponse> searchMemory({
-    required String appName,
-    required String userId,
-    required String query,
-  }) async {
-    final Set<String> keywords = extractKeywords(query, stopWords: stopWords);
-    if (keywords.isEmpty) {
+    if (docs.isEmpty) {
       return SearchMemoryResponse();
     }
 
-    final List<List<MemoryEntry>> resultLists = await Future.wait(
-      keywords.map((String keyword) async {
-        try {
-          return await _searchByKeyword(appName, userId, keyword);
-        } catch (error, stackTrace) {
-          developer.log(
-            'Firestore memory keyword search failed for keyword "$keyword".',
-            name: 'adk_dart.integrations.firestore',
-            level: 900,
-            error: error,
-            stackTrace: stackTrace,
-          );
-          return const <MemoryEntry>[];
-        }
-      }),
-    );
-
     final Set<(String?, String, String?)> seen = <(String?, String, String?)>{};
     final List<MemoryEntry> memories = <MemoryEntry>[];
-    for (final List<MemoryEntry> list in resultLists) {
-      for (final MemoryEntry entry in list) {
-        final String contentText = entry.content.parts
-            .where((Part p) => p.text != null && p.text!.isNotEmpty)
-            .map((Part p) => p.text!)
-            .join(' ');
-        final (String?, String, String?) key = (
-          entry.author,
-          contentText,
-          entry.timestamp,
+    for (final FirestoreDocumentSnapshot doc in docs) {
+      final Map<String, Object?>? data = doc.toMap();
+      if (data == null || data['content'] is! Map) {
+        continue;
+      }
+      final MemoryEntry entry;
+      try {
+        final Content decodedContent = _firestoreContentFromJson(
+          _castStringObjectMap(data['content']),
         );
-        if (seen.add(key)) {
-          memories.add(entry);
+        final List<Part> visibleParts = decodedContent.parts
+            .where((Part part) => !part.thought)
+            .toList(growable: false);
+        if (visibleParts.isEmpty) {
+          continue;
         }
+        final Content content = Content(
+          role: decodedContent.role,
+          parts: visibleParts,
+        );
+        final double ts = _toEpochSeconds(data['timestamp']) ?? 0.0;
+        entry = MemoryEntry(
+          content: content,
+          author: '${data['author'] ?? ''}',
+          timestamp: formatTimestamp(ts),
+        );
+      } catch (error, stackTrace) {
+        developer.log(
+          'Skipping malformed Firestore memory entry.',
+          name: 'adk_dart.integrations.firestore',
+          level: 900,
+          error: error,
+          stackTrace: stackTrace,
+        );
+        continue;
+      }
+
+      final String contentText = entry.content.parts
+          .where((Part p) => p.text != null && p.text!.isNotEmpty)
+          .map((Part p) => p.text!)
+          .join(' ');
+      final (String?, String, String?) key = (
+        entry.author,
+        contentText,
+        entry.timestamp,
+      );
+      if (seen.add(key)) {
+        memories.add(entry);
       }
     }
 
@@ -2079,6 +2169,9 @@ Map<String, Object?> _deepCopyMap(Map<String, Object?> source) {
 }
 
 Object? _deepCopyValue(Object? value) {
+  if (value is Uint8List) {
+    return Uint8List.fromList(value);
+  }
   if (value is Map) {
     return <String, Object?>{
       for (final MapEntry<Object?, Object?> entry in value.entries)

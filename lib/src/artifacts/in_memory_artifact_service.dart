@@ -42,12 +42,11 @@ class InMemoryArtifactService extends BaseArtifactService {
     validatePathSegment(appName, 'app_name');
     validatePathSegment(userId, 'user_id');
     final String scope = '${_encodeSegment(appName)}/${_encodeSegment(userId)}';
-    if (_fileHasUserNamespace(filename)) {
-      return '$scope/user/$filename';
-    }
-
-    if (sessionId == null) {
-      return '$scope/user/user:$filename';
+    if (_fileHasUserNamespace(filename) || sessionId == null) {
+      final String resolvedFilename = _fileHasUserNamespace(filename)
+          ? filename
+          : 'user:$filename';
+      return '$scope/user/$resolvedFilename';
     }
     if (sessionId.isEmpty) {
       throw InputValidationError(
