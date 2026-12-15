@@ -66,10 +66,19 @@ bool _isMultiRegionEndpoint(String endpoint) {
   return false;
 }
 
+/// RFC 1123 single DNS label pattern for Google Cloud location tokens.
+const String locationLabelPattern =
+    r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?';
+
+final RegExp _locationRe = RegExp('^(?:$locationLabelPattern)?\$');
+
 /// Returns the API endpoint based on mTLS configuration and cert availability.
 ///
 /// Multi-region endpoints (`.us.rep.googleapis.com`, `.eu.rep.googleapis.com`)
 /// have no `.mtls` DNS records and are always returned unchanged.
+///
+/// Throws [ArgumentError] if [location] is not a valid single DNS label (or
+/// empty string).
 String getApiEndpoint(
   String location,
   String defaultTemplate,
@@ -77,6 +86,12 @@ String getApiEndpoint(
   Map<String, String>? environment,
   bool hasClientCert = false,
 }) {
+  if (!_locationRe.hasMatch(location)) {
+    throw ArgumentError(
+      'Invalid location; expected a single DNS label (letters, digits, and '
+      "hyphens), got: '$location'",
+    );
+  }
   final String defaultEndpoint = defaultTemplate.replaceAll(
     '{location}',
     location,

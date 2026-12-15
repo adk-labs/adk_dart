@@ -52,6 +52,7 @@ Future<Map<String, Object?>> askDataInsights({
   Object? searchScope,
 }) async {
   try {
+    validateProjectId(projectId);
     final Map<String, Object?> bqDatasourceReferences =
         _buildBqDatasourceReferences(tableReferences, searchScope);
     if (credentials == null) {

@@ -1,6 +1,24 @@
 /// Shared Gemini Data Analytics (GDA) HTTP header helpers.
 library;
 
+/// Regex pattern for a valid GCP project ID (with optional `domain:` prefix).
+const String projectIdPattern =
+    r'(?:[a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9-]*)+:)?'
+    r'[a-zA-Z0-9][a-zA-Z0-9_.-]*';
+
+final RegExp _projectIdRe = RegExp('^$projectIdPattern\$');
+
+/// Throws [ArgumentError] if [projectId] is not a valid GCP project ID.
+void validateProjectId(String projectId) {
+  if (!_projectIdRe.hasMatch(projectId)) {
+    throw ArgumentError(
+      'Invalid project_id format. Expected alphanumeric characters, '
+      "hyphens, underscores, or periods (with an optional 'domain:' "
+      "prefix), got: '$projectId'",
+    );
+  }
+}
+
 /// API client identifier sent to Gemini Data Analytics endpoints.
 const String gdaClientId = 'GOOGLE_ADK';
 

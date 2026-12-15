@@ -968,6 +968,11 @@ class RemoteA2aAgent extends BaseAgent {
   /// Creates a remote A2A agent.
   ///
   /// The [agentCard] accepts an [AgentCard] instance, a URL, or a file path.
+  ///
+  /// When [httpClient] and [a2aClientFactory] are omitted, the default internal
+  /// HTTP client does not persist cookies between invocations. A caller-supplied
+  /// [httpClient] or one configured on [a2aClientFactory] is shared across
+  /// invocations.
   RemoteA2aAgent({
     required super.name,
     required Object? agentCard,

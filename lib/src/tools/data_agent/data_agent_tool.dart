@@ -5,12 +5,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../auth/auth_credential.dart';
+import '../../utils/mtls_utils.dart';
 import '../_google_credentials.dart';
 import '../tool_context.dart';
 import 'config.dart';
 import 'gda_headers.dart';
 
-export 'gda_headers.dart' show gdaClientId, gdaHeaders;
+export 'gda_headers.dart'
+    show gdaClientId, gdaHeaders, projectIdPattern, validateProjectId;
 
 /// Base REST endpoint for Data Agent API calls.
 const String dataAgentBaseUrl = 'https://geminidataanalytics.googleapis.com/v1';
@@ -18,19 +20,21 @@ const String dataAgentBaseUrl = 'https://geminidataanalytics.googleapis.com/v1';
 /// Client identifier value sent in Data Agent request headers.
 const String dataAgentClientId = gdaClientId;
 
-final RegExp _segmentRe = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
 final RegExp _dataAgentNameRe = RegExp(
-  r'^projects/[a-zA-Z0-9][a-zA-Z0-9_.-]*/locations/[a-zA-Z0-9][a-zA-Z0-9_.-]*/dataAgents/[a-zA-Z0-9][a-zA-Z0-9_.-]*$',
+  '^projects/$projectIdPattern'
+  '/locations/$locationLabelPattern'
+  r'/dataAgents/[a-zA-Z0-9][a-zA-Z0-9_.-]*$',
 );
+final RegExp _locationRe = RegExp('^$locationLabelPattern\$');
 final RegExp _updateMaskFieldRe = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_.]*$');
 
-Map<String, Object?>? _validatePathSegment(String value, String fieldName) {
-  if (!_segmentRe.hasMatch(value)) {
+Map<String, Object?>? _validateLocation(String location) {
+  if (!_locationRe.hasMatch(location)) {
     return <String, Object?>{
       'status': 'ERROR',
       'error_details':
-          'Invalid $fieldName format. Expected alphanumeric characters, '
-          "hyphens, underscores, or periods, got: '$value'",
+          'Invalid location format. Expected a single DNS label '
+          "(alphanumeric characters and hyphens), got: '$location'",
     };
   }
   return null;
@@ -176,17 +180,10 @@ Future<Map<String, Object?>> createDataAgent({
             '`enable_data_agent_modification=True` in DataAgentToolConfig.',
       };
     }
-    final Map<String, Object?>? projectError = _validatePathSegment(
-      projectId,
-      'project_id',
-    );
-    if (projectError != null) {
-      return projectError;
-    }
+    validateProjectId(projectId);
     final String effectiveLocation = location ?? config.location ?? 'global';
-    final Map<String, Object?>? locationError = _validatePathSegment(
+    final Map<String, Object?>? locationError = _validateLocation(
       effectiveLocation,
-      'location',
     );
     if (locationError != null) {
       return locationError;
@@ -230,13 +227,7 @@ Future<Map<String, Object?>> listAccessibleDataAgents({
   DataAgentHttpGet? httpGet,
 }) async {
   try {
-    final Map<String, Object?>? projectError = _validatePathSegment(
-      projectId,
-      'project_id',
-    );
-    if (projectError != null) {
-      return projectError;
-    }
+    validateProjectId(projectId);
     if (pageSize != null && pageSize <= 0) {
       return <String, Object?>{
         'status': 'ERROR',
@@ -247,9 +238,8 @@ Future<Map<String, Object?>> listAccessibleDataAgents({
         ? settings
         : DataAgentToolConfig.fromObject(settings);
     final String effectiveLocation = location ?? config.location ?? 'global';
-    final Map<String, Object?>? locationError = _validatePathSegment(
+    final Map<String, Object?>? locationError = _validateLocation(
       effectiveLocation,
-      'location',
     );
     if (locationError != null) {
       return locationError;
@@ -494,6 +484,12 @@ Future<Map<String, Object?>> askDataAgent({
   DataAgentStreamPost? streamPost,
 }) async {
   try {
+    final Map<String, Object?>? nameError = _validateDataAgentName(
+      dataAgentName,
+    );
+    if (nameError != null) {
+      return nameError;
+    }
     final DataAgentToolConfig config = DataAgentToolConfig.fromObject(settings);
     final Map<String, String> headers = _getHttpHeaders(
       credentials,

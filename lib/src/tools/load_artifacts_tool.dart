@@ -451,10 +451,13 @@ String? _tryExtractDocxText(List<int> bytes) {
     final String tTag = '$prefix:t';
 
     final List<String> paragraphs = <String>[];
-    final RegExp pSplitRegex = RegExp('<$pTag(?:[^>]*)>');
+    // Match only the paragraph tag itself, not other tags that share its
+    // prefix (e.g. <w:proofErr>, <w:pPr>, <w:permStart>). Exclude '<' so
+    // unclosed tags cannot cause O(n^2) scanning on untrusted input.
+    final RegExp pSplitRegex = RegExp('<$pTag(?:\\s[^<>]*|/)?>');
     final List<String> pSegments = xmlContent.split(pSplitRegex);
 
-    final RegExp tFindRegex = RegExp('<$tTag(?:[^>]*)>([^<]*)</$tTag>');
+    final RegExp tFindRegex = RegExp('<$tTag(?:\\s[^<>]*)?>([^<]*)</$tTag>');
 
     for (final String p in pSegments) {
       final List<String> texts = <String>[];

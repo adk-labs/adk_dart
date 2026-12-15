@@ -469,6 +469,8 @@ class ContainerCodeExecutor extends BaseCodeExecutor {
         final String note =
             'Code execution timed out after $boundSeconds seconds.';
         stderr = stderr.isNotEmpty ? '$stderr\n$note' : note;
+      } else if (result.exitCode != 0 && stderr.isEmpty) {
+        stderr = 'Code execution exited with status ${result.exitCode}.';
       }
 
       return CodeExecutionResult(

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../../agents/base_agent.dart';
+import '../../apps/app.dart';
 import '../../artifacts/in_memory_artifact_service.dart';
 import '../../auth/credential_service/in_memory_credential_service.dart';
 import '../../events/event.dart';
@@ -16,15 +17,31 @@ import '../../types/content.dart';
 /// Default user identifier assigned to MCP-originated agent invocations.
 const String mcpUserId = 'mcp_user';
 
-/// Helper to wrap an ADK agent in a pre-configured in-memory Runner.
-Runner buildMcpRunner(BaseAgent agent) {
-  return Runner(
-    appName: agent.name.isNotEmpty ? agent.name : 'adk_agent',
-    agent: agent,
-    artifactService: InMemoryArtifactService(),
-    sessionService: InMemorySessionService(),
-    memoryService: InMemoryMemoryService(),
-    credentialService: InMemoryCredentialService(),
+/// Helper to wrap an ADK agent or [App] in a pre-configured in-memory Runner.
+Runner buildMcpRunner(Object agent) {
+  if (agent is App) {
+    return Runner(
+      app: agent,
+      artifactService: InMemoryArtifactService(),
+      sessionService: InMemorySessionService(),
+      memoryService: InMemoryMemoryService(),
+      credentialService: InMemoryCredentialService(),
+    );
+  }
+  if (agent is BaseAgent) {
+    return Runner(
+      appName: agent.name.isNotEmpty ? agent.name : 'adk_agent',
+      agent: agent,
+      artifactService: InMemoryArtifactService(),
+      sessionService: InMemorySessionService(),
+      memoryService: InMemoryMemoryService(),
+      credentialService: InMemoryCredentialService(),
+    );
+  }
+  throw ArgumentError.value(
+    agent,
+    'agent',
+    'Expected a BaseAgent or App, got ${agent.runtimeType}.',
   );
 }
 
@@ -86,19 +103,74 @@ McpContentBlock? partToMcpContentBlock(Part part) {
   return null;
 }
 
-/// Serves an ADK [agent] over MCP protocol by handling tool calls.
+/// Serves an ADK [agent] or [app] over MCP protocol by handling tool calls.
 class AdkAgentMcpServer {
-  /// Creates an MCP server wrapper around [agent].
-  AdkAgentMcpServer({
-    required this.agent,
+  /// Creates an MCP server wrapper around [agent] (a [BaseAgent] or [App]) or [app].
+  factory AdkAgentMcpServer({
+    Object? agent,
+    App? app,
     String? name,
-    this.description,
+    String? description,
     Runner? runner,
-  }) : name = name ?? (agent.name.isNotEmpty ? agent.name : 'adk_agent'),
-       runner = runner ?? buildMcpRunner(agent);
+  }) {
+    if (agent != null && app != null) {
+      throw ArgumentError('Specify either agent or app, not both.');
+    }
+    if (agent == null && app == null) {
+      throw ArgumentError('Either agent or app must be provided.');
+    }
+    final App? resolvedApp;
+    final BaseAgent resolvedAgent;
+    if (agent is App) {
+      resolvedApp = agent;
+      resolvedAgent = agent.rootAgent;
+    } else if (app != null) {
+      resolvedApp = app;
+      resolvedAgent = app.rootAgent;
+    } else if (agent is BaseAgent) {
+      resolvedApp = null;
+      resolvedAgent = agent;
+    } else {
+      throw ArgumentError.value(
+        agent,
+        'agent',
+        'Expected a BaseAgent or App, got ${agent.runtimeType}.',
+      );
+    }
+
+    final String resolvedName;
+    if (name != null && name.isNotEmpty) {
+      resolvedName = name;
+    } else if (resolvedApp != null && resolvedApp.name.isNotEmpty) {
+      resolvedName = resolvedApp.name;
+    } else if (resolvedAgent.name.isNotEmpty) {
+      resolvedName = resolvedAgent.name;
+    } else {
+      resolvedName = 'adk_agent';
+    }
+
+    return AdkAgentMcpServer._(
+      agent: resolvedAgent,
+      app: resolvedApp,
+      name: resolvedName,
+      description: description,
+      runner: runner ?? buildMcpRunner(resolvedApp ?? resolvedAgent),
+    );
+  }
+
+  AdkAgentMcpServer._({
+    required this.agent,
+    this.app,
+    required this.name,
+    this.description,
+    required this.runner,
+  });
 
   /// Target agent served by this MCP server wrapper.
   final BaseAgent agent;
+
+  /// Optional [App] served by this MCP server wrapper.
+  final App? app;
 
   /// Server tool name.
   final String name;
