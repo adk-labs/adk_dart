@@ -466,6 +466,7 @@ class WorkflowContext {
   bool _hasDirectOutput = false;
   Object? _directOutput;
   bool _outputDelegated = false;
+  Object? _delegatedOutput;
   bool _failedInDynamicChild = false;
   bool _failedInWorkflowChild = false;
   bool _callerFinished = false;
@@ -720,6 +721,9 @@ class WorkflowContext {
           await replayManager!.waitSequence(parentPath, stateKey);
           replayManager.advanceSequence(parentPath, stateKey);
         }
+        if (useAsOutput && _currentNode is! Workflow && outputs[stateKey] != null) {
+          _delegatedOutput = outputs[stateKey];
+        }
         if (useAsOutput && state.route != null) {
           route ??= state.route;
         }
@@ -769,6 +773,9 @@ class WorkflowContext {
           }
           final Object? output = _outputFromResumeInputs(state.resumeInputs);
           outputs[stateKey] = output;
+          if (useAsOutput && _currentNode is! Workflow && output != null) {
+            _delegatedOutput = output;
+          }
           state.status = NodeStatus.completed;
           state.interrupts.clear();
           state.resumeInputs.clear();
@@ -871,6 +878,14 @@ class WorkflowContext {
       }
     }
     _recordNodeResult(this, result, nodeContext: childContext);
+    if (useAsOutput &&
+        _currentNode is! Workflow &&
+        result.output != null &&
+        nodeStates[stateKey]?.error == null &&
+        result.interruptIds.isEmpty &&
+        !result.waiting) {
+      _delegatedOutput = result.output;
+    }
     if (parentPath != null && parentPath.isNotEmpty) {
       _replayManager!.advanceSequence(parentPath, stateKey);
     }

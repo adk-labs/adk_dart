@@ -19,6 +19,7 @@ import '../artifacts/base_artifact_service.dart';
 import '../artifacts/in_memory_artifact_service.dart';
 import '../errors/invocation_not_found_error.dart';
 import '../errors/session_not_found_error.dart';
+import '../errors/session_persistence_error.dart';
 import '../errors/stale_session_error.dart';
 import '../events/abort_events.dart';
 import '../events/event.dart';
@@ -36,6 +37,7 @@ import '../memory/in_memory_memory_service.dart';
 import '../plugins/base_plugin.dart';
 import '../plugins/plugin_manager.dart';
 import '../sessions/base_session_service.dart';
+import '../sessions/buffered_session_service.dart';
 import '../sessions/in_memory_session_service.dart';
 import '../sessions/session.dart';
 import '../tools/base_toolset.dart';
@@ -1394,20 +1396,59 @@ class Runner {
     return event;
   }
 
+  bool _isStaleWriteError(Object error) {
+    return error is StaleSessionError ||
+        (error is SessionPersistenceError && error.cause is StaleSessionError);
+  }
+
+  /// Flushes pending buffered writes for the session in [invocationContext]
+  /// before abort sealing inspects session history.
+  Future<void> flushSessionForAbortSeal(
+    InvocationContext invocationContext,
+  ) async {
+    final Session session = invocationContext.session;
+    if (session.id.trim().isEmpty || !sessionService.supportsSessionFlush) {
+      return;
+    }
+    if (sessionService is BufferedSessionService &&
+        sessionService.runtimeType == BufferedSessionService) {
+      await (sessionService as BufferedSessionService).flushLiveSession(
+        session,
+      );
+      return;
+    }
+    await sessionService.flushSession(
+      appName: session.appName,
+      userId: session.userId,
+      sessionId: session.id,
+    );
+  }
+
   Future<List<Event>> _synthesizeAbortEventsIfNeeded(
     InvocationContext context, {
     Set<String> keepOpen = const <String>{},
+    bool flushSession = true,
   }) async {
     if (context.abortEventSynthesized) {
       return <Event>[];
     }
     context.abortEventSynthesized = true;
+    if (flushSession) {
+      try {
+        await flushSessionForAbortSeal(context);
+      } on AdkAbortException {
+        context.abortEventSynthesized = false;
+        rethrow;
+      }
+    }
+    final List<Event> keptEvents = context.drainKeptAbortEvents();
     final List<Event> abortEvents = buildAbortEvents(
       context.session.events,
       invocationId: context.invocationId,
       rootAgentName: agent.name,
       branch: context.branch,
       keepOpen: keepOpen,
+      keptEvents: keptEvents,
     );
     final List<Event> persistedEvents = <Event>[];
     for (final Event abortEvent in abortEvents) {
@@ -1426,17 +1467,57 @@ class Runner {
           session: context.session,
           event: outputEvent,
         );
-      } on StaleSessionError {
-        developer.log(
-          'Skipping abort seal for invocation ${context.invocationId}; a '
-          'newer turn updated the session before abort cleanup completed.',
-          name: 'adk_dart.runner',
-        );
-        break;
+      } catch (error) {
+        if (_isStaleWriteError(error)) {
+          developer.log(
+            'Skipping abort seal for invocation ${context.invocationId}; a '
+            'newer turn updated the session before abort cleanup completed.',
+            name: 'adk_dart.runner',
+          );
+          break;
+        }
+        rethrow;
       }
       persistedEvents.add(outputEvent);
     }
     return persistedEvents;
+  }
+
+  Future<List<Event>> _sealAbortedInvocation(
+    InvocationContext invocationContext, {
+    bool preserveGuardedCalls = false,
+  }) async {
+    if (invocationContext.abortEventSynthesized) {
+      return <Event>[];
+    }
+    try {
+      await flushSessionForAbortSeal(invocationContext);
+      final Set<String> keepOpen = preserveGuardedCalls
+          ? guardedCallIds(invocationContext)
+          : const <String>{};
+      return await _synthesizeAbortEventsIfNeeded(
+        invocationContext,
+        keepOpen: keepOpen,
+        flushSession: false,
+      );
+    } catch (error, stackTrace) {
+      if (_isStaleWriteError(error)) {
+        developer.log(
+          'Skipping abort seal for invocation ${invocationContext.invocationId}; a '
+          'newer turn updated the session before abort cleanup completed.',
+          name: 'adk_dart.runner',
+        );
+        return <Event>[];
+      }
+      developer.log(
+        'Failed to seal aborted invocation ${invocationContext.invocationId}.',
+        name: 'adk_dart.runner',
+        level: 1000,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return <Event>[];
+    }
   }
 
   Stream<Event> _execWithPlugin({
@@ -1455,14 +1536,12 @@ class Runner {
     bool streamCancelledExternally = false;
     bool explicitAbortBeforeCancel = invocationContext.isAborted;
 
-    Set<String> currentKeepOpen() {
+    bool shouldPreserveGuardedCalls() {
       final bool explicitAbort =
           (invocationContext.abortSignal?.aborted ?? false) ||
           explicitAbortBeforeCancel ||
           (!streamCancelledExternally && invocationContext.isAborted);
-      return explicitAbort
-          ? const <String>{}
-          : guardedCallIds(invocationContext);
+      return !explicitAbort;
     }
 
     late final StreamController<Event> output;
@@ -1653,12 +1732,17 @@ class Runner {
           }
 
           if (!isLiveCall && invocationContext.isAborted) {
-            final Set<String> keepOpenOnProduce = currentKeepOpen();
-            final List<Event> abortEvents =
-                await _synthesizeAbortEventsIfNeeded(
-                  invocationContext,
-                  keepOpen: keepOpenOnProduce,
-                );
+            final bool preserveGuardedCalls = shouldPreserveGuardedCalls();
+            final List<Event> abortEvents = preserveGuardedCalls
+                ? await _sealAbortedInvocation(
+                    invocationContext,
+                    preserveGuardedCalls: true,
+                  )
+                : await _synthesizeAbortEventsIfNeeded(
+                    invocationContext,
+                    keepOpen: const <String>{},
+                    flushSession: true,
+                  );
             for (final Event abortEvent in abortEvents) {
               output.add(abortEvent);
             }
@@ -1671,14 +1755,11 @@ class Runner {
           invocationContext,
           error,
         );
-        final Set<String> keepOpenOnError = currentKeepOpen();
         if (!isLiveCall && invocationContext.isAborted) {
-          try {
-            await _synthesizeAbortEventsIfNeeded(
-              invocationContext,
-              keepOpen: keepOpenOnError,
-            );
-          } catch (_) {}
+          await _sealAbortedInvocation(
+            invocationContext,
+            preserveGuardedCalls: shouldPreserveGuardedCalls(),
+          );
         }
         rethrow;
       }
@@ -1713,23 +1794,21 @@ class Runner {
     } finally {
       final bool wasAborted =
           invocationContext.isAborted || streamCancelledExternally;
-      final Set<String> initialKeepOpen = currentKeepOpen();
+      final bool preserveBeforeDrain = shouldPreserveGuardedCalls();
       if (!produceDone.isCompleted &&
           (!streamCompletedNormally || wasAborted)) {
         invocationContext.markAborted();
         await produceDone.future;
       }
-      final Set<String> finalKeepOpen =
+      final bool finalPreserveGuardedCalls =
           (streamCancelledExternally && !explicitAbortBeforeCancel)
-          ? initialKeepOpen
-          : currentKeepOpen();
+          ? preserveBeforeDrain
+          : shouldPreserveGuardedCalls();
       if (!isLiveCall && wasAborted) {
-        try {
-          await _synthesizeAbortEventsIfNeeded(
-            invocationContext,
-            keepOpen: finalKeepOpen,
-          );
-        } catch (_) {}
+        await _sealAbortedInvocation(
+          invocationContext,
+          preserveGuardedCalls: finalPreserveGuardedCalls,
+        );
       }
       shouldRunAfterRun =
           !produceFailed && (streamCompletedNormally || wasAborted);

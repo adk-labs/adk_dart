@@ -16,6 +16,9 @@ const String internalMetadataPrefix = '__adk_internal_';
 /// Set on events that ADK restored into a session from outside it.
 const String restoredEventKey = '${internalMetadataPrefix}restored_event';
 
+/// Set on events that ADK adds to a live session without storing them.
+const String unstoredEventKey = '${internalMetadataPrefix}unstored_event';
+
 bool _isInternalKey(Object? key) {
   return key is String && key.startsWith(internalMetadataPrefix);
 }
@@ -62,6 +65,39 @@ Event markRestored(Event event) {
   clean[restoredEventKey] = true;
   event.customMetadata = clean;
   return event;
+}
+
+/// Whether [event] was added to a live session without being stored.
+bool isUnstoredEvent(Event event) {
+  return event.customMetadata?[unstoredEventKey] == true;
+}
+
+/// Appends or inserts an unstored [event] into [session]'s `events` list.
+void addUnstoredEvent(Session session, Event event, {int? index}) {
+  event.customMetadata = <String, Object?>{
+    ...?event.customMetadata,
+    unstoredEventKey: true,
+  };
+  if (index == null) {
+    session.events.add(event);
+  } else {
+    session.events.insert(index, event);
+  }
+  session.unstoredEventCount += 1;
+}
+
+/// Removes an unstored [event] from [session]'s `events` list by identity or ID.
+void removeUnstoredEvent(Session session, Event event) {
+  for (int i = 0; i < session.events.length; i += 1) {
+    final Event candidate = session.events[i];
+    if (identical(candidate, event) || candidate.id == event.id) {
+      session.events.removeAt(i);
+      if (isUnstoredEvent(candidate) && session.unstoredEventCount > 0) {
+        session.unstoredEventCount -= 1;
+      }
+      return;
+    }
+  }
 }
 
 /// Returns the event as callers see it, without internal metadata.

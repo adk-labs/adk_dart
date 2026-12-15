@@ -136,6 +136,10 @@ abstract class BaseSessionService {
   /// this getter to return `true` so `BufferedSessionService` enables batching.
   bool get supportsBatchAppendEvents => false;
 
+  /// Whether this service buffers per-session writes and supports
+  /// [flushSession].
+  bool get supportsSessionFlush => false;
+
   /// Flushes buffered events for session services that batch writes.
   ///
   /// Non-buffering implementations can keep this no-op default.

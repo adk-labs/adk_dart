@@ -2586,7 +2586,7 @@ void main() {
 
       expect(childRuns, 2);
       expect(second.outputs['delegated_child@1'], 'child:approved');
-      expect(second.outputs['parent'], isNull);
+      expect(second.outputs['parent'], 'child:approved');
       expect(second.nodeStates['parent']?.status, NodeStatus.completed);
     });
 

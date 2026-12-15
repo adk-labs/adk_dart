@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import '../errors/session_persistence_error.dart';
 import '../errors/stale_session_error.dart';
 import '../events/event.dart';
+import '../events/internal_metadata.dart';
 import 'session.dart';
 import 'state.dart';
 
@@ -479,11 +480,21 @@ class _SessionWriter {
 }
 
 _Version _versionOf(Session session) {
-  final String? lastEventId = session.events.isNotEmpty
-      ? session.events.last.id
-      : null;
+  final List<Event> events = session.events;
+  final int unstored = session.unstoredEventCount;
+  String? lastEventId;
+  if (unstored > 0) {
+    for (int i = events.length - 1; i >= 0; i -= 1) {
+      if (!isUnstoredEvent(events[i])) {
+        lastEventId = events[i].id;
+        break;
+      }
+    }
+  } else {
+    lastEventId = events.isNotEmpty ? events.last.id : null;
+  }
   return (
-    session.events.length,
+    events.length - unstored,
     lastEventId,
     session.lastUpdateTime,
     session.storageUpdateMarker,
@@ -644,6 +655,36 @@ class SessionWriteBuffer {
     }
     await beforeReport();
     _reportFailure(key, waitedFailure: waitedFailure);
+  }
+
+  /// Waits for [session]'s writes, runs [beforeReport], then reports errors on
+  /// that live session without propagating another handle's [StaleSessionError].
+  Future<void> flushForSession(
+    Session session,
+    Future<void> Function() beforeReport,
+  ) async {
+    final SessionKey key = SessionKey(
+      session.appName,
+      session.userId,
+      session.id,
+    );
+    final _SessionWriter? writer = _writers[key];
+    final _Write? waited = writer?.lastWrite;
+    Object? waitedFailure;
+    if (waited != null) {
+      await _awaitWrites(<_Write?>[waited]);
+      waitedFailure = waited.failure;
+    }
+    await beforeReport();
+    if (_failures[key] is! StaleSessionError) {
+      _reportFailure(
+        key,
+        waitedFailure: waitedFailure is StaleSessionError
+            ? null
+            : waitedFailure,
+      );
+    }
+    _checkLiveSession(session);
   }
 
   /// Waits for every write, runs [beforeReport], then reports failures.

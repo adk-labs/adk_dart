@@ -46,9 +46,17 @@ class SetModelResponseTool extends BaseTool {
     if (outputSchema is Map) {
       final Map<Object?, Object?> schemaMap = outputSchema as Map;
       final Object? rawType = schemaMap['type'];
-      final String? schemaType = rawType is String
-          ? rawType.toLowerCase()
-          : null;
+      String? schemaType;
+      if (rawType is String) {
+        schemaType = rawType.toLowerCase();
+      } else if (rawType is List) {
+        for (final Object? entry in rawType) {
+          if (entry is String && entry.toLowerCase() != 'null') {
+            schemaType = entry.toLowerCase();
+            break;
+          }
+        }
+      }
       final bool isObjectSchema =
           schemaType == 'object' ||
           (schemaType == null && schemaMap.containsKey('properties'));

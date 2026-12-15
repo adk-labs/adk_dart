@@ -331,20 +331,42 @@ Future<Event?> handleFunctionCallListAsync(
       ToolExecutionMode.sequential) {
     for (final FunctionCall call in filtered) {
       if (invocationContext.isAborted) {
-        return null;
+        break;
       }
-      results.add(
-        await _executeSingleFunctionCallAsync(
-          invocationContext,
-          call,
-          toolsDict,
-          agent,
-          toolConfirmation: call.id == null
-              ? null
-              : toolConfirmationDict?[call.id!],
-          ignoreFinishTaskForDelegation: hasTaskDelegation,
-        ),
-      );
+      try {
+        results.add(
+          await _executeSingleFunctionCallAsync(
+            invocationContext,
+            call,
+            toolsDict,
+            agent,
+            toolConfirmation: call.id == null
+                ? null
+                : toolConfirmationDict?[call.id!],
+            ignoreFinishTaskForDelegation: hasTaskDelegation,
+          ),
+        );
+      } catch (error) {
+        if (invocationContext.isAborting &&
+            invocationContext.liveRequestQueue == null) {
+          final List<Event> plainDone = results
+              .whereType<Event>()
+              .where(_isPlainResult)
+              .toList(growable: false);
+          if (plainDone.isNotEmpty) {
+            invocationContext.recordKeptAbortEvent(
+              mergeParallelFunctionResponseEvents(
+                plainDone,
+                invocationContext.session.state,
+              ),
+            );
+          }
+        }
+        if (error is AdkAbortException && invocationContext.isAborted) {
+          return null;
+        }
+        rethrow;
+      }
     }
   } else {
     final List<_ParallelToolCallState> states = filtered
@@ -396,14 +418,18 @@ Future<Event?> handleFunctionCallListAsync(
           }
         }
       }
-      final Event? keptEvent = _keepCompletedResponses(
-        invocationContext,
-        states,
-      );
-      if (keptEvent != null) {
-        try {
-          _keptFunctionResponseEvents[error] = keptEvent;
-        } catch (_) {}
+      if (invocationContext.isAborting) {
+        _recordCompletedPlainResponsesForAbort(invocationContext, states);
+      } else {
+        final Event? keptEvent = _keepCompletedResponses(
+          invocationContext,
+          states,
+        );
+        if (keptEvent != null) {
+          try {
+            _keptFunctionResponseEvents[error] = keptEvent;
+          } catch (_) {}
+        }
       }
       if (error is AdkAbortException && invocationContext.isAborted) {
         return null;
@@ -411,27 +437,78 @@ Future<Event?> handleFunctionCallListAsync(
       Error.throwWithStackTrace(error, stackTrace);
     }
   }
-  if (invocationContext.isAborted) {
-    return null;
-  }
   final List<Event> events = results.whereType<Event>().toList(growable: false);
 
   if (events.isEmpty) {
     return null;
   }
 
-  return mergeParallelFunctionResponseEvents(
+  final Event mergedEvent = mergeParallelFunctionResponseEvents(
     events,
     invocationContext.session.state,
   );
+  if (invocationContext.liveRequestQueue == null) {
+    final List<Event> plainEvents = events
+        .where(_isPlainResult)
+        .toList(growable: false);
+    if (plainEvents.isNotEmpty) {
+      final Event plainEvent = plainEvents.length == events.length
+          ? mergedEvent
+          : mergeParallelFunctionResponseEvents(
+              plainEvents,
+              invocationContext.session.state,
+            );
+      if (invocationContext.isAborting) {
+        invocationContext.recordKeptAbortEvent(plainEvent);
+      } else if (!identical(plainEvent, mergedEvent)) {
+        invocationContext.registerPendingPlainResponse(
+          mergedEvent.id,
+          plainEvent,
+        );
+      }
+    }
+  }
+  if (invocationContext.isAborted) {
+    return null;
+  }
+  return mergedEvent;
+}
+
+/// Returns the plain-only response subset for [functionResponseEvent], if any.
+Event? popPlainResponseEvent(
+  InvocationContext invocationContext,
+  Event functionResponseEvent,
+) {
+  if (invocationContext.liveRequestQueue != null) {
+    return null;
+  }
+  final Event? popped = invocationContext.popPendingPlainResponse(
+    functionResponseEvent.id,
+  );
+  if (popped != null) {
+    return popped;
+  }
+  if (_isPlainResult(functionResponseEvent)) {
+    return functionResponseEvent;
+  }
+  return null;
+}
+
+void _recordCompletedPlainResponsesForAbort(
+  InvocationContext invocationContext,
+  List<_ParallelToolCallState> states,
+) {
+  final Event? keptEvent = _keepCompletedResponses(invocationContext, states);
+  if (keptEvent != null) {
+    invocationContext.recordKeptAbortEvent(keptEvent);
+  }
 }
 
 Event? _keepCompletedResponses(
   InvocationContext invocationContext,
   List<_ParallelToolCallState> states,
 ) {
-  if (invocationContext.liveRequestQueue != null ||
-      invocationContext.isAborted) {
+  if (invocationContext.liveRequestQueue != null) {
     return null;
   }
   final List<Event> completed = <Event>[

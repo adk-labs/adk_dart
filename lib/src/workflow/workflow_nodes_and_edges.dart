@@ -1477,7 +1477,7 @@ class AgentNode extends BaseNode {
             ? NodeInfo(path: effectiveNodePath)
             : null,
       );
-      agentContext.session.events.add(injectedInputEvent);
+      addUnstoredEvent(agentContext.session, injectedInputEvent);
     } else if (isSingleTurnLlm && isResuming && effectiveNodePath != null) {
       for (final Event sessionEvent in agentContext.session.events) {
         if (sessionEvent.author == 'user' &&
@@ -1508,7 +1508,11 @@ class AgentNode extends BaseNode {
             nodeInfo: NodeInfo(path: effectiveNodePath),
             timestamp: agentContext.session.events[insertIndex].timestamp,
           );
-          agentContext.session.events.insert(insertIndex, injectedInputEvent);
+          addUnstoredEvent(
+            agentContext.session,
+            injectedInputEvent,
+            index: insertIndex,
+          );
           restoredInputOnResume = true;
         }
       }
@@ -1548,8 +1552,9 @@ class AgentNode extends BaseNode {
               !agentContext.session.events.any(
                 (Event existing) => existing.id == event.id,
               )) {
-            agentContext.session.events.add(event);
-            addedIntraNodeEvents.add(event);
+            final Event unstoredCopy = event.copyWith();
+            addUnstoredEvent(agentContext.session, unstoredCopy);
+            addedIntraNodeEvents.add(unstoredCopy);
           }
           PersistBarrier.markPersisted(agentContext, event.id);
           if (event.actions.stateDelta.isNotEmpty) {
@@ -1746,18 +1751,13 @@ class AgentNode extends BaseNode {
     } finally {
       if (injectedInputEvent != null &&
           (!pausedOnInterrupt || restoredInputOnResume)) {
-        agentContext.session.events.removeWhere(
-          (Event e) => e.id == injectedInputEvent!.id,
-        );
+        removeUnstoredEvent(agentContext.session, injectedInputEvent);
       }
       if (!pausedOnInterrupt) {
         if (isSingleTurnLlm && addedIntraNodeEvents.isNotEmpty) {
-          final Set<String> addedIds = addedIntraNodeEvents
-              .map((Event e) => e.id)
-              .toSet();
-          agentContext.session.events.removeWhere(
-            (Event e) => addedIds.contains(e.id),
-          );
+          for (final Event added in addedIntraNodeEvents) {
+            removeUnstoredEvent(agentContext.session, added);
+          }
         }
       }
     }

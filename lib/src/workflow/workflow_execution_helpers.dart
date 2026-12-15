@@ -456,6 +456,7 @@ void _resetDynamicChildrenForRetry(
       ..addAll(countersSnapshot);
   }
   context._outputDelegated = false;
+  context._delegatedOutput = null;
   context._directOutput = null;
   context._hasDirectOutput = false;
   context.route = null;
@@ -582,14 +583,16 @@ _NodeRunResult _resultFromRawNodeOutput(
 }) {
   context?._recordPendingStateWrites();
   final bool outputDelegated = context?._outputDelegated == true;
-  final bool hasErrorOutput =
-      rawOutput is Event &&
-      (rawOutput.errorCode != null || rawOutput.errorMessage != null);
-  final Object? workflowOutput = outputDelegated && !hasErrorOutput
-      ? null
-      : context?._hasDirectOutput == true
+  final Set<String> interruptIds = <String>{
+    ..._interruptIdsFromOutput(rawOutput),
+    ...?context?.interruptIds,
+  };
+  final Object? explicitOutput = context?._hasDirectOutput == true
       ? context!._directOutput
       : _workflowOutputFromRaw(rawOutput);
+  final Object? workflowOutput =
+      explicitOutput ??
+      (interruptIds.isEmpty ? context?._delegatedOutput : null);
   final Object? route = _routeFromOutput(rawOutput) ?? context?.route;
   final bool hasOutput =
       outputDelegated ||
@@ -616,10 +619,7 @@ _NodeRunResult _resultFromRawNodeOutput(
     artifactDelta: artifactDelta,
     eventOutput: eventOutput,
     nodeContext: context,
-    interruptIds: <String>{
-      ..._interruptIdsFromOutput(rawOutput),
-      ...?context?.interruptIds,
-    },
+    interruptIds: interruptIds,
     waiting:
         (node.waitForOutput ||
             node is Workflow ||
@@ -1452,6 +1452,9 @@ Object? _validateWorkflowResumeResponse(Object? value, Object? schema) {
 }
 
 bool _schemaAllowsNull(Map<dynamic, dynamic> schema) {
+  if (schema['nullable'] == true) {
+    return true;
+  }
   final Object? typeValue = schema['type'];
   if (typeValue == 'null') {
     return true;
@@ -1877,7 +1880,7 @@ Object? validateNodeData(Object? schema, Object? data) {
     for (final MapEntry<Object?, Object?> entry in schema.entries)
       '${entry.key}': entry.value,
   };
-  final Object? schemaType = jsonSchema['type'];
+  final String? schemaType = _resolveNonNullSchemaType(jsonSchema['type']);
 
   Object? payload = data;
   if (payload is Content) {
@@ -1911,6 +1914,23 @@ Object? validateNodeData(Object? schema, Object? data) {
   return payload;
 }
 
+String? _resolveNonNullSchemaType(Object? rawType) {
+  if (rawType is String) {
+    return rawType;
+  }
+  if (rawType is List) {
+    for (final Object? entry in rawType) {
+      if (entry is String && entry != 'null') {
+        return entry;
+      }
+    }
+    if (rawType.contains('null')) {
+      return 'null';
+    }
+  }
+  return null;
+}
+
 // Validates [value] against a JSON [schema], appending failures to [errors].
 void _validateNodeValue(
   Object? value,
@@ -1918,8 +1938,12 @@ void _validateNodeValue(
   required String path,
   required List<String> errors,
 }) {
-  final Object? rawType = schema['type'];
-  final String? type = rawType is String ? rawType : null;
+  if (value == null) {
+    if (_schemaAllowsNull(schema)) {
+      return;
+    }
+  }
+  final String? type = _resolveNonNullSchemaType(schema['type']);
   switch (type) {
     case 'object':
       if (value is! Map) {
@@ -2338,8 +2362,38 @@ void _emitContextNodeEvent(
   }
 
   final NodeState? state = context.nodeStates[key];
-  final Object? eventOutput =
-      context._nodeOutputEvents[key] ?? context.outputs[key];
+  final Event? recordedOutputEvent = context._nodeOutputEvents[key];
+  final bool hasRecordedErrorEvent =
+      recordedOutputEvent != null &&
+      (recordedOutputEvent.errorCode != null ||
+          recordedOutputEvent.errorMessage != null);
+  if (nodeContext?._outputDelegated == true && !hasRecordedErrorEvent) {
+    if (stateDelta.isNotEmpty || artifactDelta.isNotEmpty) {
+      final NodeInfo nodeInfo = _nodeInfoForOutput(
+        ic,
+        key,
+        outputForKeys: state?.outputFor,
+      );
+      context._emittedNodeKeys.add(key);
+      context._emitEvent(
+        Event(
+          invocationId: ic.invocationId,
+          author: key,
+          branch: state?.outputBranch ?? state?.branch ?? ic.branch,
+          isolationScope: ic.isolationScope,
+          nodeInfo: nodeInfo,
+          actions: EventActions(
+            stateDelta: stateDelta,
+            artifactDelta: artifactDelta,
+            route: state?.route,
+          ),
+        ),
+      );
+    }
+    return;
+  }
+
+  final Object? eventOutput = recordedOutputEvent ?? context.outputs[key];
   Event? event = _eventFromWorkflowOutput(
     ic,
     key,

@@ -227,6 +227,9 @@ class DatabaseSessionService extends BaseSessionService {
   bool get supportsBatchAppendEvents => _delegate.supportsBatchAppendEvents;
 
   @override
+  bool get supportsSessionFlush => _delegate.supportsSessionFlush;
+
+  @override
   Future<void> flush() {
     return _delegate.flush();
   }

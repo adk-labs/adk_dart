@@ -21,6 +21,7 @@ import '../auth/auth_tool.dart';
 import '../errors/input_validation_error.dart';
 import '../events/event.dart';
 import '../events/event_actions.dart';
+import '../events/internal_metadata.dart';
 import '../events/interrupts.dart';
 import '../events/node_path_builder.dart';
 import '../events/request_input.dart';

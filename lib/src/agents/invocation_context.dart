@@ -228,6 +228,30 @@ class _InvocationAbortState {
   AdkAbortSignal? _boundSignal;
   bool aborted = false;
   bool abortEventSynthesized = false;
+  final List<Event> _keptFunctionResponseEvents = <Event>[];
+  final Map<String, Event> _pendingPlainResponses = <String, Event>{};
+
+  bool get isAborting =>
+      aborted || (_boundSignal?.aborted ?? false) || internalSignal.aborted;
+
+  void recordKeptEvent(Event event) {
+    _keptFunctionResponseEvents.add(event);
+  }
+
+  List<Event> drainKeptEvents() {
+    final List<Event> drained = List<Event>.from(_keptFunctionResponseEvents);
+    _keptFunctionResponseEvents.clear();
+    _pendingPlainResponses.clear();
+    return drained;
+  }
+
+  void registerPendingPlainResponse(String mergedEventId, Event plainEvent) {
+    _pendingPlainResponses[mergedEventId] = plainEvent;
+  }
+
+  Event? popPendingPlainResponse(String mergedEventId) {
+    return _pendingPlainResponses.remove(mergedEventId);
+  }
 
   void bindSignal(AdkAbortSignal? signal) {
     if (identical(_boundSignal, signal)) {
@@ -500,6 +524,26 @@ class InvocationContext {
   /// Whether this invocation has been cancelled.
   bool get isAborted =>
       _abortState.aborted || (_abortSignal?.aborted ?? false);
+
+  /// Whether this invocation is aborting via any bound or internal signal.
+  bool get isAborting => _abortState.isAborting;
+
+  /// Stashes a completed plain tool response [event] for abort sealing.
+  void recordKeptAbortEvent(Event event) {
+    _abortState.recordKeptEvent(event);
+  }
+
+  /// Drains and clears stashed plain tool response events for abort sealing.
+  List<Event> drainKeptAbortEvents() => _abortState.drainKeptEvents();
+
+  /// Registers the plain-only subset [plainEvent] for a merged [mergedEventId].
+  void registerPendingPlainResponse(String mergedEventId, Event plainEvent) {
+    _abortState.registerPendingPlainResponse(mergedEventId, plainEvent);
+  }
+
+  /// Pops the pending plain-only response subset for [mergedEventId], if any.
+  Event? popPendingPlainResponse(String mergedEventId) =>
+      _abortState.popPendingPlainResponse(mergedEventId);
 
   /// Marks this invocation as cancelled internally without mutating a
   /// caller-supplied [abortSignal].

@@ -191,6 +191,9 @@ class BufferedSessionService extends BaseSessionService {
   }
 
   @override
+  bool get supportsSessionFlush => true;
+
+  @override
   Future<void> flushSession({
     required String appName,
     required String userId,
@@ -207,6 +210,23 @@ class BufferedSessionService extends BaseSessionService {
         appName: appName,
         userId: userId,
         sessionId: sessionId,
+      ),
+    );
+  }
+
+  /// Flushes buffered writes for a live [session] handle.
+  Future<void> flushLiveSession(Session session) async {
+    if (session.id.trim().isEmpty) {
+      throw ArgumentError(
+        'BufferedSessionService.flushLiveSession requires a session id.',
+      );
+    }
+    await _buffer.flushForSession(
+      session,
+      () => _delegate.flushSession(
+        appName: session.appName,
+        userId: session.userId,
+        sessionId: session.id,
       ),
     );
   }

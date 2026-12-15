@@ -2,6 +2,7 @@
 library;
 
 import '../agents/llm/task/finish_task_tool.dart';
+import '../platform/time.dart';
 import '../types/content.dart';
 import 'event.dart';
 
@@ -89,6 +90,7 @@ List<Event> buildAbortEvents(
   required String rootAgentName,
   String? branch,
   Set<String> keepOpen = const <String>{},
+  List<Event> keptEvents = const <Event>[],
 }) {
   final List<Event> invocationEvents = events
       .where((Event e) => e.invocationId == invocationId)
@@ -102,17 +104,76 @@ List<Event> buildAbortEvents(
     return <Event>[];
   }
 
+  final String? normalizedRootBranch =
+      (branch != null && branch.isNotEmpty) ? branch : null;
+  final Map<String, Event> callEventById = <String, Event>{};
   final Set<String> answeredCallIds = <String>{};
+  final Set<String> settledAnsweredCallIds = <String>{};
   for (final Event event in invocationEvents) {
-    final Content? content = event.content;
-    if (content != null) {
-      for (final Part part in content.parts) {
-        final String? id = part.functionResponse?.id;
-        if (id != null && id.isNotEmpty) {
-          answeredCallIds.add(id);
+    for (final FunctionCall fc in event.getFunctionCalls()) {
+      final String? id = fc.id;
+      if (id != null && id.isNotEmpty) {
+        callEventById[id] = event;
+      }
+    }
+    for (final FunctionResponse fr in event.getFunctionResponses()) {
+      final String? id = fr.id;
+      if (id != null && id.isNotEmpty) {
+        answeredCallIds.add(id);
+        if (!event.actions.requestedToolConfirmations.containsKey(id) &&
+            !event.actions.requestedAuthConfigs.containsKey(id)) {
+          settledAnsweredCallIds.add(id);
         }
       }
     }
+  }
+
+  final List<Event> validKeptEvents = <Event>[];
+  for (final Event keptEvent in keptEvents) {
+    if (keptEvent.invocationId != invocationId) {
+      continue;
+    }
+    final List<FunctionResponse> responses = keptEvent.getFunctionResponses();
+    if (responses.isEmpty) {
+      continue;
+    }
+    final List<String> responseIds = <String>[
+      for (final FunctionResponse fr in responses)
+        if (fr.id != null && fr.id!.isNotEmpty) fr.id!,
+    ];
+    if (responseIds.length != responses.length ||
+        responseIds.toSet().length != responseIds.length) {
+      continue;
+    }
+    if (responseIds.any(
+      (String id) =>
+          !callEventById.containsKey(id) ||
+          settledAnsweredCallIds.contains(id),
+    )) {
+      continue;
+    }
+    final Event issuingEvent = callEventById[responseIds.first]!;
+    if (responseIds.any(
+      (String id) => !identical(callEventById[id], issuingEvent),
+    )) {
+      continue;
+    }
+    final String? effectiveBranch =
+        (issuingEvent.branch != null && issuingEvent.branch!.isNotEmpty)
+        ? issuingEvent.branch
+        : normalizedRootBranch;
+    validKeptEvents.add(
+      keptEvent.copyWith(
+        author: issuingEvent.author,
+        branch: effectiveBranch,
+        isolationScope: issuingEvent.isolationScope,
+        nodeInfo: keptEvent.nodeInfo.copyWith(path: issuingEvent.nodeInfo.path),
+        actions: keptEvent.actions.copyWith(skipSummarization: null),
+        timestamp: getTime(),
+      ),
+    );
+    answeredCallIds.addAll(responseIds);
+    settledAnsweredCallIds.addAll(responseIds);
   }
 
   final Map<
@@ -148,7 +209,11 @@ List<Event> buildAbortEvents(
         keptOpen = true;
         continue;
       }
-      final String effectiveBranch = event.branch ?? branch ?? '';
+      final String? eventBranch =
+          (event.branch != null && event.branch!.isNotEmpty)
+          ? event.branch
+          : normalizedRootBranch;
+      final String effectiveBranch = eventBranch ?? '';
       final String effectiveScope = event.isolationScope ?? '';
       final String key = '${event.author}::$effectiveBranch::$effectiveScope';
 
@@ -156,7 +221,7 @@ List<Event> buildAbortEvents(
       if (existing == null) {
         groupedCalls[key] = (
           author: event.author,
-          branch: event.branch ?? branch,
+          branch: eventBranch,
           isolationScope: event.isolationScope,
           calls: <FunctionCall>[fc],
         );
@@ -168,37 +233,41 @@ List<Event> buildAbortEvents(
 
   if (groupedCalls.isEmpty) {
     if (keptOpen) {
-      return <Event>[];
+      return validKeptEvents;
     }
     return <Event>[
+      ...validKeptEvents,
       Event(
         invocationId: invocationId,
         author: rootAgentName,
-        branch: branch,
+        branch: normalizedRootBranch,
         errorCode: invocationAbortedErrorCode,
         errorMessage: invocationAbortedErrorMessage,
       ),
     ];
   }
 
-  return groupedCalls.values.map((group) {
-    return Event(
-      invocationId: invocationId,
-      author: group.author,
-      branch: group.branch,
-      isolationScope: group.isolationScope,
-      content: Content(
-        role: 'user',
-        parts: group.calls.map((FunctionCall fc) {
-          return Part.fromFunctionResponse(
-            id: fc.id!,
-            name: fc.name,
-            response: <String, Object?>{'error': invocationAbortedErrorMessage},
-          );
-        }).toList(),
-      ),
-      errorCode: invocationAbortedErrorCode,
-      errorMessage: invocationAbortedErrorMessage,
-    );
-  }).toList();
+  return <Event>[
+    ...validKeptEvents,
+    ...groupedCalls.values.map((group) {
+      return Event(
+        invocationId: invocationId,
+        author: group.author,
+        branch: group.branch,
+        isolationScope: group.isolationScope,
+        content: Content(
+          role: 'user',
+          parts: group.calls.map((FunctionCall fc) {
+            return Part.fromFunctionResponse(
+              id: fc.id!,
+              name: fc.name,
+              response: <String, Object?>{'error': invocationAbortedErrorMessage},
+            );
+          }).toList(),
+        ),
+        errorCode: invocationAbortedErrorCode,
+        errorMessage: invocationAbortedErrorMessage,
+      );
+    }),
+  ];
 }

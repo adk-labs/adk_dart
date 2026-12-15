@@ -2067,16 +2067,35 @@ class BaseLlmFlow {
       final Event? keptEvent = flow_functions.popKeptFunctionResponseEvent(
         error,
       );
-      if (keptEvent != null && !context.isAborted) {
-        yield keptEvent;
+      if (keptEvent != null) {
+        if (context.isAborting) {
+          context.recordKeptAbortEvent(keptEvent);
+        } else {
+          bool yielded = false;
+          try {
+            yield keptEvent;
+            yielded = true;
+          } finally {
+            if (!yielded && context.isAborting) {
+              context.recordKeptAbortEvent(keptEvent);
+            }
+          }
+        }
       }
       rethrow;
     }
-    if (context.isAborted) {
+    if (functionResponseEvent == null) {
       return;
     }
 
-    if (functionResponseEvent == null) {
+    final Event? plainEvent = flow_functions.popPlainResponseEvent(
+      context,
+      functionResponseEvent,
+    );
+    if (context.isAborted) {
+      if (plainEvent != null) {
+        context.recordKeptAbortEvent(plainEvent);
+      }
       return;
     }
 
@@ -2084,28 +2103,38 @@ class BaseLlmFlow {
       context,
       functionResponseEvent,
     );
-    if (authEvent != null) {
-      yield authEvent;
-      context.endInvocation = true;
-    }
-
-    final Event? confirmationEvent = flow_functions
-        .generateRequestConfirmationEvent(
-          context,
-          functionCallEvent,
-          functionResponseEvent,
-        );
-    if (confirmationEvent != null) {
-      if (_hasSettledResponses(functionResponseEvent)) {
-        functionResponseEvent.actions.skipSummarization = null;
-        yield functionResponseEvent;
-        yield confirmationEvent;
-      } else {
-        yield confirmationEvent;
-        yield functionResponseEvent;
+    bool responseYielded = false;
+    try {
+      if (authEvent != null) {
+        yield authEvent;
+        context.endInvocation = true;
       }
-    } else {
-      yield functionResponseEvent;
+
+      final Event? confirmationEvent = flow_functions
+          .generateRequestConfirmationEvent(
+            context,
+            functionCallEvent,
+            functionResponseEvent,
+          );
+      if (confirmationEvent != null) {
+        if (_hasSettledResponses(functionResponseEvent)) {
+          functionResponseEvent.actions.skipSummarization = null;
+          yield functionResponseEvent;
+          responseYielded = true;
+          yield confirmationEvent;
+        } else {
+          yield confirmationEvent;
+          yield functionResponseEvent;
+          responseYielded = true;
+        }
+      } else {
+        yield functionResponseEvent;
+        responseYielded = true;
+      }
+    } finally {
+      if (plainEvent != null && !responseYielded && context.isAborting) {
+        context.recordKeptAbortEvent(plainEvent);
+      }
     }
 
     final String? jsonResponse = output_schema.getStructuredModelResponse(

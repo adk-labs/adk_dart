@@ -16,6 +16,7 @@ class Session {
     List<Event>? events,
     this.lastUpdateTime = 0,
     this.storageUpdateMarker,
+    this.unstoredEventCount = 0,
   }) : state = state ?? <String, Object?>{},
        events = events ?? <Event>[];
 
@@ -40,6 +41,9 @@ class Session {
   /// Exact storage revision marker used for stale-writer detection.
   String? storageUpdateMarker;
 
+  /// Number of events in [events] that ADK added without storing them.
+  int unstoredEventCount;
+
   /// Returns a deep-copied session with optional field overrides.
   Session copyWith({
     String? id,
@@ -60,6 +64,7 @@ class Session {
       storageUpdateMarker: identical(storageUpdateMarker, _sessionSentinel)
           ? this.storageUpdateMarker
           : storageUpdateMarker as String?,
+      unstoredEventCount: events == null ? unstoredEventCount : 0,
     );
   }
 }
