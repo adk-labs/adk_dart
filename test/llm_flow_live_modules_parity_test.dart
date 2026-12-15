@@ -622,7 +622,7 @@ void main() {
         final Map<dynamic, dynamic> sessionResumptionMap =
             sessionResumption as Map<dynamic, dynamic>;
         expect(sessionResumptionMap['handle'], 'resume-token');
-        expect(sessionResumptionMap['transparent'], isTrue);
+        expect(sessionResumptionMap.containsKey('transparent'), isFalse);
       },
     );
 
@@ -784,7 +784,7 @@ void main() {
         final Map<dynamic, dynamic> sessionResumptionMap =
             sessionResumption as Map<dynamic, dynamic>;
         expect(sessionResumptionMap['handle'], 'resumed-handle');
-        expect(sessionResumptionMap['transparent'], isTrue);
+        expect(sessionResumptionMap.containsKey('transparent'), isFalse);
       },
     );
 

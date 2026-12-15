@@ -186,8 +186,9 @@ class ChatCompletionsHttpClient implements ApigeeCompletionsClient {
   Future<T> _withRetries<T>(Future<T> Function() fn) async {
     final int maxAttempts = math.max(1, retryOptions?.attempts ?? 1);
     final Set<int> retryCodes =
-        retryOptions?.httpStatusCodes.toSet() ??
-        const <int>{408, 429, 500, 502, 503, 504};
+        (retryOptions == null || retryOptions!.httpStatusCodes.isEmpty)
+        ? const <int>{408, 429, 500, 502, 503, 504, 529}
+        : retryOptions!.httpStatusCodes.toSet();
     final double initialDelay = retryOptions?.initialDelay ?? 0.5;
     final double maxDelay = retryOptions?.maxDelay ?? 10.0;
     final double expBase = retryOptions?.expBase ?? 2.0;

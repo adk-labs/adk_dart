@@ -118,6 +118,7 @@ const List<int> retryHttpStatusCodes = <int>[
   502, // Bad gateway.
   503, // Service unavailable.
   504, // Gateway timeout.
+  529, // Overloaded.
 ];
 
 /// The default HTTP retry strategy for evaluator model calls.

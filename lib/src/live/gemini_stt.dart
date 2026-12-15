@@ -38,7 +38,7 @@ const Set<int> _transientCloseCodes = <int>{
   1014,
 };
 
-const Set<int> _transientStatusCodes = <int>{408, 429, 500, 502, 503, 504};
+const Set<int> _transientStatusCodes = <int>{408, 429, 500, 502, 503, 504, 529};
 
 /// Extracts the PCM sample rate from [mimeType] (e.g. `audio/pcm;rate=24000`),
 /// defaulting to `16000` Hz when unspecified or invalid.

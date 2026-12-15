@@ -112,11 +112,39 @@ class StreamingResponseAggregator {
     return current;
   }
 
+  (Object?, bool) _lookupValueByParsedPath(List<Object> pathParts) {
+    if (pathParts.isEmpty) {
+      return (null, false);
+    }
+
+    Object? current = _currentFcArgs;
+    for (final Object part in pathParts) {
+      if (part is String) {
+        if (current is! Map<String, Object?> || !current.containsKey(part)) {
+          return (null, false);
+        }
+        current = current[part];
+      } else if (part is int) {
+        if (current is! List || part < 0 || part >= current.length) {
+          return (null, false);
+        }
+        current = current[part];
+      } else {
+        return (null, false);
+      }
+    }
+    return (current, true);
+  }
+
   void _setValueByJsonPath(String jsonPath, Object? value) {
     final List<Object> pathParts = _jsonPathParts(jsonPath);
     if (pathParts.isEmpty) {
       return;
     }
+    _setValueByParsedPath(pathParts, value);
+  }
+
+  void _setValueByParsedPath(List<Object> pathParts, Object? value) {
 
     Object current = _currentFcArgs;
     for (int i = 0; i < pathParts.length - 1; i += 1) {
@@ -242,6 +270,19 @@ class StreamingResponseAggregator {
       );
       if (hasValue) {
         _setValueByJsonPath(jsonPath, value);
+      } else {
+        final (String, Object)? container = _emptyContainerFromPath(jsonPath);
+        if (container != null) {
+          final (String containerPath, Object emptyContainer) = container;
+          final List<Object> parsedPath = _jsonPathParts(containerPath);
+          if (parsedPath.isNotEmpty) {
+            final (Object? existingValue, bool found) =
+                _lookupValueByParsedPath(parsedPath);
+            if (!found || (existingValue == null && parsedPath.last is int)) {
+              _setValueByParsedPath(parsedPath, emptyContainer);
+            }
+          }
+        }
       }
     }
 
@@ -1138,6 +1179,16 @@ String _appendJsonPathKey(String basePath, String key) {
 
 List<Object> _parseTrackerJsonPath(String jsonPath) {
   return _jsonPathParts(jsonPath);
+}
+
+(String, Object)? _emptyContainerFromPath(String jsonPath) {
+  if (jsonPath.endsWith('[]')) {
+    return (jsonPath.substring(0, jsonPath.length - 2), <Object?>[]);
+  }
+  if (jsonPath.endsWith('{}')) {
+    return (jsonPath.substring(0, jsonPath.length - 2), <String, Object?>{});
+  }
+  return null;
 }
 
 (Object?, bool) _getValueByJsonPath(

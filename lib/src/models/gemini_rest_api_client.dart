@@ -833,7 +833,15 @@ String? _stringValue(Object? value) {
   return text;
 }
 
-const Set<int> _defaultRetryStatusCodes = <int>{408, 429, 500, 502, 503, 504};
+const Set<int> _defaultRetryStatusCodes = <int>{
+  408,
+  429,
+  500,
+  502,
+  503,
+  504,
+  529,
+};
 
 class _ResolvedRetryConfig {
   const _ResolvedRetryConfig({

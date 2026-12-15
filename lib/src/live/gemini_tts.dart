@@ -21,7 +21,15 @@ const int _defaultSampleRate = 24000;
 const int _defaultMinSegmentChars = 50;
 const int _defaultMaxSegmentChars = 240;
 
-const Set<int> _transientTtsStatusCodes = <int>{408, 429, 500, 502, 503, 504};
+const Set<int> _transientTtsStatusCodes = <int>{
+  408,
+  429,
+  500,
+  502,
+  503,
+  504,
+  529,
+};
 
 const List<Duration> _defaultRetryDelays = <Duration>[
   Duration(milliseconds: 100),

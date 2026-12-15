@@ -1462,7 +1462,6 @@ class BaseLlmFlow {
           )
         : <String, Object?>{};
     mutable['handle'] = handle;
-    mutable['transparent'] = true;
     request.liveConnectConfig.sessionResumption = mutable;
   }
 

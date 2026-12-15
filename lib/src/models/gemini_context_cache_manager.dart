@@ -142,6 +142,90 @@ class GeminiContextCacheManager {
     return scope;
   }
 
+  static const int _mediaPartCharacterCount = 258 * 4;
+
+  static int _jsonCharacterCount(Object? value) {
+    if (value == null) {
+      return 0;
+    }
+    try {
+      return jsonEncode(value, toEncodable: (Object? obj) => '$obj').length;
+    } catch (_) {
+      return '$value'.length;
+    }
+  }
+
+  static String? _extractExecutableCodeText(Object? value) {
+    if (value == null) {
+      return null;
+    }
+    if (value is String) {
+      return value;
+    }
+    if (value is Map) {
+      final Object? code = value['code'];
+      return code is String ? code : null;
+    }
+    try {
+      final Object? code = (value as dynamic).code;
+      return code is String ? code : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _extractCodeExecutionOutput(Object? value) {
+    if (value == null) {
+      return null;
+    }
+    if (value is String) {
+      return value;
+    }
+    if (value is Map) {
+      final Object? output = value['output'];
+      return output is String ? output : null;
+    }
+    try {
+      final Object? output = (value as dynamic).output;
+      return output is String ? output : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int _partCharacterCount(Part part) {
+    int count = part.text?.length ?? 0;
+    if (part.inlineData != null || part.fileData != null) {
+      count += _mediaPartCharacterCount;
+    }
+    final FunctionCall? functionCall = part.functionCall;
+    if (functionCall != null) {
+      count += functionCall.name.length;
+      count += _jsonCharacterCount(functionCall.args);
+    }
+    final FunctionResponse? functionResponse = part.functionResponse;
+    if (functionResponse != null) {
+      count += functionResponse.name.length;
+      count += _jsonCharacterCount(functionResponse.response);
+      for (final Part responsePart in functionResponse.parts ?? const <Part>[]) {
+        if (responsePart.inlineData != null || responsePart.fileData != null) {
+          count += _mediaPartCharacterCount;
+        }
+      }
+    }
+    final String? codeText = _extractExecutableCodeText(part.executableCode);
+    if (codeText != null && codeText.isNotEmpty) {
+      count += codeText.length;
+    }
+    final String? codeOutput = _extractCodeExecutionOutput(
+      part.codeExecutionResult,
+    );
+    if (codeOutput != null && codeOutput.isNotEmpty) {
+      count += codeOutput.length;
+    }
+    return count;
+  }
+
   int _estimateRequestTokens(LlmRequest request, [int? cacheContentsCount]) {
     int totalChars = 0;
 
@@ -168,10 +252,7 @@ class GeminiContextCacheManager {
         : contents;
     for (final Content content in targetContents) {
       for (final Part part in content.parts) {
-        final String? text = part.text;
-        if (text != null) {
-          totalChars += text.length;
-        }
+        totalChars += _partCharacterCount(part);
       }
     }
 
