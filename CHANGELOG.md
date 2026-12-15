@@ -1,3 +1,34 @@
+## 2026.12.15
+
+- **Upstream sync baseline (2026-12-15)**:
+  - Ported upstream `adk-python` commits `9101195ae..80e48f7ce` (29 commits; `adkVersion` remains `'2.16.1'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.15` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.15`.
+- **Artifacts, Sessions, Memory & Firestore (`5630c88af`, `ea228e2de`, `8ae0d4e42`, `2d24fd90e`, `93ecda37a`, `9ffb6244e`, `a293753e4`)**:
+  - Normalized `InMemoryArtifactService` sessionless key encoding and hardened `FileArtifactService.deleteArtifact` to tolerate concurrent file removal while still propagating permission errors.
+  - Coerced non-native `app:`/`user:` state values to JSON-safe forms in `FirestoreSessionService` while preserving native `DateTime`/`Uint8List` values and wired `structuredQuery['where']` filters on `HttpFirestoreDatabaseClient`.
+  - Bounded `FirestoreMemoryService.searchMemory` to a single `array_contains_any` query (up to 30 keywords, 1,499 chars max per token) and propagated query failures.
+  - Added version-aware binary `utf8mb4` collation (`utf8mb4_nopad_bin` / `utf8mb4_0900_bin` / `utf8mb4_bin`) for MySQL/MariaDB session/event keys in `NetworkDatabaseSessionService`.
+  - Preserved distinct RAG memory events sharing a timestamp in `VertexAiRagMemoryService` and applied rewind deltas with invocation anchors in `InMemoryMemoryService`.
+- **Models, Streaming, Caching & Live (`b41a974d2`, `2e10afcbd`, `fd5fec1d7`, `bd2b78bc7`, `d4b13d4c8`)**:
+  - Counted tool calls/responses, media parts (258 tokens), and code execution payloads when sizing context caches in `GeminiContextCacheManager`.
+  - Preserved empty `[]` and `{}` containers in `StreamingResponseAggregator` partial function call args.
+  - Added HTTP `529` to transient retry/fallback status codes across `retryHttpStatusCodes`, `FallbackModel`, `ApigeeLlm`/`ChatCompletionsHttpClient` (including empty `httpStatusCodes` defaults), `GeminiStt`, `GeminiTts`, and `GeminiRestApiClient`.
+  - Stopped forcing `session_resumption.transparent = true` on Live reconnect in `BaseLlmFlow._applyLiveSessionResumptionHandle`.
+- **Tools, MCP, Code Execution, URL Validation & A2A (`e86cf9adc`, `67d543240`, `2255add20`, `7c28c38a3`, `80e48f7ce`)**:
+  - Kept DOCX paragraphs whole across `p`-prefixed XML tags (`<w:proofErr>`, `<w:pPr>`, `<w:ptab/>`) and guarded against unclosed-tag backtracking in `load_artifacts_tool.dart`.
+  - Reported nonzero `ContainerCodeExecutor` exit codes with empty stderr as errors.
+  - Added `App` support in `buildMcpRunner` and `AdkAgentMcpServer`.
+  - Added `validateProjectId` and RFC 1123 DNS-label location validation in `gda_headers.dart`, `mtls_utils`, `askDataInsights`, and `data_agent_tool.dart`, plus A2A default client cookie non-persistence docs/tests.
+- **Workflow, Runners, Sessions & Abort (`6de0de67c`, `cbdebcb6e`, `f31399741`, `41368ebb9`, `42151c7d1`, `cf99e9ff8`)**:
+  - Accepted nullable and list-typed schemas in `SetModelResponseTool` and `validateNodeData` while preserving required `null` values.
+  - Propagated `useAsOutput` dynamic child outputs to caller successors (`_delegatedOutput`) without emitting duplicate parent events.
+  - Tracked `unstoredEventCount` on `Session` via `addUnstoredEvent`/`removeUnstoredEvent` so temporary workflow LLM input events do not alter `SessionWriteBuffer` versions.
+  - Flushed pending buffered session writes before abort sealing (`flushSessionForAbortSeal`, `supportsSessionFlush`, `flushLiveSession`) and preserved finished parallel plain tool responses on abort (`buildAbortEvents(..., keptEvents: ...)`).
+- **Evaluation & Plugins (`92eb09709`, `decea1351`, `c8e616b14`)**:
+  - Added `App.unvalidated` and `_buildEvalRunnerApp` in `EvaluationGenerator` so evals wrap bare agents/apps cleanly without deprecated `plugins=` arguments or mutating caller `App` instances.
+  - Counted streamed model generations once across chunks via in-memory `Invocation.inferenceCallCount` in `EvaluationGenerator` and `InferenceCallCountV1Evaluator` (omitted from JSON).
+  - Added `BigQueryAgentAnalyticsPlugin` `_TraceManager.popAgentSpan` to unwind orphaned child spans safely while guarding by agent name.
+
 ## 2026.12.14
 
 - **Upstream sync baseline (2026-12-14)**:

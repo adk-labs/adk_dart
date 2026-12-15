@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.15
+
+- Synced with `adk_dart: ^2026.12.15` and `adk_mcp: ^2026.12.15` (`adk-python` `9101195ae..80e48f7ce` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
+- Includes `App` support in `AdkAgentMcpServer`/`buildMcpRunner`, `EvaluationGenerator` `App.unvalidated` & streamed generation counting, abort parallel-tool preservation & buffered session flush, `useAsOutput` successor propagation, HTTP 529 retry/fallback, Firestore/Memory/Artifact hardening, and BigQuery `popAgentSpan` unwinding.
+
 ## 2026.12.14
 
 - Synced with `adk_dart: ^2026.12.14` and `adk_mcp: ^2026.12.14` (`adk-python` `5b3096eb3..9101195ae` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
