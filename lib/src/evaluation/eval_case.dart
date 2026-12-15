@@ -228,6 +228,13 @@ class Invocation {
   /// Optional intermediate data payload.
   final Object? intermediateData;
 
+  /// Number of model generations in this invocation, however they streamed.
+  ///
+  /// Kept in memory only and never serialized to JSON, so saved eval files
+  /// remain compatible with older ADK versions. `null` for unary invocations
+  /// or invocations loaded from JSON.
+  int? inferenceCallCount;
+
   /// Creation timestamp in seconds since epoch.
   final double creationTimestamp;
 

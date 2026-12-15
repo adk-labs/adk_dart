@@ -84,7 +84,7 @@ extension EfficiencyInvocationTimingX on Invocation {
       duration: duration ?? this.duration,
       modelDuration: modelDuration ?? this.modelDuration,
       toolDuration: toolDuration ?? this.toolDuration,
-    );
+    )..inferenceCallCount = inferenceCallCount;
   }
 }
 
@@ -453,6 +453,10 @@ class InferenceCallCountV1Evaluator extends Evaluator {
   }
 
   double? _computeValue(Invocation invocation) {
+    final int? inferenceCallCount = invocation.inferenceCallCount;
+    if (inferenceCallCount != null) {
+      return inferenceCallCount.toDouble();
+    }
     final InvocationEvents? events = _asInvocationEvents(
       invocation.intermediateData,
     );

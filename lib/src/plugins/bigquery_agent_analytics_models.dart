@@ -1072,8 +1072,13 @@ class _TraceManager {
     CallbackContext callbackContext,
     String spanName, {
     BaseAgent? agent,
+    String? agentName,
     String? parentSpanId,
   }) {
+    final String? resolvedAgentName =
+        (agentName != null && agentName.isNotEmpty)
+        ? agentName
+        : _safeAgentName(agent);
     final String invocationId = callbackContext.invocationId;
     final _CompletedInvocationTrace? completed =
         _completedInvocations[invocationId];
@@ -1098,7 +1103,7 @@ class _TraceManager {
           startMicros: DateTime.now().microsecondsSinceEpoch,
           name: spanName,
           parentSpanId: stack.isEmpty ? parentSpanId : null,
-          agentName: agent?.name,
+          agentName: resolvedAgentName,
           isLlmAgent: agent is LlmAgent,
           childAgentNames: agent == null
               ? const <String>[]
@@ -1144,7 +1149,7 @@ class _TraceManager {
         startMicros: DateTime.now().microsecondsSinceEpoch,
         name: spanName,
         parentSpanId: effectiveBottomParent,
-        agentName: agent?.name,
+        agentName: resolvedAgentName,
         isLlmAgent: agent is LlmAgent,
         childAgentNames: agent == null
             ? const <String>[]
@@ -1201,6 +1206,55 @@ class _TraceManager {
       parentSpanId: parentSpanId == record.spanId ? null : parentSpanId,
       durationMs: durationMs,
     );
+  }
+
+  /// Pops the matching active `agent` span, unwinding orphaned child
+  /// `llm_request`, `tool`, or non-matching `agent` spans above it.
+  ///
+  /// Leaves the stack untouched and returns an empty [_PopResult] if no
+  /// matching `agent` span exists above the invocation root (or any other
+  /// non-child span kind).
+  static _PopResult popAgentSpan(
+    CallbackContext callbackContext, {
+    String? expectedAgentName,
+  }) {
+    final String invocationId = callbackContext.invocationId;
+    final List<_SpanRecord>? stack = _spanRecordsByInvocation[invocationId];
+    if (stack == null || stack.isEmpty) {
+      return _PopResult();
+    }
+    final String? normalizedExpected =
+        (expectedAgentName != null && expectedAgentName.isNotEmpty)
+        ? expectedAgentName
+        : null;
+
+    bool matchesAgentName(_SpanRecord record) =>
+        record.agentName == null || record.agentName == normalizedExpected;
+
+    for (int idx = stack.length - 1; idx >= 0; idx -= 1) {
+      final _SpanRecord record = stack[idx];
+      if (record.name == 'agent' && matchesAgentName(record)) {
+        stack.removeRange(idx, stack.length);
+        final int nowMicros = DateTime.now().microsecondsSinceEpoch;
+        final int durationMs = ((nowMicros - record.startMicros) / 1000).round();
+        final String? parentSpanId = stack.isEmpty
+            ? (record.parentSpanId ??
+                  getEnclosingParentSpanId(callbackContext) ??
+                  _completedInvocations[invocationId]?.rootSpanId)
+            : stack.last.spanId;
+        return _PopResult(
+          spanId: record.spanId,
+          parentSpanId: parentSpanId == record.spanId ? null : parentSpanId,
+          durationMs: durationMs,
+        );
+      }
+      if (record.name != 'llm_request' &&
+          record.name != 'tool' &&
+          record.name != 'agent') {
+        return _PopResult();
+      }
+    }
+    return _PopResult();
   }
 
   /// Pops the current span and returns timing information.
@@ -1566,4 +1620,16 @@ List<Map<String, Object?>> mergeSchemaFields(
           Map<String, Object?>.from(f),
     ...newFields.map((Map<String, Object?> f) => Map<String, Object?>.from(f)),
   ];
+}
+
+String? _safeAgentName(BaseAgent? agent) {
+  if (agent == null) {
+    return null;
+  }
+  try {
+    final String name = agent.name;
+    return name.isNotEmpty ? name : null;
+  } catch (_) {
+    return null;
+  }
 }

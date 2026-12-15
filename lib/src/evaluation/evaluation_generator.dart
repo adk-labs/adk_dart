@@ -248,22 +248,19 @@ class EvaluationGenerator {
       ensureRetryOptionsPlugin,
       timingPlugin,
     ];
-    final Runner runner = app != null
-        ? Runner(
-            app: app,
-            plugins: plugins,
-            sessionService: resolvedSessionService,
-            artifactService: resolvedArtifactService,
-            memoryService: memoryService,
-          )
-        : Runner(
-            appName: resolvedAppName,
-            agent: rootAgent,
-            plugins: plugins,
-            sessionService: resolvedSessionService,
-            artifactService: resolvedArtifactService,
-            memoryService: memoryService,
-          );
+    final App runnerApp = _buildEvalRunnerApp(
+      app: app,
+      appName: resolvedAppName,
+      rootAgent: rootAgent,
+      internalEvalPlugins: plugins,
+    );
+    final Runner runner = Runner(
+      app: runnerApp,
+      appName: resolvedAppName.isNotEmpty ? resolvedAppName : null,
+      sessionService: resolvedSessionService,
+      artifactService: resolvedArtifactService,
+      memoryService: memoryService,
+    );
 
     try {
       final String? pinnedSessionId = initialSession?.sessionId;
@@ -388,22 +385,19 @@ class EvaluationGenerator {
       ensureRetryOptionsPlugin,
       timingPlugin,
     ];
-    final Runner runner = app != null
-        ? Runner(
-            app: app,
-            plugins: plugins,
-            sessionService: resolvedSessionService,
-            artifactService: resolvedArtifactService,
-            memoryService: memoryService,
-          )
-        : Runner(
-            appName: resolvedAppName,
-            agent: rootAgent,
-            plugins: plugins,
-            sessionService: resolvedSessionService,
-            artifactService: resolvedArtifactService,
-            memoryService: memoryService,
-          );
+    final App runnerApp = _buildEvalRunnerApp(
+      app: app,
+      appName: resolvedAppName,
+      rootAgent: rootAgent,
+      internalEvalPlugins: plugins,
+    );
+    final Runner runner = Runner(
+      app: runnerApp,
+      appName: resolvedAppName.isNotEmpty ? resolvedAppName : null,
+      sessionService: resolvedSessionService,
+      artifactService: resolvedArtifactService,
+      memoryService: memoryService,
+    );
 
     try {
       final String? pinnedSessionId = initialSession?.sessionId;
@@ -623,6 +617,7 @@ class EvaluationGenerator {
       }
 
       final List<InvocationEvent> eventsToAdd = <InvocationEvent>[];
+      final Set<int> mergedBucketIndices = <int>{};
       for (int idx = 0; idx < bucket.length; idx++) {
         final Event event = bucket[idx];
         final String currentAuthor = (event.author).toLowerCase();
@@ -643,6 +638,7 @@ class EvaluationGenerator {
           if (event.groundingMetadata != null ||
               effectiveUsage != null ||
               effectiveModelVersion != null) {
+            mergedBucketIndices.add(idx);
             eventsToAdd.add(
               InvocationEvent(
                 author: event.author.isEmpty ? defaultAuthor : event.author,
@@ -677,6 +673,7 @@ class EvaluationGenerator {
         if (shouldIncludeContent ||
             event.groundingMetadata != null ||
             effectiveUsage != null) {
+          mergedBucketIndices.add(idx);
           eventsToAdd.add(
             InvocationEvent(
               author: event.author.isEmpty ? defaultAuthor : event.author,
@@ -697,22 +694,127 @@ class EvaluationGenerator {
         return;
       }
 
-      invocations.add(
-        Invocation(
-          invocationId: invocationId,
-          userContent: userContent ?? <String, Object?>{},
-          finalResponse: finalResponse,
-          intermediateData: InvocationEvents(invocationEvents: eventsToAdd),
-          creationTimestamp: invocationTimestamp,
-          duration: durationsPerInvocation?[invocationId],
-          modelDuration: modelDurationsPerInvocation?[invocationId],
-          toolDuration: toolDurationsPerInvocation?[invocationId],
-          appDetails: appDetailsPerInvocation?[invocationId],
-        ),
-      );
+      final Invocation invocation = Invocation(
+        invocationId: invocationId,
+        userContent: userContent ?? <String, Object?>{},
+        finalResponse: finalResponse,
+        intermediateData: InvocationEvents(invocationEvents: eventsToAdd),
+        creationTimestamp: invocationTimestamp,
+        duration: durationsPerInvocation?[invocationId],
+        modelDuration: modelDurationsPerInvocation?[invocationId],
+        toolDuration: toolDurationsPerInvocation?[invocationId],
+        appDetails: appDetailsPerInvocation?[invocationId],
+      )..inferenceCallCount = _countStreamedInferenceCalls(
+          bucket,
+          mergedBucketIndices,
+          pairedUsageByTarget,
+        );
+      invocations.add(invocation);
     });
 
     return invocations;
+  }
+
+  static App _buildEvalRunnerApp({
+    required App? app,
+    required String appName,
+    required BaseAgent rootAgent,
+    required List<BasePlugin> internalEvalPlugins,
+  }) {
+    if (app == null) {
+      if (appName.isEmpty) {
+        throw ArgumentError(
+          'app_name is required when agent is provided without app.',
+        );
+      }
+      return App.unvalidated(
+        name: appName,
+        rootAgent: rootAgent,
+        plugins: List<BasePlugin>.from(internalEvalPlugins),
+      );
+    }
+    return App.unvalidated(
+      name: app.name,
+      rootAgent: rootAgent,
+      plugins: <BasePlugin>[...app.plugins, ...internalEvalPlugins],
+      eventsCompactionConfig: app.eventsCompactionConfig,
+      contextCacheConfig: app.contextCacheConfig,
+      resumabilityConfig: app.resumabilityConfig,
+    );
+  }
+
+  static int? _countStreamedInferenceCalls(
+    List<Event> events,
+    Set<int> mergedBucketIndices,
+    Map<int, Event> pairedUsageByTarget,
+  ) {
+    final Set<(String, String?)> turnBoundedKeys = <(String, String?)>{
+      for (final Event event in events)
+        if (event.author.toLowerCase() != userAuthor &&
+            (event.liveSessionId != null ||
+                event.turnComplete == true ||
+                event.interrupted == true))
+          (event.author, event.liveSessionId),
+    };
+    final Set<(String, String?)> streamKeys = <(String, String?)>{
+      ...turnBoundedKeys,
+      for (final Event event in events)
+        if (event.author.toLowerCase() != userAuthor && event.partial == true)
+          (event.author, event.liveSessionId),
+    };
+    if (streamKeys.isEmpty) {
+      return null;
+    }
+
+    int count = 0;
+    final Set<(String, String?)> activeSessions = <(String, String?)>{};
+    for (int idx = 0; idx < events.length; idx += 1) {
+      final Event event = events[idx];
+      if (event.author.toLowerCase() == userAuthor) {
+        if (event.inputTranscription == null && event.liveSessionId == null) {
+          activeSessions.clear();
+        }
+        continue;
+      }
+
+      final Event? pairedUsage = pairedUsageByTarget[idx];
+      final Object? effectiveUsage =
+          event.usageMetadata ?? pairedUsage?.usageMetadata;
+      final String? effectiveModelVersion =
+          event.modelVersion ?? pairedUsage?.modelVersion;
+
+      final bool hasModelData =
+          effectiveModelVersion != null || effectiveUsage != null;
+      final bool hasPayload =
+          (event.content != null && event.content!.parts.isNotEmpty) ||
+          effectiveUsage != null ||
+          (event.groundingMetadata != null &&
+              event.turnComplete != true &&
+              event.interrupted != true);
+      final (String, String?) key = (event.author, event.liveSessionId);
+      if (mergedBucketIndices.contains(idx) && hasModelData && hasPayload) {
+        if (!streamKeys.contains(key)) {
+          count += 1;
+        } else if (!activeSessions.contains(key)) {
+          count += 1;
+          activeSessions.add(key);
+        }
+      }
+
+      final bool hasFunctionResponses = event.getFunctionResponses().isNotEmpty;
+      if (hasFunctionResponses && event.liveSessionId == null) {
+        activeSessions.removeWhere(
+          ((String, String?) activeKey) => activeKey.$1 == event.author,
+        );
+      } else if (event.turnComplete == true ||
+          event.interrupted == true ||
+          hasFunctionResponses ||
+          (!turnBoundedKeys.contains(key) && event.partial != true)) {
+        activeSessions.remove(key);
+      }
+    }
+
+    return count;
   }
 
   static bool _isStandaloneUsageReport(Event event) {

@@ -89,6 +89,17 @@ class App {
     validateAppName(name);
   }
 
+  /// Creates an [App] without validating [name], for internal/eval wrappers
+  /// that must accept arbitrary app names.
+  App.unvalidated({
+    required this.name,
+    required this.rootAgent,
+    List<BasePlugin>? plugins,
+    this.eventsCompactionConfig,
+    this.contextCacheConfig,
+    this.resumabilityConfig,
+  }) : plugins = plugins ?? <BasePlugin>[];
+
   /// Application name.
   String name;
 

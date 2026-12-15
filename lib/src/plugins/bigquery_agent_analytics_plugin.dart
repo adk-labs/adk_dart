@@ -1200,9 +1200,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
       await _writeMatchingHeldLlmRequests(
         invocationId: callbackContext.invocationId,
       );
-      final _PopResult popResult = _TraceManager.popSpan(
+      final _PopResult popResult = _TraceManager.popAgentSpan(
         callbackContext,
-        expectedKind: 'agent',
+        expectedAgentName: _safeAgentName(agent),
       );
       await _logEvent(
         'AGENT_COMPLETED',
@@ -1229,9 +1229,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
   }) async {
     await _safeCallback<void>('onAgentErrorCallback', () async {
       await _writeHeldLlmRequest(invocationId: callbackContext.invocationId);
-      final _PopResult popResult = _TraceManager.popSpan(
+      final _PopResult popResult = _TraceManager.popAgentSpan(
         callbackContext,
-        expectedKind: 'agent',
+        expectedAgentName: _safeAgentName(agent),
       );
       await _logEvent(
         'AGENT_ERROR',
