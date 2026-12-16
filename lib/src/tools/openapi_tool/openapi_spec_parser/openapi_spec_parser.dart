@@ -33,6 +33,44 @@ const Set<String> _allowedHttpMethods = <String>{
   'trace',
 };
 
+String? _firstServerUrl(Object? servers) {
+  if (servers is! List || servers.isEmpty) {
+    return null;
+  }
+  final Object? first = servers.first;
+  if (first is! Map) {
+    return null;
+  }
+  final Object? url = first['url'];
+  if (url is! String || url.isEmpty) {
+    return null;
+  }
+  return url;
+}
+
+String _resolveServerUrl(Object? servers, String enclosingUrl) {
+  final String? url = _firstServerUrl(servers);
+  if (url == null) {
+    return enclosingUrl;
+  }
+  try {
+    final Uri? enclosingUri = enclosingUrl.isEmpty
+        ? null
+        : Uri.tryParse(enclosingUrl);
+    final Uri resolvedUri = enclosingUri != null
+        ? enclosingUri.resolve(url)
+        : Uri.parse(url);
+    final String enclosingScheme = enclosingUri?.scheme.toLowerCase() ?? '';
+    final String resolvedScheme = resolvedUri.scheme.toLowerCase();
+    if (enclosingScheme == 'https' && resolvedScheme != 'https') {
+      return enclosingUrl;
+    }
+    return resolvedUri.toString();
+  } on FormatException {
+    return enclosingUrl;
+  }
+}
+
 /// Endpoint metadata resolved from an OpenAPI path/method entry.
 class OperationEndpoint {
   /// Creates an HTTP endpoint description for an OpenAPI operation.
@@ -187,11 +225,7 @@ class OpenApiSpecParser {
   List<ParsedOperation> _collectOperations(Map<String, Object?> openapiSpec) {
     final List<ParsedOperation> operations = <ParsedOperation>[];
 
-    String baseUrl = '';
-    final List<Object?> servers = _readList(openapiSpec['servers']);
-    if (servers.isNotEmpty) {
-      baseUrl = _readString(_readMap(servers.first)['url']) ?? '';
-    }
+    final String rootBaseUrl = _firstServerUrl(openapiSpec['servers']) ?? '';
 
     String? globalSchemeName;
     final Map<String, Object?> globalSecurity = _readMap(
@@ -209,6 +243,10 @@ class OpenApiSpecParser {
     final Map<String, Object?> paths = _readMap(openapiSpec['paths']);
     for (final MapEntry<String, Object?> pathEntry in paths.entries) {
       final Map<String, Object?> pathObject = _readMap(pathEntry.value);
+      final String pathBaseUrl = _resolveServerUrl(
+        pathObject['servers'],
+        rootBaseUrl,
+      );
       final List<Object?> pathParameters = _readList(pathObject['parameters']);
 
       for (final MapEntry<String, Object?> opEntry in pathObject.entries) {
@@ -247,6 +285,11 @@ class OpenApiSpecParser {
             '${pathEntry.key}_$method',
           );
         }
+
+        final String baseUrl = _resolveServerUrl(
+          operationDict['servers'],
+          pathBaseUrl,
+        );
 
         final OperationEndpoint endpoint = OperationEndpoint(
           baseUrl: baseUrl,

@@ -863,10 +863,7 @@ Future<Event?> _runToolExecutionPipeline({
         final ToolConfirmation? confirmation = toolContext.toolConfirmation;
         if (confirmation == null) {
           toolContext.requestConfirmation(
-            hint:
-                'Please approve or reject the tool call ${tool.name}() by '
-                'responding with a FunctionResponse with an expected '
-                'ToolConfirmation payload.',
+            hint: tool.getConfirmationHint(functionArgs, toolContext),
           );
           toolContext.actions.skipSummarization = true;
           functionResponse = <String, dynamic>{
@@ -2474,10 +2471,7 @@ void launchFunctionCallLive({
             final ToolConfirmation? confirmation = toolContext.toolConfirmation;
             if (confirmation == null) {
               toolContext.requestConfirmation(
-                hint:
-                    'Please approve or reject the tool call ${tool.name}() by '
-                    'responding with a FunctionResponse with an expected '
-                    'ToolConfirmation payload.',
+                hint: tool.getConfirmationHint(functionArgs, toolContext),
               );
               toolContext.actions.skipSummarization = true;
               functionResponse = <String, dynamic>{
@@ -2630,10 +2624,7 @@ void launchFunctionCallLive({
             final ToolConfirmation? confirmation = toolContext.toolConfirmation;
             if (confirmation == null) {
               toolContext.requestConfirmation(
-                hint:
-                    'Please approve or reject the tool call ${tool.name}() by '
-                    'responding with a FunctionResponse with an expected '
-                    'ToolConfirmation payload.',
+                hint: tool.getConfirmationHint(functionArgs, toolContext),
               );
               toolContext.actions.skipSummarization = true;
               functionResponse = <String, dynamic>{

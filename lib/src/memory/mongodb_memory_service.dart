@@ -41,6 +41,7 @@ const String defaultMongoDbMemoryVectorIndexName = 'memory_vector_index';
 const int _defaultNumCandidates = 100;
 const int _maxNumCandidates = 10000;
 const int _embedBatchSize = 100;
+const int _embedConcurrency = 10;
 const int _indexAlreadyExistsCode = 68;
 const String _memoriesRecallIndexName = 'app_user_keywords';
 const String _memoriesTtlIndexName = 'memory_ttl';
@@ -282,6 +283,8 @@ class MongoDbMemoryService extends BaseMemoryService {
 
   /// Optional retention period in days before MongoDB's TTL monitor expires memories.
   final int? memoryTtlDays;
+
+  bool _singleContentEmbeddings = false;
 
   final Set<String> _stopWords;
   late final MongoDbSessionClient _client;
@@ -525,69 +528,119 @@ class MongoDbMemoryService extends BaseMemoryService {
   }
 
   Future<List<List<double>>> _embedTexts(List<String> texts) async {
-    final List<List<double>> vectors = <List<double>>[];
-    for (int start = 0; start < texts.length; start += _embedBatchSize) {
-      final int end = math.min(start + _embedBatchSize, texts.length);
-      final List<String> batch = texts.sublist(start, end);
+    if (texts.isEmpty) {
+      return const <List<double>>[];
+    }
+    if (genaiClient == null) {
+      final int dims =
+          embeddingOutputDimensionality ?? defaultMongoDbEmbeddingDimensions;
+      return texts
+          .map((String text) => _deterministicEmbedding(text, dims))
+          .toList(growable: false);
+    }
+
+    // One Content per text. A plain list of strings is read by some models
+    // (gemini-embedding-2) as the parts of a single input, which yields one
+    // combined vector for the whole batch.
+    final List<Content> contents = texts
+        .map((String text) => Content(parts: <Part>[Part.text(text)]))
+        .toList(growable: false);
+    final dynamic dynClient = genaiClient;
+
+    Future<List<List<double>>> embed(List<Content> batch) async {
       List<List<double>>? batchVectors;
-      if (genaiClient != null) {
-        final dynamic dynClient = genaiClient;
+      try {
+        final Object? response = await dynClient.embedContent(
+          model: embeddingModelName,
+          contents: batch,
+          outputDimensionality: embeddingOutputDimensionality,
+        );
+        batchVectors = _extractBatchEmbeddings(response);
+      } on NoSuchMethodError {
         try {
-          final Object? response = await dynClient.embedContent(
+          final Object? response = await dynClient.aio.models.embedContent(
             model: embeddingModelName,
             contents: batch,
-            outputDimensionality: embeddingOutputDimensionality,
+            config: <String, Object?>{
+              if (embeddingOutputDimensionality != null)
+                'output_dimensionality': embeddingOutputDimensionality,
+            },
           );
           batchVectors = _extractBatchEmbeddings(response);
         } on NoSuchMethodError {
-          try {
-            final Object? response = await dynClient.aio.models.embedContent(
+          final List<List<double>> singleVectors = <List<double>>[];
+          for (final Content content in batch) {
+            final String text = content.parts.isNotEmpty
+                ? (content.parts.first.text ?? '')
+                : '';
+            final Object? single = await dynClient.embedContent(
               model: embeddingModelName,
-              contents: batch,
-              config: <String, Object?>{
-                if (embeddingOutputDimensionality != null)
-                  'output_dimensionality': embeddingOutputDimensionality,
-              },
+              query: text,
+              outputDimensionality: embeddingOutputDimensionality,
             );
-            batchVectors = _extractBatchEmbeddings(response);
-          } on NoSuchMethodError {
-            // Fall through to single-query embedContent on custom clients.
-            final List<List<double>> singleVectors = <List<double>>[];
-            for (final String text in batch) {
-              final Object? single = await dynClient.embedContent(
-                model: embeddingModelName,
-                query: text,
-                outputDimensionality: embeddingOutputDimensionality,
+            if (single is Iterable) {
+              singleVectors.add(
+                single
+                    .whereType<num>()
+                    .map((num n) => n.toDouble())
+                    .toList(growable: false),
               );
-              if (single is Iterable) {
-                singleVectors.add(
-                  single
-                      .whereType<num>()
-                      .map((num n) => n.toDouble())
-                      .toList(growable: false),
-                );
-              }
             }
-            batchVectors = singleVectors;
           }
-        } catch (ex) {
-          throw StateError('Failed to embed memory texts: $ex');
+          batchVectors = singleVectors;
         }
-      } else {
-        final int dims =
-            embeddingOutputDimensionality ?? defaultMongoDbEmbeddingDimensions;
-        batchVectors = batch
-            .map((String text) => _deterministicEmbedding(text, dims))
-            .toList(growable: false);
       }
-
       if (batchVectors == null || batchVectors.length != batch.length) {
         throw ArgumentError(
           'Model $embeddingModelName returned ${batchVectors?.length ?? 0} '
           'embeddings for ${batch.length} texts.',
         );
       }
-      vectors.addAll(batchVectors);
+      return batchVectors;
+    }
+
+    Future<List<List<double>>> embedIndividually(List<Content> batch) async {
+      final List<List<double>> result = <List<double>>[];
+      for (int start = 0; start < batch.length; start += _embedConcurrency) {
+        final int end = math.min(start + _embedConcurrency, batch.length);
+        final List<Content> chunk = batch.sublist(start, end);
+        final List<List<List<double>>> chunkResults = await Future.wait(
+          chunk.map((Content c) => embed(<Content>[c])),
+        );
+        for (final List<List<double>> item in chunkResults) {
+          result.addAll(item);
+        }
+      }
+      return result;
+    }
+
+    if (_singleContentEmbeddings) {
+      return embedIndividually(contents);
+    }
+
+    bool isVertex = false;
+    try {
+      isVertex = dynClient.vertexai == true;
+    } catch (_) {
+      isVertex = false;
+    }
+
+    final List<List<double>> vectors = <List<double>>[];
+    for (int start = 0; start < contents.length; start += _embedBatchSize) {
+      final int end = math.min(start + _embedBatchSize, contents.length);
+      final List<Content> batch = contents.sublist(start, end);
+      try {
+        vectors.addAll(await embed(batch));
+      } on ArgumentError {
+        if (isVertex && start == 0 && batch.length > 1) {
+          final List<List<double>> result = await embedIndividually(contents);
+          _singleContentEmbeddings = true;
+          return result;
+        }
+        rethrow;
+      } catch (ex) {
+        throw StateError('Failed to embed memory texts: $ex');
+      }
     }
     return vectors;
   }

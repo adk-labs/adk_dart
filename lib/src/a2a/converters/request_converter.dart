@@ -6,6 +6,7 @@ import 'dart:developer' as developer;
 import '../../agents/run_config.dart';
 import '../../types/content.dart';
 import '../protocol.dart';
+import '_user_parts.dart';
 import 'part_converter.dart';
 
 /// Normalized runner request derived from an A2A request.
@@ -106,11 +107,12 @@ AgentRunRequest convertA2aRequestToAgentRunRequest(
   if (outputParts.any((Part p) => p.functionResponse != null)) {
     outputParts.removeWhere(isFileUriPlaceholder);
   }
+  final List<Part> userParts = toUserParts(outputParts);
 
   return AgentRunRequest(
     userId: _getUserId(request),
     sessionId: request.contextId,
-    newMessage: Content(role: 'user', parts: outputParts),
+    newMessage: Content(role: 'user', parts: userParts),
     runConfig: RunConfig(customMetadata: customMetadata),
   );
 }

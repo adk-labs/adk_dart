@@ -2,6 +2,7 @@
 library;
 
 import '../../../events/event.dart';
+import '../../../events/event_actions.dart';
 import '../../../models/llm_request.dart';
 import '../../../tools/base_tool.dart';
 import '../../../tools/tool_context.dart';
@@ -26,6 +27,52 @@ bool isFinishTaskTerminalFr(Event event) {
     }
   }
   return false;
+}
+
+bool _isNestedFinishPart(Part part) {
+  final String? name = part.functionCall?.name ?? part.functionResponse?.name;
+  return name == finishTaskToolName;
+}
+
+/// Drops a delegated task's `finish_task` parts while keeping any other parts.
+///
+/// Task delegation runs the sub-agent with the delegating call's id as both a
+/// branch run id and its isolation scope, so that run is below the served task.
+/// An event left with no parts keeps its error and session deltas without
+/// content, or returns `null` when nothing remains to forward.
+Event? withoutNestedFinishTask(Event event) {
+  final String? scope = event.isolationScope;
+  final List<String> segments = (event.branch ?? '').split('.');
+  if (scope == null ||
+      !segments.any((String segment) => segment.endsWith('@$scope'))) {
+    return event;
+  }
+  final Content? content = event.content;
+  if (content == null || content.parts.isEmpty) {
+    return event;
+  }
+  final List<Part> kept = content.parts
+      .where((Part part) => !_isNestedFinishPart(part))
+      .toList(growable: false);
+  if (kept.length == content.parts.length) {
+    return event;
+  }
+  if (kept.isNotEmpty) {
+    return event.copyWith(content: content.copyWith(parts: kept));
+  }
+  final EventActions actions = event.actions;
+  final bool hasErrors =
+      (event.errorCode != null && event.errorCode!.isNotEmpty) ||
+      (event.errorMessage != null && event.errorMessage!.isNotEmpty);
+  final bool hasDeltas =
+      actions.stateDelta.isNotEmpty || actions.artifactDelta.isNotEmpty;
+  if (!hasErrors && !hasDeltas) {
+    return null;
+  }
+  return event.copyWith(
+    content: null,
+    actions: actions.copyWith(skipSummarization: null),
+  );
 }
 
 /// Tool that validates final task output and signals completion.

@@ -171,6 +171,14 @@ class _PrefixedTool extends BaseTool {
   }
 
   @override
+  String getConfirmationHint(
+    Map<String, dynamic> args,
+    ToolContext toolContext,
+  ) {
+    return delegate.getConfirmationHint(args, toolContext);
+  }
+
+  @override
   String? detectErrorInResponse(Object? response) {
     return delegate.detectErrorInResponse(response);
   }

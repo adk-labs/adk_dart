@@ -7,6 +7,7 @@ import 'dart:io';
 
 import '../../agents/abort_signal.dart';
 import '../../agents/invocation_context.dart';
+import '../../agents/llm/task/finish_task_tool.dart';
 import '../../agents/run_config.dart';
 import '../../events/abort_events.dart';
 import '../../events/event.dart';
@@ -15,6 +16,7 @@ import '../../platform/uuid.dart';
 import '../../runners/runner.dart';
 import '../../sessions/session.dart';
 import '../../types/content.dart';
+import '../converters/_user_parts.dart';
 import '../converters/event_converter.dart';
 import '../converters/file_uri_policy.dart';
 import '../converters/long_running_functions.dart';
@@ -417,6 +419,8 @@ class A2aAgentExecutor {
       );
     } on DisallowedFileUriError catch (error) {
       throw A2aInvalidParamsError(error.message);
+    } on DisallowedUserPartError catch (error) {
+      throw A2aInvalidParamsError(error.message);
     } on AdkAbortException {
       rethrow;
     } catch (error, stackTrace) {
@@ -606,6 +610,11 @@ class A2aAgentExecutor {
         activeRun.propagateAbort = true;
       },
       onEvent: (Event adkEvent) async {
+        final Event? forwarded = withoutNestedFinishTask(adkEvent);
+        if (forwarded == null) {
+          return;
+        }
+        adkEvent = forwarded;
         lastAdkEvent = adkEvent;
         if (isAbortEvent(adkEvent) || activeRun.abortSignal.aborted) {
           aborted = true;

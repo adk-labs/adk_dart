@@ -98,15 +98,15 @@ class _FakeSlackApp implements SlackAppAdapter {
 }
 
 class _FakeEmbedGenaiClient {
-  final List<List<String>> calls = <List<String>>[];
+  final List<List<Object?>> calls = <List<Object?>>[];
 
   Future<Map<String, Object?>> embedContent({
     required String model,
-    required List<String> contents,
+    required List<Object?> contents,
     int? outputDimensionality,
     Map<String, Object?>? config,
   }) async {
-    calls.add(List<String>.from(contents));
+    calls.add(List<Object?>.from(contents));
     final int dim =
         outputDimensionality ?? (config?['output_dimensionality'] as int?) ?? 3;
     return <String, Object?>{

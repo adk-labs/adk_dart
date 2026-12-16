@@ -551,8 +551,14 @@ class AuthHandler {
         continue;
       }
       credential.apiKey = null;
+      credential.serviceAccount = null;
       if (credential.oauth2 != null) {
         credential.oauth2!.clientSecret = null;
+        credential.oauth2!.authCode = null;
+        credential.oauth2!.accessToken = null;
+        credential.oauth2!.refreshToken = null;
+        credential.oauth2!.idToken = null;
+        credential.oauth2!.authResponseUri = null;
       }
       if (credential.http != null) {
         credential.http!.credentials.password = null;

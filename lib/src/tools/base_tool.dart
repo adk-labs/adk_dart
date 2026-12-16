@@ -89,6 +89,15 @@ abstract class BaseTool {
     ToolContext toolContext,
   ) async => false;
 
+  /// Returns the confirmation hint shown when [checkRequireConfirmation]
+  /// triggers for [args] and [toolContext].
+  String getConfirmationHint(
+    Map<String, dynamic> args,
+    ToolContext toolContext,
+  ) =>
+      'Please approve or reject the tool call $name() by responding with a '
+      'FunctionResponse with an expected ToolConfirmation payload.';
+
   /// Executes the tool and returns a JSON-like response payload.
   Future<Object?> run({
     required Map<String, dynamic> args,

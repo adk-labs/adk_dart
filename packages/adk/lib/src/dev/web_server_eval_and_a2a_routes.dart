@@ -1616,6 +1616,16 @@ Future<void> _handleA2aRpc(
         );
         return;
     }
+  } on A2aInvalidParamsError catch (error) {
+    await _writeA2aError(
+      request,
+      context,
+      id: id,
+      jsonRpcEnvelope: useJsonRpcEnvelope,
+      jsonRpcCode: error.code,
+      statusCode: HttpStatus.badRequest,
+      message: error.message,
+    );
   } on FormatException catch (error) {
     await _writeA2aError(
       request,

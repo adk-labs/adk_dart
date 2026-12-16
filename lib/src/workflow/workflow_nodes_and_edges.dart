@@ -1071,10 +1071,7 @@ class ToolNode extends BaseNode {
           final ToolConfirmation? confirmation = toolContext.toolConfirmation;
           if (confirmation == null) {
             toolContext.requestConfirmation(
-              hint:
-                  'Please approve or reject the tool call ${tool.name}() by '
-                  'responding with a FunctionResponse with an expected '
-                  'ToolConfirmation payload.',
+              hint: tool.getConfirmationHint(args, toolContext),
             );
             toolContext.actions.skipSummarization = true;
             result = <String, dynamic>{

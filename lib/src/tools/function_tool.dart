@@ -185,8 +185,7 @@ class FunctionTool extends BaseTool {
       final confirmation = toolContext.toolConfirmation;
       if (confirmation == null) {
         toolContext.requestConfirmation(
-          hint:
-              'Please approve or reject this tool call with a confirmation payload.',
+          hint: getConfirmationHint(processedArgs, toolContext),
         );
         toolContext.actions.skipSummarization = true;
         return <String, Object>{

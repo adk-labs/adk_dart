@@ -382,8 +382,7 @@ class McpTool extends BaseAuthenticatedTool {
     if (needsConfirmation) {
       if (toolContext.toolConfirmation == null) {
         toolContext.requestConfirmation(
-          hint:
-              'Please approve or reject the tool call $name() with a tool confirmation payload.',
+          hint: getConfirmationHint(args, toolContext),
         );
         toolContext.actions.skipSummarization = true;
         return <String, Object>{
