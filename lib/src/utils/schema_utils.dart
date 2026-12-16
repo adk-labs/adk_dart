@@ -1,9 +1,13 @@
 /// JSON schema transformation and validation helpers.
 library;
 
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import '../errors/input_validation_error.dart';
+import '../flows/llm_flows/_fencing.dart';
+import '../models/llm_request.dart';
 
 /// Recursively lowercases `type` values in a JSON schema [value].
 ///
@@ -814,4 +818,280 @@ void _validateSchemaArray(
       seenRefs: seenRefs,
     );
   }
+}
+
+const Map<String, String> _schemaTypeToLabel = <String, String>{
+  'object': 'a JSON object',
+  'array': 'a JSON array',
+  'string': 'a string',
+  'number': 'a number',
+  'integer': 'an integer',
+  'boolean': 'a boolean',
+  'null': 'a null value',
+};
+
+/// Returns the names of tools whose declarations are fenced as untrusted.
+Set<String> fencedToolNames(LlmRequest? llmRequest) {
+  if (llmRequest == null) {
+    return const <String>{};
+  }
+  return Set<String>.unmodifiable(llmRequest.fencedToolNames);
+}
+
+/// Appends a rendering of [functionDeclaration]'s output schema to
+/// [description].
+///
+/// For model APIs whose tool definitions have no field for a tool's result
+/// schema. The description is returned unchanged when there is no output
+/// schema, when the schema carries no structure beyond its type, when it cannot
+/// be serialized, or when the result would exceed [maxLength].
+///
+/// Untrusted declarations stay fenced: when [description] ends with
+/// [untrustedToolDescriptionEnd], the schema is inserted inside that fence;
+/// otherwise, when [fenced] is set or [description] or the rendered schema
+/// contains [untrustedToolDescriptionBegin], the schema gets a fence of its own.
+String appendResponseSchemaToDescription(
+  String description,
+  FunctionDeclaration functionDeclaration, {
+  Map<String, Object?> Function(Object? schema)? schemaToDict,
+  int? maxLength,
+  bool fenced = false,
+}) {
+  final (Object? schemaType, String rawSchema)? rendered;
+  try {
+    rendered = _renderResponseSchema(
+      functionDeclaration,
+      schemaToDict ?? _defaultSchemaToDict,
+    );
+  } catch (error) {
+    developer.log(
+      'Omitting output schema for tool ${functionDeclaration.name}: '
+      'cannot serialize it: $error',
+      name: 'adk_dart.schema_utils',
+    );
+    return description;
+  }
+  if (rendered == null) {
+    return description;
+  }
+  final Object? schemaType = rendered.$1;
+  String rawSchema = rendered.$2;
+
+  final bool schemaFenced = rawSchema.contains(untrustedToolDescriptionBegin);
+  if (schemaFenced) {
+    rawSchema = rawSchema
+        .replaceAll('$untrustedToolDescriptionBegin\\n', '')
+        .replaceAll('\\n$untrustedToolDescriptionEnd', '');
+  }
+  final String suffix = elideToolDescriptionMarkers(
+    'Returns ${_schemaTypeLabel(schemaType)} conforming to this schema: '
+    '$rawSchema',
+  );
+  final String strippedDescription = description.trimRight();
+  final String candidate;
+  if (strippedDescription.endsWith(untrustedToolDescriptionEnd)) {
+    final String prefix = strippedDescription.substring(
+      0,
+      strippedDescription.length - untrustedToolDescriptionEnd.length,
+    );
+    candidate = '$prefix$suffix\n$untrustedToolDescriptionEnd';
+  } else if (fenced ||
+      schemaFenced ||
+      description.contains(untrustedToolDescriptionBegin)) {
+    final String fencedSuffix = fenceToolDescription(suffix);
+    candidate = description.isNotEmpty
+        ? '$description\n$fencedSuffix'
+        : fencedSuffix;
+  } else if (description.isNotEmpty) {
+    candidate = '$description\n$suffix';
+  } else {
+    candidate = suffix;
+  }
+  if (maxLength != null && candidate.length > maxLength) {
+    developer.log(
+      'Omitting output schema for tool ${functionDeclaration.name}: '
+      'rendered description length ${candidate.length} exceeds limit $maxLength',
+      name: 'adk_dart.schema_utils',
+    );
+    return description;
+  }
+  return candidate;
+}
+
+String _schemaTypeLabel(Object? schemaType) {
+  if (schemaType is! String) {
+    return 'a value';
+  }
+  final String lower = schemaType.toLowerCase();
+  final String? mapped = _schemaTypeToLabel[lower];
+  if (mapped != null) {
+    return mapped;
+  }
+  final String article =
+      lower.isNotEmpty && 'aeiou'.contains(lower[0]) ? 'an' : 'a';
+  return '$article $schemaType';
+}
+
+Map<String, Object?> _defaultSchemaToDict(Object? schema) {
+  if (schema is! Map) {
+    throw ArgumentError.value(
+      schema,
+      'schema',
+      'Schema must be a Map, got ${schema.runtimeType}',
+    );
+  }
+  final Object? copied = _copyJsonSafeValue(schema, Set<Object>.identity());
+  if (copied is! Map<String, Object?>) {
+    throw ArgumentError('Schema did not normalize to a JSON object.');
+  }
+  return copied;
+}
+
+Object? _copyJsonSafeValue(Object? value, Set<Object> visited) {
+  if (value == null || value is bool || value is num || value is String) {
+    return value;
+  }
+  if (value is Map) {
+    if (!visited.add(value)) {
+      throw ArgumentError('Circular reference in schema.');
+    }
+    try {
+      final Map<String, Object?> result = <String, Object?>{};
+      for (final MapEntry<Object?, Object?> entry in value.entries) {
+        if (entry.key is! String) {
+          throw ArgumentError(
+            'Schema map keys must be strings, got ${entry.key.runtimeType}.',
+          );
+        }
+        result[entry.key as String] = _copyJsonSafeValue(entry.value, visited);
+      }
+      return result;
+    } finally {
+      visited.remove(value);
+    }
+  }
+  if (value is Iterable) {
+    if (!visited.add(value)) {
+      throw ArgumentError('Circular reference in schema.');
+    }
+    try {
+      return <Object?>[
+        for (final Object? item in value) _copyJsonSafeValue(item, visited),
+      ];
+    } finally {
+      visited.remove(value);
+    }
+  }
+  throw ArgumentError('Unsupported schema value type: ${value.runtimeType}');
+}
+
+void _normalizeGenaiSchemaRefs(Object? schema) {
+  if (schema is List) {
+    for (final Object? item in schema) {
+      _normalizeGenaiSchemaRefs(item);
+    }
+    return;
+  }
+  if (schema is! Map<String, Object?>) {
+    return;
+  }
+  if (schema.containsKey('ref') && !schema.containsKey(r'$ref')) {
+    Object? ref = schema.remove('ref');
+    if (ref is String && (ref == '#/defs' || ref.startsWith('#/defs/'))) {
+      ref = r'#/$defs' + ref.substring('#/defs'.length);
+    }
+    schema[r'$ref'] = ref;
+  }
+  if (schema.containsKey('defs') && !schema.containsKey(r'$defs')) {
+    schema[r'$defs'] = schema.remove('defs');
+  }
+  for (final MapEntry<String, Object?> entry in schema.entries.toList()) {
+    final String key = entry.key;
+    final Object? value = entry.value;
+    if ((key == 'properties' || key == r'$defs') &&
+        value is Map<String, Object?>) {
+      for (final Object? subSchema in value.values) {
+        _normalizeGenaiSchemaRefs(subSchema);
+      }
+    } else if (key != 'default' && key != 'enum' && key != 'example') {
+      _normalizeGenaiSchemaRefs(value);
+    }
+  }
+}
+
+Object? _sortMapKeysRecursively(Object? value) {
+  if (value is Map) {
+    final SplayTreeMap<String, Object?> sorted = SplayTreeMap<String, Object?>();
+    for (final MapEntry<Object?, Object?> entry in value.entries) {
+      sorted['${entry.key}'] = _sortMapKeysRecursively(entry.value);
+    }
+    return sorted;
+  }
+  if (value is List) {
+    return value.map(_sortMapKeysRecursively).toList();
+  }
+  return value;
+}
+
+String _encodeCompactSchemaJson(Map<String, Object?> schema) {
+  final Object? sorted = _sortMapKeysRecursively(schema);
+  final String encoded = jsonEncode(sorted);
+  if (!_containsUnpairedSurrogate(encoded)) {
+    return encoded;
+  }
+  return _escapeNonAsciiAndSurrogates(encoded);
+}
+
+bool _containsUnpairedSurrogate(String text) {
+  for (int i = 0; i < text.length; i += 1) {
+    final int codeUnit = text.codeUnitAt(i);
+    if (codeUnit >= 0xD800 && codeUnit <= 0xDBFF) {
+      if (i + 1 >= text.length) {
+        return true;
+      }
+      final int next = text.codeUnitAt(i + 1);
+      if (next < 0xDC00 || next > 0xDFFF) {
+        return true;
+      }
+      i += 1;
+    } else if (codeUnit >= 0xDC00 && codeUnit <= 0xDFFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+String _escapeNonAsciiAndSurrogates(String text) {
+  final StringBuffer buffer = StringBuffer();
+  for (int i = 0; i < text.length; i += 1) {
+    final int codeUnit = text.codeUnitAt(i);
+    if (codeUnit > 0x7F) {
+      buffer.write('\\u');
+      buffer.write(codeUnit.toRadixString(16).padLeft(4, '0'));
+    } else {
+      buffer.writeCharCode(codeUnit);
+    }
+  }
+  return buffer.toString();
+}
+
+(Object?, String)? _renderResponseSchema(
+  FunctionDeclaration functionDeclaration,
+  Map<String, Object?> Function(Object? schema) toDict,
+) {
+  final Object? rawJsonSchema =
+      functionDeclaration.responseJsonSchema ??
+      functionDeclaration.parameters['x-response-json-schema'];
+  if (rawJsonSchema == null) {
+    return null;
+  }
+  final Map<String, Object?> responseSchema = toDict(rawJsonSchema);
+  _normalizeGenaiSchemaRefs(responseSchema);
+  if (responseSchema.isEmpty ||
+      responseSchema.keys.every((String key) => key == 'type')) {
+    return null;
+  }
+  final Object? schemaType = responseSchema['type'];
+  final String text = _encodeCompactSchemaJson(responseSchema);
+  return (schemaType, text);
 }

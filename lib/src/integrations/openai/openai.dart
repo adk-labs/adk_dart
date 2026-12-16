@@ -7,6 +7,7 @@ import 'dart:developer' as developer;
 
 import 'package:http/http.dart' as http;
 
+import '../../features/_feature_registry.dart';
 import '../../models/apigee_llm.dart';
 import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
@@ -28,6 +29,7 @@ const String _defaultOpenAiChatUrl =
     'https://api.openai.com/v1/chat/completions';
 const String _defaultOpenAiResponsesUrl = 'https://api.openai.com/v1/responses';
 const String _refusalPrefix = 'OpenAI refusal: ';
+const int _maxOpenAiToolDescriptionLength = 1024;
 const num _defaultSamplingValue = 1;
 
 /// Supported OpenAI reasoning effort tiers ordered from least to most effort.
@@ -314,7 +316,11 @@ Map<String, dynamic> toOpenAiSchema(
 }
 
 /// Converts ADK [ToolDeclaration] items into OpenAI Chat Completions tool definitions.
-List<Map<String, Object?>> toOpenAiChatTools(List<ToolDeclaration>? tools) {
+List<Map<String, Object?>> toOpenAiChatTools(
+  List<ToolDeclaration>? tools, {
+  bool includeOutputSchema = false,
+  Set<String> fencedNames = const <String>{},
+}) {
   if (tools == null || tools.isEmpty) {
     return const <Map<String, Object?>>[];
   }
@@ -324,6 +330,14 @@ List<Map<String, Object?>> toOpenAiChatTools(List<ToolDeclaration>? tools) {
       if (declaration.name.isEmpty) {
         throw ArgumentError('FunctionDeclaration must have a name.');
       }
+      final String description = includeOutputSchema
+          ? schema_utils.appendResponseSchemaToDescription(
+              declaration.description,
+              declaration,
+              maxLength: _maxOpenAiToolDescriptionLength,
+              fenced: fencedNames.contains(declaration.name),
+            )
+          : declaration.description;
       final Map<String, dynamic> parameters = declaration.parameters.isEmpty
           ? <String, dynamic>{
               'type': 'object',
@@ -334,7 +348,7 @@ List<Map<String, Object?>> toOpenAiChatTools(List<ToolDeclaration>? tools) {
         'type': 'function',
         'function': <String, Object?>{
           'name': declaration.name,
-          'description': declaration.description,
+          'description': description,
           'parameters': parameters,
         },
       });
@@ -345,8 +359,10 @@ List<Map<String, Object?>> toOpenAiChatTools(List<ToolDeclaration>? tools) {
 
 /// Converts ADK [ToolDeclaration] items into OpenAI Responses API tool definitions.
 List<Map<String, Object?>> toOpenAiResponsesTools(
-  List<ToolDeclaration>? tools,
-) {
+  List<ToolDeclaration>? tools, {
+  bool includeOutputSchema = false,
+  Set<String> fencedNames = const <String>{},
+}) {
   if (tools == null || tools.isEmpty) {
     return const <Map<String, Object?>>[];
   }
@@ -356,6 +372,14 @@ List<Map<String, Object?>> toOpenAiResponsesTools(
       if (declaration.name.isEmpty) {
         throw ArgumentError('FunctionDeclaration must have a name.');
       }
+      final String description = includeOutputSchema
+          ? schema_utils.appendResponseSchemaToDescription(
+              declaration.description,
+              declaration,
+              maxLength: _maxOpenAiToolDescriptionLength,
+              fenced: fencedNames.contains(declaration.name),
+            )
+          : declaration.description;
       final Map<String, dynamic> parameters = declaration.parameters.isEmpty
           ? <String, dynamic>{
               'type': 'object',
@@ -365,7 +389,7 @@ List<Map<String, Object?>> toOpenAiResponsesTools(
       result.add(<String, Object?>{
         'type': 'function',
         'name': declaration.name,
-        'description': declaration.description,
+        'description': description,
         'parameters': parameters,
         'strict': false,
       });
@@ -702,6 +726,10 @@ class OpenAILlm extends BaseLlm {
 
     final List<Map<String, Object?>> tools = toOpenAiChatTools(
       request.config.tools,
+      includeOutputSchema: isFeatureEnabled(
+        FeatureName.toolOutputSchemaInDescription,
+      ),
+      fencedNames: schema_utils.fencedToolNames(request),
     );
     final String? resolvedToolChoice = tools.isNotEmpty
         ? (toolChoice(request.config) ?? 'auto')
@@ -1640,7 +1668,11 @@ class OpenAIResponsesLlm extends BaseLlm {
       kwargs['previous_response_id'] = request.previousInteractionId;
     }
 
-    _applyConfig(config, kwargs);
+    _applyConfig(
+      config,
+      kwargs,
+      fencedNames: schema_utils.fencedToolNames(request),
+    );
     stripUnsupportedSamplingParams(kwargs, kwargs['model'] as String?);
     _applyModelOptions(kwargs);
 
@@ -1671,8 +1703,9 @@ class OpenAIResponsesLlm extends BaseLlm {
 
   void _applyConfig(
     GenerateContentConfig config,
-    Map<String, Object?> kwargs,
-  ) {
+    Map<String, Object?> kwargs, {
+    Set<String> fencedNames = const <String>{},
+  }) {
     if (config.temperature != null) {
       kwargs['temperature'] = config.temperature;
     }
@@ -1727,6 +1760,10 @@ class OpenAIResponsesLlm extends BaseLlm {
 
     final List<Map<String, Object?>> tools = toOpenAiResponsesTools(
       config.tools,
+      includeOutputSchema: isFeatureEnabled(
+        FeatureName.toolOutputSchemaInDescription,
+      ),
+      fencedNames: fencedNames,
     );
     if (tools.isNotEmpty) {
       kwargs['tools'] = tools;

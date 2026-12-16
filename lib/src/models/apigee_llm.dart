@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import '../features/_feature_registry.dart';
 import '../types/content.dart';
 import '../utils/env_utils.dart';
 import '../utils/google_client_headers.dart';
@@ -23,6 +24,7 @@ const String _projectEnv = 'GOOGLE_CLOUD_PROJECT';
 const String _locationEnv = 'GOOGLE_CLOUD_LOCATION';
 const String _refusalPrefix = '[[REFUSAL]]: ';
 const num _defaultSamplingValue = 1;
+const int _maxApigeeToolDescriptionLength = 1024;
 
 final RegExp _reasoningModelRegex = RegExp(
   r'(?:^|/)(?:o\d+|gpt-[56](?!.*-chat))(?:\..*|-.*|$)',
@@ -1064,7 +1066,13 @@ class ApigeeLlm extends Gemini {
       };
     }
 
-    final List<Map<String, Object?>> tools = _mapTools(request.config);
+    final List<Map<String, Object?>> tools = _mapTools(
+      request.config,
+      includeOutputSchema: isFeatureEnabled(
+        FeatureName.toolOutputSchemaInDescription,
+      ),
+      fencedNames: fencedToolNames(request),
+    );
     final Set<String> declaredToolNames = <String>{
       for (final Map<String, Object?> tool in tools)
         if (tool['function'] is Map &&
@@ -1447,7 +1455,11 @@ class ApigeeLlm extends Gemini {
     return <Map<String, Object?>>[message];
   }
 
-  static List<Map<String, Object?>> _mapTools(GenerateContentConfig config) {
+  static List<Map<String, Object?>> _mapTools(
+    GenerateContentConfig config, {
+    bool includeOutputSchema = false,
+    Set<String> fencedNames = const <String>{},
+  }) {
     final List<Map<String, Object?>> tools = <Map<String, Object?>>[];
     final List<ToolDeclaration>? declarations = config.tools;
     if (declarations == null) {
@@ -1455,11 +1467,19 @@ class ApigeeLlm extends Gemini {
     }
     for (final ToolDeclaration tool in declarations) {
       for (final FunctionDeclaration function in tool.functionDeclarations) {
+        final String description = includeOutputSchema
+            ? appendResponseSchemaToDescription(
+                function.description,
+                function,
+                maxLength: _maxApigeeToolDescriptionLength,
+                fenced: fencedNames.contains(function.name),
+              )
+            : function.description;
         tools.add(<String, Object?>{
           'type': 'function',
           'function': <String, Object?>{
             'name': function.name,
-            'description': function.description,
+            'description': description,
             'parameters': function.parameters,
           },
         });

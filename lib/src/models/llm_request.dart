@@ -46,6 +46,7 @@ class FunctionDeclaration {
     this.description = '',
     JsonMap? parameters,
     this.response,
+    this.responseJsonSchema,
     this.behavior,
   }) : parameters = parameters ?? <String, dynamic>{};
 
@@ -61,6 +62,9 @@ class FunctionDeclaration {
   /// Optional JSON schema for the function's return value.
   JsonMap? response;
 
+  /// Optional raw JSON schema for the function's return value.
+  Object? responseJsonSchema;
+
   /// Optional Live API tool behavior (`BLOCKING` or `NON_BLOCKING`).
   ToolBehavior? behavior;
 
@@ -70,6 +74,7 @@ class FunctionDeclaration {
     String? description,
     JsonMap? parameters,
     Object? response = _declarationUnset,
+    Object? responseJsonSchema = _declarationUnset,
     Object? behavior = _declarationUnset,
   }) {
     return FunctionDeclaration(
@@ -79,6 +84,9 @@ class FunctionDeclaration {
       response: identical(response, _declarationUnset)
           ? (this.response == null ? null : _deepCopyJsonMap(this.response!))
           : response as JsonMap?,
+      responseJsonSchema: identical(responseJsonSchema, _declarationUnset)
+          ? _deepCopyJsonValue(this.responseJsonSchema)
+          : responseJsonSchema,
       behavior: identical(behavior, _declarationUnset)
           ? this.behavior
           : behavior as ToolBehavior?,
@@ -817,6 +825,7 @@ class LlmRequest {
     this.hasStaticInstruction = false,
     this.staticInstructionPrefixEndIndex,
     List<Content>? transientUserContents,
+    Iterable<String>? fencedToolNames,
   }) : contents = contents ?? <Content>[],
        config = config ?? GenerateContentConfig(),
        liveConnectConfig = liveConnectConfig ?? LiveConnectConfig(),
@@ -826,10 +835,24 @@ class LlmRequest {
            : List<String>.from(dynamicInstructions),
        _transientUserContents = transientUserContents == null
            ? <Content>[]
-           : List<Content>.from(transientUserContents);
+           : List<Content>.from(transientUserContents),
+       _fencedToolNames = fencedToolNames == null
+           ? <String>{}
+           : Set<String>.from(fencedToolNames);
 
   final List<String> _dynamicInstructions;
   final List<Content> _transientUserContents;
+  final Set<String> _fencedToolNames;
+
+  /// Tool names whose descriptions were fenced (e.g. MCP tools).
+  Set<String> get fencedToolNames => Set<String>.unmodifiable(_fencedToolNames);
+
+  /// Records [name] as a tool whose description is fenced.
+  void markToolFenced(String name) {
+    if (name.isNotEmpty) {
+      _fencedToolNames.add(name);
+    }
+  }
 
   /// Dynamic instructions contributed by tools during preprocessing.
   List<String> get dynamicInstructions =>
@@ -1145,6 +1168,7 @@ class LlmRequest {
       hasStaticInstruction: hasStaticInstruction,
       staticInstructionPrefixEndIndex: staticInstructionPrefixEndIndex,
       transientUserContents: clonedTransient,
+      fencedToolNames: _fencedToolNames,
     );
 
     for (final Content content in clone.contents) {

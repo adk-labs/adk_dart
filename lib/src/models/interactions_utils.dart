@@ -498,9 +498,46 @@ Map<String, Object?>? _buildUsageMetadata(Map<String, Object?>? usage) {
   };
 }
 
+const Set<String> _unsuccessfulInteractionStatuses = <String>{
+  'failed',
+  'cancelled',
+  'budget_exceeded',
+};
+
+const String _maxTokensNoOutputMessage =
+    'Interaction reached max_output_tokens before producing any output';
+
+String? _finishedTurnReason(String status) {
+  if (status == 'completed' || status == 'requires_action') {
+    return 'STOP';
+  }
+  if (status == 'incomplete') {
+    return 'MAX_TOKENS';
+  }
+  return null;
+}
+
+(String?, String?) _maxTokensError(String? finishReason, List<Part> parts) {
+  if (finishReason == 'MAX_TOKENS' && !parts.any((Part p) => !p.thought)) {
+    return ('MAX_TOKENS', _maxTokensNoOutputMessage);
+  }
+  return (null, null);
+}
+
+(String, String) _unsuccessfulStatusError(String status) {
+  if (status == 'failed') {
+    return ('UNKNOWN_ERROR', 'Unknown error');
+  }
+  return (status.toUpperCase(), 'Interaction ended with status $status');
+}
+
 (String, String) _interactionErrorCodeAndMessage(
-  Map<String, Object?> interaction,
-) {
+  Map<String, Object?> interaction, {
+  String status = 'failed',
+}) {
+  final (String defaultCode, String defaultMessage) = _unsuccessfulStatusError(
+    status,
+  );
   final List<Object?> errors = _asList(interaction['errors']);
   if (errors.isNotEmpty) {
     final List<String> codes = <String>[];
@@ -517,18 +554,18 @@ Map<String, Object?>? _buildUsageMetadata(Map<String, Object?>? usage) {
       }
     }
     return (
-      codes.isNotEmpty ? codes.first : 'UNKNOWN_ERROR',
-      messages.isNotEmpty ? messages.join('; ') : 'Unknown error',
+      codes.isNotEmpty ? codes.first : defaultCode,
+      messages.isNotEmpty ? messages.join('; ') : defaultMessage,
     );
   }
   final Map<String, Object?> error = _asMap(interaction['error']);
   if (error.isNotEmpty) {
     return (
-      _stringValue(error['code']) ?? 'UNKNOWN_ERROR',
-      _stringValue(error['message']) ?? 'Unknown error',
+      _stringValue(error['code']) ?? defaultCode,
+      _stringValue(error['message']) ?? defaultMessage,
     );
   }
-  return ('UNKNOWN_ERROR', 'Unknown error');
+  return (defaultCode, defaultMessage);
 }
 
 /// Converts a full interactions API object into an [LlmResponse].
@@ -544,11 +581,15 @@ LlmResponse convertInteractionToLlmResponse(
   final String? modelVersion =
       _stringValue(interaction['model']) ?? fallbackModelVersion;
 
-  if (status == 'failed') {
+  final Map<String, Object?> usage = _asMap(interaction['usage']);
+  final Object? usageMetadata = _buildUsageMetadata(usage);
+
+  if (_unsuccessfulInteractionStatuses.contains(status)) {
     final (String errorCode, String errorMessage) =
-        _interactionErrorCodeAndMessage(interaction);
+        _interactionErrorCodeAndMessage(interaction, status: status);
     return LlmResponse(
       modelVersion: modelVersion,
+      usageMetadata: usageMetadata,
       errorCode: errorCode,
       errorMessage: errorMessage,
       interactionId: interactionId,
@@ -564,19 +605,20 @@ LlmResponse convertInteractionToLlmResponse(
       .expand(convertInteractionOutputToParts)
       .toList(growable: false);
 
-  final Map<String, Object?> usage = _asMap(interaction['usage']);
-  final Object? usageMetadata = _buildUsageMetadata(usage);
-
-  final bool turnComplete =
-      status == 'completed' || status == 'requires_action';
-  final String? finishReason = turnComplete ? 'STOP' : null;
+  final String? finishReason = _finishedTurnReason(status);
+  final (String? errorCode, String? errorMessage) = _maxTokensError(
+    finishReason,
+    parts,
+  );
 
   return LlmResponse(
     modelVersion: modelVersion,
     content: parts.isEmpty ? null : Content(role: 'model', parts: parts),
     usageMetadata: usageMetadata,
     finishReason: finishReason,
-    turnComplete: turnComplete,
+    errorCode: errorCode,
+    errorMessage: errorMessage,
+    turnComplete: finishReason != null,
     interactionId: interactionId,
   );
 }
@@ -798,6 +840,9 @@ class InteractionsStreamState {
 
   /// Whether a streamed function-call argument parse error occurred.
   bool hasParseError = false;
+
+  /// Whether a streamed `interaction.status_update` already emitted an error.
+  bool hasStatusError = false;
 }
 
 Part? _resolveStreamingFunctionCallPart(
@@ -1206,26 +1251,46 @@ LlmResponse? convertInteractionEventToLlmResponse(
     final String? envId =
         _stringValue(targetInteraction['environment_id']) ??
         _stringValue(targetInteraction['environmentId']);
-    if (targetParts.isNotEmpty) {
+    final String status = _stringValue(targetInteraction['status']) ?? '';
+    final String? finishReason = _finishedTurnReason(status);
+    if (finishReason != null && targetParts.isNotEmpty) {
+      final List<Part> copiedParts = targetParts
+          .map((Part part) => part.copyWith())
+          .toList(growable: false);
+      final (String? errorCode, String? errorMessage) = _maxTokensError(
+        finishReason,
+        copiedParts,
+      );
       return LlmResponse(
         modelVersion:
             _stringValue(targetInteraction['model']) ?? fallbackModelVersion,
-        content: Content(
-          role: 'model',
-          parts: targetParts
-              .map((Part part) => part.copyWith())
-              .toList(growable: false),
-        ),
+        content: Content(role: 'model', parts: copiedParts),
         usageMetadata:
             _buildUsageMetadata(_asMap(targetInteraction['usage'])) ??
             _buildUsageMetadata(streamState?.totalUsage),
         partial: false,
         turnComplete: true,
-        finishReason: 'STOP',
+        finishReason: finishReason,
+        errorCode: errorCode,
+        errorMessage: errorMessage,
         interactionId:
             _stringValue(targetInteraction['id']) ?? interactionId,
         environmentId: envId,
       );
+    }
+    if (streamState?.hasStatusError == true &&
+        _unsuccessfulInteractionStatuses.contains(status)) {
+      return null;
+    }
+    if (finishReason == null &&
+        targetParts.isNotEmpty &&
+        !_unsuccessfulInteractionStatuses.contains(status)) {
+      _logWarning(
+        'Interactions streaming converter discarded ${targetParts.length} '
+        'streamed part(s): interaction $interactionId completed with status '
+        "'$status'.",
+      );
+      targetParts.clear();
     }
     final LlmResponse response = convertInteractionToLlmResponse(
       targetInteraction,
@@ -1257,11 +1322,15 @@ LlmResponse? convertInteractionEventToLlmResponse(
         interactionId: interactionId,
       );
     }
-    if (status == 'failed') {
+    if (_unsuccessfulInteractionStatuses.contains(status)) {
+      streamState?.hasStatusError = true;
       final (String errorCode, String errorMessage) =
-          _interactionErrorCodeAndMessage(event);
+          _interactionErrorCodeAndMessage(event, status: status);
       return LlmResponse(
         modelVersion: fallbackModelVersion,
+        usageMetadata:
+            _buildUsageMetadata(_asMap(event['usage'])) ??
+            _buildUsageMetadata(streamState?.totalUsage),
         errorCode: errorCode,
         errorMessage: errorMessage,
         turnComplete: true,
@@ -1408,7 +1477,10 @@ Stream<LlmResponse> generateContentViaInteractions({
       response.interactionId ??= currentInteractionId;
       response.environmentId ??= currentEnvironmentId;
       currentInteractionId ??= response.interactionId;
-      emittedTerminal = emittedTerminal || response.turnComplete == true;
+      emittedTerminal =
+          emittedTerminal ||
+          response.turnComplete == true ||
+          response.errorCode != null;
       yield response;
     }
 

@@ -342,6 +342,7 @@ class McpTool extends BaseAuthenticatedTool {
         for (int i = declarations.length - 1; i >= 0; i--) {
           if (declarations[i].name == name) {
             declarations[i] = _buildFencedDeclaration();
+            llmRequest.markToolFenced(name);
             replaced = true;
             break;
           }

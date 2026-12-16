@@ -8,10 +8,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../../features/_feature_registry.dart';
 import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
 import '../../types/content.dart';
+import '../../utils/schema_utils.dart' as schema_utils;
 
 /// Default service endpoint for OCI Generative AI inference.
 const String defaultOciServiceEndpoint =
@@ -713,10 +715,20 @@ class OCIGenAILlm extends BaseLlm {
     }
 
     final List<Map<String, Object?>> tools = <Map<String, Object?>>[];
+    final bool includeOutputSchema = isFeatureEnabled(
+      FeatureName.toolOutputSchemaInDescription,
+    );
+    final Set<String> fencedNames = schema_utils.fencedToolNames(llmRequest);
     if (config.tools != null) {
       for (final ToolDeclaration tool in config.tools!) {
         for (final FunctionDeclaration decl in tool.functionDeclarations) {
-          tools.add(functionDeclarationToOciTool(decl));
+          tools.add(
+            functionDeclarationToOciTool(
+              decl,
+              includeOutputSchema: includeOutputSchema,
+              fencedNames: fencedNames,
+            ),
+          );
         }
       }
     }
@@ -1097,7 +1109,11 @@ Map<String, Object?>? buildOciResponseFormat(GenerateContentConfig config) {
 }
 
 /// Converts an ADK [FunctionDeclaration] into an OCI `FunctionDefinition` map.
-Map<String, Object?> functionDeclarationToOciTool(FunctionDeclaration decl) {
+Map<String, Object?> functionDeclarationToOciTool(
+  FunctionDeclaration decl, {
+  bool includeOutputSchema = false,
+  Set<String> fencedNames = const <String>{},
+}) {
   Map<String, Object?> parameters = <String, Object?>{
     'type': 'object',
     'properties': <String, Object?>{},
@@ -1105,10 +1121,17 @@ Map<String, Object?> functionDeclarationToOciTool(FunctionDeclaration decl) {
   if (decl.parameters.isNotEmpty) {
     parameters = schemaToJsonSchema(decl.parameters);
   }
+  final String description = includeOutputSchema
+      ? schema_utils.appendResponseSchemaToDescription(
+          decl.description,
+          decl,
+          fenced: fencedNames.contains(decl.name),
+        )
+      : decl.description;
   return <String, Object?>{
     'type': 'FUNCTION',
     'name': decl.name,
-    'description': decl.description,
+    'description': description,
     'parameters': parameters,
   };
 }

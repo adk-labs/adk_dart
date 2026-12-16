@@ -8,6 +8,7 @@ import 'dart:developer' as developer;
 import 'package:http/http.dart' as http;
 
 import '../agents/context_cache_config.dart';
+import '../features/_feature_registry.dart';
 import '../tools/base_tool.dart';
 import '../types/content.dart';
 import '../utils/schema_utils.dart';
@@ -1406,15 +1407,24 @@ class AnthropicLlm extends BaseLlm {
 
   /// Converts a function [declaration] to Anthropic tool schema format.
   static Map<String, Object?> functionDeclarationToToolParam(
-    FunctionDeclaration declaration,
-  ) {
+    FunctionDeclaration declaration, {
+    bool includeOutputSchema = false,
+    Set<String> fencedNames = const <String>{},
+  }) {
     final Map<String, Object?> inputSchema = declaration.parameters.isEmpty
         ? <String, Object?>{'type': 'object', 'properties': <String, Object?>{}}
         : _deepCopyJsonMap(declaration.parameters);
     _updateTypeStrings(inputSchema);
+    final String description = includeOutputSchema
+        ? appendResponseSchemaToDescription(
+            declaration.description,
+            declaration,
+            fenced: fencedNames.contains(declaration.name),
+          )
+        : declaration.description;
     return <String, Object?>{
       'name': declaration.name,
-      'description': declaration.description,
+      'description': description,
       'input_schema': inputSchema,
     };
   }
@@ -1626,11 +1636,21 @@ class AnthropicLlm extends BaseLlm {
     }
     List<Map<String, Object?>> tools = <Map<String, Object?>>[];
     final List<ToolDeclaration>? declarations = request.config.tools;
+    final bool includeOutputSchema = isFeatureEnabled(
+      FeatureName.toolOutputSchemaInDescription,
+    );
+    final Set<String> fencedNames = fencedToolNames(request);
     if (declarations != null) {
       for (final ToolDeclaration tool in declarations) {
         for (final FunctionDeclaration declaration
             in tool.functionDeclarations) {
-          tools.add(functionDeclarationToToolParam(declaration));
+          tools.add(
+            functionDeclarationToToolParam(
+              declaration,
+              includeOutputSchema: includeOutputSchema,
+              fencedNames: fencedNames,
+            ),
+          );
         }
       }
     }
@@ -1744,6 +1764,7 @@ class AnthropicLlm extends BaseLlm {
       hasStaticInstruction: request.hasStaticInstruction,
       staticInstructionPrefixEndIndex: request.staticInstructionPrefixEndIndex,
       transientUserContents: clonedTransient,
+      fencedToolNames: request.fencedToolNames,
     );
   }
 

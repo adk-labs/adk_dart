@@ -191,6 +191,10 @@ enum FeatureName {
   /// Interactive user confirmation before tool execution.
   toolConfirmation('TOOL_CONFIRMATION'),
 
+  /// Appends tool output schemas into tool descriptions for adapters without
+  /// native output schema fields.
+  toolOutputSchemaInDescription('TOOL_OUTPUT_SCHEMA_IN_DESCRIPTION'),
+
   /// Toolbox toolset integration.
   toolboxToolset('TOOLBOX_TOOLSET');
 
@@ -481,6 +485,10 @@ final Map<FeatureName, FeatureConfig> _featureRegistry =
       FeatureName.toolConfirmation: const FeatureConfig(
         FeatureStage.stable,
         defaultOn: true,
+      ),
+      FeatureName.toolOutputSchemaInDescription: const FeatureConfig(
+        FeatureStage.experimental,
+        defaultOn: false,
       ),
       FeatureName.toolboxToolset: const FeatureConfig(
         FeatureStage.stable,

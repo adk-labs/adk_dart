@@ -22,6 +22,7 @@ import 'llm_response.dart';
 part 'lite_llm_message_converter.dart';
 part 'lite_llm_tool_call_parser.dart';
 /// Exception thrown when a LiteLLM/Ollama HTTP request fails.
+/// Exception thrown when a LiteLLM/Ollama HTTP request fails.
 class LiteLlmException implements Exception {
   /// Creates a [LiteLlmException].
   const LiteLlmException(this.message, {this.uri, this.statusCode});
@@ -331,18 +332,24 @@ class LiteLlm extends BaseLlm {
     }
 
     final List<ToolDeclaration>? requestTools = request.config.tools;
+    final Set<String> fencedNames = fencedToolNames(request);
     if (requestTools != null && requestTools.isNotEmpty) {
       final List<Map<String, Object?>> tools = <Map<String, Object?>>[];
       for (final ToolDeclaration tool in requestTools) {
         if (tool.functionDeclarations.isNotEmpty) {
           for (final FunctionDeclaration declaration
               in tool.functionDeclarations) {
+            final String description = appendResponseSchemaToDescription(
+              declaration.description,
+              declaration,
+              maxLength: 1024,
+              fenced: fencedNames.contains(declaration.name),
+            );
             tools.add(<String, Object?>{
               'type': 'function',
               'function': <String, Object?>{
                 'name': declaration.name,
-                if (declaration.description.isNotEmpty)
-                  'description': declaration.description,
+                if (description.isNotEmpty) 'description': description,
                 if (declaration.parameters.isNotEmpty)
                   'parameters': _deepCopyJsonValue(declaration.parameters),
               },

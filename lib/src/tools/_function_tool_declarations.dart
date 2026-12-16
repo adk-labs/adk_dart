@@ -21,6 +21,7 @@ FunctionDeclaration buildFunctionDeclarationWithJsonSchema({
     name: name,
     description: description ?? '',
     parameters: parameters,
+    responseJsonSchema: responseJsonSchema,
   );
 }
 
