@@ -2,126 +2,67 @@
 
 - Date (UTC): 2026-12-16
 - Source: `google/adk-python`
-- Latest SHA: `0505b0a8812282d2a37490708cbb0111e79cffe1`
-- Previous SHA: `c8e616b140cdbd3b096571cd01aded3b711797fe`
+- Latest SHA: `8e6fea92303c736635feb63da82b71d713e1bb7d`
+- Previous SHA: `0505b0a8812282d2a37490708cbb0111e79cffe1`
 
 ## Summary
 
-- New commits: 25
+- New commits: 12
 
 ## Commits
 
-- [0505b0a8](https://github.com/google/adk-python/commit/0505b0a8812282d2a37490708cbb0111e79cffe1) fix: serialize deferred Pydantic state models (Andrew Fitz, 2026-12-15)
-- [9c47fbb9](https://github.com/google/adk-python/commit/9c47fbb9e2a99025ed8977bd2a3e4d5575adfafa) feat: forward tool output schemas in the Apigee and OCI adapters (Amogh Kulkarni, 2026-12-15)
-- [3ea8101a](https://github.com/google/adk-python/commit/3ea8101a539bc37eba371c656ea8f6b74bd8d1d9) fix: stop forwarding a nested task's finish_task from A2A executors (Chaitanya Laxman, 2026-12-15)
-- [a646e88a](https://github.com/google/adk-python/commit/a646e88ae1164ed75f814d6e3fbd8875433c71b4) fix: forward tool output schemas in the Anthropic and OpenAI adapters (Amogh Kulkarni, 2026-12-15)
-- [41eda959](https://github.com/google/adk-python/commit/41eda9599e1e69b88a392035872fd2e19c971ebf) fix(workflow): repopulate non-exchangeable credentials on confirmation resume (Yuhan Gao, 2026-12-15)
-- [db30c8f2](https://github.com/google/adk-python/commit/db30c8f2fdfc0be82bc09dd1cb79c406f60c40e1) fix: report failed Interactions turns as errors, keep truncated output (Sumedh Aerram, 2026-12-15)
-- [0b1ab117](https://github.com/google/adk-python/commit/0b1ab1175bd5c2402ad266a0b80685372b4a3f74) fix: reject bare strings and non-collections in RetryConfig.exceptions (NIZAMUDHEEN_T_I, 2026-12-15)
-- [8975bce1](https://github.com/google/adk-python/commit/8975bce1ae4598b90a6f999a028eafc515b63a47) fix: drop service account credentials and OAuth2 tokens from auth requests (George Weale, 2026-12-15)
-- [c8d13ae9](https://github.com/google/adk-python/commit/c8d13ae90bc9dde43efb6c6b04b44d8aff31acb7) fix(workflow): ignore non-answer model events for single_turn LlmAgent (Google Team Member, 2026-12-15)
-- [4a06d29e](https://github.com/google/adk-python/commit/4a06d29e1157c46d6d9afda3b84667f2996184b8) docs(bigquery): add README for BigQuery integration (Shobhit Singh, 2026-12-15)
-- [e6a0ca78](https://github.com/google/adk-python/commit/e6a0ca78a3600a158cab722427b3534eb5a44260) docs(bigquery): fix credentials setup in BigQueryToolset guide (Shobhit Singh, 2026-12-15)
-- [7d3cee3a](https://github.com/google/adk-python/commit/7d3cee3ad087d3659a30d999cfcbd62c89816d59) feat(optimization): gate GEPA optimizers behind FeatureName.GEPA_OPTIMIZER (Xuan Yang, 2026-12-15)
-- [8050fff6](https://github.com/google/adk-python/commit/8050fff6c08b97a50cee4db575ed62c1d6c2c1c0) refactor(tools): add private BaseTool._get_confirmation_hint hook (Xuan Yang, 2026-12-15)
-- [e75abd74](https://github.com/google/adk-python/commit/e75abd7402d523f07a9e999a8d77f2fa1740da7c) fix: evaluate callback responses without captured agent details (Naveen Chatlapalli, 2026-12-15)
-- [328df69e](https://github.com/google/adk-python/commit/328df69ee9c7bd3306006ac41e5c3b485ae8a6ae) docs: pass instruction= in the redis Quick Start agent (Prasanna Jain, 2026-12-15)
-- [b2698297](https://github.com/google/adk-python/commit/b2698297c347cbce0a8f357fed2eb67fc7782040) docs: stop constrained installs when the download fails (yuqin-dot, 2026-12-15)
-- [3c239110](https://github.com/google/adk-python/commit/3c2391102a674a615848eddda3284e3177d708be) chore: import pull request #8632 (joshuaallgaier2-cmd, 2026-12-15)
-- [ac5a1bce](https://github.com/google/adk-python/commit/ac5a1bcec5fcb5325ced5cb66b490c44d0f5faf1) fix: embed each MongoDB memory text as its own Content (Stanimira Vlaeva, 2026-12-15)
-- [bf16b8da](https://github.com/google/adk-python/commit/bf16b8daea32cf60bc9cad615001a580a5e3a246) fix(flows): guard live_request_queue access for spec-mocked InvocationContext (Hemanand Rajendran, 2026-12-15)
-- [ebdb2f0c](https://github.com/google/adk-python/commit/ebdb2f0cc2e87a39f075359fbf84a7ecde1b7fde) fix: send OpenAPI operations to their own declared servers (Julien Parenti, 2026-12-15)
-- [160a2d6e](https://github.com/google/adk-python/commit/160a2d6e3dc1f3587df58e72548fa76b66f1ecfc) docs: add FsspecArtifactService guide for Google Cloud Storage and Amazon S3 (Google Team Member, 2026-12-15)
-- [cf5334bf](https://github.com/google/adk-python/commit/cf5334bf61bc7cd509b4629046d864faca7cadcb) feat(eval): surface judge reasoning via rationale and metadata (Krisztian F, 2026-12-15)
-- [df1660a0](https://github.com/google/adk-python/commit/df1660a0483058e9ca4997a0125215397ed3bcfc) docs: document FsspecArtifactService in the artifact guide (Muhammad Siddiq, 2026-12-15)
-- [44028fff](https://github.com/google/adk-python/commit/44028fff9621effdbd1f55c16bcdef99141e0bd2) fix: defer the OAuth stack until a workflow auth resume is processed (Yufeng He, 2026-12-15)
-- [80e48f7c](https://github.com/google/adk-python/commit/80e48f7ceb4f750c648114c5d6fa48e58f920311) fix(a2a): disable cookie persistence on RemoteA2aAgent's default httpx client (Google Team Member, 2026-12-15)
+- [8e6fea92](https://github.com/google/adk-python/commit/8e6fea92303c736635feb63da82b71d713e1bb7d) feat(classifiers): default GeminiDecisionsClassifier to gemini-decision-2 (Yuhan Gao, 2026-12-16)
+- [e8c8a136](https://github.com/google/adk-python/commit/e8c8a136a6dc275cd537c458df10e99211702624) perf(sessions): add an opt-in event id index for append_event's duplicate check (Google Team Member, 2026-12-16)
+- [038cbc26](https://github.com/google/adk-python/commit/038cbc26f4fefe3baa78a3a1ab29bdf2717646f4) fix(artifacts): reject names Windows cannot store in FileArtifactService (Drakaryz, 2026-12-16)
+- [01e7c980](https://github.com/google/adk-python/commit/01e7c980c3e4ca6439282a25da543fcd42159a55) fix(mcp): detach remaining sessions and mTLS transports on close() cancellation (Google Team Member, 2026-12-16)
+- [f9888fb8](https://github.com/google/adk-python/commit/f9888fb8afe70987b255d3b96d02910d6510c516) docs(bigquery): add auth, config, and guardrail rows to BigQuery README (Shobhit Singh, 2026-12-16)
+- [a2facc2d](https://github.com/google/adk-python/commit/a2facc2dcff9b936a0a471cf4b8760719b8145d1) fix: replace undefined Optional annotation in model finalizer helpers (Roedy Rustam, 2026-12-16)
+- [4be4c461](https://github.com/google/adk-python/commit/4be4c461bda9ae413a3c642db65ccafcddb289a2) fix: enable built-in and function tool combination on Gemini 3+ (George Weale, 2026-12-16)
+- [72636a79](https://github.com/google/adk-python/commit/72636a79209fb5be4c544ebec6a5377cf33c3abf) fix: validate model-supplied Spanner embedding options (George Weale, 2026-12-16)
+- [4ce0e9bb](https://github.com/google/adk-python/commit/4ce0e9bb6ee68f2c85206f3dcae1e51412b4e8a8) fix: show a readable code language in verbose debug output (Takayoshi Makabe, 2026-12-16)
+- [cb2629cf](https://github.com/google/adk-python/commit/cb2629cf9065d5950f7ce7a2f5c3889ccd502a2b) fix: validate BaseTool.from_config with Pydantic (George Weale, 2026-12-16)
+- [3510ebf4](https://github.com/google/adk-python/commit/3510ebf4568e172024eb65eefa72d5a3301218d0) fix(workflow): resume a RequestInput whose object schema has a field named result (Chaitanya Deshpande, 2026-12-16)
+- [2459a46e](https://github.com/google/adk-python/commit/2459a46e3307eef28e8a027ae39e727d557c1521) fix(a2a): keep only user parts in A2A request messages (Google Team Member, 2026-12-16)
 
 ## Changed Files
 
-- `M	README.md`
-- `M	docs/guides/README.md`
-- `M	docs/guides/artifacts/artifact_service/index.md`
-- `M	docs/guides/features/feature_registry/index.md`
-- `M	docs/guides/integrations/bigquery/bigquery_toolset/index.md`
-- `A	docs/guides/integrations/fsspec/fsspec_artifact_service/index.md`
-- `M	docs/guides/optimization/agent_optimizer/index.md`
-- `M	docs/guides/tools/mcp_tool/mcp_toolset/index.md`
-- `M	docs/guides/tools/tool_confirmation/index.md`
-- `M	scripts/compliance_checks.py`
-- `M	src/google/adk/a2a/agent/_remote_a2a_agent.py`
+- `M	contributing/samples/hitl/classifier_tool_gate/README.md`
+- `M	contributing/samples/workflows/classifier_node/README.md`
+- `M	docs/guides/a2a/executor/a2a_agent_executor/index.md`
+- `M	docs/guides/labs/classifiers/gemini_decisions_classifier/index.md`
+- `A	src/google/adk/a2a/converters/_user_parts.py`
+- `M	src/google/adk/a2a/converters/request_converter.py`
 - `M	src/google/adk/a2a/executor/a2a_agent_executor.py`
 - `M	src/google/adk/a2a/executor/a2a_agent_executor_impl.py`
-- `M	src/google/adk/agents/llm/task/_finish_task_tool.py`
-- `M	src/google/adk/auth/_auth_resume.py`
-- `M	src/google/adk/auth/auth_handler.py`
-- `M	src/google/adk/cli/cli_eval.py`
-- `M	src/google/adk/evaluation/eval_metrics.py`
-- `M	src/google/adk/evaluation/evaluator.py`
-- `M	src/google/adk/evaluation/final_response_match_v2.py`
-- `M	src/google/adk/evaluation/hallucinations_v1.py`
-- `M	src/google/adk/evaluation/llm_as_judge.py`
-- `M	src/google/adk/evaluation/local_eval_service.py`
-- `M	src/google/adk/evaluation/rubric_based_final_response_quality_v1.py`
-- `M	src/google/adk/events/event_actions.py`
+- `M	src/google/adk/a2a/executor/config.py`
+- `M	src/google/adk/artifacts/file_artifact_service.py`
 - `M	src/google/adk/features/_feature_registry.py`
-- `M	src/google/adk/flows/llm_flows/tools/_batch_executor.py`
-- `A	src/google/adk/integrations/bigquery/README.md`
-- `M	src/google/adk/integrations/bigquery/bigquery_credentials.py`
-- `M	src/google/adk/integrations/mongodb/_memory_service.py`
-- `M	src/google/adk/integrations/oci/_oci_genai_llm.py`
-- `M	src/google/adk/integrations/openai/_openai_common.py`
-- `M	src/google/adk/integrations/openai/_openai_llm.py`
-- `M	src/google/adk/integrations/openai/_openai_responses_llm.py`
-- `M	src/google/adk/integrations/redis/README.md`
-- `M	src/google/adk/models/_fallback_model.py`
-- `M	src/google/adk/models/anthropic_llm.py`
-- `M	src/google/adk/models/apigee_llm.py`
-- `M	src/google/adk/models/interactions_utils.py`
-- `M	src/google/adk/models/lite_llm.py`
-- `M	src/google/adk/models/llm_request.py`
-- `M	src/google/adk/optimization/gepa_root_agent_optimizer.py`
-- `M	src/google/adk/optimization/gepa_root_agent_prompt_optimizer.py`
-- `M	src/google/adk/tools/_confirmation_utils.py`
+- `M	src/google/adk/flows/llm_flows/core/_finalizer.py`
+- `M	src/google/adk/integrations/bigquery/README.md`
+- `M	src/google/adk/labs/classifiers/_gemini_decisions_classifier.py`
+- `M	src/google/adk/models/google_llm.py`
+- `M	src/google/adk/sessions/_session_util.py`
+- `M	src/google/adk/sessions/in_memory_session_service.py`
+- `M	src/google/adk/sessions/session.py`
 - `M	src/google/adk/tools/base_tool.py`
-- `M	src/google/adk/tools/function_tool.py`
-- `M	src/google/adk/tools/mcp_tool/mcp_tool.py`
-- `M	src/google/adk/tools/openapi_tool/openapi_spec_parser/openapi_spec_parser.py`
-- `M	src/google/adk/utils/_schema_utils.py`
-- `M	src/google/adk/workflow/_llm_agent_wrapper.py`
-- `M	src/google/adk/workflow/_retry_config.py`
-- `M	src/google/adk/workflow/_tool_node.py`
-- `M	src/google/adk/workflow/utils/_workflow_hitl_utils.py`
-- `M	tests/unittests/a2a/agent/test_remote_a2a_agent.py`
+- `M	src/google/adk/tools/mcp_tool/mcp_session_manager.py`
+- `M	src/google/adk/tools/spanner/search_tool.py`
+- `M	src/google/adk/utils/_debug_output.py`
+- `A	src/google/adk/utils/_model_name_utils.py`
+- `M	src/google/adk/utils/model_name_utils.py`
+- `M	src/google/adk/workflow/utils/_rehydration_utils.py`
+- `M	tests/unittests/a2a/converters/test_request_converter.py`
 - `M	tests/unittests/a2a/executor/test_a2a_agent_executor.py`
 - `M	tests/unittests/a2a/executor/test_a2a_agent_executor_impl.py`
-- `M	tests/unittests/agents/llm/task/test_finish_task_tool.py`
-- `M	tests/unittests/auth/test_auth_handler.py`
-- `M	tests/unittests/auth/test_auth_resume.py`
-- `M	tests/unittests/cli/utils/test_cli_eval_pretty_print.py`
-- `M	tests/unittests/evaluation/test_final_response_match_v2.py`
-- `M	tests/unittests/evaluation/test_hallucinations_v1.py`
-- `M	tests/unittests/evaluation/test_local_eval_service.py`
-- `M	tests/unittests/evaluation/test_rubric_based_final_response_quality_v1.py`
-- `M	tests/unittests/events/test_event_actions.py`
-- `M	tests/unittests/flows/llm_flows/tools/test_batch_executor.py`
-- `M	tests/unittests/integrations/mongodb/test_memory_service.py`
-- `M	tests/unittests/integrations/oci/test_oci_genai_llm.py`
-- `M	tests/unittests/integrations/openai/test_openai_llm.py`
-- `M	tests/unittests/integrations/openai/test_openai_responses_llm.py`
-- `M	tests/unittests/models/test_anthropic_llm.py`
-- `M	tests/unittests/models/test_apigee_llm.py`
-- `M	tests/unittests/models/test_interactions_utils.py`
-- `M	tests/unittests/models/test_litellm.py`
-- `M	tests/unittests/optimization/gepa_root_agent_optimizer_test.py`
-- `M	tests/unittests/optimization/gepa_root_agent_prompt_optimizer_test.py`
-- `M	tests/unittests/scripts/test_compliance_checks.py`
-- `M	tests/unittests/test_import_loading.py`
-- `M	tests/unittests/tools/mcp_tool/test_mcp_tool.py`
-- `M	tests/unittests/tools/openapi_tool/openapi_spec_parser/test_openapi_spec_parser.py`
-- `M	tests/unittests/tools/test_confirmation_utils.py`
-- `M	tests/unittests/tools/test_function_tool.py`
-- `M	tests/unittests/utils/test_schema_utils.py`
-- `M	tests/unittests/workflow/test_llm_agent_as_node.py`
-- `M	tests/unittests/workflow/test_tool_node.py`
-- `M	tests/unittests/workflow/utils/test_retry_utils.py`
+- `M	tests/unittests/artifacts/test_artifact_service.py`
+- `M	tests/unittests/flows/llm_flows/core/test_finalizer.py`
+- `M	tests/unittests/labs/classifiers/test_gemini_decisions_classifier.py`
+- `M	tests/unittests/models/test_google_llm.py`
+- `M	tests/unittests/sessions/_conformance.py`
+- `M	tests/unittests/sessions/test_session_service.py`
+- `M	tests/unittests/tools/mcp_tool/test_mcp_session_manager.py`
+- `M	tests/unittests/tools/spanner/test_search_tool.py`
+- `M	tests/unittests/tools/test_base_tool.py`
+- `M	tests/unittests/tools/test_bash_tool.py`
+- `M	tests/unittests/utils/test_debug_output.py`
+- `M	tests/unittests/workflow/utils/test_rehydration_utils.py`

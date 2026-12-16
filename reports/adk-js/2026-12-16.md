@@ -2,54 +2,45 @@
 
 - Date (UTC): 2026-12-16
 - Source: `google/adk-js`
-- Latest SHA: `d3f55fba94d546fe4ffe8fbccf11f10eb3d6dad5`
-- Previous SHA: `9ac46ee72548aa7d14dbe82c9ed0b194e38af310`
+- Latest SHA: `9a9de14558eb955282c5f573e6d073b86fe5826c`
+- Previous SHA: `d3f55fba94d546fe4ffe8fbccf11f10eb3d6dad5`
 
 ## Summary
 
-- New commits: 4
+- New commits: 2
 
 ## Commits
 
-- [d3f55fb](https://github.com/google/adk-js/commit/d3f55fba94d546fe4ffe8fbccf11f10eb3d6dad5) feat(cli): add --url_prefix and ADK_DISABLE_LOAD_DOTENV support (#1647) (adk-foundry-bot, 2026-12-15)
-- [5e2ecd0](https://github.com/google/adk-js/commit/5e2ecd0d287022092804e287acc82775a9b29d20) fix(integrations): harden BigQuery, Spanner, and Bigtable resource and model validation (#1606) (adk-foundry-bot, 2026-12-15)
-- [3667bfb](https://github.com/google/adk-js/commit/3667bfb8fe44e993424ff0c28c0c149290598966) feat(core): add FileUriPolicy and inbound user-part validators (#1607) (adk-foundry-bot, 2026-12-15)
-- [227df99](https://github.com/google/adk-js/commit/227df9979d62653a7d479700b80546b453b97c93) feat(core): add Runner.runDebug and A2A customMetadata propagation (#1641) (adk-foundry-bot, 2026-12-15)
+- [9a9de14](https://github.com/google/adk-js/commit/9a9de14558eb955282c5f573e6d073b86fe5826c) fix(core): isolate supportCfc, inbound parts, restored interactionIds, and LangGraph thread IDs (#1612) (adk-foundry-bot, 2026-12-16)
+- [2276a61](https://github.com/google/adk-js/commit/2276a610ad3d867f7523ea51b2123eb601a73d24) fix(tools): enforce SSRF and redirect protections in RestApiTool (#1604) (adk-foundry-bot, 2026-12-16)
 
 ## Changed Files
 
-- `M	core/src/a2a/agent_executor.ts`
-- `M	core/src/a2a/index.ts`
-- `M	core/src/a2a/request_converter_utils.ts`
-- `M	core/src/cli/utils/envs.ts`
-- `M	core/src/common.ts`
-- `M	core/src/internal.ts`
+- `M	core/src/agents/invocation_context.ts`
+- `M	core/src/agents/langgraph_agent.ts`
+- `M	core/src/agents/processors/code_execution_request_processor.ts`
+- `M	core/src/agents/processors/interactions_request_processor.ts`
 - `M	core/src/runner/runner.ts`
-- `A	core/src/utils/file_uri_policy.ts`
-- `M	core/test/a2a/agent_executor_test.ts`
-- `M	core/test/a2a/agent_to_a2a_test.ts`
-- `M	core/test/a2a/remote_agent_utils_test.ts`
-- `M	core/test/a2a/request_converter_utils_test.ts`
-- `M	core/test/a2a/request_metadata_test.ts`
-- `M	core/test/cli/utils/envs_test.ts`
-- `M	core/test/runner/resume_invocation_test.ts`
-- `A	core/test/runner/runner_debug_test.ts`
-- `A	core/test/utils/file_uri_policy_test.ts`
-- `M	dev/src/cli/cli.ts`
-- `M	dev/src/cli/service_registry.ts`
-- `M	dev/src/server/adk_api_server.ts`
-- `M	dev/src/server/path_validation_utils.ts`
-- `M	dev/test/cli/cli_test.ts`
-- `M	dev/test/cli/service_registry_test.ts`
-- `M	dev/test/server/adk_api_server_test.ts`
-- `M	docs/guides/README.md`
-- `M	docs/guides/a2a/index.md`
-- `M	docs/guides/cli/index.md`
-- `M	docs/guides/runners/index.md`
-- `M	integrations/src/bigquery/data_insights_tool.ts`
-- `M	integrations/src/bigtable/client.ts`
-- `M	integrations/src/spanner/search_tool.ts`
-- `M	integrations/test/bigquery/bigquery_data_insights_tool_test.ts`
-- `M	integrations/test/bigtable/bigtable_client_test.ts`
-- `M	integrations/test/spanner/spanner_search_tool_test.ts`
-- `M	samples/cli/README.md`
+- `M	core/src/tools/apihub_tool/apihub_toolset.ts`
+- `M	core/src/tools/application_integration_tool/application_integration_toolset.ts`
+- `M	core/src/tools/google_api_tool/google_api_toolset.ts`
+- `M	core/src/tools/openapi_tool/openapi_toolset.ts`
+- `M	core/src/tools/openapi_tool/rest_api_tool.ts`
+- `M	core/test/agents/langgraph_agent_test.ts`
+- `M	core/test/agents/llm_agent_auth_integration_test.ts`
+- `M	core/test/agents/processors/code_execution_request_processor_test.ts`
+- `M	core/test/agents/processors/interactions_request_processor_test.ts`
+- `M	core/test/auth/auth_state_boundary_test.ts`
+- `M	core/test/runner/runner_test.ts`
+- `M	core/test/tools/apihub_tool/apihub_toolset_test.ts`
+- `M	core/test/tools/application_integration_tool/application_integration_toolset_test.ts`
+- `M	core/test/tools/google_api_tool/google_api_tool_test.ts`
+- `M	core/test/tools/google_api_tool/google_api_toolset_test.ts`
+- `M	core/test/tools/google_api_tool/googleapi_to_openapi_converter_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_toolset_integration_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_toolset_parity_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_toolset_test.ts`
+- `M	core/test/tools/openapi_tool/rest_api_tool_parity_test.ts`
+- `M	core/test/tools/openapi_tool/rest_api_tool_test.ts`
+- `M	tests/e2e/tools/rest_api_tool_auth_e2e_test.ts`
+- `M	tests/integration/security/hitl_intent_binding_test.ts`
