@@ -13,7 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
-- **2026.12.15 Sync**: Aligned with `adk_dart ^2026.12.15` and `adk_mcp ^2026.12.15` (`adk-python` `v2.16.1` / `5b3096eb3..9101195ae`, `adk-web` `v1.0.8` / `4b7d11542`); includes `SessionInput.events` eval seeding, `ApigeeLlm` `allowedFunctionNames`/`VALIDATED` mapping, and Session/Memory parity hardening.
+- **2026.12.16 Sync**: Aligned with `adk_dart ^2026.12.16` and `adk_mcp ^2026.12.16` (`adk-python` `v2.16.1` / `80e48f7ce..2459a46e3`, `adk-web` `v1.0.8` / `4b7d11542`); includes A2A `-32602` invalid params handling and judge `rationale` formatting in `prettyPrintEvalResult`.
 - **2026.12.12 Sync**: Aligned with `adk_dart ^2026.12.12` and `adk_mcp ^2026.12.12` (`adk-python` `v2.16.1` / `4fcf00dab..5b3096eb3`, `adk-web` `v1.0.8` / `4b7d11542`); includes optional `ADK_API_TOKEN` Bearer authentication middleware and Agent Engine `--otel_to_cloud` `env_vars` preservation.
 - **100% `adk-python` `2.16.1` & `adk-web` CLI Parity**: Full support for `adk create` (`--type CODE|CONFIG|BASIC|WORKFLOW`), `adk run [query]` (`--jsonl`, `--timeout`, `--in_memory`, `--resume`, `--replay`), `adk web` / `adk api_server` (Eventarc/PubSub/Webhook triggers, OIDC validation, Enterprise/Express mode, `/dev/apps` routes, HTTP 500 unconfigured eval manager guard, UTF-8 `data:` URL decoding), `adk deploy` (`cloud_run`, `docker`, `agent_engine`, `gke`), `adk eval` (`pass@k` and `pass^k` multi-run criteria), `adk eval_set` (`create`, `add_eval_case`, `generate_eval_cases`), `adk optimize`, `adk generate_agent_card`, `adk migrate session --allow-unsafe-unpickling`, and `adk test --rebuild`.
 - **Modularized CLI & Dev Web Server Architecture**: Split CLI command dispatchers and Dev Web Server routes into focused `part` / `part of` modules (`cli_run_and_web.dart`, `cli_eval_and_optimize.dart`, `cli_conformance_and_migrate.dart`, `web_server_session_and_run_routes.dart`, `web_server_eval_and_a2a_routes.dart`, `web_server_assets_and_helpers.dart`).
@@ -110,7 +110,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.15
+  adk: ^2026.12.16
 ```
 
 For local repository development:

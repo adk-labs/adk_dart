@@ -1,3 +1,18 @@
+## 2026.12.16
+
+- **Upstream sync baseline (2026-12-16)**:
+  - Ported upstream `adk-python` commits `80e48f7ce..2459a46e3` (25 commits; `adkVersion` remains `'2.16.1'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.16` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.16`.
+- **Models, Schemas & Interactions (`db30c8f2f`, `a646e88ae`, `9c47fbb9e`)**:
+  - Normalized Interactions API unsuccessful status handling (`failed`, `cancelled`, `budget_exceeded` -> error-only response with usage metadata and deduplicated streaming status updates) and `incomplete` truncation (`MAX_TOKENS` finish reason, `turnComplete: true`, error on thought-only truncation).
+  - Added `FeatureName.toolOutputSchemaInDescription` (`TOOL_OUTPUT_SCHEMA_IN_DESCRIPTION`, default off) and `appendResponseSchemaToDescription` with `$ref`/`$defs` normalization, untrusted fence preservation, and per-adapter caps across OpenAI, Anthropic, OCI, Apigee, and LiteLLM (enabled by default).
+- **A2A, Auth, Tools & MongoDB (`2459a46e3`, `3ea8101a5`, `8975bce1a`, `ebdb2f0cc`, `8050fff6c`, `ac5a1bcec`)**:
+  - Filtered untrusted A2A user message parts via `toUserParts` / `DisallowedUserPartError` (`-32602` invalid params) and stripped nested `finish_task` parts via `withoutNestedFinishTask` in A2A executors.
+  - Redacted `serviceAccount` and OAuth2 token fields in `AuthHandler._redactConfiguredSecrets`, implemented hierarchical OpenAPI server URL resolution with HTTPS downgrade protection, added `BaseTool.getConfirmationHint` hook (forwarded by `_PrefixedTool`), and wrapped each MongoDB memory text in its own `Content` with concurrent Vertex single-Content fallback.
+- **Workflows, Evaluation & Optimization (`41eda9599`, `c8d13ae90`, `0b1ab1175`, `cf5334bf6`, `e75abd740`, `7d3cee3ad`)**:
+  - Added `skipIfExchangeable` auth resume repopulation for non-exchangeable credentials in `ToolNode`, filtered non-answer single-turn model events in `AgentNode`, and rejected `TypedData` in `RetryConfig.exceptions`.
+  - Surfaced judge `rationale` and `metadata` in `EvalMetricResultDetails`, `PerInvocationResult`, `AutoRaterScore`, `FinalResponseMatchV2Evaluator` (`parseReasoning`), `HallucinationsV1Evaluator`, `LocalEvalService`, and CLI `prettyPrintEvalResult`; fixed `RubricBasedFinalResponseQualityV1Evaluator` fallback when agent details are missing; and gated GEPA optimizers behind `FeatureName.gepaOptimizer`.
+
 ## 2026.12.15
 
 - **Upstream sync baseline (2026-12-15)**:

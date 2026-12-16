@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.16
+
+- Synced with `adk_dart: ^2026.12.16` and `adk_mcp: ^2026.12.16` (`adk-python` `80e48f7ce..2459a46e3` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
+- Added `A2aInvalidParamsError` (`-32602`) mapping in A2A HTTP routes and `rationale` output in `prettyPrintEvalResult`.
+
 ## 2026.12.15
 
 - Synced with `adk_dart: ^2026.12.15` and `adk_mcp: ^2026.12.15` (`adk-python` `9101195ae..80e48f7ce` / `v2.16.1`; `adk-web` `v1.0.8` / `4b7d115`).
