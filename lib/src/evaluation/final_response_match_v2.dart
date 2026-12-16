@@ -1,6 +1,8 @@
 /// LLM-judge final response matching evaluator implementations.
 library;
 
+import 'dart:convert';
+
 import '../models/llm_response.dart';
 import '../types/content.dart';
 import 'eval_case.dart';
@@ -120,6 +122,57 @@ Label parseCritique(String response) {
   return Label.notFound;
 }
 
+String _decodeJsonString(String raw) {
+  final StringBuffer escaped = StringBuffer();
+  int consecutiveBackslashes = 0;
+  for (int i = 0; i < raw.length; i += 1) {
+    final int codeUnit = raw.codeUnitAt(i);
+    if (codeUnit == 0x5C) {
+      consecutiveBackslashes += 1;
+      escaped.writeCharCode(codeUnit);
+      continue;
+    }
+    if (codeUnit < 0x20 && consecutiveBackslashes.isEven) {
+      if (codeUnit == 0x0A) {
+        escaped.write(r'\n');
+      } else if (codeUnit == 0x0D) {
+        escaped.write(r'\r');
+      } else if (codeUnit == 0x09) {
+        escaped.write(r'\t');
+      } else {
+        escaped.write('\\u${codeUnit.toRadixString(16).padLeft(4, '0')}');
+      }
+      consecutiveBackslashes = 0;
+      continue;
+    }
+    consecutiveBackslashes = 0;
+    escaped.writeCharCode(codeUnit);
+  }
+  try {
+    final Object? decoded = jsonDecode('"${escaped.toString()}"');
+    if (decoded is String) {
+      return decoded;
+    }
+  } on FormatException {
+    // Fall back to the raw string when JSON decoding fails.
+  }
+  return raw;
+}
+
+/// Extracts the `"reasoning"` field from auto-rater [response] text, if any.
+String? parseReasoning(String response) {
+  final RegExp pattern = RegExp(
+    r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)"',
+    dotAll: true,
+  );
+  final RegExpMatch? match = pattern.firstMatch(response);
+  if (match == null) {
+    return null;
+  }
+  final String decoded = _decodeJsonString(match.group(1) ?? '').trim();
+  return decoded.isEmpty ? null : decoded;
+}
+
 /// LLM-as-a-judge evaluator for semantic final-response matching.
 class FinalResponseMatchV2Evaluator extends LlmAsJudge<LlmAsAJudgeCriterion> {
   /// Creates an LLM-judge evaluator for semantic response matching.
@@ -181,13 +234,18 @@ class FinalResponseMatchV2Evaluator extends LlmAsJudge<LlmAsAJudgeCriterion> {
       return AutoRaterScore();
     }
     final Label label = parseCritique(responseText);
+    final double? score;
     if (label == Label.valid) {
-      return AutoRaterScore(score: 1.0);
+      score = 1.0;
+    } else if (label == Label.invalid) {
+      score = 0.0;
+    } else {
+      score = null;
     }
-    if (label == Label.invalid) {
-      return AutoRaterScore(score: 0.0);
-    }
-    return AutoRaterScore();
+    return AutoRaterScore(
+      score: score,
+      rationale: parseReasoning(responseText),
+    );
   }
 
   @override

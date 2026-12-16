@@ -1,6 +1,8 @@
 /// Rubric-based final-response quality metric implementation.
 library;
 
+import 'dart:developer' as developer;
+
 import 'app_details.dart';
 import 'eval_case.dart';
 import 'eval_metrics.dart';
@@ -248,17 +250,20 @@ class RubricBasedFinalResponseQualityV1Evaluator extends RubricBasedEvaluator {
         if (events.isNotEmpty) {
           agentName = events.first.author;
         }
-      }
-      if ((agentName == null ||
-              agentName.isEmpty ||
-              !appDetails.agentDetails.containsKey(agentName)) &&
-          appDetails.agentDetails.isNotEmpty) {
+      } else if (appDetails.agentDetails.isNotEmpty) {
         agentName = appDetails.agentDetails.keys.first;
       }
       if (agentName != null &&
           agentName.isNotEmpty &&
           appDetails.agentDetails.containsKey(agentName)) {
         developerInstructions = appDetails.getDeveloperInstructions(agentName);
+      } else if (agentName != null && agentName.isNotEmpty) {
+        developer.log(
+          'No agent details for agent $agentName, e.g. a callback '
+          'short-circuited the model call; rating without developer '
+          'instructions.',
+          name: 'adk_dart.rubric_based_final_response_quality_v1',
+        );
       }
       toolDeclarations = getToolDeclarationsAsJsonStr(appDetails);
     }

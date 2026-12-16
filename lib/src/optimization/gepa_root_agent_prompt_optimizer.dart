@@ -7,6 +7,8 @@ import 'dart:io';
 import 'dart:math';
 
 import '../agents/llm_agent.dart';
+import '../features/_feature_decorator.dart';
+import '../features/_feature_registry.dart';
 import '../models/base_llm.dart';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -289,12 +291,14 @@ class GepaRootAgentPromptOptimizer
     extends AgentOptimizer<UnstructuredSamplingResult, BaseAgentWithScores> {
   /// Creates a GEPA-style root-agent prompt optimizer.
   GepaRootAgentPromptOptimizer(this._config, {Random? random})
-    : _random = random ?? Random(),
-      _llm = _resolveLlm(_config.optimizerModel);
+    : _random = random ?? Random() {
+    experimental(FeatureName.gepaOptimizer).checkEnabled();
+    _llm = _resolveLlm(_config.optimizerModel);
+  }
 
   final GepaRootAgentPromptOptimizerConfig _config;
   final Random _random;
-  final BaseLlm _llm;
+  late final BaseLlm _llm;
 
   static BaseLlm _resolveLlm(Object model) {
     if (model is BaseLlm) {

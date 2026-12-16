@@ -9,6 +9,8 @@ import 'dart:math';
 import '../agents/context.dart';
 import '../agents/invocation_context.dart';
 import '../agents/llm_agent.dart';
+import '../features/_feature_decorator.dart';
+import '../features/_feature_registry.dart';
 import '../models/base_llm.dart';
 import '../models/llm_request.dart';
 import '../models/llm_response.dart';
@@ -705,7 +707,9 @@ class GEPARootAgentOptimizer
   GEPARootAgentOptimizer(
     this._config, {
     GepaOptimizeRunner? gepaOptimizeRunner,
-  }) : _gepaOptimizeRunner = gepaOptimizeRunner;
+  }) : _gepaOptimizeRunner = gepaOptimizeRunner {
+    experimental(FeatureName.gepaOptimizer).checkEnabled();
+  }
 
   final GEPARootAgentOptimizerConfig _config;
   final GepaOptimizeRunner? _gepaOptimizeRunner;

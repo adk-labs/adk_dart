@@ -141,6 +141,25 @@ String prettyPrintEvalResult(EvalCaseResult result) {
       '- ${metric.metricName}: ${metric.score.toStringAsFixed(3)} (passed=${metric.passed})',
     );
   }
+  for (final EvalMetricResultSpec overallSpec
+      in result.overallEvalMetricResults) {
+    final String? rationale = overallSpec.details.rationale;
+    if (rationale != null && rationale.isNotEmpty) {
+      out.writeln('  rationale (${overallSpec.metricName}): $rationale');
+    }
+  }
+  for (int i = 0; i < result.evalMetricResultPerInvocation.length; i += 1) {
+    final EvalMetricResultPerInvocation perInv =
+        result.evalMetricResultPerInvocation[i];
+    for (final EvalMetricResultSpec spec in perInv.evalMetricResults) {
+      final String? rationale = spec.details.rationale;
+      if (rationale != null && rationale.isNotEmpty) {
+        out.writeln(
+          '  invocation[$i] ${spec.metricName} rationale: $rationale',
+        );
+      }
+    }
+  }
   return out.toString().trimRight();
 }
 

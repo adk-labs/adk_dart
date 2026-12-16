@@ -787,9 +787,11 @@ double getMetricThreshold(EvalMetricSpec evalMetric) {
 class EvalMetricResultDetails {
   /// Creates result details.
   EvalMetricResultDetails({
+    this.rationale,
     List<RubricScore>? rubricScores,
     this.tokenUsageDetails,
     this.durationDetails,
+    this.metadata,
   }) : rubricScores = rubricScores ?? <RubricScore>[];
 
   /// Creates result details from JSON.
@@ -798,7 +800,9 @@ class EvalMetricResultDetails {
         json['tokenUsageDetails'] ?? json['token_usage_details'];
     final Object? rawDuration =
         json['durationDetails'] ?? json['duration_details'];
+    final Object? rawMetadata = json['metadata'];
     return EvalMetricResultDetails(
+      rationale: json['rationale'] as String?,
       rubricScores: asObjectList(
         json['rubricScores'] ?? json['rubric_scores'],
       ).map((Object? item) => RubricScore.fromJson(asEvalJson(item))).toList(),
@@ -808,8 +812,12 @@ class EvalMetricResultDetails {
       durationDetails: rawDuration == null
           ? null
           : DurationDetails.fromJson(asEvalJson(rawDuration)),
+      metadata: rawMetadata == null ? null : asEvalJson(rawMetadata),
     );
   }
+
+  /// Human-readable explanation for the metric score, when available.
+  final String? rationale;
 
   /// Rubric scores emitted by evaluators.
   final List<RubricScore> rubricScores;
@@ -820,9 +828,13 @@ class EvalMetricResultDetails {
   /// Duration breakdown behind an invocation duration score.
   final DurationDetails? durationDetails;
 
+  /// Optional structured metadata produced by the evaluator.
+  final Map<String, Object?>? metadata;
+
   /// Converts details to JSON.
   Map<String, Object?> toJson() {
     return <String, Object?>{
+      if (rationale != null) 'rationale': rationale,
       'rubric_scores': rubricScores
           .map((RubricScore value) => value.toJson())
           .toList(),
@@ -830,6 +842,7 @@ class EvalMetricResultDetails {
         'token_usage_details': tokenUsageDetails!.toJson(),
       if (durationDetails != null)
         'duration_details': durationDetails!.toJson(),
+      if (metadata != null) 'metadata': metadata,
     };
   }
 }

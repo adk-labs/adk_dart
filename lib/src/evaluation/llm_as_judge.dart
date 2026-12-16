@@ -25,10 +25,13 @@ typedef AutoRaterInvoker =
 /// Parsed scoring output from one auto-rater response.
 class AutoRaterScore {
   /// Creates an auto-rater score payload.
-  AutoRaterScore({this.score, this.rubricScores});
+  AutoRaterScore({this.score, this.rationale, this.rubricScores});
 
   /// Scalar score assigned by the auto-rater.
   final double? score;
+
+  /// Judge's explanation behind the score, if parsed.
+  final String? rationale;
 
   /// Optional rubric-level scores from the auto-rater response.
   final List<RubricScore>? rubricScores;
@@ -202,6 +205,7 @@ abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
                     score.score,
                     _evalMetric.threshold ?? _criterion.threshold,
                   ),
+                  rationale: score.rationale,
                   rubricScores: score.rubricScores,
                 ),
                 null,

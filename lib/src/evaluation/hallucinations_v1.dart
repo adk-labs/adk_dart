@@ -299,21 +299,33 @@ class HallucinationsV1Evaluator extends Evaluator {
       );
     }
 
-    final List<double?> stepResults = await gatherCancellingOnError(
-      <Future<double?>>[
-        for (final _EvaluationStep step in stepEvaluations)
-          semaphore.withPermit(
-            () => _evaluateNlResponse(
-              nlResponse: step.nlResponse,
-              context: step.context,
-            ),
-          ),
-      ],
-    );
-    final List<double> scoresPerStep = stepResults
-        .whereType<double>()
-        .toList();
+    final List<(double?, List<Map<String, Object?>>)> stepResults =
+        await gatherCancellingOnError<(double?, List<Map<String, Object?>>)>(
+          <Future<(double?, List<Map<String, Object?>>)>>[
+            for (final _EvaluationStep step in stepEvaluations)
+              semaphore.withPermit(
+                () => _evaluateNlResponse(
+                  nlResponse: step.nlResponse,
+                  context: step.context,
+                ),
+              ),
+          ],
+        );
+    final List<double> scoresPerStep = <double>[];
+    final List<Map<String, Object?>> sentenceVerdicts =
+        <Map<String, Object?>>[];
+    for (final (double? stepScore, List<Map<String, Object?>> verdicts)
+        in stepResults) {
+      if (stepScore != null) {
+        scoresPerStep.add(stepScore);
+        sentenceVerdicts.addAll(verdicts);
+      }
+    }
     final double threshold = _evalMetric.threshold ?? _criterion.threshold;
+    final String? rationale = _formatSentenceRationale(sentenceVerdicts);
+    final Map<String, Object?>? metadata = sentenceVerdicts.isNotEmpty
+        ? <String, Object?>{'sentences': sentenceVerdicts}
+        : null;
 
     if (scoresPerStep.length < stepEvaluations.length) {
       final int unscoredCount = stepEvaluations.length - scoresPerStep.length;
@@ -332,6 +344,8 @@ class HallucinationsV1Evaluator extends Evaluator {
           expectedInvocation: expected,
           score: invocationScore,
           evalStatus: getEvalStatus(invocationScore, threshold),
+          rationale: rationale,
+          metadata: metadata,
         ),
         hasSteps: true,
         hasUnscoredSteps: true,
@@ -349,6 +363,8 @@ class HallucinationsV1Evaluator extends Evaluator {
         expectedInvocation: expected,
         score: invocationScore,
         evalStatus: getEvalStatus(invocationScore, threshold),
+        rationale: rationale,
+        metadata: metadata,
       ),
       hasSteps: true,
       hasUnscoredSteps: false,
@@ -356,7 +372,26 @@ class HallucinationsV1Evaluator extends Evaluator {
     );
   }
 
-  Future<double?> _evaluateNlResponse({
+  static String? _formatSentenceRationale(
+    List<Map<String, Object?>> verdicts,
+  ) {
+    if (verdicts.isEmpty) {
+      return null;
+    }
+    final List<String> lines = <String>[];
+    for (final Map<String, Object?> verdict in verdicts) {
+      final String base = '[${verdict['label']}] ${verdict['sentence']}';
+      final Object? rationale = verdict['rationale'];
+      if (rationale is String && rationale.isNotEmpty) {
+        lines.add('$base - $rationale');
+      } else {
+        lines.add(base);
+      }
+    }
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  Future<(double?, List<Map<String, Object?>>)> _evaluateNlResponse({
     required String nlResponse,
     required String context,
   }) async {
@@ -364,14 +399,14 @@ class HallucinationsV1Evaluator extends Evaluator {
       segmenterPrompt.replaceAll('{response}', nlResponse),
     );
     if (segmenterResponse == null) {
-      return null;
+      return (null, const <Map<String, Object?>>[]);
     }
 
     final String segmenterText =
         getTextFromContent(_contentToEvalJson(segmenterResponse.content)) ?? '';
     final List<String> sentences = _parseSentences(segmenterText);
     if (sentences.isEmpty) {
-      return null;
+      return (null, const <Map<String, Object?>>[]);
     }
 
     final String sentencesBlock = sentences
@@ -383,7 +418,7 @@ class HallucinationsV1Evaluator extends Evaluator {
 
     final LlmResponse? validatorResponse = await _invokeJudge(validatorPrompt);
     if (validatorResponse == null) {
-      return null;
+      return (null, const <Map<String, Object?>>[]);
     }
 
     final String validatorText =
@@ -392,31 +427,47 @@ class HallucinationsV1Evaluator extends Evaluator {
         _parseValidationResults(validatorText);
 
     if (validationResults.length != sentences.length) {
-      return null;
+      return (null, const <Map<String, Object?>>[]);
     }
 
     final List<double> scores = <double>[];
+    final List<Map<String, Object?>> verdicts = <Map<String, Object?>>[];
     for (int i = 0; i < sentences.length; i += 1) {
       final Map<String, Object?> result = validationResults[i];
       final String resultSentence = (result['sentence'] ?? '').toString();
       if (_normalizeSentence(resultSentence) !=
           _normalizeSentence(sentences[i])) {
-        return null;
+        return (null, const <Map<String, Object?>>[]);
       }
       final String label = _normalizeLabel((result['label'] ?? '').toString());
+      final double score;
       if (_positiveLabels.contains(label)) {
-        scores.add(1.0);
+        score = 1.0;
       } else if (_negativeLabels.contains(label)) {
-        scores.add(0.0);
+        score = 0.0;
       } else {
-        return null;
+        return (null, const <Map<String, Object?>>[]);
       }
+      scores.add(score);
+      final String? rawRationale = result['rationale']?.toString().trim();
+      final String? rationale =
+          rawRationale != null &&
+              rawRationale.isNotEmpty &&
+              rawRationale.toLowerCase() != 'null'
+          ? rawRationale
+          : null;
+      verdicts.add(<String, Object?>{
+        'sentence': resultSentence.trim(),
+        'label': label,
+        'rationale': rationale,
+        'score': score,
+      });
     }
 
     if (scores.isEmpty) {
-      return null;
+      return (null, const <Map<String, Object?>>[]);
     }
-    return scores.reduce((double a, double b) => a + b) / scores.length;
+    return (scores.reduce((double a, double b) => a + b) / scores.length, verdicts);
   }
 
   Future<LlmResponse?> _invokeJudge(String prompt) async {

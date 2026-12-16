@@ -715,9 +715,11 @@ class LocalEvalService extends BaseEvalService {
               score: invResult.score,
               evalStatus: invResult.evalStatus,
               details: EvalMetricResultDetails(
+                rationale: invResult.rationale,
                 rubricScores: invResult.rubricScores,
                 tokenUsageDetails: invResult.tokenUsageDetails,
                 durationDetails: invResult.durationDetails,
+                metadata: invResult.metadata,
               ),
             ),
           );

@@ -95,6 +95,9 @@ enum FeatureName {
   /// Google Cloud Storage toolset integration.
   gcsToolset('GCS_TOOLSET'),
 
+  /// GEPA root agent and skill prompt optimizer.
+  gepaOptimizer('GEPA_OPTIMIZER'),
+
   /// Configuration for Google Cloud credentials.
   googleCredentialsConfig('GOOGLE_CREDENTIALS_CONFIG'),
 
@@ -357,6 +360,10 @@ final Map<FeatureName, FeatureConfig> _featureRegistry =
       ),
       FeatureName.gcsToolset: const FeatureConfig(
         FeatureStage.stable,
+        defaultOn: true,
+      ),
+      FeatureName.gepaOptimizer: const FeatureConfig(
+        FeatureStage.experimental,
         defaultOn: true,
       ),
       FeatureName.googleCredentialsConfig: const FeatureConfig(

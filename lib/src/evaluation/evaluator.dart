@@ -17,7 +17,9 @@ class PerInvocationResult {
     this.expectedInvocation,
     this.score,
     this.evalStatus = EvalStatus.notEvaluated,
+    this.rationale,
     this.rubricScores,
+    this.metadata,
   });
 
   /// Invocation produced by the evaluated app.
@@ -32,8 +34,14 @@ class PerInvocationResult {
   /// Pass/fail/not-evaluated status for this invocation.
   final EvalStatus evalStatus;
 
+  /// Judge's explanation or rationale behind the score, if available.
+  final String? rationale;
+
   /// Optional rubric breakdown for this invocation.
   final List<RubricScore>? rubricScores;
+
+  /// Optional structured metadata produced by the evaluator.
+  final Map<String, Object?>? metadata;
 }
 
 /// Aggregated evaluation result for a full case.
