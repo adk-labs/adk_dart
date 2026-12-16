@@ -203,6 +203,7 @@ Future<AuthConfig?> storeAuthResponse({
   required State state,
   required String interruptId,
   String? expectedOauthState,
+  bool skipIfExchangeable = false,
 }) async {
   AuthCredential? exchangedCredential;
   try {
@@ -244,9 +245,24 @@ Future<AuthConfig?> storeAuthResponse({
     if (!_validateAndPinOAuthState(exchangedCredential, resolvedExpectedState)) {
       return null;
     }
-    if (recordedState != null) {
-      state[stateKey] = null;
+  }
+
+  if (skipIfExchangeable) {
+    final AuthConfig candidateConfig = requested.copyWith();
+    candidateConfig.exchangedAuthCredential = _mergeCredentialOAuth2Fields(
+      exchangedCredential.copyWith(),
+      candidateConfig.exchangedAuthCredential ??
+          candidateConfig.rawAuthCredential,
+    );
+    if (AuthHandler(
+      authConfig: candidateConfig,
+    ).hasExchangeableCredential(allowPublic: true)) {
+      return candidateConfig;
     }
+  }
+
+  if (resolvedExpectedState != null && recordedState != null) {
+    state[stateKey] = null;
   }
 
   final String credentialKey = oauthCredentialKey(interruptId);

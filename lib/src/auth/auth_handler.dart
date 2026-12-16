@@ -308,6 +308,22 @@ class AuthHandler {
         (oauth2.clientSecret != null && oauth2.clientSecret!.isNotEmpty);
   }
 
+  /// Returns whether the configured credential still needs an OAuth2 token
+  /// exchange.
+  bool hasExchangeableCredential({bool allowPublic = false}) {
+    final AuthCredential? exchanged = authConfig.exchangedAuthCredential;
+    final AuthCredential? raw = authConfig.rawAuthCredential;
+    if (exchanged == null) {
+      return _isExchangeable(raw, allowPublic: allowPublic);
+    }
+    final AuthCredential effective = exchanged.copyWith();
+    if (effective.oauth2 != null && raw?.oauth2 != null) {
+      effective.oauth2!.clientId ??= raw!.oauth2!.clientId;
+      effective.oauth2!.clientSecret ??= raw!.oauth2!.clientSecret;
+    }
+    return _isExchangeable(effective, allowPublic: allowPublic);
+  }
+
   /// Produces an auth request config for interactive auth flows.
   AuthConfig generateAuthRequest() {
     if (!_isOAuthScheme(authConfig.authScheme)) {

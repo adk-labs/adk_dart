@@ -485,6 +485,14 @@ void _validateRetryExceptionFilters(RetryConfig? retry) {
   if (filters == null) {
     return;
   }
+  if (filters is TypedData) {
+    throw ArgumentError.value(
+      filters,
+      'exceptions',
+      'RetryConfig.exceptions must be a List of exception class names '
+          '(String) or exception classes (Type), not TypedData.',
+    );
+  }
   for (final Object filter in filters) {
     if (filter is String || filter is Type) {
       continue;

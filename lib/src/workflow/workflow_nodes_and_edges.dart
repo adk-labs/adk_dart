@@ -988,46 +988,50 @@ class ToolNode extends BaseNode {
         final List<Event> liveEvents = getActiveEvents(
           invocationContext.session.events,
         );
-        if (!_isAuthResumeConsumed(liveEvents, context.nodePath, authId)) {
-          final AuthToolArguments? requested = findWorkflowAuthRequestConfig(
-            liveEvents,
-            authId,
-          );
-          final AuthConfig? toolAuthConfig = tool is BaseAuthenticatedTool
-              ? (tool as BaseAuthenticatedTool).authConfig
-              : null;
-          final AuthConfig? authConfig;
-          if (requested != null) {
-            if (toolAuthConfig != null &&
-                _matchesToolAuthConfig(requested.authConfig, toolAuthConfig)) {
-              authConfig = toolAuthConfig;
-            } else {
-              authConfig = requested.authConfig;
-            }
-          } else {
+        final bool authConsumed = _isAuthResumeConsumed(
+          liveEvents,
+          context.nodePath,
+          authId,
+        );
+        final AuthToolArguments? requested = findWorkflowAuthRequestConfig(
+          liveEvents,
+          authId,
+        );
+        final AuthConfig? toolAuthConfig = tool is BaseAuthenticatedTool
+            ? (tool as BaseAuthenticatedTool).authConfig
+            : null;
+        final AuthConfig? authConfig;
+        if (requested != null) {
+          if (toolAuthConfig != null &&
+              _matchesToolAuthConfig(requested.authConfig, toolAuthConfig)) {
             authConfig = toolAuthConfig;
+          } else {
+            authConfig = requested.authConfig;
           }
-          if (authConfig == null) {
-            throw WorkflowDataError(
-              'Cannot resume auth for tool node ${context.nodePath}: '
-              'no AuthConfig found for interrupt $authId.',
-            );
-          }
-          final String? expectedOauthState =
-              requested?.authConfig.exchangedAuthCredential?.oauth2?.state;
-          final AuthConfig? stored = await storeAuthResponse(
-            requested: authConfig,
-            response: authResponse,
-            state: toolContext.state,
-            interruptId: authId,
-            expectedOauthState: expectedOauthState,
+        } else {
+          authConfig = toolAuthConfig;
+        }
+        if (authConfig == null) {
+          throw WorkflowDataError(
+            'Cannot resume auth for tool node ${context.nodePath}: '
+            'no AuthConfig found for interrupt $authId.',
           );
-          if (stored == null) {
-            throw WorkflowDataError(
-              'The auth response is malformed or does not carry back the state '
-              'generated for this auth request.',
-            );
-          }
+        }
+        final String? expectedOauthState =
+            requested?.authConfig.exchangedAuthCredential?.oauth2?.state;
+        final AuthConfig? stored = await storeAuthResponse(
+          requested: authConfig,
+          response: authResponse,
+          state: toolContext.state,
+          interruptId: authId,
+          expectedOauthState: expectedOauthState,
+          skipIfExchangeable: authConsumed,
+        );
+        if (stored == null) {
+          throw WorkflowDataError(
+            'The auth response is malformed or does not carry back the state '
+            'generated for this auth request.',
+          );
         }
       }
     }
@@ -1647,13 +1651,18 @@ class AgentNode extends BaseNode {
           }
         }
         final bool isCandidateFinalEvent =
-            event.isFinalResponse() ||
-            (event.partial != true &&
-                event.getFunctionCalls().isEmpty &&
-                event.getFunctionResponses().isEmpty &&
-                (event.hasOutput ||
-                    event.nodeInfo.messageAsOutput == true ||
-                    _isUnpromotedErrorEvent(event)));
+            !_isNonAnswerSingleTurnModelEvent(
+              event,
+              effectiveAgent,
+              isSingleTurnLlm,
+            ) &&
+            (event.isFinalResponse() ||
+                (event.partial != true &&
+                    event.getFunctionCalls().isEmpty &&
+                    event.getFunctionResponses().isEmpty &&
+                    (event.hasOutput ||
+                        event.nodeInfo.messageAsOutput == true ||
+                        _isUnpromotedErrorEvent(event))));
         if (isCandidateFinalEvent &&
             event.actions.endOfAgent == null &&
             event.actions.agentState == null) {
@@ -1866,4 +1875,37 @@ class Graph {
         if (!nonTerminal.contains(node.name)) node.name,
     };
   }
+}
+
+bool _isNonAnswerSingleTurnModelEvent(
+  Event event,
+  BaseAgent effectiveAgent,
+  bool isSingleTurnLlm,
+) {
+  if (!isSingleTurnLlm ||
+      effectiveAgent is! LlmAgent ||
+      effectiveAgent.outputSchema != null) {
+    return false;
+  }
+  if (event.partial == true ||
+      event.hasOutput ||
+      _isUnpromotedErrorEvent(event)) {
+    return false;
+  }
+  if (event.getFunctionCalls().isNotEmpty ||
+      event.getFunctionResponses().isNotEmpty) {
+    return false;
+  }
+  final List<Part>? parts = event.content?.parts;
+  if (parts == null || parts.isEmpty) {
+    return true;
+  }
+  final bool hasAnswerText = parts.any(
+    (Part part) => !part.thought && (part.text?.isNotEmpty ?? false),
+  );
+  final bool hasAnswerMedia = parts.any(
+    (Part part) =>
+        !part.thought && (part.inlineData != null || part.fileData != null),
+  );
+  return !hasAnswerText && !hasAnswerMedia;
 }
