@@ -42,8 +42,18 @@ class InMemoryMemoryService extends BaseMemoryService {
         _deletedMemoryIdsByUserKey[key] ?? const <String>{};
     final Map<String?, List<Event>> sessions = _sessionEventsByUserKey[key] ??=
         <String?, List<Event>>{};
+    // Merged into what is stored, so turns outside a session loaded with
+    // numRecentEvents are kept. Stored copies of session events are left
+    // out, so rewinds walk the session order and cannot drop a live turn.
+    final Set<String> sessionIds = <String>{
+      for (final Event event in session.events) event.id,
+    };
+    final List<Event> existing = sessions[session.id] ?? const <Event>[];
     sessions[session.id] = _mergeEvents(
-      const <Event>[],
+      <Event>[
+        for (final Event event in existing)
+          if (!sessionIds.contains(event.id)) event,
+      ],
       session.events,
       deletedIds,
     );

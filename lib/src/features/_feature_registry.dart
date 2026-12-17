@@ -107,6 +107,9 @@ enum FeatureName {
   /// Multi-objective grid search agent optimizer.
   gridSearchAgentOptimizer('GRID_SEARCH_AGENT_OPTIMIZER'),
 
+  /// Opt-in event ID index for duplicate checks in `InMemorySessionService`.
+  inMemorySessionServiceEventIdIndex('IN_MEMORY_SESSION_SERVICE_EVENT_ID_INDEX'),
+
   /// Lightweight session copy optimization for in-memory sessions.
   inMemorySessionServiceLightCopy('IN_MEMORY_SESSION_SERVICE_LIGHT_COPY'),
 
@@ -377,6 +380,10 @@ final Map<FeatureName, FeatureConfig> _featureRegistry =
       FeatureName.gridSearchAgentOptimizer: const FeatureConfig(
         FeatureStage.experimental,
         defaultOn: true,
+      ),
+      FeatureName.inMemorySessionServiceEventIdIndex: const FeatureConfig(
+        FeatureStage.experimental,
+        defaultOn: false,
       ),
       FeatureName.inMemorySessionServiceLightCopy: const FeatureConfig(
         FeatureStage.wip,

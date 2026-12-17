@@ -278,12 +278,25 @@ class InMemorySessionService extends BaseSessionService {
       throw SessionNotFoundError('Session with id ${session.id} not found.');
     }
 
-    final Event persistedCandidate = eventForPersistence(event);
-    for (final Event existing in stored.events) {
-      if (existing.id == event.id &&
-          (_eventsEqual(existing, event) ||
-              _eventsEqual(existing, persistedCandidate))) {
-        return event;
+    _StoredEventIds? storedIds;
+    if (isFeatureEnabled(FeatureName.inMemorySessionServiceEventIdIndex)) {
+      storedIds = _storedEventIdsFor(stored);
+    } else if (_cachedEventIds(stored)?.events != null) {
+      // Drop the index when the flag is off so toggling it back on cannot
+      // read IDs missing events appended while the index was bypassed.
+      _storedEventIdsBySession[stored] = null;
+    }
+
+    if (storedIds == null || storedIds.ids.contains(event.id)) {
+      Event? persistedCandidate;
+      for (final Event existing in stored.events) {
+        if (existing.id == event.id) {
+          persistedCandidate ??= eventForPersistence(event);
+          if (_eventsEqual(existing, event) ||
+              _eventsEqual(existing, persistedCandidate)) {
+            return event;
+          }
+        }
       }
     }
 
@@ -303,6 +316,13 @@ class InMemorySessionService extends BaseSessionService {
     } else {
       stored.events.add(storedCopy);
       stored.lastUpdateTime = appended.timestamp;
+    }
+    if (storedIds != null &&
+        identical(storedIds.events, stored.events) &&
+        stored.events.length == storedIds.length + 1) {
+      storedIds.ids.add(storedCopy.id);
+      storedIds.length += 1;
+      storedIds.last = storedCopy;
     }
 
     if (appended.actions.stateDelta.isNotEmpty) {
@@ -623,4 +643,44 @@ bool _dynamicEquals(Object? a, Object? b) {
     return true;
   }
   return a == b;
+}
+
+class _StoredEventIds {
+  _StoredEventIds({
+    required this.events,
+    required this.length,
+    required this.last,
+    required this.ids,
+  });
+
+  final List<Event> events;
+  int length;
+  Event? last;
+  final Set<String> ids;
+}
+
+final Expando<_StoredEventIds> _storedEventIdsBySession =
+    Expando<_StoredEventIds>('inMemorySessionStoredEventIds');
+
+_StoredEventIds? _cachedEventIds(Session session) {
+  return _storedEventIdsBySession[session];
+}
+
+_StoredEventIds _storedEventIdsFor(Session session) {
+  final List<Event> events = session.events;
+  final _StoredEventIds? cached = _storedEventIdsBySession[session];
+  if (cached != null &&
+      identical(cached.events, events) &&
+      cached.length == events.length &&
+      (events.isEmpty || identical(events.last, cached.last))) {
+    return cached;
+  }
+  final _StoredEventIds fresh = _StoredEventIds(
+    events: events,
+    length: events.length,
+    last: events.isEmpty ? null : events.last,
+    ids: <String>{for (final Event e in events) e.id},
+  );
+  _storedEventIdsBySession[session] = fresh;
+  return fresh;
 }

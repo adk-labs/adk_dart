@@ -13,6 +13,44 @@ const String _userNamespacePrefix = 'user:';
 const String _metadataFilename = 'metadata.json';
 const String _versionsDirname = 'versions';
 
+final Set<String> _windowsInvalidNameChars = <String>{
+  '<',
+  '>',
+  ':',
+  '"',
+  '|',
+  '?',
+  '*',
+  for (int code = 1; code < 32; code += 1) String.fromCharCode(code),
+};
+
+/// Optional override for Windows path-character validation in tests.
+bool? fileArtifactServiceIsWindowsForTest;
+
+bool get _isWindows => fileArtifactServiceIsWindowsForTest ?? Platform.isWindows;
+
+void _checkStorableOnWindows(String value, String fieldName) {
+  if (!_isWindows) {
+    return;
+  }
+  final Set<String> invalidChars = <String>{};
+  for (int i = 0; i < value.length; i += 1) {
+    final String ch = value[i];
+    if (_windowsInvalidNameChars.contains(ch)) {
+      invalidChars.add(ch);
+    }
+  }
+  if (invalidChars.isEmpty) {
+    return;
+  }
+  final List<String> sortedInvalid = invalidChars.toList()..sort();
+  throw InputValidationError(
+    "$fieldName '$value' cannot be stored by FileArtifactService on "
+    "Windows: it contains '${sortedInvalid.join()}', which Windows does not "
+    'allow in file names.',
+  );
+}
+
 bool _isReservedArtifactName(String name) {
   return name.replaceFirst(RegExp(r'[ .]+$'), '').toLowerCase() ==
       _metadataFilename;
@@ -470,16 +508,14 @@ class FileArtifactService extends BaseArtifactService {
       filename,
     );
     final Directory artifactDir = artifactPath.artifactDir;
-    final String storedFilename = artifactDir.uri.pathSegments
-        .where((String segment) => segment.isNotEmpty)
-        .last;
+    final List<String> relativeParts = artifactPath.relativePath.split('/');
+    final String storedFilename = relativeParts.last;
     if (_isReservedArtifactName(storedFilename)) {
       throw InputValidationError(
         "Artifact filename '$filename' is reserved: an artifact may not be "
         "named '$_metadataFilename' (in any casing).",
       );
     }
-    final List<String> relativeParts = artifactPath.relativePath.split('/');
     if (relativeParts.any(
       (String part) =>
           part.replaceFirst(RegExp(r'[ .]+$'), '').toLowerCase() ==
@@ -490,6 +526,12 @@ class FileArtifactService extends BaseArtifactService {
         "contain a '$_versionsDirname' component (in any casing).",
       );
     }
+    _checkStorableOnWindows(appName, 'app_name');
+    _checkStorableOnWindows(userId, 'user_id');
+    if (sessionId != null && !_fileHasUserNamespace(filename)) {
+      _checkStorableOnWindows(sessionId, 'session_id');
+    }
+    _checkStorableOnWindows(artifactPath.relativePath, 'filename');
     artifactDir.createSync(recursive: true);
 
     final Directory versionsDir = _versionsDir(artifactDir);
