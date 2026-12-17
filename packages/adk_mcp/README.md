@@ -73,7 +73,7 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_mcp: ^2026.12.16
+  adk_mcp: ^2026.12.17
 ```
 
 ## Usage

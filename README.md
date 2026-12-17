@@ -17,6 +17,11 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.17 (`adk-python` `v2.17.0` Parity Sync, `2459a46e3..c5571403a`)**:
+  - **Models, Examples & Workflow**: Added `ToolDeclaration.fileSearch` and `LlmToolConfig.includeServerSideToolInvocations` (`4be4c461b`), `GeminiDecisionsClassifier.defaultModel = 'gemini-decision-2'` across Gemini API & Vertex AI (`8e6fea923`), `example_util.dart` string escaping (`24a2fcc4b`), `debug_output.dart` language formatting (`4ce0e9bb6`), and `workflow_execution_helpers.dart` resume `result` preservation (`3510ebf45`).
+  - **Sessions, Memory & Artifacts**: Added `FeatureName.inMemorySessionServiceEventIdIndex` (`e8c8a136a`), preserved turns outside truncated sessions in `InMemoryMemoryService` (`6574a4fe3`), and added Windows filename validation in `FileArtifactService.saveArtifact` (`038cbc26f`).
+  - **Auth, Tools & Config**: Added `AuthHandler.getAuthResponseAsync` per-session locking (`c5571403a`), OpenAPI custom method path extraction (`257e0ec69`), BQAA `askDataAgent` latency optimization (`fb1ced5bd`), Spanner `vectorStoreSimilaritySearch` (`72636a792`), enum schema parameter parsing fixes (`e5d04ec4a`), and strict web-safe `BaseTool.resolveConfigKwargs` / `fromConfig` (`cb2629cf9`).
+  - **MCP Session Lifecycle**: Hardened `SessionContext.start` cancellation & `close()` guard, `McpSessionManager` detached `close()` / mTLS cleanup, and `adk_mcp` initialization epoch race guards.
 - **2026.12.16 (`adk-python` `v2.16.1` Parity Sync, `80e48f7ce..2459a46e3`)**:
   - **Evaluation, Models & Transport**: Added `SessionInput.events` for pre-populated evaluation sessions (`9101195ae`), mapped `allowedFunctionNames` and `FunctionCallingConfigMode.validated` in `ApigeeLlm` (`ca937f769`), added `GeminiRestHttpTransport` request/SSE idle timeouts, and hardened Session & Memory parity across all backends.
 - **2026.12.12 (`adk-python` `v2.16.1` Parity Sync, `4fcf00dab..5b3096eb3`)**:
@@ -67,7 +72,7 @@ developer ergonomics.
 
 ADK Dart is intended to behave like `adk-python` while using Dart-native
 types, async streams, package structure, and platform constraints. The current
-release baseline tracks `adk-python` `2.16.1`.
+release baseline tracks `adk-python` `2.17.0`.
 
 Status legend:
 
@@ -77,7 +82,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.16`; exported ADK baseline is `2.16.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.17`; exported ADK baseline is `2.17.0`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -269,9 +274,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.16
+  adk_dart: ^2026.12.17
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.16
+  # adk: ^2026.12.17
 ```
 
 If you prefer a shorter import path, use the facade package:

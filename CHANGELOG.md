@@ -1,3 +1,22 @@
+## 2026.12.17
+
+- **Upstream sync baseline (2026-12-17)**:
+  - Ported upstream `adk-python` commits `2459a46e3..c5571403a` (22 commits including `v2.17.0` release; bumped `adkVersion` to `'2.17.0'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.17` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.17`.
+- **Models, Examples & Workflow (`4be4c461b`, `82d0ec4e7`, `8e6fea923`, `24a2fcc4b`, `4ce0e9bb6`, `3510ebf45`)**:
+  - Added `ToolDeclaration.fileSearch` and `LlmToolConfig.includeServerSideToolInvocations` with wire serialization across Gemini API, context cache, conformance recordings, agent tree cloner, and `Gemini._preprocessRequest`.
+  - Updated `GeminiDecisionsClassifier.defaultModel` to `'gemini-decision-2'` and unified model resolution across Gemini API and Vertex AI; matched LiteLLM empty `{}` function call args handling.
+  - Hardened `example_util.dart` Python string literal escaping, `debug_output.dart` readable/unknown language formatting, and `workflow_execution_helpers.dart` `result` field preservation during workflow resume.
+- **Sessions, Memory & Artifacts (`e8c8a136a`, `6574a4fe3`, `038cbc26f`)**:
+  - Added `FeatureName.inMemorySessionServiceEventIdIndex` (`defaultOn: false`) with `Expando<_StoredEventIds>` in `InMemorySessionService`.
+  - Fixed `InMemoryMemoryService.addSessionToMemory` to preserve turns outside truncated sessions; added Windows invalid character check in `FileArtifactService.saveArtifact`.
+- **Auth, Tools & Config (`c5571403a`, `257e0ec69`, `fb1ced5bd`, `72636a792`, `e5d04ec4a`, `cb2629cf9`)**:
+  - Added `AuthHandler.getAuthResponseAsync` per-session `lockScope` serialization, `ToolContext.getAuthResponseAsync`, `CredentialManager._loadFromAuthResponse` scope, and async `ToolAuthHandler._getAuthResponse`.
+  - Added `GoogleApiToOpenApiConverter` custom method path parameter extraction & discovery metadata, `askDataAgent` pre-flight `getDataAgentInfo` skip, and Spanner `vectorStoreSimilaritySearch` bypass + embedding validation.
+  - Fixed enum parameter schema parsing (`renderEnumValue`, `renderEnumMembers`, `jsonSchemaDefault`, `normalizeLegacyEnumSchema`) and made `BaseTool.resolveConfigKwargs` / `fromConfig` strict and web-safe (no `dart:io`), along with `BashToolPolicy.fromJson`, `ExecuteBashTool.fromConfig`, and `VertexAiRagRetrieval.fromConfig` (`configAbsPath`).
+- **MCP Session Lifecycle & Race Guards**:
+  - Ported upstream `SessionContext.start` cancellation & `close()` double-close guard, `McpSessionManager` detached `close()` / mTLS transport cleanup, and `adk_mcp` epoch guards in `McpRemoteClient` and `McpStdioClient`.
+
 ## 2026.12.16
 
 - **Upstream sync baseline (2026-12-16)**:

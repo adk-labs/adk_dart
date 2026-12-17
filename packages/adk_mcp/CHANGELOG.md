@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.17
+
+- Release version sync for `2026.12.17` (`adk-python` `2459a46e3..c5571403a` / `v2.17.0`).
+- Added lifecycle/session epoch race guards in `McpRemoteClient.ensureInitialized` and `McpStdioClient.ensureConnected` / `ensureInitialized`.
+
 ## 2026.12.16
 
 - Release version sync for `2026.12.16` (`adk-python` `80e48f7ce..2459a46e3` / `v2.16.1`).
