@@ -263,7 +263,7 @@ class GoogleApiToOpenApiConverter {
 
   List<String> _extractPathParameters(String path) {
     final List<String> params = <String>[];
-    for (final RegExpMatch match in RegExp(r'\{([^}]+)\}').allMatches(path)) {
+    for (final RegExpMatch match in RegExp(r'\{([^{}]+)\}').allMatches(path)) {
       final String rawName = match.group(1) ?? '';
       if (rawName.isEmpty) {
         continue;
@@ -297,19 +297,21 @@ class GoogleApiToOpenApiConverter {
       },
     };
 
-    final List<Object?> parameters = <Object?>[];
-    for (final String paramName in pathParams) {
-      parameters.add(<String, Object?>{
-        'name': paramName,
-        'in': 'path',
-        'required': true,
-        'schema': <String, Object?>{'type': 'string'},
-      });
-    }
-
     final Map<String, Object?> methodParams = _readMap(
       methodData['parameters'],
     );
+    final List<Object?> parameters = <Object?>[];
+    for (final String paramName in pathParams) {
+      final Map<String, Object?> paramData = _readMap(methodParams[paramName]);
+      parameters.add(<String, Object?>{
+        'name': paramName,
+        'in': 'path',
+        'description': paramData['description'] ?? '',
+        'required': true,
+        'schema': _convertParameterSchema(paramData),
+      });
+    }
+
     for (final MapEntry<String, Object?> entry in methodParams.entries) {
       if (pathParams.contains(entry.key)) {
         continue;

@@ -200,6 +200,8 @@ class VertexAiRagRetrieval extends BaseRetrievalTool {
         'similarity_top_k': 'int | None',
         'vector_distance_threshold': 'float | None',
       },
+      configAbsPath: configAbsPath,
+      toolClassName: 'VertexAiRagRetrieval',
       modelFactories: <String, Object? Function(Map<String, Object?>)>{
         'VertexAiRagResource': VertexAiRagResource.fromJson,
       },

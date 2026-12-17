@@ -2,6 +2,7 @@
 library;
 
 import '../models/llm_request.dart';
+import '_function_parameter_parse_util.dart';
 import '_function_tool_declarations.dart';
 import '_gemini_schema_util.dart';
 import 'base_tool.dart';
@@ -172,6 +173,14 @@ Map<String, dynamic> processPydanticSchema(
 
 /// Maps JSON/Pydantic types in a single [propertySchema] to Gemini `Schema` uppercase types.
 void mapPydanticTypeToPropertySchema(Map<String, dynamic> propertySchema) {
+  if (propertySchema['enum'] is List) {
+    final Map<String, dynamic> normalized = normalizeLegacyEnumSchema(
+      propertySchema,
+    );
+    propertySchema
+      ..clear()
+      ..addAll(normalized);
+  }
   if (propertySchema.containsKey('type')) {
     final String rawType = '${propertySchema['type']}';
     final String mapped =
@@ -183,20 +192,21 @@ void mapPydanticTypeToPropertySchema(Map<String, dynamic> propertySchema) {
       );
       mapPydanticTypeToPropertySchema(items);
       propertySchema['items'] = items;
+    } else if (mapped == 'OBJECT' && propertySchema['properties'] is Map) {
+      mapPydanticTypeToSchemaType(propertySchema);
     }
   }
   final Object? rawAnyOf = propertySchema['anyOf'];
   if (rawAnyOf is List) {
     for (int i = 0; i < rawAnyOf.length; i += 1) {
       final Object? entry = rawAnyOf[i];
-      if (entry is Map && entry.containsKey('type')) {
+      if (entry is Map && (entry.containsKey('type') || entry['enum'] is List)) {
         final Map<String, dynamic> entryCopy = _deepCloneSchemaMap(entry);
-        final String mapped =
-            _pydanticTypeToGeminiSchemaType['${entryCopy['type']}'] ??
-            'TYPE_UNSPECIFIED';
-        entryCopy['type'] = mapped;
+        mapPydanticTypeToPropertySchema(entryCopy);
         rawAnyOf[i] = entryCopy;
-        propertySchema['type'] = mapped;
+        if (entryCopy['type'] != null) {
+          propertySchema['type'] = entryCopy['type'];
+        }
       }
     }
   }

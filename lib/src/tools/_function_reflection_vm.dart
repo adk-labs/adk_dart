@@ -13,6 +13,7 @@ import 'dart:mirrors';
 import '../agents/live_request_queue.dart';
 import '../agents/readonly_context.dart';
 import '../models/llm_request.dart';
+import '_function_parameter_parse_util.dart';
 import '_function_reflection_types.dart';
 import 'tool_context.dart';
 
@@ -160,7 +161,9 @@ ReflectedFunctionSignature? reflectFunctionSignature({
             defaultVal is bool) {
           propSchema['default'] = defaultVal;
         } else if (defaultVal is Enum) {
-          propSchema['default'] = defaultVal.name;
+          propSchema['default'] = renderEnumMembers(defaultVal);
+        } else if (defaultVal is List || defaultVal is Set || defaultVal is Map) {
+          propSchema['default'] = renderEnumMembers(defaultVal);
         }
       }
 

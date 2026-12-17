@@ -1,6 +1,8 @@
 /// Core abstractions for runtime-executable tools.
 library;
 
+import 'dart:typed_data';
+
 import '../models/llm_request.dart';
 import '../types/content.dart';
 import 'tool_configs.dart';
@@ -191,64 +193,66 @@ abstract class BaseTool {
   static Map<String, Object?> resolveConfigKwargs(
     ToolArgsConfig config,
     Map<String, String> parameterTypes, {
+    String configAbsPath = '',
+    String toolClassName = 'BaseTool',
+    bool acceptVarKwargs = false,
+    String? varKwargsType,
     Map<String, Object? Function(Map<String, Object?>)>? modelFactories,
+    Object? Function(String fullyQualifiedName)? symbolResolver,
+    bool? isWindows,
   }) {
     final Map<String, Object?> kwargs = <String, Object?>{};
     final Map<String, Object?> configDict = config.toJson();
+
+    final List<String> unknownArgs = <String>[
+      for (final String key in configDict.keys)
+        if (key == 'self' ||
+            (!parameterTypes.containsKey(key) && !acceptVarKwargs))
+          key,
+    ]..sort();
+    if (unknownArgs.isNotEmpty) {
+      throw ArgumentError(
+        'Unknown arguments for $toolClassName: ${unknownArgs.join(', ')}.',
+      );
+    }
+
+    final bool resolvedIsWindows = isWindows ?? _inferIsWindows();
 
     for (final MapEntry<String, String> entry in parameterTypes.entries) {
       final String paramName = entry.key;
       if (!configDict.containsKey(paramName)) {
         continue;
       }
-      final Object? value = configDict[paramName];
-      final String? paramType = unwrapOptionalParameterType(entry.value);
-      if (paramType == null) {
-        continue;
-      }
+      kwargs[paramName] = _validateAndAdaptConfigValue(
+        name: paramName,
+        value: configDict[paramName],
+        rawAnnotation: entry.value,
+        configAbsPath: configAbsPath,
+        toolClassName: toolClassName,
+        isWindows: resolvedIsWindows,
+        modelFactories: modelFactories,
+        symbolResolver: symbolResolver,
+      );
+    }
 
-      if (_isPrimitiveTypeName(paramType)) {
-        kwargs[paramName] = value;
-        continue;
-      }
-
-      if (_isListType(paramType)) {
-        final String? itemType = unwrapOptionalParameterType(
-          _extractListInnerType(paramType),
-        );
-        if (itemType == null) {
+    if (acceptVarKwargs) {
+      for (final MapEntry<String, Object?> entry in configDict.entries) {
+        if (parameterTypes.containsKey(entry.key) || entry.key == 'self') {
           continue;
         }
-        if (_isPrimitiveTypeName(itemType)) {
-          kwargs[paramName] = value;
-          continue;
-        }
-        final Object? Function(Map<String, Object?>)? factory =
-            modelFactories?[itemType];
-        if (factory != null && value is List) {
-          kwargs[paramName] = <Object?>[
-            for (final Object? element in value)
-              element is Map
-                  ? factory(
-                      element.map(
-                        (Object? k, Object? v) => MapEntry('$k', v),
-                      ),
-                    )
-                  : element,
-          ];
-        }
-        continue;
-      }
-
-      final Object? Function(Map<String, Object?>)? factory =
-          modelFactories?[paramType];
-      if (factory != null) {
-        if (value is Map) {
-          kwargs[paramName] = factory(
-            value.map((Object? k, Object? v) => MapEntry('$k', v)),
+        if (varKwargsType != null && varKwargsType.isNotEmpty) {
+          kwargs[entry.key] = _validateAndAdaptConfigValue(
+            name: entry.key,
+            value: entry.value,
+            rawAnnotation: varKwargsType,
+            configAbsPath: configAbsPath,
+            toolClassName: toolClassName,
+            isWindows: resolvedIsWindows,
+            modelFactories: modelFactories,
+            symbolResolver: symbolResolver,
           );
         } else {
-          kwargs[paramName] = value;
+          kwargs[entry.key] = entry.value;
         }
       }
     }
@@ -262,15 +266,616 @@ abstract class BaseTool {
     String configAbsPath = '',
     required Map<String, String> parameterTypes,
     required T Function(Map<String, Object?> kwargs) builder,
+    String? toolClassName,
+    bool acceptVarKwargs = false,
+    String? varKwargsType,
     Map<String, Object? Function(Map<String, Object?>)>? modelFactories,
+    Object? Function(String fullyQualifiedName)? symbolResolver,
+    bool? isWindows,
   }) {
     final Map<String, Object?> kwargs = resolveConfigKwargs(
       config,
       parameterTypes,
+      configAbsPath: configAbsPath,
+      toolClassName: toolClassName ?? '$T',
+      acceptVarKwargs: acceptVarKwargs,
+      varKwargsType: varKwargsType,
       modelFactories: modelFactories,
+      symbolResolver: symbolResolver,
+      isWindows: isWindows,
     );
     return builder(kwargs);
   }
+}
+
+bool _inferIsWindows() {
+  try {
+    final String path = Uri.base.toFilePath();
+    return path.length >= 3 && path[1] == ':' && path[2] == '\\';
+  } catch (_) {
+    return false;
+  }
+}
+
+Object? _validateAndAdaptConfigValue({
+  required String name,
+  required Object? value,
+  required String rawAnnotation,
+  required String configAbsPath,
+  required String toolClassName,
+  required bool isWindows,
+  Map<String, Object? Function(Map<String, Object?>)>? modelFactories,
+  Object? Function(String fullyQualifiedName)? symbolResolver,
+}) {
+  final String annotation = _stripAnnotated(rawAnnotation.trim());
+  if (annotation.isEmpty) {
+    throw ArgumentError('Unsupported parsing for argument: $name.');
+  }
+
+  final List<String> unionBranches = _splitUnionBranches(annotation);
+  if (unionBranches.length > 1) {
+    final bool allowsNull = unionBranches.any(_isNullTypeName);
+    if (value == null) {
+      if (allowsNull) {
+        return null;
+      }
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': "
+        'value cannot be null.',
+      );
+    }
+    final List<String> nonNullBranches = unionBranches
+        .where((String b) => !_isNullTypeName(b))
+        .toList(growable: false);
+    if (nonNullBranches.isEmpty) {
+      throw ArgumentError('Unsupported parsing for argument: $name.');
+    }
+    // Validate all non-null branches for unsupported types first.
+    for (final String branch in nonNullBranches) {
+      _assertSupportedAnnotation(
+        branch,
+        name: name,
+        isWindows: isWindows,
+        modelFactories: modelFactories,
+      );
+    }
+    final bool unionHasStr = nonNullBranches.any(
+      (String b) => _isStrTypeName(b),
+    );
+    Object? lastError;
+    for (final String branch in nonNullBranches) {
+      try {
+        return _validateAndAdaptSingleBranch(
+          name: name,
+          value: value,
+          annotation: branch,
+          configAbsPath: configAbsPath,
+          toolClassName: toolClassName,
+          isWindows: isWindows,
+          resolveCallableStrings: !unionHasStr,
+          modelFactories: modelFactories,
+          symbolResolver: symbolResolver,
+        );
+      } on ArgumentError catch (error) {
+        lastError = error;
+      }
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': $lastError",
+    );
+  }
+
+  if (_isNullTypeName(annotation)) {
+    if (value == null) {
+      return null;
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected null.",
+    );
+  }
+
+  _assertSupportedAnnotation(
+    annotation,
+    name: name,
+    isWindows: isWindows,
+    modelFactories: modelFactories,
+  );
+
+  if (value == null) {
+    if (_isUntypedAnnotation(annotation)) {
+      return null;
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': "
+      'value cannot be null.',
+    );
+  }
+
+  return _validateAndAdaptSingleBranch(
+    name: name,
+    value: value,
+    annotation: annotation,
+    configAbsPath: configAbsPath,
+    toolClassName: toolClassName,
+    isWindows: isWindows,
+    resolveCallableStrings: true,
+    modelFactories: modelFactories,
+    symbolResolver: symbolResolver,
+  );
+}
+
+void _assertSupportedAnnotation(
+  String rawAnnotation, {
+  required String name,
+  required bool isWindows,
+  Map<String, Object? Function(Map<String, Object?>)>? modelFactories,
+}) {
+  final String annotation = _stripAnnotated(rawAnnotation.trim());
+  if (annotation.isEmpty) {
+    throw ArgumentError('Unsupported parsing for argument: $name.');
+  }
+  final String lower = annotation.toLowerCase();
+  if (_isForeignPathTypeName(lower, isWindows: isWindows) ||
+      lower == 'protocol') {
+    throw ArgumentError('Unsupported parsing for argument: $name.');
+  }
+  if (_isUntypedAnnotation(annotation) ||
+      _isPrimitiveTypeName(annotation) ||
+      _isPathTypeName(annotation) ||
+      _isCallableTypeName(annotation)) {
+    return;
+  }
+  if (_isListType(annotation)) {
+    final String inner = _extractListInnerType(annotation);
+    if (inner.isNotEmpty) {
+      for (final String part in _splitTopLevel(inner, ',')) {
+        if (part.trim() != '...') {
+          _assertSupportedAnnotation(
+            part.trim(),
+            name: name,
+            isWindows: isWindows,
+            modelFactories: modelFactories,
+          );
+        }
+      }
+    }
+    return;
+  }
+  if (_isSetType(annotation)) {
+    final String inner = _extractSetInnerType(annotation);
+    if (inner.isNotEmpty) {
+      _assertSupportedAnnotation(
+        inner,
+        name: name,
+        isWindows: isWindows,
+        modelFactories: modelFactories,
+      );
+    }
+    return;
+  }
+  if (_isDictType(annotation)) {
+    final (String? kType, String? vType) = _extractDictInnerTypes(annotation);
+    if (kType != null) {
+      _assertSupportedAnnotation(
+        kType,
+        name: name,
+        isWindows: isWindows,
+        modelFactories: modelFactories,
+      );
+    }
+    if (vType != null) {
+      _assertSupportedAnnotation(
+        vType,
+        name: name,
+        isWindows: isWindows,
+        modelFactories: modelFactories,
+      );
+    }
+    return;
+  }
+  if (modelFactories != null && modelFactories.containsKey(annotation)) {
+    return;
+  }
+  throw ArgumentError('Unsupported parsing for argument: $name.');
+}
+
+Object? _validateAndAdaptSingleBranch({
+  required String name,
+  required Object value,
+  required String annotation,
+  required String configAbsPath,
+  required String toolClassName,
+  required bool isWindows,
+  required bool resolveCallableStrings,
+  Map<String, Object? Function(Map<String, Object?>)>? modelFactories,
+  Object? Function(String fullyQualifiedName)? symbolResolver,
+}) {
+  if (_isUntypedAnnotation(annotation)) {
+    return value;
+  }
+
+  final String lower = annotation.trim().toLowerCase();
+  if (lower == 'int') {
+    if (value is int && value is! bool) {
+      return value;
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected int, "
+      'got ${value.runtimeType}.',
+    );
+  }
+  if (lower == 'float' || lower == 'double' || lower == 'num') {
+    if (value is num && value is! bool) {
+      return lower == 'num' ? value : value.toDouble();
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected $lower, "
+      'got ${value.runtimeType}.',
+    );
+  }
+  if (lower == 'bool') {
+    if (value is bool) {
+      return value;
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected bool, "
+      'got ${value.runtimeType}.',
+    );
+  }
+  if (_isStrTypeName(annotation)) {
+    if (value is String) {
+      return value;
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected String, "
+      'got ${value.runtimeType}.',
+    );
+  }
+
+  if (_isPathTypeName(annotation)) {
+    if (value is! String || value is TypedData) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': expected path "
+        'string, got ${value.runtimeType}.',
+      );
+    }
+    return _resolveConfigPath(
+      value,
+      configAbsPath: configAbsPath,
+      isWindows: isWindows,
+    );
+  }
+
+  if (_isCallableTypeName(annotation)) {
+    if (value is Function) {
+      return value;
+    }
+    if (value is String && resolveCallableStrings) {
+      if (symbolResolver == null) {
+        throw ArgumentError(
+          "Invalid value for $toolClassName argument '$name': cannot resolve "
+          "callable '$value' without symbolResolver.",
+        );
+      }
+      try {
+        final Object? resolved = symbolResolver(value);
+        if (resolved is! Function) {
+          throw ArgumentError("Resolved symbol '$value' is not callable.");
+        }
+        return resolved;
+      } catch (error) {
+        throw ArgumentError(
+          "Invalid value for $toolClassName argument '$name': $error",
+        );
+      }
+    }
+    throw ArgumentError(
+      "Invalid value for $toolClassName argument '$name': expected callable, "
+      'got ${value.runtimeType}.',
+    );
+  }
+
+  if (_isListType(annotation)) {
+    if (value is! List || value is TypedData) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': expected list, "
+        'got ${value.runtimeType}.',
+      );
+    }
+    final String inner = _extractListInnerType(annotation);
+    if (inner.isEmpty) {
+      return List<Object?>.from(value);
+    }
+    final List<String> tupleTypes = _splitTopLevel(inner, ',');
+    final bool isTuple =
+        _startsWithGeneric(annotation.trim(), 'tuple') ||
+        _startsWithGeneric(annotation.trim(), 'Tuple');
+    if (isTuple && !(tupleTypes.length == 2 && tupleTypes[1].trim() == '...')) {
+      if (value.length != tupleTypes.length) {
+        throw ArgumentError(
+          "Invalid value for $toolClassName argument '$name': expected tuple "
+          'of length ${tupleTypes.length}, got ${value.length}.',
+        );
+      }
+      return <Object?>[
+        for (int i = 0; i < value.length; i += 1)
+          _validateAndAdaptConfigValue(
+            name: name,
+            value: value[i],
+            rawAnnotation: tupleTypes[i].trim(),
+            configAbsPath: configAbsPath,
+            toolClassName: toolClassName,
+            isWindows: isWindows,
+            modelFactories: modelFactories,
+            symbolResolver: symbolResolver,
+          ),
+      ];
+    }
+    final String elemType = tupleTypes.first.trim();
+    return <Object?>[
+      for (final Object? item in value)
+        _validateAndAdaptConfigValue(
+          name: name,
+          value: item,
+          rawAnnotation: elemType,
+          configAbsPath: configAbsPath,
+          toolClassName: toolClassName,
+          isWindows: isWindows,
+          modelFactories: modelFactories,
+          symbolResolver: symbolResolver,
+        ),
+    ];
+  }
+
+  if (_isSetType(annotation)) {
+    if (value is! Iterable || value is TypedData) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': expected set/list, "
+        'got ${value.runtimeType}.',
+      );
+    }
+    final String inner = _extractSetInnerType(annotation);
+    if (inner.isEmpty) {
+      return Set<Object?>.from(value);
+    }
+    return <Object?>{
+      for (final Object? item in value)
+        _validateAndAdaptConfigValue(
+          name: name,
+          value: item,
+          rawAnnotation: inner,
+          configAbsPath: configAbsPath,
+          toolClassName: toolClassName,
+          isWindows: isWindows,
+          modelFactories: modelFactories,
+          symbolResolver: symbolResolver,
+        ),
+    };
+  }
+
+  if (_isDictType(annotation)) {
+    if (value is! Map) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': expected map, "
+        'got ${value.runtimeType}.',
+      );
+    }
+    final (String? keyType, String? valType) = _extractDictInnerTypes(
+      annotation,
+    );
+    final Map<Object?, Object?> result = <Object?, Object?>{};
+    for (final MapEntry<Object?, Object?> entry in value.entries) {
+      final Object? adaptedKey = keyType == null
+          ? entry.key
+          : _validateAndAdaptConfigValue(
+              name: name,
+              value: entry.key,
+              rawAnnotation: keyType,
+              configAbsPath: configAbsPath,
+              toolClassName: toolClassName,
+              isWindows: isWindows,
+              modelFactories: modelFactories,
+              symbolResolver: symbolResolver,
+            );
+      final Object? adaptedVal = valType == null
+          ? entry.value
+          : _validateAndAdaptConfigValue(
+              name: name,
+              value: entry.value,
+              rawAnnotation: valType,
+              configAbsPath: configAbsPath,
+              toolClassName: toolClassName,
+              isWindows: isWindows,
+              modelFactories: modelFactories,
+              symbolResolver: symbolResolver,
+            );
+      result[adaptedKey] = adaptedVal;
+    }
+    return result;
+  }
+
+  final Object? Function(Map<String, Object?>)? factory =
+      modelFactories?[annotation];
+  if (factory != null) {
+    if (value is! Map) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': expected object "
+        'map for $annotation, got ${value.runtimeType}.',
+      );
+    }
+    try {
+      return factory(value.map((Object? k, Object? v) => MapEntry('$k', v)));
+    } catch (error) {
+      throw ArgumentError(
+        "Invalid value for $toolClassName argument '$name': $error",
+      );
+    }
+  }
+
+  throw ArgumentError('Unsupported parsing for argument: $name.');
+}
+
+String _stripAnnotated(String typeName) {
+  String trimmed = typeName.trim();
+  while (_startsWithGeneric(trimmed, 'Annotated')) {
+    final String inner = _extractGenericInner(trimmed, 'Annotated');
+    final List<String> parts = _splitTopLevel(inner, ',');
+    if (parts.isEmpty) {
+      break;
+    }
+    trimmed = parts.first.trim();
+  }
+  return trimmed;
+}
+
+List<String> _splitUnionBranches(String annotation) {
+  String trimmed = annotation.trim();
+  if (trimmed.endsWith('?')) {
+    final String base = trimmed.substring(0, trimmed.length - 1).trim();
+    return <String>[..._splitUnionBranches(base), 'None'];
+  }
+  if (_startsWithGeneric(trimmed, 'Optional')) {
+    final String inner = _extractGenericInner(trimmed, 'Optional');
+    return <String>[..._splitUnionBranches(inner), 'None'];
+  }
+  if (_startsWithGeneric(trimmed, 'Union')) {
+    final String inner = _extractGenericInner(trimmed, 'Union');
+    return _splitTopLevel(inner, ',').map((String s) => s.trim()).toList();
+  }
+  return _splitTopLevel(trimmed, '|').map((String s) => s.trim()).toList();
+}
+
+bool _isStrTypeName(String typeName) {
+  final String lower = typeName.trim().toLowerCase();
+  return lower == 'str' || lower == 'string';
+}
+
+bool _isForeignPathTypeName(String lower, {required bool isWindows}) {
+  if (!isWindows && lower == 'windowspath') {
+    return true;
+  }
+  if (isWindows && lower == 'posixpath') {
+    return true;
+  }
+  return false;
+}
+
+bool _isPathTypeName(String typeName) {
+  final String lower = typeName.trim().toLowerCase();
+  return lower == 'path' ||
+      lower == 'purepath' ||
+      lower == 'pureposixpath' ||
+      lower == 'purewindowspath' ||
+      lower == 'posixpath' ||
+      lower == 'windowspath' ||
+      lower == 'directory' ||
+      lower == 'file';
+}
+
+bool _isCallableTypeName(String typeName) {
+  final String trimmed = typeName.trim();
+  final String lower = trimmed.toLowerCase();
+  return lower == 'callable' ||
+      lower == 'function' ||
+      _startsWithGeneric(trimmed, 'Callable') ||
+      _startsWithGeneric(trimmed, 'callable');
+}
+
+bool _isSetType(String typeName) {
+  final String trimmed = typeName.trim();
+  return trimmed.toLowerCase() == 'set' ||
+      _startsWithGeneric(trimmed, 'set') ||
+      _startsWithGeneric(trimmed, 'Set') ||
+      _startsWithGeneric(trimmed, 'frozenset');
+}
+
+String _extractSetInnerType(String typeName) {
+  final String trimmed = typeName.trim();
+  for (final String prefix in const <String>['set', 'Set', 'frozenset']) {
+    if (_startsWithGeneric(trimmed, prefix)) {
+      return _extractGenericInner(trimmed, prefix);
+    }
+  }
+  return '';
+}
+
+bool _isDictType(String typeName) {
+  final String trimmed = typeName.trim();
+  return trimmed.toLowerCase() == 'dict' ||
+      trimmed.toLowerCase() == 'map' ||
+      _startsWithGeneric(trimmed, 'dict') ||
+      _startsWithGeneric(trimmed, 'Dict') ||
+      _startsWithGeneric(trimmed, 'Mapping') ||
+      _startsWithGeneric(trimmed, 'Map');
+}
+
+(String?, String?) _extractDictInnerTypes(String typeName) {
+  final String trimmed = typeName.trim();
+  for (final String prefix in const <String>[
+    'dict',
+    'Dict',
+    'Mapping',
+    'Map',
+  ]) {
+    if (_startsWithGeneric(trimmed, prefix)) {
+      final String inner = _extractGenericInner(trimmed, prefix);
+      final List<String> parts = _splitTopLevel(inner, ',');
+      if (parts.length == 2) {
+        return (parts[0].trim(), parts[1].trim());
+      }
+      return (null, null);
+    }
+  }
+  return (null, null);
+}
+
+String _resolveConfigPath(
+  String rawPath, {
+  required String configAbsPath,
+  required bool isWindows,
+}) {
+  if (configAbsPath.isEmpty || _isAbsoluteConfigPath(rawPath)) {
+    return rawPath;
+  }
+  final String sep = isWindows ? '\\' : '/';
+  final int lastSlash = configAbsPath.lastIndexOf('/');
+  final int lastBackslash = configAbsPath.lastIndexOf('\\');
+  final int idx = lastSlash > lastBackslash ? lastSlash : lastBackslash;
+  if (idx < 0) {
+    return rawPath;
+  }
+  final String baseDir = configAbsPath.substring(0, idx);
+  if (baseDir.isEmpty) {
+    return '$sep$rawPath';
+  }
+  return _normalizeJoinedPath('$baseDir$sep$rawPath', sep);
+}
+
+bool _isAbsoluteConfigPath(String path) {
+  if (path.startsWith('/') || path.startsWith('\\')) {
+    return true;
+  }
+  return path.length >= 3 &&
+      path[1] == ':' &&
+      (path[2] == '/' || path[2] == '\\');
+}
+
+String _normalizeJoinedPath(String path, String sep) {
+  final bool leadingSlash = path.startsWith('/');
+  final List<String> segments = path.split(RegExp(r'[/\\]+'));
+  final List<String> out = <String>[];
+  for (final String seg in segments) {
+    if (seg.isEmpty || seg == '.') {
+      continue;
+    }
+    if (seg == '..' && out.isNotEmpty && out.last != '..') {
+      out.removeLast();
+      continue;
+    }
+    out.add(seg);
+  }
+  final String joined = out.join(sep);
+  return leadingSlash ? '$sep$joined' : joined;
 }
 
 bool _isNullTypeName(String typeName) {

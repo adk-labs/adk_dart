@@ -4,7 +4,6 @@ library;
 import 'dart:convert';
 
 import '../../../auth/auth_credential.dart';
-import '../../../auth/auth_handler.dart';
 import '../../../auth/auth_schemes.dart';
 import '../../../auth/auth_tool.dart';
 import '../../../auth/refresher/oauth2_credential_refresher.dart';
@@ -315,14 +314,12 @@ class ToolAuthHandler {
     toolContext?.requestCredential(_buildAuthConfig());
   }
 
-  AuthCredential? _getAuthResponse() {
+  Future<AuthCredential?> _getAuthResponse() async {
     final ToolContext? context = toolContext;
     if (context == null) {
       return null;
     }
-    return AuthHandler(
-      authConfig: _buildAuthConfig(),
-    ).getAuthResponse(context.state);
+    return context.getAuthResponseAsync(_buildAuthConfig());
   }
 
   bool _externalExchangeRequired(AuthCredential credential) {
@@ -364,7 +361,7 @@ class ToolAuthHandler {
       }
     }
 
-    credential = _getAuthResponse();
+    credential = await _getAuthResponse();
     if (credential != null) {
       _storeCredential(credential);
     } else {

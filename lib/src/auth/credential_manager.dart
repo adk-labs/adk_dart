@@ -349,7 +349,14 @@ class CredentialManager {
       oauth2Exchanger: _exchangerRegistry.getExchanger(
         AuthCredentialType.oauth2,
       ),
-    ).getAuthResponseAsync(context.state);
+    ).getAuthResponseAsync(
+      context.state,
+      lockScope: <String>[
+        context.session.appName,
+        context.session.userId,
+        context.session.id,
+      ],
+    );
   }
 
   Future<void> _saveCredential(

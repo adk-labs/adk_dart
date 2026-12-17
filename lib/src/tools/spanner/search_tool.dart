@@ -14,6 +14,24 @@ const String _spannerPgVertexAiEmbeddingModelEndpointKey =
 const String _vertexAiEmbeddingModelNameKey = 'vertex_ai_embedding_model_name';
 const String _outputDimensionalityKey = 'output_dimensionality';
 
+const String _vertexAiModelIdPattern = r'[A-Za-z0-9][A-Za-z0-9._@-]*';
+final RegExp _vertexAiModelIdRe = RegExp('^$_vertexAiModelIdPattern\$');
+final RegExp _pgVertexAiEndpointRe = RegExp(
+  '^projects/[A-Za-z0-9_-]+/locations/[A-Za-z0-9_-]+'
+  '/publishers/google/models/$_vertexAiModelIdPattern\$',
+);
+
+String? _optionalStrOption(Map<String, Object?> options, String key) {
+  if (!options.containsKey(key) || options[key] == null) {
+    return null;
+  }
+  final Object? value = options[key];
+  if (value is! String) {
+    throw ArgumentError("Option '$key' must be a string, got $value.");
+  }
+  return value;
+}
+
 const String _topKKey = 'top_k';
 const String _distanceTypeKey = 'distance_type';
 const String _nearestNeighborsAlgorithmKey = 'nearest_neighbors_algorithm';
@@ -325,6 +343,71 @@ Future<Map<String, Object?>> similaritySearch({
     );
     final String? validatedFilter = _validateAdditionalFilter(additionalFilter);
 
+    final String? gsqlModel = _optionalStrOption(
+      embeddingOptions,
+      _spannerGsqlEmbeddingModelNameKey,
+    );
+    if (gsqlModel != null) {
+      _validateIdentifier(gsqlModel, _spannerGsqlEmbeddingModelNameKey);
+    }
+    final String? pgEndpoint = _optionalStrOption(
+      embeddingOptions,
+      _spannerPgVertexAiEmbeddingModelEndpointKey,
+    );
+    if (pgEndpoint != null && !_pgVertexAiEndpointRe.hasMatch(pgEndpoint)) {
+      throw ArgumentError(
+        "Invalid Vertex AI endpoint format: '$pgEndpoint'. Expected format: "
+        'projects/\$project/locations/\$location/publishers/google/models/\$model',
+      );
+    }
+    final String? vertexAiModel = _optionalStrOption(
+      embeddingOptions,
+      _vertexAiEmbeddingModelNameKey,
+    );
+    if (vertexAiModel != null && !_vertexAiModelIdRe.hasMatch(vertexAiModel)) {
+      throw ArgumentError(
+        "Invalid $_vertexAiEmbeddingModelNameKey: '$vertexAiModel'. "
+        "Expected a bare model ID such as 'text-embedding-005'.",
+      );
+    }
+
+    return await _similaritySearchInternal(
+      projectId: projectId,
+      instanceId: instanceId,
+      databaseId: databaseId,
+      tableName: validatedTableName,
+      query: query,
+      embeddingColumnToSearch: validatedEmbeddingCol,
+      columns: validatedColumns,
+      embeddingOptions: embeddingOptions,
+      credentials: credentials,
+      additionalFilter: validatedFilter,
+      searchOptions: searchOptions,
+    );
+  } catch (error) {
+    return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
+  }
+}
+
+Future<Map<String, Object?>> _similaritySearchInternal({
+  required String projectId,
+  required String instanceId,
+  required String databaseId,
+  required String tableName,
+  required String query,
+  required String embeddingColumnToSearch,
+  required List<String> columns,
+  required Map<String, Object?> embeddingOptions,
+  required Object credentials,
+  String? additionalFilter,
+  Map<String, Object?>? searchOptions,
+}) async {
+  try {
+    final String validatedTableName = tableName;
+    final String validatedEmbeddingCol = embeddingColumnToSearch;
+    final List<String> validatedColumns = columns;
+    final String? validatedFilter = additionalFilter;
+
     final SpannerClient spannerClient = getSpannerClient(
       project: projectId,
       credentials: credentials,
@@ -554,7 +637,7 @@ Future<Map<String, Object?>> vectorStoreSimilaritySearch({
       searchOptions[_numLeavesToSearchKey] = vectorSettings.numLeavesToSearch;
     }
 
-    return await similaritySearch(
+    return await _similaritySearchInternal(
       projectId: vectorSettings.projectId,
       instanceId: vectorSettings.instanceId,
       databaseId: vectorSettings.databaseId,

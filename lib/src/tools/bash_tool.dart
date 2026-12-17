@@ -4,9 +4,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../models/llm_request.dart';
 import 'base_tool.dart';
+import 'tool_configs.dart';
 import 'tool_context.dart';
 
 /// Policy controlling which bash commands may be executed.
@@ -15,6 +17,7 @@ import 'tool_context.dart';
 /// are enforced on the spawned subprocess. `null` leaves a limit unset, while
 /// `0` is enforced (for example, `maxFileSizeBytes: 0` lets the command write
 /// no bytes to files).
+/// Policy controlling allowed commands and resource limits for [ExecuteBashTool].
 class BashToolPolicy {
   /// Creates a bash policy with allowed command prefixes and execution guards.
   BashToolPolicy({
@@ -26,6 +29,84 @@ class BashToolPolicy {
     this.maxChildProcesses,
   }) : allowedCommandPrefixes = allowedCommandPrefixes ?? <String>['*'],
        blockedOperators = blockedOperators ?? const <String>[];
+
+  /// Creates a [BashToolPolicy] from a validated JSON map.
+  factory BashToolPolicy.fromJson(Map<String, Object?> json) {
+    const Set<String> allowedKeys = <String>{
+      'allowed_command_prefixes',
+      'allowedCommandPrefixes',
+      'blocked_operators',
+      'blockedOperators',
+      'timeout_seconds',
+      'timeoutSeconds',
+      'max_memory_bytes',
+      'maxMemoryBytes',
+      'max_file_size_bytes',
+      'maxFileSizeBytes',
+      'max_child_processes',
+      'maxChildProcesses',
+    };
+    for (final String key in json.keys) {
+      if (!allowedKeys.contains(key)) {
+        throw ArgumentError("Unknown field '$key' in BashToolPolicy.");
+      }
+    }
+
+    List<String>? readStringList(String snake, String camel) {
+      final bool hasKey = json.containsKey(snake) || json.containsKey(camel);
+      if (!hasKey) {
+        return null;
+      }
+      final Object? raw = json.containsKey(snake) ? json[snake] : json[camel];
+      if (raw is! List || raw is TypedData) {
+        throw ArgumentError("'$snake' must be a list of strings, got $raw.");
+      }
+      return <String>[
+        for (final Object? item in raw)
+          if (item is String)
+            item
+          else
+            throw ArgumentError("'$snake' elements must be strings, got $item."),
+      ];
+    }
+
+    int? readOptionalInt(String snake, String camel, {int? defaultValue}) {
+      final bool hasKey = json.containsKey(snake) || json.containsKey(camel);
+      if (!hasKey) {
+        return defaultValue;
+      }
+      final Object? raw = json.containsKey(snake) ? json[snake] : json[camel];
+      if (raw == null) {
+        return null;
+      }
+      if (raw is! int || raw is bool) {
+        throw ArgumentError("'$snake' must be an int or null, got $raw.");
+      }
+      return raw;
+    }
+
+    return BashToolPolicy(
+      allowedCommandPrefixes: readStringList(
+        'allowed_command_prefixes',
+        'allowedCommandPrefixes',
+      ),
+      blockedOperators: readStringList('blocked_operators', 'blockedOperators'),
+      timeoutSeconds: readOptionalInt(
+        'timeout_seconds',
+        'timeoutSeconds',
+        defaultValue: 30,
+      ),
+      maxMemoryBytes: readOptionalInt('max_memory_bytes', 'maxMemoryBytes'),
+      maxFileSizeBytes: readOptionalInt(
+        'max_file_size_bytes',
+        'maxFileSizeBytes',
+      ),
+      maxChildProcesses: readOptionalInt(
+        'max_child_processes',
+        'maxChildProcesses',
+      ),
+    );
+  }
 
   /// Allowed command prefixes. `*` allows all commands.
   final List<String> allowedCommandPrefixes;
@@ -258,6 +339,36 @@ class ExecuteBashTool extends BaseTool {
   final BashToolPolicy _policy;
   final SetRlimitFn? _setrlimit;
   final String _descriptionHint;
+
+  /// Working directory used when executing bash commands.
+  Directory get workspace => _workspace;
+
+  /// Policy enforcing allowed prefixes and resource limits.
+  BashToolPolicy get policy => _policy;
+
+  /// Creates an [ExecuteBashTool] from a [ToolArgsConfig] payload.
+  static ExecuteBashTool fromConfig(
+    ToolArgsConfig config, [
+    String configAbsPath = '',
+  ]) {
+    final Map<String, Object?> kwargs = BaseTool.resolveConfigKwargs(
+      config,
+      const <String, String>{
+        'workspace': 'Path | None',
+        'policy': 'BashToolPolicy | None',
+      },
+      configAbsPath: configAbsPath,
+      toolClassName: 'ExecuteBashTool',
+      modelFactories: <String, Object? Function(Map<String, Object?>)>{
+        'BashToolPolicy': BashToolPolicy.fromJson,
+      },
+    );
+    final Object? rawWorkspace = kwargs['workspace'];
+    return ExecuteBashTool(
+      workspace: rawWorkspace is String ? Directory(rawWorkspace) : null,
+      policy: kwargs['policy'] as BashToolPolicy?,
+    );
+  }
 
   static String _buildAllowedHint(BashToolPolicy policy) {
     if (policy.allowedCommandPrefixes.contains('*')) {

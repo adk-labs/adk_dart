@@ -496,16 +496,6 @@ Future<Map<String, Object?>> askDataAgent({
       toolName: 'ask_data_agent',
     );
 
-    final Map<String, Object?> agentInfo = await getDataAgentInfo(
-      dataAgentName: dataAgentName,
-      credentials: credentials,
-      httpGet: httpGet,
-      toolName: 'ask_data_agent',
-    );
-    if (agentInfo['status'] == 'ERROR') {
-      return agentInfo;
-    }
-
     final String parent = _extractParentResource(dataAgentName);
     final Uri chatUri = Uri.parse('$dataAgentBaseUrl/$parent:chat');
     final Map<String, Object?> chatPayload = <String, Object?>{

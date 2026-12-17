@@ -204,6 +204,16 @@ class Context extends ReadonlyContext {
     return AuthHandler(authConfig: authConfig).getAuthResponse(state);
   }
 
+  /// Asynchronously returns an auth response payload derived from
+  /// [authConfig], serializing any OAuth2 code exchange within the current
+  /// session scope.
+  Future<AuthCredential?> getAuthResponseAsync(AuthConfig authConfig) {
+    return AuthHandler(authConfig: authConfig).getAuthResponseAsync(
+      state,
+      lockScope: <String>[session.appName, session.userId, session.id],
+    );
+  }
+
   /// Requests user confirmation for the current tool call.
   ///
   /// Throws a [StateError] when this context is not bound to a tool call.

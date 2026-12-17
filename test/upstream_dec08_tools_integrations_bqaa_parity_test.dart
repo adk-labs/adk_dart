@@ -226,7 +226,6 @@ void main() {
       );
       expect(askHeaders, <String>[
         'GOOGLE_ADK gda-tool/ask_data_agent',
-        'GOOGLE_ADK gda-tool/ask_data_agent',
       ]);
     });
 

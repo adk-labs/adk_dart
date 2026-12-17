@@ -163,7 +163,8 @@ void main() {
       expect(((messages[6] as Map)['Error'] as Map)['Code'], 403);
     });
 
-    test('ask_data_agent returns upstream info error unchanged', () async {
+    test('ask_data_agent skips GetDataAgent and propagates chat error', () async {
+      bool httpGetCalled = false;
       final Map<String, Object?> result = await askDataAgent(
         dataAgentName: 'projects/p/locations/global/dataAgents/a1',
         query: 'hello',
@@ -172,7 +173,8 @@ void main() {
         toolContext: _newToolContext(),
         httpGet:
             ({required Uri uri, required Map<String, String> headers}) async {
-              throw StateError('cannot fetch');
+              httpGetCalled = true;
+              throw StateError('should not be called');
             },
         streamPost:
             ({
@@ -180,12 +182,13 @@ void main() {
               required Map<String, Object?> payload,
               required Map<String, String> headers,
             }) async {
-              return <String>[];
+              throw StateError('chat failed');
             },
       );
 
+      expect(httpGetCalled, isFalse);
       expect(result['status'], 'ERROR');
-      expect('${result['error_details']}', contains('cannot fetch'));
+      expect('${result['error_details']}', contains('chat failed'));
     });
   });
 

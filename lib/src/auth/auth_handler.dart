@@ -1,6 +1,7 @@
 /// Auth flow coordinator for exchanging and storing credentials in state.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -208,10 +209,14 @@ class AuthHandler {
   /// exchanging an unredeemed OAuth2 authorization code (including public PKCE
   /// flows without `client_secret`) and writing the exchanged credential
   /// (without `client_secret`) back to [state].
-  Future<AuthCredential?> getAuthResponseAsync(State state) async {
-    final (String key, AuthCredential? stored) = _readAuthResponseWithKey(
-      state,
-    );
+  ///
+  /// Concurrent redemptions sharing the same credential key and [lockScope]
+  /// are serialized so single-use authorization codes are exchanged once.
+  Future<AuthCredential?> getAuthResponseAsync(
+    State state, {
+    List<String> lockScope = const <String>[],
+  }) async {
+    final (String _, AuthCredential? stored) = _readAuthResponseWithKey(state);
     if (stored == null) {
       return null;
     }
@@ -226,12 +231,31 @@ class AuthHandler {
       return credential;
     }
 
-    final ExchangeResult result = await _oauth2Exchanger.exchange(
-      authCredential: credential,
-      authScheme: authConfig.authScheme,
-    );
-    state[key] = credentialWithoutClientSecret(result.credential);
-    return result.credential;
+    final String scopeKey =
+        '${authConfig.credentialKey}\u0000${lockScope.join('\u0000')}';
+    return _withAuthHandlerCredentialLock(scopeKey, () async {
+      final (String key, AuthCredential? latestStored) =
+          _readAuthResponseWithKey(state);
+      if (latestStored == null) {
+        return null;
+      }
+      final AuthCredential latestCredential =
+          withConfiguredClient(
+            credential: latestStored,
+            rawCredential: authConfig.rawAuthCredential,
+          ) ??
+          latestStored.copyWith();
+      if (!_isExchangeable(latestCredential, allowPublic: true)) {
+        return latestCredential;
+      }
+
+      final ExchangeResult result = await _oauth2Exchanger.exchange(
+        authCredential: latestCredential,
+        authScheme: authConfig.authScheme,
+      );
+      state[key] = credentialWithoutClientSecret(result.credential);
+      return result.credential;
+    });
   }
 
   (String, AuthCredential?) _readAuthResponseWithKey(State state) {
@@ -620,5 +644,33 @@ class _ExtractedSchemeAuthEndpoint {
   final String authorizationUrl;
   final List<String> scopes;
   final bool isImplicit;
+}
+
+final Map<String, Future<void>> _authHandlerCredentialLocks =
+    <String, Future<void>>{};
+
+Future<T> _withAuthHandlerCredentialLock<T>(
+  String lockKey,
+  Future<T> Function() action,
+) async {
+  while (true) {
+    final Future<void>? pending = _authHandlerCredentialLocks[lockKey];
+    if (pending == null) {
+      break;
+    }
+    await pending.catchError((Object _) {});
+  }
+  final Completer<void> current = Completer<void>();
+  _authHandlerCredentialLocks[lockKey] = current.future;
+  try {
+    return await action();
+  } finally {
+    if (identical(_authHandlerCredentialLocks[lockKey], current.future)) {
+      _authHandlerCredentialLocks.remove(lockKey);
+    }
+    if (!current.isCompleted) {
+      current.complete();
+    }
+  }
 }
 
