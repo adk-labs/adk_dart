@@ -10,6 +10,7 @@ class SessionContext<T> {
     required Future<T> Function() startSession,
     Future<void> Function(T session)? closeSession,
     this.timeout = const Duration(seconds: 5),
+    this.cancelDrainTimeout = const Duration(seconds: 5),
     this.messageHandler,
   }) : _startSession = startSession,
        _closeSession = closeSession;
@@ -20,51 +21,190 @@ class SessionContext<T> {
   /// Timeout applied when starting sessions.
   final Duration timeout;
 
+  /// Maximum duration waited when draining an in-flight start after cancel.
+  final Duration cancelDrainTimeout;
+
   /// Optional message/notification handler associated with this session context.
   final Object? messageHandler;
 
   Future<T>? _starting;
+  Completer<T>? _startCompleter;
+  Future<void>? _activeTeardown;
   T? _session;
   bool _closed = false;
 
   /// Current started session, if any.
   T? get session => _session;
 
+  /// Whether this context has been closed or cancelled.
+  bool get isClosed => _closed;
+
   /// Starts the session lazily and returns the shared instance.
-  Future<T> start() async {
-    if (_session != null) {
-      return _session as T;
-    }
+  ///
+  /// When [cancel] completes before startup finishes, the context is marked
+  /// closed, in-flight startup/teardown is drained up to [cancelDrainTimeout]
+  /// (or this instance's [cancelDrainTimeout]), and [StateError] is thrown.
+  Future<T> start({
+    Future<void>? cancel,
+    Duration? cancelDrainTimeout,
+  }) async {
     if (_closed) {
-      throw StateError('SessionContext is already closed.');
+      throw StateError(
+        'Failed to create MCP session: session already closed.',
+      );
     }
-    if (_starting != null) {
-      return _starting as Future<T>;
+    final T? existing = _session;
+    if (existing != null) {
+      return existing;
     }
 
-    final Completer<T> completer = Completer<T>();
-    _starting = completer.future;
-    // Observe background startup failures even when a caller abandons start().
-    _starting!.ignore();
+    Future<T>? pending = _starting;
+    if (pending == null) {
+      final Completer<T> completer = Completer<T>();
+      _startCompleter = completer;
+      pending = completer.future;
+      _starting = pending;
+      // Observe background startup failures even when a caller abandons start().
+      pending.ignore();
 
-    () async {
+      () async {
+        try {
+          // Defer across one microtask so an immediate close() before the
+          // first tick skips invoking _startSession() and unblocks start().
+          await Future<void>.microtask(() {});
+          if (_closed) {
+            if (!completer.isCompleted) {
+              completer.completeError(
+                StateError('Failed to create MCP session: task cancelled.'),
+              );
+            }
+            return;
+          }
+
+          final Future<T> rawStart = _startSession();
+          // Ensure a late completion after timeout/cancel still closes cleanly.
+          unawaited(
+            rawStart.then(
+              (T created) {
+                if (_closed && !identical(_session, created)) {
+                  _trackTeardown(_closeLeakedSession(created));
+                }
+              },
+              onError: (Object _, StackTrace _) {
+                // Handled by rawStart awaiter or absorbed after cancel/close.
+              },
+            ),
+          );
+
+          final T created = await rawStart.timeout(timeout);
+          if (_closed) {
+            if (!completer.isCompleted) {
+              completer.completeError(
+                StateError(
+                  'Failed to create MCP session: session already closed.',
+                ),
+              );
+            }
+            return;
+          }
+          _session = created;
+          if (!completer.isCompleted) {
+            completer.complete(created);
+          }
+        } catch (error, stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        } finally {
+          if (identical(_starting, pending)) {
+            _starting = null;
+          }
+          if (identical(_startCompleter, completer)) {
+            _startCompleter = null;
+          }
+        }
+      }();
+    }
+
+    final T result;
+    if (cancel != null) {
+      bool cancelled = false;
       try {
-        final T created = await _startSession().timeout(timeout);
-        _session = created;
-        completer.complete(created);
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      } finally {
-        _starting = null;
+        result = await Future.any<T>(<Future<T>>[
+          pending,
+          cancel.then<T>((_) {
+            cancelled = true;
+            throw StateError('Failed to create MCP session: task cancelled.');
+          }),
+        ]);
+      } catch (error) {
+        if (cancelled) {
+          _closed = true;
+          _session = null;
+          final Completer<T>? activeCompleter = _startCompleter;
+          if (activeCompleter != null && !activeCompleter.isCompleted) {
+            activeCompleter.completeError(error);
+          }
+          final Duration drain = cancelDrainTimeout ?? this.cancelDrainTimeout;
+          final Future<void>? teardown = _activeTeardown;
+          if (teardown != null) {
+            try {
+              await teardown.timeout(drain);
+            } catch (_) {
+              // Bounded drain.
+            }
+          } else {
+            try {
+              await pending.timeout(drain);
+            } catch (_) {
+              // Bounded drain.
+            }
+          }
+          _session = null;
+        }
+        rethrow;
       }
-    }();
+    } else {
+      result = await pending;
+    }
 
-    return completer.future;
+    if (_closed) {
+      throw StateError(
+        'Failed to create MCP session: session already closed.',
+      );
+    }
+    return result;
+  }
+
+  void _trackTeardown(Future<void> teardown) {
+    _activeTeardown = teardown.whenComplete(() {
+      if (identical(_activeTeardown, teardown)) {
+        _activeTeardown = null;
+      }
+    });
+  }
+
+  Future<void> _closeLeakedSession(T session) async {
+    final Future<void> Function(T session)? closer = _closeSession;
+    if (closer == null) {
+      return;
+    }
+    try {
+      await closer(session);
+    } catch (_) {
+      // Absorb teardown errors on abandoned sessions.
+    }
   }
 
   /// Closes the started session and marks this context as closed.
   Future<void> close({Duration? timeout}) async {
     _closed = true;
+    final Completer<T>? completer = _startCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(
+        StateError('Failed to create MCP session: session already closed.'),
+      );
+    }
     final Future<T>? pendingStart = _starting;
     if (pendingStart != null && _session == null) {
       // Unready startup cleanup: swallow errors from an abandoned start task.
@@ -77,23 +217,29 @@ class SessionContext<T> {
       }
     }
     final T? created = _session;
-    try {
-      if (created != null && _closeSession != null) {
-        final Future<void> closing = _closeSession(created);
+    _session = null;
+    if (created != null && _closeSession != null) {
+      final Future<void> closing = _closeSession(created);
+      _trackTeardown(closing);
+      try {
+        await (timeout != null ? closing.timeout(timeout) : closing);
+      } on TimeoutException {
+        // Bounded drain so a stalled close callback does not hang close().
+        const Duration drainTimeout = Duration(seconds: 2);
         try {
-          await (timeout != null ? closing.timeout(timeout) : closing);
+          await closing.timeout(drainTimeout);
         } on TimeoutException {
-          // Bounded drain so a stalled close callback does not hang close().
-          const Duration drainTimeout = Duration(seconds: 2);
-          try {
-            await closing.timeout(drainTimeout);
-          } on TimeoutException {
-            // Let background teardown finish on its own.
-          }
+          // Let background teardown finish on its own.
         }
       }
-    } finally {
-      _session = null;
+    }
+    final Future<void>? teardown = _activeTeardown;
+    if (teardown != null) {
+      try {
+        await teardown.timeout(timeout ?? const Duration(seconds: 2));
+      } catch (_) {
+        // Bounded drain.
+      }
     }
   }
 }

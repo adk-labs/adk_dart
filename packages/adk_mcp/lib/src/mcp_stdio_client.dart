@@ -134,6 +134,7 @@ class McpStdioClient {
       <Object, Completer<Map<String, Object?>>>{};
   Future<void> _writeQueue = Future<void>.value();
   int _requestSequence = 1;
+  int _lifecycleEpoch = 0;
   bool _initialized = false;
   bool _closing = false;
   String? _connectionId;
@@ -164,7 +165,9 @@ class McpStdioClient {
       return;
     }
 
-    final Future<void> task = () async {
+    final int epoch = _lifecycleEpoch;
+    late final Future<void> task;
+    task = () async {
       final Process process = await Process.start(
         connectionParams.command,
         connectionParams.arguments,
@@ -173,6 +176,10 @@ class McpStdioClient {
         includeParentEnvironment: connectionParams.includeParentEnvironment,
         runInShell: connectionParams.runInShell,
       );
+      if (_closing || _lifecycleEpoch != epoch) {
+        process.kill(ProcessSignal.sigterm);
+        throw StateError('MCP stdio client is closed.');
+      }
       _process = process;
       _connectionId = connectionParams.resolvedConnectionId;
 
@@ -215,7 +222,9 @@ class McpStdioClient {
     try {
       await task;
     } finally {
-      _connectionTask = null;
+      if (identical(_connectionTask, task)) {
+        _connectionTask = null;
+      }
     }
   }
 
@@ -237,8 +246,13 @@ class McpStdioClient {
       return;
     }
 
-    final Future<void> task = () async {
+    final int epoch = _lifecycleEpoch;
+    late final Future<void> task;
+    task = () async {
       await ensureConnected(connectionParams);
+      if (_closing || _lifecycleEpoch != epoch) {
+        throw StateError('MCP stdio client is closed.');
+      }
       final Map<String, Object?> initialized = _asStringObjectMap(
         await _jsonRpcCall(
           method: 'initialize',
@@ -253,6 +267,9 @@ class McpStdioClient {
           ensureInitialized: false,
         ),
       );
+      if (_closing || _lifecycleEpoch != epoch) {
+        throw StateError('MCP stdio client is closed.');
+      }
       final String protocolVersion = _asString(
         initialized['protocolVersion'],
       ).trim();
@@ -282,7 +299,9 @@ class McpStdioClient {
     try {
       await task;
     } finally {
-      _initializationTask = null;
+      if (identical(_initializationTask, task)) {
+        _initializationTask = null;
+      }
     }
   }
 
@@ -789,6 +808,7 @@ class McpStdioClient {
   /// Closes the client and optionally terminates the underlying process.
   Future<void> close({bool killProcess = true}) async {
     _closing = true;
+    _lifecycleEpoch += 1;
     _initialized = false;
     _negotiatedProtocolVersion = null;
     _negotiatedCapabilities = <String, Object?>{};

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:adk_mcp/adk_mcp.dart'
     show
@@ -21,6 +22,7 @@ import 'package:adk_mcp/adk_mcp.dart'
 import '../../utils/google_client_headers.dart';
 import '../../version.dart';
 import '../base_tool.dart';
+import 'session_context.dart';
 
 export 'package:adk_mcp/adk_mcp.dart'
     show
@@ -76,6 +78,9 @@ class McpSessionManager {
   /// Shared process-wide session manager instance.
   static final McpSessionManager instance = McpSessionManager._();
 
+  /// Bounded wait for an active session teardown when `close()` is cancelled.
+  static const Duration closeCancelDrainTimeout = Duration(seconds: 2);
+
   late final McpRemoteClient _remoteClient;
   late final McpStdioClient _stdioClient;
 
@@ -94,6 +99,42 @@ class McpSessionManager {
       <String, McpElicitationCallback>{};
   final Map<String, McpMessageHandler> _messageHandlersByUrl =
       <String, McpMessageHandler>{};
+  final Map<String, SessionContext<Object?>> _sessionContexts =
+      <String, SessionContext<Object?>>{};
+  final Map<String, Future<void> Function()> _mtlsTransports =
+      <String, Future<void> Function()>{};
+  final Map<String, DateTime> _mtlsProbeFailedAt = <String, DateTime>{};
+  final Set<Future<void>> _evictionTasks = <Future<void>>{};
+
+  /// Registers a pooled [sessionContext] under [key] for lifecycle management.
+  void registerSessionContext(
+    String key,
+    SessionContext<Object?> sessionContext,
+  ) {
+    _sessionContexts[key] = sessionContext;
+  }
+
+  /// Registers a cached mTLS transport [closer] under [key] for teardown.
+  void registerMtlsTransportCloser(
+    String key,
+    Future<void> Function() closer,
+  ) {
+    _mtlsTransports[key] = closer;
+  }
+
+  /// Records a failed mTLS probe timestamp for [key].
+  void recordMtlsProbeFailure(String key, [DateTime? at]) {
+    _mtlsProbeFailedAt[key] = at ?? DateTime.now().toUtc();
+  }
+
+  /// Number of in-flight detached cleanup tasks currently tracked.
+  int get pendingDetachedCleanupCount => _evictionTasks.length;
+
+  /// Number of registered pooled session contexts.
+  int get sessionContextCount => _sessionContexts.length;
+
+  /// Number of registered mTLS transport closers.
+  int get mtlsTransportCount => _mtlsTransports.length;
 
   /// Configures per-connection MCP client-side sampling, elicitation, and message handler support.
   void configureConnection({
@@ -246,6 +287,10 @@ class McpSessionManager {
   Future<void> closeConnection(McpConnectionParams connectionParams) async {
     final String key = _connectionKey(connectionParams);
     _remoteToolDescriptorsByUrl.remove(key);
+    final SessionContext<Object?>? context = _sessionContexts.remove(key);
+    if (context != null) {
+      await context.close();
+    }
 
     if (connectionParams is StreamableHTTPConnectionParams) {
       _remoteClient.clearConnection(connectionParams);
@@ -254,6 +299,161 @@ class McpSessionManager {
     if (connectionParams is StdioConnectionParams) {
       await _stdioClient.close();
       return;
+    }
+  }
+
+  /// Closes all pooled sessions, transports, and client connections.
+  ///
+  /// When [cancel] completes mid-close (or [timeout] expires), any remaining
+  /// sessions and mTLS transports are atomically detached into background
+  /// cleanup tasks so no resources leak and mTLS transports still close after
+  /// their dependent session teardowns finish.
+  Future<void> close({Duration? timeout, Future<void>? cancel}) async {
+    Future<void>? activeUnwindFuture;
+    bool cancelled = false;
+
+    final Completer<void> cancelSignal = Completer<void>();
+    if (cancel != null) {
+      unawaited(
+        cancel.then(
+          (_) {
+            cancelled = true;
+            if (!cancelSignal.isCompleted) {
+              cancelSignal.completeError(
+                StateError('McpSessionManager.close cancelled.'),
+              );
+            }
+          },
+          onError: (Object error, StackTrace st) {
+            cancelled = true;
+            if (!cancelSignal.isCompleted) {
+              cancelSignal.completeError(error, st);
+            }
+          },
+        ),
+      );
+    }
+
+    Future<T> raceCancel<T>(Future<T> future) {
+      if (cancel == null && timeout == null) {
+        return future;
+      }
+      final List<Future<T>> racers = <Future<T>>[future];
+      if (cancel != null) {
+        racers.add(cancelSignal.future.then<T>((_) => throw StateError('cancelled')));
+      }
+      if (timeout != null) {
+        return Future.any<T>(racers).timeout(
+          timeout,
+          onTimeout: () {
+            cancelled = true;
+            throw TimeoutException('McpSessionManager.close timed out.');
+          },
+        );
+      }
+      return Future.any<T>(racers);
+    }
+
+    try {
+      while (_sessionContexts.isNotEmpty) {
+        final String key = _sessionContexts.keys.first;
+        final SessionContext<Object?> context = _sessionContexts.remove(key)!;
+        _remoteToolDescriptorsByUrl.remove(key);
+        final Future<void> closing = context.close(timeout: timeout);
+        activeUnwindFuture = closing;
+        await raceCancel<void>(closing);
+        activeUnwindFuture = null;
+      }
+
+      final List<Future<void>> existingEvictions = List<Future<void>>.from(
+        _evictionTasks,
+      );
+      _detachRemainingMtlsTransports(
+        sessionTasks: existingEvictions,
+        activeUnwindFuture: null,
+      );
+      _mtlsProbeFailedAt.clear();
+
+      _remoteClient.clear();
+      await raceCancel<void>(_stdioClient.close());
+
+      final List<Future<void>> pending = List<Future<void>>.from(
+        _evictionTasks,
+      );
+      if (pending.isNotEmpty) {
+        await raceCancel<void>(Future.wait(pending));
+      }
+    } catch (_) {
+      if (cancelled) {
+        _detachRemainingOnCancel(activeUnwindFuture: activeUnwindFuture);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _detachCleanup(Future<void> Function() action) {
+    late final Future<void> task;
+    task = () async {
+      try {
+        await action();
+      } catch (error) {
+        developer.log(
+          'Error during detached MCP cleanup: $error',
+          name: 'adk_dart.mcp_session_manager',
+          level: 900,
+        );
+      } finally {
+        _evictionTasks.remove(task);
+      }
+    }();
+    _evictionTasks.add(task);
+    return task;
+  }
+
+  void _detachRemainingOnCancel({Future<void>? activeUnwindFuture}) {
+    final List<Future<void>> priorTasks = List<Future<void>>.from(
+      _evictionTasks,
+    );
+    final List<Future<void>> sessionTasks = <Future<void>>[...priorTasks];
+
+    while (_sessionContexts.isNotEmpty) {
+      final String key = _sessionContexts.keys.first;
+      final SessionContext<Object?> context = _sessionContexts.remove(key)!;
+      _remoteToolDescriptorsByUrl.remove(key);
+      sessionTasks.add(
+        _detachCleanup(() => context.close()),
+      );
+    }
+
+    _detachRemainingMtlsTransports(
+      sessionTasks: sessionTasks,
+      activeUnwindFuture: activeUnwindFuture,
+    );
+    _mtlsProbeFailedAt.clear();
+    _remoteClient.clear();
+    _detachCleanup(() => _stdioClient.close());
+  }
+
+  void _detachRemainingMtlsTransports({
+    required List<Future<void>> sessionTasks,
+    required Future<void>? activeUnwindFuture,
+  }) {
+    while (_mtlsTransports.isNotEmpty) {
+      final String key = _mtlsTransports.keys.first;
+      final Future<void> Function() closer = _mtlsTransports.remove(key)!;
+      _detachCleanup(() async {
+        if (sessionTasks.isNotEmpty) {
+          await Future.wait(sessionTasks);
+        }
+        if (activeUnwindFuture != null) {
+          try {
+            await activeUnwindFuture.timeout(closeCancelDrainTimeout);
+          } catch (_) {
+            // Bounded drain for active unwinding session.
+          }
+        }
+        await closer();
+      });
     }
   }
 
@@ -756,6 +956,16 @@ class McpSessionManager {
     _samplingCapabilitiesByUrl.clear();
     _elicitationCallbacksByUrl.clear();
     _messageHandlersByUrl.clear();
+    while (_sessionContexts.isNotEmpty) {
+      final String key = _sessionContexts.keys.first;
+      final SessionContext<Object?> context = _sessionContexts.remove(key)!;
+      _detachCleanup(() => context.close());
+    }
+    _detachRemainingMtlsTransports(
+      sessionTasks: const <Future<void>>[],
+      activeUnwindFuture: null,
+    );
+    _mtlsProbeFailedAt.clear();
     _remoteClient.clear();
     unawaited(_stdioClient.close());
   }

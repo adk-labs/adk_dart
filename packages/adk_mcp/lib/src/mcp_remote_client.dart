@@ -176,6 +176,7 @@ class McpRemoteClient {
       <String, StreamableHTTPConnectionParams>{};
   final Map<String, Map<String, String>> _lastRequestHeadersByUrl =
       <String, Map<String, String>>{};
+  final Map<String, int> _sessionEpochByUrl = <String, int>{};
   int _requestSequence = 1;
 
   /// Whether [connectionParams] targets an `http` or `https` URL.
@@ -249,7 +250,9 @@ class McpRemoteClient {
       return;
     }
 
-    final Future<void> task = () async {
+    final int epoch = _sessionEpochByUrl[url] ?? 0;
+    late final Future<void> task;
+    task = () async {
       final _McpJsonRpcCallResponse initialized = await _jsonRpcCallInternal(
         connectionParams: connectionParams,
         method: 'initialize',
@@ -265,6 +268,9 @@ class McpRemoteClient {
         includeSessionHeaders: false,
         includeProtocolHeader: false,
       );
+      if ((_sessionEpochByUrl[url] ?? 0) != epoch) {
+        throw StateError('MCP remote session was closed during initialization.');
+      }
 
       final Map<String, Object?> result = _asStringObjectMap(
         initialized.result,
@@ -304,6 +310,12 @@ class McpRemoteClient {
         headers: headers,
         allowSessionRecovery: true,
       );
+      if ((_sessionEpochByUrl[url] ?? 0) != epoch) {
+        _negotiatedProtocolVersionByUrl.remove(url);
+        _capabilitiesByUrl.remove(url);
+        _sessionIdByUrl.remove(url);
+        throw StateError('MCP remote session was closed during initialization.');
+      }
 
       _initializedUrls.add(url);
     }();
@@ -312,7 +324,9 @@ class McpRemoteClient {
     try {
       await task;
     } finally {
-      _initializationTasksByUrl.remove(url);
+      if (identical(_initializationTasksByUrl[url], task)) {
+        _initializationTasksByUrl.remove(url);
+      }
     }
   }
 
@@ -1048,6 +1062,12 @@ class McpRemoteClient {
 
   /// Clears cached session state for all known remote endpoints.
   void clear() {
+    for (final String url in _initializationTasksByUrl.keys) {
+      _sessionEpochByUrl[url] = (_sessionEpochByUrl[url] ?? 0) + 1;
+    }
+    for (final String url in _initializedUrls) {
+      _sessionEpochByUrl[url] = (_sessionEpochByUrl[url] ?? 0) + 1;
+    }
     _initializedUrls.clear();
     _initializationTasksByUrl.clear();
     _negotiatedProtocolVersionByUrl.clear();
@@ -1566,6 +1586,7 @@ class McpRemoteClient {
   }
 
   void _resetRemoteSession(String url) {
+    _sessionEpochByUrl[url] = (_sessionEpochByUrl[url] ?? 0) + 1;
     _initializedUrls.remove(url);
     _initializationTasksByUrl.remove(url);
     _sessionIdByUrl.remove(url);
