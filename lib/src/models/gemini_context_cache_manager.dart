@@ -713,15 +713,17 @@ Map<String, Object?>? _serializeToolConfig(LlmToolConfig? toolConfig) {
   }
   final FunctionCallingConfig? functionCallingConfig =
       toolConfig.functionCallingConfig;
-  if (functionCallingConfig == null) {
-    return <String, Object?>{};
-  }
-  return <String, Object?>{
-    'functionCallingConfig': <String, Object?>{
-      'mode': functionCallingConfig.mode.name,
-      'allowedFunctionNames': functionCallingConfig.allowedFunctionNames,
-    },
+  final Map<String, Object?> result = <String, Object?>{
+    if (functionCallingConfig != null)
+      'functionCallingConfig': <String, Object?>{
+        'mode': functionCallingConfig.mode.name,
+        'allowedFunctionNames': functionCallingConfig.allowedFunctionNames,
+      },
+    if (toolConfig.includeServerSideToolInvocations != null)
+      'includeServerSideToolInvocations':
+          toolConfig.includeServerSideToolInvocations,
   };
+  return result;
 }
 
 List<Map<String, Object?>> _serializeContents(List<Content> contents) {

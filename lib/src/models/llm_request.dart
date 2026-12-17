@@ -217,6 +217,7 @@ class ToolDeclaration {
     this.enterpriseWebSearch,
     this.retrieval,
     this.computerUse,
+    this.fileSearch,
   }) : functionDeclarations = functionDeclarations ?? <FunctionDeclaration>[];
 
   /// Function-calling declarations exposed under this tool entry.
@@ -246,6 +247,9 @@ class ToolDeclaration {
   /// Backend-specific computer use tool config.
   Object? computerUse;
 
+  /// Backend-specific file search tool config.
+  Object? fileSearch;
+
   /// Returns a copy of this tool declaration with optional overrides.
   ToolDeclaration copyWith({
     List<FunctionDeclaration>? functionDeclarations,
@@ -257,6 +261,7 @@ class ToolDeclaration {
     Object? enterpriseWebSearch = _sentinel,
     Object? retrieval = _sentinel,
     Object? computerUse = _sentinel,
+    Object? fileSearch = _sentinel,
   }) {
     return ToolDeclaration(
       functionDeclarations:
@@ -286,6 +291,9 @@ class ToolDeclaration {
       computerUse: identical(computerUse, _sentinel)
           ? this.computerUse
           : computerUse,
+      fileSearch: identical(fileSearch, _sentinel)
+          ? this.fileSearch
+          : fileSearch,
     );
   }
 }
@@ -338,17 +346,30 @@ class FunctionCallingConfig {
 /// Tool-level configuration wrapper for model requests.
 class LlmToolConfig {
   /// Creates an LLM tool configuration.
-  LlmToolConfig({this.functionCallingConfig});
+  LlmToolConfig({
+    this.functionCallingConfig,
+    this.includeServerSideToolInvocations,
+  });
 
   /// Function-calling behavior for tool execution.
   FunctionCallingConfig? functionCallingConfig;
 
+  /// Whether to include server-side tool invocations in model responses.
+  bool? includeServerSideToolInvocations;
+
   /// Returns a copy of this tool configuration with optional overrides.
-  LlmToolConfig copyWith({Object? functionCallingConfig = _sentinel}) {
+  LlmToolConfig copyWith({
+    Object? functionCallingConfig = _sentinel,
+    Object? includeServerSideToolInvocations = _sentinel,
+  }) {
     return LlmToolConfig(
       functionCallingConfig: identical(functionCallingConfig, _sentinel)
           ? this.functionCallingConfig?.copyWith()
           : functionCallingConfig as FunctionCallingConfig?,
+      includeServerSideToolInvocations:
+          identical(includeServerSideToolInvocations, _sentinel)
+          ? this.includeServerSideToolInvocations
+          : includeServerSideToolInvocations as bool?,
     );
   }
 }

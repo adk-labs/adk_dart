@@ -475,6 +475,9 @@ ConformanceJson _serializeToolConfig(LlmToolConfig config) {
             config.functionCallingConfig!.allowedFunctionNames,
           ),
       },
+    if (config.includeServerSideToolInvocations != null)
+      'include_server_side_tool_invocations':
+          config.includeServerSideToolInvocations,
   };
 }
 

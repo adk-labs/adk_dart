@@ -276,7 +276,7 @@ void main() {
       );
       expect(capturedHeaders['authorization'], 'Bearer oauth-tok');
       expect(capturedHeaders['x-goog-user-project'], 'quota-proj');
-      expect(capturedBody['model'], 'gemini-decision-exp');
+      expect(capturedBody['model'], 'gemini-decision-2');
       expect(capturedFollowRedirects, isFalse);
       expect((res.answers['safe'] as BinaryAnswer).probability, 0.9);
 

@@ -838,6 +838,12 @@ class Gemini extends BaseLlm {
       if (!useInteractionsApi) {
         warnIfAnyModeWithGroundingOnlyTools(request.config);
       }
+      if (apiBackend == GoogleLLMVariant.geminiApi &&
+          !useInteractionsApi &&
+          _mixesServerSideAndFunctionTools(request.config) &&
+          !_isGemini1Or2Model(request.model ?? model)) {
+        _enableServerSideToolInvocations(request.config);
+      }
       if (tools.any((ToolDeclaration tool) => tool.computerUse != null)) {
         request.config.systemInstruction = null;
         await _adaptComputerUseTool(request);
@@ -1522,6 +1528,41 @@ Map<String, Object?> withAdkHttpOptions({
   mergedKwargs.remove('httpOptions');
   mergedKwargs['http_options'] = resolved;
   return mergedKwargs;
+}
+
+bool _mixesServerSideAndFunctionTools(GenerateContentConfig config) {
+  final List<ToolDeclaration>? tools = config.tools;
+  if (tools == null || tools.isEmpty) {
+    return false;
+  }
+  final bool hasFunctionDecl = tools.any(
+    (ToolDeclaration tool) => tool.functionDeclarations.isNotEmpty,
+  );
+  if (!hasFunctionDecl) {
+    return false;
+  }
+  return tools.any(
+    (ToolDeclaration tool) =>
+        tool.googleSearch != null ||
+        tool.googleMaps != null ||
+        tool.urlContext != null ||
+        tool.fileSearch != null ||
+        tool.codeExecution != null,
+  );
+}
+
+void _enableServerSideToolInvocations(GenerateContentConfig config) {
+  if (config.toolConfig?.includeServerSideToolInvocations != null) {
+    return;
+  }
+  config.toolConfig = (config.toolConfig ?? LlmToolConfig()).copyWith(
+    includeServerSideToolInvocations: true,
+  );
+}
+
+bool _isGemini1Or2Model(String? modelName) {
+  final int? major = geminiMajorVersion(modelName);
+  return major != null && major < 3;
 }
 
 /// Backward-compatible alias for [Gemini].

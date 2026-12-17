@@ -20,7 +20,6 @@ import 'vertex_decisions_credentials.dart';
 const String _defaultBaseUrl = 'https://generativelanguage.googleapis.com';
 const String _defaultMtlsBaseUrl =
     'https://generativelanguage.mtls.googleapis.com';
-const String _defaultVertexModel = 'gemini-decision-exp';
 const List<String> _apiKeyEnvs = <String>['GOOGLE_API_KEY', 'GEMINI_API_KEY'];
 const String _geminiApiVersion = 'v1beta';
 const String _vertexApiVersion = 'v1beta1';
@@ -427,10 +426,10 @@ ClassifierAnswer _toAnswer(
 /// ```
 class GeminiDecisionsClassifier extends BaseClassifier {
   /// Default Decisions API model name.
-  static const String defaultModel = 'gemini-decision-1';
+  static const String defaultModel = 'gemini-decision-2';
 
   /// Default Vertex AI Decisions API model name.
-  static const String defaultVertexModel = _defaultVertexModel;
+  static const String defaultVertexModel = defaultModel;
 
   /// Default Gemini Developer API base URL.
   static const String defaultBaseUrl = _defaultBaseUrl;
@@ -463,8 +462,7 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     http.Client? httpClient,
     http.Client Function()? httpClientFactory,
     Map<String, String>? environment,
-  }) : _explicitModel = model != null,
-       _httpClient = httpClient,
+  }) : _httpClient = httpClient,
        _httpClientFactory = httpClientFactory,
        _environment = environment,
        super(model: model ?? defaultModel) {
@@ -495,8 +493,6 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     }
     _checkBackendOptions(vertexai: vertexai);
   }
-
-  final bool _explicitModel;
 
   /// The API key. Defaults to `GOOGLE_API_KEY`, then `GEMINI_API_KEY`.
   final String? apiKey;
@@ -606,13 +602,6 @@ class GeminiDecisionsClassifier extends BaseClassifier {
         isEnterpriseModeEnabled(environment: env);
     _checkBackendOptions(vertexai: resolved);
     return resolved;
-  }
-
-  String _resolvedModel({required bool vertexai}) {
-    if (_explicitModel || model != defaultModel) {
-      return model;
-    }
-    return vertexai ? defaultVertexModel : model;
   }
 
   String _vertexBaseUrl(String loc) {
@@ -858,7 +847,7 @@ class GeminiDecisionsClassifier extends BaseClassifier {
       final Map<String, String> env = _environment ?? readSystemEnvironment();
       final bool useVertex = _useVertexAi(env);
       final Map<String, Object?> body = <String, Object?>{
-        'model': _resolvedModel(vertexai: useVertex),
+        'model': model,
         'input': _inputToJson(input),
         'questions': <String, Object?>{
           for (final MapEntry<String, ClassifierQuestion> entry

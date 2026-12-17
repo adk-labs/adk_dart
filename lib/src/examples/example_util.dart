@@ -57,7 +57,7 @@ String convertExamplesToText(List<Example> examples, String? model) {
           final List<String> args = <String>[];
           functionCall.args.forEach((String key, dynamic value) {
             if (value is String) {
-              args.add("$key='$value'");
+              args.add('$key=${_formatPythonStringLiteral(value)}');
             } else {
               args.add('$key=$value');
             }
@@ -158,4 +158,31 @@ String buildExampleSi(Object examples, String query, String? model) {
   }
 
   throw ArgumentError('Invalid example configuration');
+}
+
+String _formatPythonStringLiteral(String value) {
+  final bool useDoubleQuote = value.contains("'") && !value.contains('"');
+  final String quote = useDoubleQuote ? '"' : "'";
+  final StringBuffer out = StringBuffer(quote);
+  for (int i = 0; i < value.length; i += 1) {
+    final int code = value.codeUnitAt(i);
+    if (code == 0x5C) {
+      out.write(r'\\');
+    } else if (code == 0x0A) {
+      out.write(r'\n');
+    } else if (code == 0x0D) {
+      out.write(r'\r');
+    } else if (code == 0x09) {
+      out.write(r'\t');
+    } else if ((useDoubleQuote && code == 0x22) ||
+        (!useDoubleQuote && code == 0x27)) {
+      out.write('\\$quote');
+    } else if (code < 0x20 || code == 0x7F) {
+      out.write('\\x${code.toRadixString(16).padLeft(2, '0')}');
+    } else {
+      out.writeCharCode(code);
+    }
+  }
+  out.write(quote);
+  return out.toString();
 }

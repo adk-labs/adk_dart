@@ -172,7 +172,7 @@ void main() {
       );
 
       final Map<String, Object?> body = server.body();
-      expect(body['model'], equals('gemini-decision-1'));
+      expect(body['model'], equals('gemini-decision-2'));
       expect(body['input'], equals('I was charged twice!'));
       expect(
         body['questions'],

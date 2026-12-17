@@ -117,7 +117,7 @@ void main() {
 
       final String text = convertExamplesToText(<Example>[example], null);
 
-      expect(text, contains("quote(value='O'Reilly')"));
+      expect(text, contains('quote(value="O\'Reilly")'));
     });
 
     test('getLatestMessageFromUser follows user-last-message rule', () {

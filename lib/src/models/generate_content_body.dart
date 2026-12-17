@@ -517,6 +517,9 @@ Map<String, dynamic> serializeGeminiToolDeclaration(ToolDeclaration tool) {
   if (tool.computerUse != null) {
     result['computerUse'] = _serializeDynamic(tool.computerUse);
   }
+  if (tool.fileSearch != null) {
+    result['fileSearch'] = _serializeDynamic(tool.fileSearch);
+  }
   return result;
 }
 
@@ -536,6 +539,10 @@ Map<String, dynamic> _serializeToolConfig(LlmToolConfig toolConfig) {
       if (fcc.allowedFunctionNames.isNotEmpty)
         'allowedFunctionNames': List<String>.from(fcc.allowedFunctionNames),
     };
+  }
+  if (toolConfig.includeServerSideToolInvocations != null) {
+    result['includeServerSideToolInvocations'] =
+        toolConfig.includeServerSideToolInvocations;
   }
   return result;
 }

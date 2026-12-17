@@ -1042,6 +1042,13 @@ void _applyWorkflowResumeResponses(
       response.response,
       parseJson: !_schemaExpectsText(schema),
     );
+    if (schema is Map &&
+        schema['type'] == 'object' &&
+        schema['properties'] is Map &&
+        (schema['properties'] as Map).containsKey('result') &&
+        !(response.response['result'] is String && responseData is Map)) {
+      responseData = response.response;
+    }
     responseData = _validateWorkflowResumeResponse(responseData, schema);
     state.resumeInputs[interruptId] = responseData;
     state.interrupts.remove(interruptId);

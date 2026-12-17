@@ -15,14 +15,49 @@ String _truncate(String text, int maxLen) {
   return '${text.substring(0, maxLen)}...';
 }
 
-String _codeLanguage(Object? executableCode) {
+String? _codeLanguage(Object? executableCode) {
+  Object? rawLanguage;
   if (executableCode is Map) {
-    final Object? language = executableCode['language'];
-    if (language != null) {
-      return '$language';
+    rawLanguage = executableCode['language'];
+  } else if (executableCode != null) {
+    try {
+      rawLanguage = (executableCode as dynamic).language;
+    } catch (_) {
+      rawLanguage = null;
     }
   }
-  return 'code';
+  if (rawLanguage == null) {
+    return null;
+  }
+  Object? unwrapped = rawLanguage;
+  if (rawLanguage is Enum) {
+    try {
+      final Object? val = (rawLanguage as dynamic).value;
+      if (val != null) {
+        unwrapped = val;
+      } else {
+        unwrapped = rawLanguage.name;
+      }
+    } catch (_) {
+      unwrapped = rawLanguage.name;
+    }
+  } else if (rawLanguage is! String) {
+    try {
+      final Object? val = (rawLanguage as dynamic).value;
+      if (val != null) {
+        unwrapped = val;
+      }
+    } catch (_) {
+      // Keep rawLanguage as-is.
+    }
+  }
+  final String lang = '$unwrapped'.trim();
+  if (lang.isEmpty ||
+      lang == 'LANGUAGE_UNSPECIFIED' ||
+      lang == 'languageUnspecified') {
+    return null;
+  }
+  return lang;
 }
 
 String _codeOutput(Object? codeExecutionResult) {
@@ -96,9 +131,12 @@ void printEvent(
     }
 
     if (part.executableCode != null) {
-      output(
-        '${event.author} > [Executing ${_codeLanguage(part.executableCode)} code...]',
-      );
+      final String? lang = _codeLanguage(part.executableCode);
+      if (lang == null) {
+        output('${event.author} > [Executing code (language unknown)...]');
+      } else {
+        output('${event.author} > [Executing $lang code...]');
+      }
       continue;
     }
 

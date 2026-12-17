@@ -223,6 +223,8 @@ const Map<String, String> _httpRetryOptionsFieldMap = <String, String>{
 const Map<String, String> _toolConfigFieldMap = <String, String>{
   'function_calling_config': 'functionCallingConfig',
   'functionCallingConfig': 'functionCallingConfig',
+  'include_server_side_tool_invocations': 'includeServerSideToolInvocations',
+  'includeServerSideToolInvocations': 'includeServerSideToolInvocations',
 };
 
 const Map<String, String> _functionCallingConfigFieldMap = <String, String>{
@@ -882,6 +884,14 @@ LlmToolConfig? _mergeToolConfig(LlmToolConfig? current, Object? override) {
         base.functionCallingConfig,
         entry.value,
       );
+    } else if (canonical == 'includeServerSideToolInvocations') {
+      if (entry.value is! bool?) {
+        throw ArgumentError(
+          "Invalid value for 'include_server_side_tool_invocations': "
+          '${entry.value}',
+        );
+      }
+      base.includeServerSideToolInvocations = entry.value as bool?;
     }
   }
   return base;
