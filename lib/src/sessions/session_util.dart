@@ -202,6 +202,9 @@ Set<String> eventFieldsNotStored(Event event) {
   if (event.groundingMetadata != null) {
     fields.add('groundingMetadata');
   }
+  if (event.urlContextMetadata != null) {
+    fields.add('urlContextMetadata');
+  }
   if (event.cacheMetadata != null) {
     fields.add('cacheMetadata');
   }

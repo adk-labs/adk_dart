@@ -1115,6 +1115,8 @@ Map<String, Object?> _redisEventToJson(Event event) {
       'citationMetadata': event.citationMetadata,
     if (event.groundingMetadata != null)
       'groundingMetadata': event.groundingMetadata,
+    if (event.urlContextMetadata != null)
+      'urlContextMetadata': event.urlContextMetadata,
     if (event.interactionId != null) 'interactionId': event.interactionId,
     if (event.environmentId != null) 'environmentId': event.environmentId,
     if (event.liveSessionId != null) 'liveSessionId': event.liveSessionId,
@@ -1185,6 +1187,8 @@ Event _redisEventFromJson(Map<String, Object?> json) {
     citationMetadata: json['citationMetadata'] ?? json['citation_metadata'],
     groundingMetadata:
         json['groundingMetadata'] ?? json['grounding_metadata'],
+    urlContextMetadata:
+        json['urlContextMetadata'] ?? json['url_context_metadata'],
     interactionId:
         (json['interactionId'] ?? json['interaction_id']) as String?,
     environmentId:

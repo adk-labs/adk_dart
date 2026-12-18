@@ -312,6 +312,8 @@ class ToolCallIntegrityPlugin extends BasePlugin {
         continue;
       }
       if (event.partial != true) {
+        // populateClientFunctionCallId renumbers duplicate IDs from model
+        // responses, so this rejects externally injected duplicate call IDs.
         if (seenIds.contains(callId)) {
           throw ToolCallIntegrityError(
             'Event contains duplicate function call id $callId.',

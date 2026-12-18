@@ -1242,6 +1242,8 @@ Map<String, Object?> _eventToJson(Event event) {
       'citationMetadata': event.citationMetadata,
     if (event.groundingMetadata != null)
       'groundingMetadata': event.groundingMetadata,
+    if (event.urlContextMetadata != null)
+      'urlContextMetadata': event.urlContextMetadata,
     if (event.interactionId != null) 'interactionId': event.interactionId,
     if (event.environmentId != null) 'environmentId': event.environmentId,
     if (event.liveSessionId != null) 'liveSessionId': event.liveSessionId,
@@ -1300,6 +1302,8 @@ Event _eventFromJson(Map<String, Object?> json) {
     cacheMetadata: json['cacheMetadata'],
     citationMetadata: json['citationMetadata'],
     groundingMetadata: json['groundingMetadata'],
+    urlContextMetadata:
+        json['urlContextMetadata'] ?? json['url_context_metadata'],
     interactionId: json['interactionId'] as String?,
     environmentId: json['environmentId'] as String?,
     liveSessionId: json['liveSessionId'] as String?,

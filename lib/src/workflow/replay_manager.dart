@@ -283,7 +283,7 @@ class ReplayManager {
     );
     final List<String> sequence = <String>[];
     final Set<String> completed = <String>{};
-    final Map<String, String> interruptOwner = <String, String>{};
+    final Map<String, Set<String>> interruptOwners = <String, Set<String>>{};
     final Map<String, Set<String>> openInterrupts = <String, Set<String>>{};
     final String invocationId = ctx.invocationContext.invocationId;
 
@@ -298,20 +298,24 @@ class ReplayManager {
         for (final Part part in event.content!.parts) {
           final String? frId = part.functionResponse?.id;
           if (frId != null && frId.isNotEmpty) {
-            final String? ownerSeg = interruptOwner.remove(frId);
-            if (ownerSeg != null) {
-              openInterrupts[ownerSeg]?.remove(frId);
+            final Set<String>? directOwners = interruptOwners.remove(frId);
+            if (directOwners != null && directOwners.isNotEmpty) {
+              for (final String ownerSeg in directOwners) {
+                openInterrupts[ownerSeg]?.remove(frId);
+              }
             } else if (event.branch != null && event.branch!.isNotEmpty) {
               final Set<String> branchRunIds = BranchPath.fromString(
                 event.branch,
               ).orderedRunIds.toSet();
               for (final String intId
-                  in interruptOwner.keys
+                  in interruptOwners.keys
                       .where(branchRunIds.contains)
                       .toList(growable: false)) {
-                final String? seg = interruptOwner.remove(intId);
-                if (seg != null) {
-                  openInterrupts[seg]?.remove(intId);
+                final Set<String>? segs = interruptOwners.remove(intId);
+                if (segs != null) {
+                  for (final String seg in segs) {
+                    openInterrupts[seg]?.remove(intId);
+                  }
                 }
               }
             }
@@ -327,15 +331,17 @@ class ReplayManager {
         for (final Part part in event.content!.parts) {
           final String? frId = part.functionResponse?.id;
           if (frId != null && frId.isNotEmpty) {
-            final String? ownerSeg = interruptOwner.remove(frId);
-            if (ownerSeg != null) {
-              final Set<String>? openSet = openInterrupts[ownerSeg];
-              if (openSet != null) {
-                openSet.remove(frId);
-                if (openSet.isEmpty &&
-                    (eventNodePath.isEmpty || !completed.contains(ownerSeg))) {
-                  completed.remove(ownerSeg);
-                  sequence.remove(ownerSeg);
+            final Set<String>? ownerSegs = interruptOwners.remove(frId);
+            if (ownerSegs != null) {
+              for (final String ownerSeg in ownerSegs) {
+                final Set<String>? openSet = openInterrupts[ownerSeg];
+                if (openSet != null) {
+                  openSet.remove(frId);
+                  if (openSet.isEmpty &&
+                      (eventNodePath.isEmpty || !completed.contains(ownerSeg))) {
+                    completed.remove(ownerSeg);
+                    sequence.remove(ownerSeg);
+                  }
                 }
               }
             }
@@ -379,7 +385,7 @@ class ReplayManager {
         if (isInterrupt) {
           completed.remove(segment);
           for (final String fid in extractEventInterruptIds(event)) {
-            interruptOwner[fid] = segment;
+            interruptOwners.putIfAbsent(fid, () => <String>{}).add(segment);
             openInterrupts.putIfAbsent(segment, () => <String>{}).add(fid);
           }
         }

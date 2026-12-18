@@ -2170,6 +2170,8 @@ class BaseLlmFlow {
       return;
     }
 
+    request.sessionId ??= context.session.id;
+
     final LlmResponse? beforeResponse = await _handleBeforeModelCallback(
       context,
       request,
@@ -2611,6 +2613,7 @@ class BaseLlmFlow {
       cacheMetadata: response.cacheMetadata,
       citationMetadata: response.citationMetadata,
       groundingMetadata: response.groundingMetadata,
+      urlContextMetadata: response.urlContextMetadata,
       interactionId: response.interactionId,
       liveSessionId: response.liveSessionId,
       liveSessionResumptionUpdate: response.liveSessionResumptionUpdate,

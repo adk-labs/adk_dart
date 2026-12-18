@@ -210,6 +210,7 @@ class ManagedAgent extends BaseAgent {
       cacheMetadata: llmResponse.cacheMetadata,
       citationMetadata: llmResponse.citationMetadata,
       groundingMetadata: llmResponse.groundingMetadata,
+      urlContextMetadata: llmResponse.urlContextMetadata,
       interactionId: llmResponse.interactionId,
       environmentId: llmResponse.environmentId,
       liveSessionId: llmResponse.liveSessionId,

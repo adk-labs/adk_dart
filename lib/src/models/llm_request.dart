@@ -175,7 +175,9 @@ class HttpOptions {
     this.retryOptions,
     Map<String, String>? headers,
     this.apiVersion,
-  }) : headers = headers ?? <String, String>{};
+    Map<String, Object?>? extraBody,
+  }) : headers = headers ?? <String, String>{},
+       extraBody = extraBody == null ? null : Map<String, Object?>.from(extraBody);
 
   /// Retry policy for outbound requests.
   HttpRetryOptions? retryOptions;
@@ -186,11 +188,15 @@ class HttpOptions {
   /// Optional API version override.
   String? apiVersion;
 
+  /// Optional extra JSON body fields for provider requests.
+  Map<String, Object?>? extraBody;
+
   /// Returns a copy of these HTTP options with optional overrides.
   HttpOptions copyWith({
     Object? retryOptions = _sentinel,
     Map<String, String>? headers,
     Object? apiVersion = _sentinel,
+    Object? extraBody = _sentinel,
   }) {
     return HttpOptions(
       retryOptions: identical(retryOptions, _sentinel)
@@ -200,6 +206,11 @@ class HttpOptions {
       apiVersion: identical(apiVersion, _sentinel)
           ? this.apiVersion
           : apiVersion as String?,
+      extraBody: identical(extraBody, _sentinel)
+          ? (this.extraBody == null
+                ? null
+                : Map<String, Object?>.from(this.extraBody!))
+          : extraBody as Map<String, Object?>?,
     );
   }
 }
@@ -840,6 +851,7 @@ class LlmRequest {
     this.cacheMetadata,
     this.cacheableContentsTokenCount,
     this.previousInteractionId,
+    this.sessionId,
     this.isManagedAgent = false,
     this.serviceTier,
     List<String>? dynamicInstructions,
@@ -964,6 +976,9 @@ class LlmRequest {
 
   /// Previous interaction ID for conversational continuity.
   String? previousInteractionId;
+
+  /// Runtime-only ADK session ID (not serialized in generateContent bodies).
+  String? sessionId;
 
   /// Appends [instructions] to this request as system text and user content.
   ///
@@ -1183,6 +1198,7 @@ class LlmRequest {
       cacheMetadata: cacheMetadata,
       cacheableContentsTokenCount: cacheableContentsTokenCount,
       previousInteractionId: previousInteractionId,
+      sessionId: sessionId,
       isManagedAgent: isManagedAgent,
       serviceTier: serviceTier,
       dynamicInstructions: _dynamicInstructions,

@@ -140,6 +140,7 @@ class StorageEventV0 {
     this.cacheCreationTokenCount,
     this.citationMetadata,
     this.groundingMetadata,
+    this.urlContextMetadata,
     this.partial,
     this.turnComplete,
     this.finishReason,
@@ -226,6 +227,9 @@ class StorageEventV0 {
 
   /// Grounding metadata.
   final Object? groundingMetadata;
+
+  /// URL context metadata.
+  final Object? urlContextMetadata;
 
   /// Whether this event is a partial response.
   final bool? partial;
@@ -326,6 +330,8 @@ class StorageEventV0 {
       citationMetadata: json['citation_metadata'] ?? json['citationMetadata'],
       groundingMetadata:
           json['grounding_metadata'] ?? json['groundingMetadata'],
+      urlContextMetadata:
+          json['url_context_metadata'] ?? json['urlContextMetadata'],
       partial: json['partial'] as bool?,
       turnComplete: (json['turn_complete'] ?? json['turnComplete']) as bool?,
       finishReason: (json['finish_reason'] ?? json['finishReason'])?.toString(),
@@ -393,6 +399,7 @@ class StorageEventV0 {
       cacheCreationTokenCount: event.cacheCreationTokenCount,
       citationMetadata: event.citationMetadata,
       groundingMetadata: event.groundingMetadata,
+      urlContextMetadata: event.urlContextMetadata,
       partial: event.partial,
       turnComplete: event.turnComplete,
       finishReason: event.finishReason,
@@ -465,6 +472,7 @@ class StorageEventV0 {
       cacheCreationTokenCount: cacheCreationTokenCount,
       citationMetadata: citationMetadata,
       groundingMetadata: groundingMetadata,
+      urlContextMetadata: urlContextMetadata,
       inputTranscription: inputTranscription,
       outputTranscription: outputTranscription,
       modelVersion: modelVersion,
@@ -518,6 +526,8 @@ class StorageEventV0 {
         'cache_creation_token_count': cacheCreationTokenCount,
       if (citationMetadata != null) 'citation_metadata': citationMetadata,
       if (groundingMetadata != null) 'grounding_metadata': groundingMetadata,
+      if (urlContextMetadata != null)
+        'url_context_metadata': urlContextMetadata,
       if (partial != null) 'partial': partial,
       if (turnComplete != null) 'turn_complete': turnComplete,
       if (finishReason != null) 'finish_reason': finishReason,

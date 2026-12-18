@@ -27,6 +27,7 @@ class LlmResponse {
     this.cacheMetadata,
     this.citationMetadata,
     this.groundingMetadata,
+    this.urlContextMetadata,
     this.interactionId,
     this.environmentId,
     this.liveSessionId,
@@ -101,6 +102,9 @@ class LlmResponse {
   /// Provider grounding metadata payload.
   Object? groundingMetadata;
 
+  /// Provider URL context metadata payload.
+  Object? urlContextMetadata;
+
   /// Provider interaction identifier for tracing.
   String? interactionId;
 
@@ -173,6 +177,7 @@ class LlmResponse {
     Object? cacheMetadata = _sentinel,
     Object? citationMetadata = _sentinel,
     Object? groundingMetadata = _sentinel,
+    Object? urlContextMetadata = _sentinel,
     Object? interactionId = _sentinel,
     Object? environmentId = _sentinel,
     Object? liveSessionId = _sentinel,
@@ -241,6 +246,9 @@ class LlmResponse {
       groundingMetadata: identical(groundingMetadata, _sentinel)
           ? this.groundingMetadata
           : groundingMetadata,
+      urlContextMetadata: identical(urlContextMetadata, _sentinel)
+          ? this.urlContextMetadata
+          : urlContextMetadata,
       interactionId: identical(interactionId, _sentinel)
           ? this.interactionId
           : interactionId as String?,

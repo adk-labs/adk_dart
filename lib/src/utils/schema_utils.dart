@@ -9,29 +9,68 @@ import '../errors/input_validation_error.dart';
 import '../flows/llm_flows/_fencing.dart';
 import '../models/llm_request.dart';
 
+bool _jsonSchemaEqual(Object? left, Object? right) {
+  if (left is bool || right is bool) {
+    return left is bool && right is bool && left == right;
+  }
+  if (left is num && right is num) {
+    return left == right;
+  }
+  if (left is List && right is List) {
+    if (left.length != right.length) {
+      return false;
+    }
+    for (int i = 0; i < left.length; i++) {
+      if (!_jsonSchemaEqual(left[i], right[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (left is Map && right is Map) {
+    if (left.length != right.length) {
+      return false;
+    }
+    for (final Object? key in left.keys) {
+      if (!right.containsKey(key) ||
+          !_jsonSchemaEqual(left[key], right[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return left == right;
+}
+
+const List<String> _nullableUnionKeys = <String>[
+  r'$ref',
+  r'$dynamicRef',
+  'allOf',
+  'all_of',
+  'oneOf',
+  'one_of',
+  'not',
+  'if',
+  'then',
+  'else',
+];
+
 /// Recursively lowercases `type` values in a JSON schema [value].
+///
+/// When [convertNullable] is `true`, strips OpenAPI 3.0 `nullable: true`
+/// flags and widens the schema to accept `null` in standard JSON Schema form.
 ///
 /// Nested subschemas are reached through JSON Schema subschema keywords only,
 /// so a `type` key inside a `default` or `example` value is left untouched.
-void lowercaseSchemaTypes(Object? value) {
+void lowercaseSchemaTypes(Object? value, {bool convertNullable = true}) {
   if (value is List) {
     for (final Object? item in value) {
-      lowercaseSchemaTypes(item);
+      lowercaseSchemaTypes(item, convertNullable: convertNullable);
     }
     return;
   }
   if (value is! Map) {
     return;
-  }
-
-  final Object? schemaType = value['type'];
-  if (schemaType is String) {
-    value['type'] = schemaType.toLowerCase();
-  } else if (schemaType is List) {
-    value['type'] = <Object?>[
-      for (final Object? item in schemaType)
-        item is String ? item.toLowerCase() : item,
-    ];
   }
 
   for (final String dictKey in const <String>[
@@ -45,7 +84,7 @@ void lowercaseSchemaTypes(Object? value) {
     final Object? childDict = value[dictKey];
     if (childDict is Map) {
       for (final Object? childValue in childDict.values) {
-        lowercaseSchemaTypes(childValue);
+        lowercaseSchemaTypes(childValue, convertNullable: convertNullable);
       }
     }
   }
@@ -66,7 +105,7 @@ void lowercaseSchemaTypes(Object? value) {
   ]) {
     final Object? childValue = value[singleKey];
     if (childValue is Map || childValue is List) {
-      lowercaseSchemaTypes(childValue);
+      lowercaseSchemaTypes(childValue, convertNullable: convertNullable);
     }
   }
 
@@ -81,7 +120,91 @@ void lowercaseSchemaTypes(Object? value) {
   ]) {
     final Object? childList = value[listKey];
     if (childList is List) {
-      lowercaseSchemaTypes(childList);
+      lowercaseSchemaTypes(childList, convertNullable: convertNullable);
+    }
+  }
+
+  final Object? schemaType = value['type'];
+  if (schemaType is String) {
+    value['type'] = schemaType.toLowerCase();
+  } else if (schemaType is List) {
+    value['type'] = <Object?>[
+      for (final Object? item in schemaType)
+        item is String ? item.toLowerCase() : item,
+    ];
+  }
+
+  if (!convertNullable) {
+    return;
+  }
+  final Object? nullableFlag = value.remove('nullable');
+  if (nullableFlag != true) {
+    return;
+  }
+
+  final Object? currentType = value['type'];
+  if (currentType is String) {
+    value['type'] = currentType == 'null'
+        ? <Object?>['null']
+        : <Object?>[currentType, 'null'];
+  } else if (currentType is List) {
+    final List<Object?> nextType = List<Object?>.from(currentType);
+    if (!nextType.contains('null')) {
+      nextType.add('null');
+    }
+    value['type'] = nextType;
+  }
+
+  if (value.containsKey('const')) {
+    final Object? constant = value.remove('const');
+    if (value.containsKey('enum')) {
+      final Object? rawEnum = value['enum'];
+      if (rawEnum is List) {
+        value['enum'] = rawEnum.any((Object? e) => _jsonSchemaEqual(e, constant))
+            ? <Object?>[constant]
+            : <Object?>[];
+      }
+    } else {
+      value['enum'] = <Object?>[constant];
+    }
+  }
+
+  if (value['enum'] is List) {
+    final List<Object?> enumValues = List<Object?>.from(value['enum'] as List);
+    if (!enumValues.any((Object? e) => e == null)) {
+      enumValues.add(null);
+    }
+    value['enum'] = enumValues;
+  }
+
+  final bool hasType = value.containsKey('type');
+  final bool hasAnyOf =
+      value.containsKey('anyOf') || value.containsKey('any_of');
+  final bool needsUnion =
+      _nullableUnionKeys.any(value.containsKey) || (hasType && hasAnyOf);
+  if (needsUnion) {
+    final Map<String, Object?> constraints = <String, Object?>{};
+    for (final String key in <String>[
+      ..._nullableUnionKeys,
+      'anyOf',
+      'any_of',
+    ]) {
+      if (value.containsKey(key)) {
+        constraints[key] = value.remove(key);
+      }
+    }
+    value['anyOf'] = <Object?>[
+      constraints,
+      <String, Object?>{'type': 'null'},
+    ];
+  } else if (!hasType) {
+    for (final String anyOfKey in const <String>['anyOf', 'any_of']) {
+      final Object? branch = value[anyOfKey];
+      if (branch is List) {
+        final List<Object?> nextBranch = List<Object?>.from(branch);
+        nextBranch.add(<String, Object?>{'type': 'null'});
+        value[anyOfKey] = nextBranch;
+      }
     }
   }
 }
@@ -145,7 +268,11 @@ void enforceStrictOpenAiSchema(Map<String, Object?> schema) {
 
   // Ensure all object schemas have additionalProperties: false and list every
   // property as required.
-  if (schema['type'] == 'object' && schema['properties'] is Map) {
+  final Object? schemaType = schema['type'];
+  final bool isObject =
+      schemaType == 'object' ||
+      (schemaType is List && schemaType.contains('object'));
+  if (isObject && schema['properties'] is Map) {
     final Map<dynamic, dynamic> props =
         schema['properties'] as Map<dynamic, dynamic>;
     schema['additionalProperties'] = false;

@@ -927,6 +927,11 @@ class Gemini extends BaseLlm {
           _nullableMap(candidate['groundingMetadata']) ??
           candidate['groundingMetadata'] ??
           responseGroundingMetadata;
+      final Object? urlContextMetadata =
+          _nullableMap(candidate['urlContextMetadata']) ??
+          candidate['urlContextMetadata'] ??
+          _nullableMap(candidate['url_context_metadata']) ??
+          candidate['url_context_metadata'];
       final bool hasContent = content != null && content.parts.isNotEmpty;
       if (hasContent || finishReason == 'STOP') {
         return LlmResponse(
@@ -936,6 +941,7 @@ class Gemini extends BaseLlm {
           usageMetadata: usageMetadata,
           citationMetadata: _nullableMap(candidate['citationMetadata']),
           groundingMetadata: groundingMetadata,
+          urlContextMetadata: urlContextMetadata,
           avgLogprobs: _doubleValue(candidate['avgLogprobs']),
           logprobsResult:
               _nullableMap(candidate['logprobsResult']) ??
@@ -952,6 +958,7 @@ class Gemini extends BaseLlm {
         finishReason: finishReason,
         citationMetadata: _nullableMap(candidate['citationMetadata']),
         groundingMetadata: groundingMetadata,
+        urlContextMetadata: urlContextMetadata,
         avgLogprobs: _doubleValue(candidate['avgLogprobs']),
         logprobsResult:
             _nullableMap(candidate['logprobsResult']) ??
@@ -1561,8 +1568,11 @@ void _enableServerSideToolInvocations(GenerateContentConfig config) {
 }
 
 bool _isGemini1Or2Model(String? modelName) {
-  final int? major = geminiMajorVersion(modelName);
-  return major != null && major < 3;
+  if (modelName == null || modelName.isEmpty) {
+    return false;
+  }
+  final String extracted = extractModelName(modelName);
+  return extracted.startsWith('gemini-') && !isGeminiMajorOrNewer(extracted, 3);
 }
 
 /// Backward-compatible alias for [Gemini].

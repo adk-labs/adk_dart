@@ -56,14 +56,18 @@ String generateClientFunctionCallId() {
   return newAdkId(prefix: afFunctionCallIdPrefix);
 }
 
-/// Populates missing function-call IDs on [modelResponseEvent].
+/// Populates missing or duplicate function-call IDs on [modelResponseEvent].
 void populateClientFunctionCallId(Event modelResponseEvent) {
   final List<FunctionCall> calls = modelResponseEvent.getFunctionCalls();
   if (calls.isEmpty) {
     return;
   }
+  final Set<String> seenIds = <String>{};
   for (final FunctionCall call in calls) {
-    call.id ??= generateClientFunctionCallId();
+    if (call.id == null || call.id!.isEmpty || seenIds.contains(call.id)) {
+      call.id = generateClientFunctionCallId();
+    }
+    seenIds.add(call.id!);
   }
 }
 

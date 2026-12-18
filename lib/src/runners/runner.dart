@@ -1945,6 +1945,8 @@ class Runner {
           modifiedEvent.citationMetadata ?? originalEvent.citationMetadata,
       groundingMetadata:
           modifiedEvent.groundingMetadata ?? originalEvent.groundingMetadata,
+      urlContextMetadata:
+          modifiedEvent.urlContextMetadata ?? originalEvent.urlContextMetadata,
       interactionId: modifiedEvent.interactionId ?? originalEvent.interactionId,
       environmentId: modifiedEvent.environmentId ?? originalEvent.environmentId,
       liveSessionId: modifiedEvent.liveSessionId ?? originalEvent.liveSessionId,

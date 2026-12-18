@@ -98,11 +98,29 @@ void _stampFinishReason(
   }
 }
 
-Object? _reasoningTokens(Map<String, Object?> usage) {
+int _extractReasoningTokens(Map<String, Object?> usage) {
   final Map<String, Object?> details = _asMap(
-    usage['completion_tokens_details'],
+    usage['completion_tokens_details'] ?? usage['completionTokensDetails'],
   );
-  return details['reasoning_tokens'] ?? details['reasoningTokens'];
+  final int? rawValue = _asNullableInt(
+    details['reasoning_tokens'] ?? details['reasoningTokens'],
+  );
+  if (rawValue == null) {
+    return 0;
+  }
+  final int clamped = math.max(rawValue, 0);
+  final int? completionTokens = _asNullableInt(usage['completion_tokens']);
+  if (completionTokens != null) {
+    return math.min(clamped, math.max(completionTokens, 0));
+  }
+  return clamped;
+}
+
+int _candidateTokenCount({
+  required int completionTokens,
+  required int reasoningTokens,
+}) {
+  return math.max(completionTokens - reasoningTokens, 0);
 }
 
 int? _asNullableInt(Object? raw) {
@@ -1398,8 +1416,9 @@ Map<String, Object?> _asMap(Object? value) {
 
 Map<String, Object?> _toLiteLlmResponseFormat(
   Map<String, Object?> responseSchema,
-  String model,
-) {
+  String model, {
+  bool convertNullable = true,
+}) {
   final String? schemaType = responseSchema['type'] is String
       ? '${responseSchema['type']}'.toLowerCase()
       : null;
@@ -1414,7 +1433,7 @@ Map<String, Object?> _toLiteLlmResponseFormat(
     };
   }
 
-  lowercaseSchemaTypes(responseSchema);
+  lowercaseSchemaTypes(responseSchema, convertNullable: convertNullable);
   enforceStrictOpenAiSchema(responseSchema);
   final String schemaName =
       responseSchema['title'] is String &&
@@ -1429,6 +1448,28 @@ Map<String, Object?> _toLiteLlmResponseFormat(
       'schema': responseSchema,
     },
   };
+}
+
+bool _usesLiteLlmGeminiSchema(String model, {String? customLlmProvider}) {
+  String normalizedModel = model.trim().toLowerCase();
+  if (normalizedModel.startsWith('$_proxyProvider/')) {
+    normalizedModel = normalizedModel.substring('$_proxyProvider/'.length);
+  }
+  final String custom = (customLlmProvider ?? '').trim().toLowerCase();
+  String provider = '';
+  if (custom.isNotEmpty && custom != _proxyProvider) {
+    provider = custom;
+    if (normalizedModel.startsWith('$provider/')) {
+      normalizedModel = normalizedModel.substring(provider.length + 1);
+    }
+  } else if (normalizedModel.contains('/')) {
+    provider = normalizedModel.split('/').first;
+  } else if (normalizedModel.startsWith('gemini-')) {
+    provider = 'gemini';
+  }
+  return provider == 'gemini' ||
+      provider == 'vertex_ai_beta' ||
+      (provider == 'vertex_ai' && normalizedModel.contains('gemini'));
 }
 
 bool _isLiteLlmGeminiModel(String model) {
@@ -1452,7 +1493,7 @@ Object? _deepCopyJsonValue(Object? value) {
   if (value is List) {
     return value
         .map((Object? item) => _deepCopyJsonValue(item))
-        .toList(growable: false);
+        .toList(growable: true);
   }
   return value;
 }
@@ -1582,17 +1623,17 @@ String redactFileUriForLog(String fileUri, {String? displayName}) {
   return '${parsed.scheme}://<redacted>';
 }
 
+const String _dsTokenPrefix = '\u003c\uff5c';
 const String _dsTcallsBegin = '\u003c\uff5ctool\u2581calls\u2581begin\uff5c\u003e';
 const String _dsTcallsEnd = '\u003c\uff5ctool\u2581calls\u2581end\uff5c\u003e';
 const String _dsTcallBegin = '\u003c\uff5ctool\u2581call\u2581begin\uff5c\u003e';
 const String _dsTcallEnd = '\u003c\uff5ctool\u2581call\u2581end\uff5c\u003e';
 const String _dsTsep = '\u003c\uff5ctool\u2581sep\uff5c\u003e';
 
-final RegExp _dsToolCallRe = RegExp(
-  '${RegExp.escape(_dsTcallBegin)}function${RegExp.escape(_dsTsep)}'
-  r'([^\n\r]+?)\s*?\n(.*?)'
-  '${RegExp.escape(_dsTcallEnd)}',
-  dotAll: true,
+final RegExp _dsCallHeaderRe = RegExp(
+  '${RegExp.escape(_dsTcallBegin)}'
+  '(?:function${RegExp.escape(_dsTsep)}([^<\\n\\r]+)\\r?\\n'
+  '|(?!function${RegExp.escape(_dsTsep)})([^<\\n\\r]+)${RegExp.escape(_dsTsep)})',
 );
 
 const String _toolCallOpen = '<tool_call>';
@@ -1637,8 +1678,5 @@ final RegExp _backtickRunRe = RegExp(r'`+');
 final RegExp _tagPayloadFenceRe = RegExp(
   r'(`{3,}|~{3,})[ \t]*(?:json)?[ \t]*\r?\n',
   caseSensitive: false,
-);
-final RegExp _dsFenceArgsRe = RegExp(
-  r'```(?:json)?\s*(\{[\s\S]*?\})\s*```',
 );
 

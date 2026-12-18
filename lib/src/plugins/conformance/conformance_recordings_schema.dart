@@ -212,6 +212,10 @@ ConformanceJson serializeLlmResponse(LlmResponse response) {
       'grounding_metadata': normalizeConformanceJsonValue(
         response.groundingMetadata,
       ),
+    if (response.urlContextMetadata != null)
+      'url_context_metadata': normalizeConformanceJsonValue(
+        response.urlContextMetadata,
+      ),
     if (response.interactionId != null)
       'interaction_id': response.interactionId,
   };
@@ -239,6 +243,7 @@ LlmResponse deserializeLlmResponse(ConformanceJson json) {
     cacheMetadata: json['cache_metadata'],
     citationMetadata: json['citation_metadata'],
     groundingMetadata: json['grounding_metadata'],
+    urlContextMetadata: json['url_context_metadata'],
     interactionId: json['interaction_id'] as String?,
   );
 }

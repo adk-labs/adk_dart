@@ -106,7 +106,20 @@ class LiteLlm extends BaseLlm {
     LiteLlmGenerateHook? generateHook,
     this.apiKey,
     this.baseUrl,
-  }) : _generateHook = generateHook;
+    Map<String, String>? extraHeaders,
+    Map<String, Object?>? extraBody,
+    this.useLiteLlmProxy,
+    Map<String, String>? environment,
+  }) : _generateHook = generateHook,
+       extraHeaders = extraHeaders == null
+           ? null
+           : Map<String, String>.from(extraHeaders),
+       extraBody = extraBody == null
+           ? null
+           : Map<String, Object?>.from(extraBody),
+       _environment = environment == null
+           ? null
+           : Map<String, String>.from(environment);
 
   /// Optional explicit provider name override.
   final String customProvider;
@@ -120,6 +133,17 @@ class LiteLlm extends BaseLlm {
 
   /// Optional base URL of the completions API when using default invoker.
   final String? baseUrl;
+
+  /// Optional extra HTTP headers applied to completions requests.
+  final Map<String, String>? extraHeaders;
+
+  /// Optional extra JSON body fields merged into completions payloads.
+  final Map<String, Object?>? extraBody;
+
+  /// Optional override enabling `x-litellm-session-id` proxy header injection.
+  final bool? useLiteLlmProxy;
+
+  final Map<String, String>? _environment;
 
   /// Regex patterns supported by this adapter.
   static List<RegExp> supportedModels() {
@@ -317,6 +341,10 @@ class LiteLlm extends BaseLlm {
       request.config.thinkingConfig,
       model: effectiveModel,
     );
+    final bool convertNullable = !_usesLiteLlmGeminiSchema(
+      effectiveModel,
+      customLlmProvider: customProvider,
+    );
     final Map<String, Object?>? responseSchemaMap = _extractSchemaMap(
       request.config.responseJsonSchema ?? request.config.responseSchema,
     );
@@ -324,6 +352,7 @@ class LiteLlm extends BaseLlm {
       payload['response_format'] = _toLiteLlmResponseFormat(
         _deepCopyJsonMap(responseSchemaMap),
         effectiveModel,
+        convertNullable: convertNullable,
       );
     } else if (request.config.responseMimeType == 'application/json') {
       payload['response_format'] = const <String, Object?>{
@@ -345,13 +374,24 @@ class LiteLlm extends BaseLlm {
               maxLength: 1024,
               fenced: fencedNames.contains(declaration.name),
             );
+            Map<String, Object?>? convertedParams;
+            if (declaration.parameters.isNotEmpty) {
+              convertedParams = _deepCopyJsonMap(
+                declaration.parameters.map(
+                  (String k, dynamic v) => MapEntry<String, Object?>(k, v),
+                ),
+              );
+              lowercaseSchemaTypes(
+                convertedParams,
+                convertNullable: convertNullable,
+              );
+            }
             tools.add(<String, Object?>{
               'type': 'function',
               'function': <String, Object?>{
                 'name': declaration.name,
                 if (description.isNotEmpty) 'description': description,
-                if (declaration.parameters.isNotEmpty)
-                  'parameters': _deepCopyJsonValue(declaration.parameters),
+                'parameters': ?convertedParams,
               },
             });
           }
@@ -445,15 +485,11 @@ class LiteLlm extends BaseLlm {
       if (usage.isNotEmpty) {
         return LlmResponse(
           modelVersion: response['model'] as String?,
-          usageMetadata: <String, Object?>{
-            'prompt_token_count': usage['prompt_tokens'] ?? 0,
-            'candidates_token_count': usage['completion_tokens'] ?? 0,
-            'total_token_count': usage['total_tokens'] ?? 0,
-            if (_reasoningTokens(usage) != null)
-              'thoughts_token_count': _reasoningTokens(usage),
-            'cached_content_token_count': ?cachedTokenCount,
-            'cache_creation_input_tokens': ?cacheCreationTokenCount,
-          },
+          usageMetadata: _buildUsageMetadata(
+            usage,
+            cachedTokenCount: cachedTokenCount,
+            cacheCreationTokenCount: cacheCreationTokenCount,
+          ),
           cacheCreationTokenCount: cacheCreationTokenCount,
         );
       }
@@ -525,15 +561,11 @@ class LiteLlm extends BaseLlm {
       modelVersion: response['model'] as String?,
       content: Content(role: role, parts: parts),
       partial: isPartial ? true : null,
-      usageMetadata: <String, Object?>{
-        'prompt_token_count': usage['prompt_tokens'] ?? 0,
-        'candidates_token_count': usage['completion_tokens'] ?? 0,
-        'total_token_count': usage['total_tokens'] ?? 0,
-        if (_reasoningTokens(usage) != null)
-          'thoughts_token_count': _reasoningTokens(usage),
-        'cached_content_token_count': ?cachedTokenCount,
-        'cache_creation_input_tokens': ?cacheCreationTokenCount,
-      },
+      usageMetadata: _buildUsageMetadata(
+        usage,
+        cachedTokenCount: cachedTokenCount,
+        cacheCreationTokenCount: cacheCreationTokenCount,
+      ),
       cacheCreationTokenCount: cacheCreationTokenCount,
       customMetadata: <String, dynamic>{
         'id': response['id'],
@@ -602,6 +634,8 @@ class LiteLlm extends BaseLlm {
             payload: payload,
             stream: stream,
             httpOptions: prepared.config.httpOptions,
+            requestSessionId: prepared.sessionId,
+            effectiveModel: prepared.model ?? model,
           );
 
     final bool filterThoughts = _shouldFilterThoughts(
@@ -822,15 +856,11 @@ class LiteLlm extends BaseLlm {
       if (usage.isNotEmpty) {
         final int? cachedTokenCount = _extractCachedTokens(usage);
         final int? creationTokens = _extractCacheCreationTokens(usage);
-        usageMetadata = <String, Object?>{
-          'prompt_token_count': usage['prompt_tokens'] ?? 0,
-          'candidates_token_count': usage['completion_tokens'] ?? 0,
-          'total_token_count': usage['total_tokens'] ?? 0,
-          if (_reasoningTokens(usage) != null)
-            'thoughts_token_count': _reasoningTokens(usage),
-          'cached_content_token_count': ?cachedTokenCount,
-          'cache_creation_input_tokens': ?creationTokens,
-        };
+        usageMetadata = _buildUsageMetadata(
+          usage,
+          cachedTokenCount: cachedTokenCount,
+          cacheCreationTokenCount: creationTokens,
+        );
         cacheCreationTokenCount = creationTokens;
       }
 
@@ -1146,12 +1176,96 @@ class LiteLlm extends BaseLlm {
     }
   }
 
+  /// Builds outbound HTTP headers for completions requests, injecting
+  /// `x-litellm-session-id` for proxied models when [sessionId] is valid and
+  /// no caller correlation header/body field is already present.
+  Map<String, String> buildRequestHeaders({
+    required String effectiveModel,
+    required Map<String, Object?> payload,
+    String? sessionId,
+    HttpOptions? httpOptions,
+    Map<String, String>? baseHeaders,
+  }) {
+    final Map<String, String> headers = <String, String>{
+      ...?baseHeaders,
+      ...?extraHeaders,
+      if (httpOptions != null) ...httpOptions.headers,
+    };
+    final Map<String, Object?>? effectiveExtraBody =
+        httpOptions?.extraBody ?? extraBody;
+    _maybeSetProxySessionIdHeader(
+      headers: headers,
+      payload: payload,
+      extraBody: effectiveExtraBody,
+      effectiveModel: effectiveModel,
+      sessionId: sessionId,
+      environment: _environment ?? readSystemEnvironment(),
+    );
+    return headers;
+  }
+
+  void _maybeSetProxySessionIdHeader({
+    required Map<String, String> headers,
+    required Map<String, Object?> payload,
+    required Map<String, Object?>? extraBody,
+    required String effectiveModel,
+    required String? sessionId,
+    required Map<String, String> environment,
+  }) {
+    if (sessionId == null || sessionId.isEmpty) {
+      return;
+    }
+    if (!_isProxiedModel(effectiveModel, payload, environment)) {
+      return;
+    }
+    if (!_isValidProxyHeaderValue(sessionId)) {
+      developer.log(
+        'Skipping $_proxySessionIdHeader header: invalid header value.',
+        name: 'adk_dart.models.lite_llm',
+      );
+      return;
+    }
+    if (_hasProxyCorrelationBody(payload, extraBody) ||
+        _hasProxyCorrelationHeader(headers)) {
+      return;
+    }
+    headers[_proxySessionIdHeader] = sessionId;
+  }
+
+  bool _isProxiedModel(
+    String effectiveModel,
+    Map<String, Object?> payload,
+    Map<String, String> environment,
+  ) {
+    if (effectiveModel.trim().toLowerCase().startsWith('$_proxyProvider/')) {
+      return true;
+    }
+    if (customProvider.trim().toLowerCase() == _proxyProvider) {
+      return true;
+    }
+    final Object? payloadProvider = payload['custom_llm_provider'];
+    if (payloadProvider is String &&
+        payloadProvider.trim().toLowerCase() == _proxyProvider) {
+      return true;
+    }
+    if (useLiteLlmProxy == true) {
+      return true;
+    }
+    final Object? envRaw = environment['USE_LITELLM_PROXY'];
+    if (envRaw is String && envRaw.trim().toLowerCase() == 'true') {
+      return true;
+    }
+    return false;
+  }
+
   Stream<Map<String, Object?>> _defaultHttpCompletionsStream({
     required Map<String, Object?> payload,
     required bool stream,
     HttpOptions? httpOptions,
+    String? requestSessionId,
+    String? effectiveModel,
   }) async* {
-    final Map<String, String> env = readSystemEnvironment();
+    final Map<String, String> env = _environment ?? readSystemEnvironment();
     final String resolvedBaseUrl =
         baseUrl ??
         env['LITELLM_API_BASE'] ??
@@ -1171,16 +1285,29 @@ class LiteLlm extends BaseLlm {
         : resolvedBaseUrl;
     final Uri uri = Uri.parse('$normalizedBase/chat/completions');
 
-    final Map<String, String> headers = <String, String>{
-      'Content-Type': 'application/json',
-      if (resolvedApiKey != 'no-key') 'Authorization': 'Bearer $resolvedApiKey',
-      if (httpOptions != null) ...httpOptions.headers,
+    final Map<String, Object?> requestPayload = <String, Object?>{
+      ...payload,
+      ...?extraBody,
+      if (httpOptions?.extraBody != null) ...httpOptions!.extraBody!,
     };
+    requestPayload.remove('extra_headers');
+
+    final Map<String, String> headers = buildRequestHeaders(
+      effectiveModel: effectiveModel ?? '${payload['model'] ?? model}',
+      payload: requestPayload,
+      sessionId: requestSessionId,
+      httpOptions: httpOptions,
+      baseHeaders: <String, String>{
+        'Content-Type': 'application/json',
+        if (resolvedApiKey != 'no-key')
+          'Authorization': 'Bearer $resolvedApiKey',
+      },
+    );
 
     if (stream) {
       final http.Request httpRequest = http.Request('POST', uri)
         ..headers.addAll(headers)
-        ..body = jsonEncode(payload);
+        ..body = jsonEncode(requestPayload);
 
       final http.Client client = http.Client();
       try {
@@ -1309,5 +1436,163 @@ class _BraceDepthTracker {
     }
     return _seenOpen && _depth == 0;
   }
+}
+
+Map<String, Object?> _buildUsageMetadata(
+  Map<String, Object?> usage, {
+  int? cachedTokenCount,
+  int? cacheCreationTokenCount,
+}) {
+  final int completionTokens = _asNullableInt(usage['completion_tokens']) ?? 0;
+  final int reasoningTokens = _extractReasoningTokens(usage);
+  return <String, Object?>{
+    'prompt_token_count': usage['prompt_tokens'] ?? 0,
+    'candidates_token_count': _candidateTokenCount(
+      completionTokens: completionTokens,
+      reasoningTokens: reasoningTokens,
+    ),
+    'total_token_count': usage['total_tokens'] ?? 0,
+    if (reasoningTokens > 0) 'thoughts_token_count': reasoningTokens,
+    'cached_content_token_count': ?cachedTokenCount,
+    'cache_creation_input_tokens': ?cacheCreationTokenCount,
+  };
+}
+
+const String _proxySessionIdHeader = 'x-litellm-session-id';
+const int _maxProxySessionIdHeaderLen = 512;
+const Set<String> _proxyCorrelationHeaders = <String>{
+  'x-litellm-session-id',
+  'x-litellm-trace-id',
+  'x-session-id',
+  'traceparent',
+};
+const Set<String> _proxyCorrelationBodyKeys = <String>{
+  'litellm_session_id',
+  'litellm_trace_id',
+};
+const Set<String> _proxyCorrelationMetadataKeys = <String>{
+  'session_id',
+  'trace_id',
+};
+
+bool _isValidProxyHeaderValue(String value) {
+  if (value.isEmpty || value.length > _maxProxySessionIdHeaderLen) {
+    return false;
+  }
+  if (value.trim() != value) {
+    return false;
+  }
+  for (int i = 0; i < value.length; i += 1) {
+    final int code = value.codeUnitAt(i);
+    if (code < 0x20 || code > 0x7E) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _isTruthyCorrelationValue(Object? value) {
+  if (value == null || value == false) {
+    return false;
+  }
+  if (value is String) {
+    return value.isNotEmpty;
+  }
+  if (value is num) {
+    return value != 0;
+  }
+  if (value is Iterable) {
+    return value.isNotEmpty;
+  }
+  if (value is Map) {
+    return value.isNotEmpty;
+  }
+  return true;
+}
+
+bool _hasProxyCorrelationBodyInMap(Map<Object?, Object?>? container) {
+  if (container == null || container.isEmpty) {
+    return false;
+  }
+  for (final String key in _proxyCorrelationBodyKeys) {
+    if (_isTruthyCorrelationValue(container[key])) {
+      return true;
+    }
+  }
+  for (final String metaKey in const <String>['metadata', 'litellm_metadata']) {
+    final Object? meta = container[metaKey];
+    if (meta is Map) {
+      for (final String subKey in _proxyCorrelationMetadataKeys) {
+        if (_isTruthyCorrelationValue(meta[subKey])) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+bool _hasProxyCorrelationBody(
+  Map<String, Object?> payload,
+  Map<String, Object?>? extraBody,
+) {
+  if (_hasProxyCorrelationBodyInMap(payload) ||
+      _hasProxyCorrelationBodyInMap(extraBody)) {
+    return true;
+  }
+  final Object? nestedExtraBody = payload['extra_body'];
+  if (nestedExtraBody is Map && _hasProxyCorrelationBodyInMap(nestedExtraBody)) {
+    return true;
+  }
+  return false;
+}
+
+bool _baggageHasSessionId(String value) {
+  for (final String rawMember in value.split(',')) {
+    final String member = rawMember.trim();
+    if (member.isEmpty) {
+      continue;
+    }
+    final int eq = member.indexOf('=');
+    if (eq <= 0) {
+      continue;
+    }
+    final String key = member.substring(0, eq).trim();
+    if (key != 'session.id') {
+      continue;
+    }
+    final String rest = member.substring(eq + 1);
+    final int semi = rest.indexOf(';');
+    final String val = (semi >= 0 ? rest.substring(0, semi) : rest).trim();
+    if (val.isNotEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _hasProxyCorrelationHeader(Map<String, String> headers) {
+  for (final MapEntry<String, String> entry in headers.entries) {
+    final String lowerKey = entry.key.toLowerCase();
+    final String val = entry.value;
+    if (_proxyCorrelationHeaders.contains(lowerKey)) {
+      if (val.isNotEmpty) {
+        return true;
+      }
+      continue;
+    }
+    if (lowerKey.startsWith('x-') &&
+        lowerKey.endsWith('-session-id') &&
+        lowerKey.length > 'x--session-id'.length) {
+      if (val.isNotEmpty) {
+        return true;
+      }
+      continue;
+    }
+    if (lowerKey == 'baggage' && _baggageHasSessionId(val)) {
+      return true;
+    }
+  }
+  return false;
 }
 

@@ -104,36 +104,133 @@ Map<String, Object?>? _buildToolCallFromJsonDict(
   }
 }
 
-String? _extractJsonFromDeepseekArgs(String argsText) {
-  if (argsText.isEmpty) {
-    return null;
-  }
-  final RegExpMatch? fenceMatch = _dsFenceArgsRe.firstMatch(argsText);
-  if (fenceMatch != null) {
-    final String candidate = (fenceMatch.group(1) ?? '').trim();
-    if (!_hugeIntLiteralPattern.hasMatch(candidate)) {
-      try {
-        jsonDecode(candidate);
-        return candidate;
-      } on StackOverflowError {
-        // Fall through.
-      } catch (_) {}
+int _dsNextBoundary(String text, int pos) {
+  int next = text.length;
+  for (final String marker in const <String>[
+    _dsTcallBegin,
+    _dsTcallsBegin,
+    _dsTcallsEnd,
+  ]) {
+    final int idx = text.indexOf(marker, pos);
+    if (idx != -1 && idx < next) {
+      next = idx;
     }
   }
-  final int openBrace = argsText.indexOf('{');
-  if (openBrace == -1) {
+  return next;
+}
+
+(Object?, int)? _dsRawJsonObjectDecode(String block, int start) {
+  if (start >= block.length || block[start] != '{') {
     return null;
   }
-  final (Object? decoded, int _)? raw = _rawJsonDecode(argsText, openBrace);
-  if (raw == null) {
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  int end = -1;
+  for (int i = start; i < block.length; i++) {
+    final String ch = block[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (block.startsWith(_dsTokenPrefix, i)) {
+      return null;
+    }
+    if (ch == '"') {
+      inString = true;
+    } else if (ch == '{') {
+      depth += 1;
+    } else if (ch == '}') {
+      depth -= 1;
+      if (depth == 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  if (end == -1) {
+    return null;
+  }
+  final String candidate = block.substring(start, end);
+  if (_hugeIntLiteralPattern.hasMatch(candidate)) {
     return null;
   }
   try {
-    return jsonEncode(raw.$1);
+    return (jsonDecode(candidate), end);
   } on StackOverflowError {
     return null;
   } catch (_) {
     return null;
+  }
+}
+
+(String?, int)? _dsCallArgs(String block, int pos) {
+  final int limit = _dsNextBoundary(block, pos);
+  final int searchStart = pos;
+  final int firstEnd = block.indexOf(_dsTcallEnd, searchStart);
+  final int braceLimit = (firstEnd == -1 || limit < firstEnd)
+      ? limit
+      : firstEnd;
+  final int openBrace = block.indexOf('{', searchStart);
+  if (openBrace == -1 || openBrace >= braceLimit) {
+    return null;
+  }
+  final (Object? decoded, int end)? raw = _dsRawJsonObjectDecode(
+    block,
+    openBrace,
+  );
+  if (raw == null || raw.$1 is! Map) {
+    return null;
+  }
+  final int close = block.indexOf(_dsTcallEnd, raw.$2);
+  if (close == -1 || close >= _dsNextBoundary(block, raw.$2)) {
+    return (null, raw.$2);
+  }
+  try {
+    return (jsonEncode(raw.$1), close + _dsTcallEnd.length);
+  } on StackOverflowError {
+    return (null, raw.$2);
+  } catch (_) {
+    return (null, raw.$2);
+  }
+}
+
+int? _dsWrappedBlockEnd(String text, int start) {
+  int pos = start + _dsTcallsBegin.length;
+  while (true) {
+    final int endIdx = text.indexOf(_dsTcallsEnd, pos);
+    if (endIdx == -1) {
+      return null;
+    }
+    final int nextBegin = text.indexOf(_dsTcallsBegin, pos);
+    if (nextBegin != -1 && nextBegin < endIdx) {
+      final RegExpMatch? header = _searchRe(_dsCallHeaderRe, text, pos, endIdx);
+      if (header == null || header.start >= nextBegin) {
+        return null;
+      }
+      final (String?, int)? call = _dsCallArgs(text, header.end);
+      if (call == null) {
+        return null;
+      }
+      pos = call.$2;
+      continue;
+    }
+    final RegExpMatch? header = _searchRe(_dsCallHeaderRe, text, pos, endIdx);
+    if (header == null) {
+      return endIdx + _dsTcallsEnd.length;
+    }
+    final (String?, int)? call = _dsCallArgs(text, header.end);
+    if (call == null) {
+      pos = header.end;
+      continue;
+    }
+    pos = call.$2;
   }
 }
 
@@ -170,34 +267,54 @@ String? _extractJsonFromDeepseekArgs(String argsText) {
     if (beginIdx > cursor) {
       remainderParts.add(textBlock.substring(cursor, beginIdx));
     }
-    String block;
+    final String block;
     if (inWrappedBlock) {
-      final int endIdx = textBlock.indexOf(
-        _dsTcallsEnd,
+      final int? endIdx = _dsWrappedBlockEnd(textBlock, beginIdx);
+      if (endIdx == null) {
+        remainderParts.add(_dsTcallsBegin);
+        cursor = beginIdx + _dsTcallsBegin.length;
+        continue;
+      }
+      block = textBlock.substring(
         beginIdx + _dsTcallsBegin.length,
+        endIdx - _dsTcallsEnd.length,
       );
-      if (endIdx == -1) {
-        remainderParts.add(textBlock.substring(beginIdx));
-        break;
-      }
-      block = textBlock.substring(beginIdx + _dsTcallsBegin.length, endIdx);
-      cursor = endIdx + _dsTcallsEnd.length;
+      cursor = endIdx;
     } else {
-      final int endIdx = textBlock.indexOf(
-        _dsTcallEnd,
-        beginIdx + _dsTcallBegin.length,
+      final Match? header = _dsCallHeaderRe.matchAsPrefix(
+        textBlock,
+        beginIdx,
       );
-      if (endIdx == -1) {
-        remainderParts.add(textBlock.substring(beginIdx));
+      final (String?, int)? call = header == null
+          ? null
+          : _dsCallArgs(textBlock, header.end);
+      if (call == null || call.$1 == null) {
+        final int nextBegin = _dsNextBoundary(
+          textBlock,
+          beginIdx + _dsTcallBegin.length,
+        );
+        remainderParts.add(textBlock.substring(beginIdx, nextBegin));
+        cursor = nextBegin;
+        continue;
+      }
+      block = textBlock.substring(beginIdx, call.$2);
+      cursor = call.$2;
+    }
+    int pos = 0;
+    while (true) {
+      final RegExpMatch? header = _searchRe(_dsCallHeaderRe, block, pos);
+      if (header == null) {
         break;
       }
-      block = textBlock.substring(beginIdx, endIdx + _dsTcallEnd.length);
-      cursor = endIdx + _dsTcallEnd.length;
-    }
-    for (final RegExpMatch match in _dsToolCallRe.allMatches(block)) {
-      final String funcName = (match.group(1) ?? '').trim();
-      final String argsRaw = (match.group(2) ?? '').trim();
-      final String? argsJson = _extractJsonFromDeepseekArgs(argsRaw);
+      final String funcName =
+          (header.group(1) ?? header.group(2) ?? '').trim();
+      final (String?, int)? call = _dsCallArgs(block, header.end);
+      if (call == null) {
+        pos = header.end;
+        continue;
+      }
+      pos = call.$2;
+      final String? argsJson = call.$1;
       if (funcName.isEmpty || argsJson == null) {
         continue;
       }
@@ -314,21 +431,18 @@ int? _callBlockEnd(String text, int start, String token) {
     );
     return tag?.$2;
   }
-  final String endToken = _callBlockEnds[token]!;
-  final int end = text.indexOf(endToken, start + token.length);
-  if (end == -1) {
+  if (token == _dsTcallBegin) {
+    final Match? header = _dsCallHeaderRe.matchAsPrefix(text, start);
+    if (header == null) {
+      return null;
+    }
+    final (String?, int)? call = _dsCallArgs(text, header.end);
+    return (call != null && call.$1 != null) ? call.$2 : null;
+  }
+  final int? blockEnd = _dsWrappedBlockEnd(text, start);
+  if (blockEnd == null) {
     return null;
   }
-  final int inner = start + token.length;
-  final int nextSame = text.indexOf(token, inner);
-  if (nextSame != -1 && nextSame < end) {
-    return null;
-  }
-  final int nextOuter = text.indexOf(_dsTcallsBegin, inner);
-  if (nextOuter != -1 && nextOuter < end) {
-    return null;
-  }
-  final int blockEnd = end + endToken.length;
   final (List<Map<String, Object?>> dsCalls, String? dsRemainder) =
       _parseDeepseekToolCallsFromText(text.substring(start, blockEnd));
   return dsCalls.isNotEmpty && dsRemainder == null ? blockEnd : null;
@@ -966,6 +1080,17 @@ class _StreamTextTracker {
     if (found == null) {
       if (token == _toolCallOpen && start == runPos) {
         pos = runPos = _skipWhitespace(textBlock, match.end);
+      } else if (token == _dsTcallBegin) {
+        final Match? header = _dsCallHeaderRe.matchAsPrefix(
+          textBlock,
+          start,
+        );
+        if (header != null) {
+          final (String?, int)? call = _dsCallArgs(textBlock, header.end);
+          pos = call != null ? call.$2 : header.end;
+        } else {
+          pos = match.end;
+        }
       } else {
         pos = match.end;
       }

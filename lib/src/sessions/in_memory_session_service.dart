@@ -446,6 +446,7 @@ bool _eventsEqual(Event a, Event b) {
       _dynamicEquals(a.cacheMetadata, b.cacheMetadata) &&
       _dynamicEquals(a.citationMetadata, b.citationMetadata) &&
       _dynamicEquals(a.groundingMetadata, b.groundingMetadata) &&
+      _dynamicEquals(a.urlContextMetadata, b.urlContextMetadata) &&
       _dynamicEquals(
         a.liveSessionResumptionUpdate,
         b.liveSessionResumptionUpdate,

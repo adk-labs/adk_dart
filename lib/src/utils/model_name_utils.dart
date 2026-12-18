@@ -82,10 +82,33 @@ int? geminiMajorVersion(String? modelString) {
   return int.tryParse(versionToken.split('.').first);
 }
 
+final RegExp _preGemini3UnnumberedName = RegExp(
+  r'^gemini-(?:(?:pro|ultra)(?:-vision)?|exp-\d+|live-2\.5-.+|robotics-er-1\.5-.+)$',
+);
+final RegExp _geminiAlphaSuffix = RegExp(r'^gemini-[a-z]');
+
+/// Whether [modelString] is a Gemini model of at least [major] version.
+///
+/// Unnumbered Gemini model names (such as `gemini-flash-latest`) are treated
+/// as current models newer than every numbered major version, except legacy
+/// pre-Gemini-3 names (`gemini-pro`, `gemini-ultra`, `gemini-exp-*`,
+/// `gemini-live-2.5-*`, `gemini-robotics-er-1.5-*`).
+bool isGeminiMajorOrNewer(String? modelString, int major) {
+  if (modelString == null || modelString.isEmpty) {
+    return false;
+  }
+  final String modelName = extractModelName(modelString);
+  final int? parsedMajor = geminiMajorVersion(modelName);
+  if (parsedMajor != null) {
+    return parsedMajor >= major;
+  }
+  return _geminiAlphaSuffix.hasMatch(modelName) &&
+      !_preGemini3UnnumberedName.hasMatch(modelName);
+}
+
 /// Whether [modelString] names a Gemini 3.0 or later model.
 bool isGemini3OrNewer(String? modelString) {
-  final int? major = geminiMajorVersion(modelString);
-  return major != null && major >= 3;
+  return isGeminiMajorOrNewer(modelString, 3);
 }
 
 /// Whether [modelString] is a Gemini Live Translate model of any version.
@@ -122,8 +145,8 @@ bool isGemini3XLive(String? modelString) => isGemini3OrNewerLive(modelString);
 
 /// Whether [modelString] is a Gemini 4.0 or later Live model (excluding Live Translate).
 bool isGemini4OrNewerLive(String? modelString) {
-  final int? major = geminiMajorVersion(modelString);
-  return major != null && major >= 4 && isGemini3OrNewerLive(modelString);
+  return isGeminiMajorOrNewer(modelString, 4) &&
+      isGemini3OrNewerLive(modelString);
 }
 
 /// Replaces the default thinking budget with [thinkingLevel] on Gemini 4+.
@@ -137,8 +160,7 @@ GenerateContentConfig withGemini4ThinkingLevel(
   required Map<String, Object?> defaultThinkingConfig,
   required String thinkingLevel,
 }) {
-  final int? major = geminiMajorVersion(model);
-  if (major == null || major < 4) {
+  if (!isGeminiMajorOrNewer(model, 4)) {
     return config;
   }
   if (!_thinkingConfigsEqual(config.thinkingConfig, defaultThinkingConfig)) {

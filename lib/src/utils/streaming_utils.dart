@@ -19,6 +19,7 @@ class StreamingResponseAggregator {
   Object? _usageMetadata;
   Object? _citationMetadata;
   Object? _groundingMetadata;
+  Object? _urlContextMetadata;
   double? _avgLogprobs;
   Object? _logprobsResult;
   Object? _cacheMetadata;
@@ -414,6 +415,7 @@ class StreamingResponseAggregator {
       usageMetadata: response.usageMetadata,
       citationMetadata: response.citationMetadata,
       groundingMetadata: response.groundingMetadata,
+      urlContextMetadata: _urlContextMetadata,
       avgLogprobs: response.avgLogprobs,
       logprobsResult: response.logprobsResult,
       cacheMetadata: response.cacheMetadata,
@@ -462,6 +464,9 @@ class StreamingResponseAggregator {
     }
     if (response.groundingMetadata != null) {
       _groundingMetadata = response.groundingMetadata;
+    }
+    if (response.urlContextMetadata != null) {
+      _urlContextMetadata = response.urlContextMetadata;
     }
     if (response.avgLogprobs != null) {
       _avgLogprobs = response.avgLogprobs;
@@ -649,6 +654,7 @@ class StreamingResponseAggregator {
       content: content,
       citationMetadata: _citationMetadata,
       groundingMetadata: _groundingMetadata,
+      urlContextMetadata: _urlContextMetadata,
       avgLogprobs: _avgLogprobs,
       logprobsResult: _logprobsResult,
       cacheMetadata: _cacheMetadata,

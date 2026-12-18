@@ -308,7 +308,7 @@ Map<String, dynamic> toOpenAiSchema(
   bool strict = false,
 }) {
   final Map<String, dynamic> copy = _deepCopySchemaMap(schema);
-  _lowercaseSchemaTypes(copy);
+  schema_utils.lowercaseSchemaTypes(copy);
   if (strict) {
     enforceStrictOpenAiSchema(copy);
   }
@@ -2584,28 +2584,6 @@ Object? _deepCopySchemaValue(Object? value) {
     return value.map(_deepCopySchemaValue).toList();
   }
   return value;
-}
-
-void _lowercaseSchemaTypes(Map<String, dynamic> schema) {
-  final Object? typeVal = schema['type'];
-  if (typeVal is String) {
-    schema['type'] = typeVal.toLowerCase();
-  } else if (typeVal is List) {
-    schema['type'] = typeVal
-        .map((Object? e) => e is String ? e.toLowerCase() : e)
-        .toList();
-  }
-  for (final Object? value in schema.values) {
-    if (value is Map<String, dynamic>) {
-      _lowercaseSchemaTypes(value);
-    } else if (value is List) {
-      for (final Object? item in value) {
-        if (item is Map<String, dynamic>) {
-          _lowercaseSchemaTypes(item);
-        }
-      }
-    }
-  }
 }
 
 Uri _resolveEndpointUri(String baseUrl, String suffix) {

@@ -402,14 +402,7 @@ class SemanticArgMatcher extends BaseArgMatcher {
 
   static const int _thinkingBudget = 512;
 
-  static Map<String, Object?> _defaultThinkingConfig(String? modelName) {
-    final int? major = geminiMajorVersion(modelName);
-    if (major != null && major >= 4) {
-      return <String, Object?>{
-        'include_thoughts': false,
-        'thinking_level': 'LOW',
-      };
-    }
+  static Map<String, Object?> _defaultThinkingConfig() {
     return <String, Object?>{
       'include_thoughts': false,
       'thinking_budget': _thinkingBudget,
@@ -429,17 +422,15 @@ class SemanticArgMatcher extends BaseArgMatcher {
         generateContentConfig?.copyWith() ??
         GenerateContentConfig(
           temperature: 0.0,
-          thinkingConfig: _defaultThinkingConfig(modelName),
+          thinkingConfig: _defaultThinkingConfig(),
         );
-    if (generateContentConfig != null) {
-      final GenerateContentConfig adjusted = withGemini4ThinkingLevel(
-        config,
-        model: modelName,
-        defaultThinkingConfig: _defaultThinkingConfig(null),
-        thinkingLevel: 'LOW',
-      );
-      config.thinkingConfig = adjusted.thinkingConfig;
-    }
+    final GenerateContentConfig adjusted = withGemini4ThinkingLevel(
+      config,
+      model: modelName,
+      defaultThinkingConfig: _defaultThinkingConfig(),
+      thinkingLevel: 'LOW',
+    );
+    config.thinkingConfig = adjusted.thinkingConfig;
     config.systemInstruction = _systemInstruction;
     config.responseMimeType = 'application/json';
     config.responseSchema = _semanticMatchResponseSchema;

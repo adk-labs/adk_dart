@@ -61,6 +61,7 @@ class Event extends LlmResponse {
     super.cacheMetadata,
     super.citationMetadata,
     super.groundingMetadata,
+    super.urlContextMetadata,
     super.interactionId,
     super.environmentId,
     super.liveSessionId,
@@ -379,6 +380,7 @@ class Event extends LlmResponse {
     Object? cacheMetadata = _sentinel,
     Object? citationMetadata = _sentinel,
     Object? groundingMetadata = _sentinel,
+    Object? urlContextMetadata = _sentinel,
     Object? interactionId = _sentinel,
     Object? environmentId = _sentinel,
     Object? liveSessionId = _sentinel,
@@ -472,6 +474,9 @@ class Event extends LlmResponse {
       groundingMetadata: identical(groundingMetadata, _sentinel)
           ? this.groundingMetadata
           : groundingMetadata,
+      urlContextMetadata: identical(urlContextMetadata, _sentinel)
+          ? this.urlContextMetadata
+          : urlContextMetadata,
       interactionId: identical(interactionId, _sentinel)
           ? this.interactionId
           : interactionId as String?,

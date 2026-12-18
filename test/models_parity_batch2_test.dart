@@ -1448,8 +1448,8 @@ void main() {
         ],
         'usage': <String, Object?>{
           'prompt_tokens': 1,
-          'completion_tokens': 2,
-          'total_tokens': 3,
+          'completion_tokens': 7,
+          'total_tokens': 8,
           'completion_tokens_details': <String, Object?>{'reasoning_tokens': 5},
         },
       });
@@ -1457,6 +1457,7 @@ void main() {
       expect(parsed.usageMetadata, isA<Map<String, Object?>>());
       final Map<String, Object?> usage =
           parsed.usageMetadata! as Map<String, Object?>;
+      expect(usage['candidates_token_count'], 2);
       expect(usage['thoughts_token_count'], 5);
     });
 

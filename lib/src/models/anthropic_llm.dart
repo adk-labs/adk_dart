@@ -172,6 +172,18 @@ String? _guessMimeTypeFromPath(String path) {
   }
 }
 
+String _baseMediaType(String mimeType) {
+  return mimeType.split(';').first.trim().toLowerCase();
+}
+
+String _normalizeImageMediaType(String mimeType) {
+  final String normalized = _baseMediaType(mimeType);
+  if (!_supportedImageMimeTypes.contains(normalized)) {
+    throw ArgumentError('Unsupported Anthropic image MIME type: $mimeType');
+  }
+  return normalized;
+}
+
 String _resolveFileDataMimeType(
   String? partMimeType,
   String? blobContentType,
@@ -179,8 +191,7 @@ String _resolveFileDataMimeType(
 ) {
   for (final String? candidate in <String?>[partMimeType, blobContentType]) {
     if (candidate != null && candidate.trim().isNotEmpty) {
-      final String normalized =
-          candidate.split(';').first.trim().toLowerCase();
+      final String normalized = _baseMediaType(candidate);
       if (normalized.isNotEmpty) {
         return normalized;
       }
@@ -206,8 +217,7 @@ String _resolveFileDataMimeType(
     throw ArgumentError('FileData.file_uri is required.');
   }
   final (String bucketName, String blobName) = _parseGcsUri(fileUri);
-  final String normalizedPartMime =
-      (fileData.mimeType ?? '').split(';').first.trim().toLowerCase();
+  final String normalizedPartMime = _baseMediaType(fileData.mimeType ?? '');
   final String cacheKey = '$fileUri|$normalizedPartMime';
   if (downloads != null && downloads.containsKey(cacheKey)) {
     return downloads[cacheKey]!;
@@ -1077,7 +1087,8 @@ class AnthropicLlm extends BaseLlm {
   /// Whether [part] represents an image payload.
   static bool isImagePart(Part part) {
     final InlineData? inlineData = part.inlineData;
-    return inlineData != null && inlineData.mimeType.startsWith('image');
+    return inlineData != null &&
+        _baseMediaType(inlineData.mimeType).startsWith('image/');
   }
 
   /// Whether [part] represents a PDF payload.
@@ -1086,8 +1097,7 @@ class AnthropicLlm extends BaseLlm {
     if (inlineData == null) {
       return false;
     }
-    return inlineData.mimeType.split(';').first.trim().toLowerCase() ==
-        'application/pdf';
+    return _baseMediaType(inlineData.mimeType) == _pdfMimeType;
   }
 
   /// Converts a [Part] into an Anthropic content block.
@@ -1160,11 +1170,22 @@ class AnthropicLlm extends BaseLlm {
     final List<Map<String, Object?>> partBlocks = <Map<String, Object?>>[];
     for (final Part funcRespPart in responseParts) {
       if (isImagePart(funcRespPart)) {
+        final String mediaType = _baseMediaType(
+          funcRespPart.inlineData!.mimeType,
+        );
+        if (!_supportedImageMimeTypes.contains(mediaType)) {
+          developer.log(
+            'Skipping unsupported Anthropic image MIME type in tool result: '
+            '${funcRespPart.inlineData!.mimeType}',
+            name: 'adk_dart.models.anthropic_llm',
+          );
+          continue;
+        }
         partBlocks.add(<String, Object?>{
           'type': 'image',
           'source': <String, Object?>{
             'type': 'base64',
-            'media_type': funcRespPart.inlineData!.mimeType,
+            'media_type': mediaType,
             'data': base64Encode(funcRespPart.inlineData!.data),
           },
         });
@@ -1173,7 +1194,7 @@ class AnthropicLlm extends BaseLlm {
           'type': 'document',
           'source': <String, Object?>{
             'type': 'base64',
-            'media_type': funcRespPart.inlineData!.mimeType,
+            'media_type': _pdfMimeType,
             'data': base64Encode(funcRespPart.inlineData!.data),
           },
         });
@@ -1280,7 +1301,7 @@ class AnthropicLlm extends BaseLlm {
         'type': 'image',
         'source': <String, Object?>{
           'type': 'base64',
-          'media_type': part.inlineData!.mimeType,
+          'media_type': _normalizeImageMediaType(part.inlineData!.mimeType),
           'data': base64Encode(part.inlineData!.data),
         },
       };
@@ -1290,7 +1311,7 @@ class AnthropicLlm extends BaseLlm {
         'type': 'document',
         'source': <String, Object?>{
           'type': 'base64',
-          'media_type': part.inlineData!.mimeType,
+          'media_type': _pdfMimeType,
           'data': base64Encode(part.inlineData!.data),
         },
       };
