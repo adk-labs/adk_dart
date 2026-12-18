@@ -17,6 +17,11 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.18 (`adk-python` `v2.17.1` Parity Sync, `c5571403a..a6a10be53`)**:
+  - **Models, Schemas & Streaming**: Classified unversioned Gemini aliases as current models (`isGeminiMajorOrNewer`), normalized Anthropic inline media MIME types, injected `x-litellm-session-id` for proxied LiteLLM calls, propagated `urlContextMetadata` across `LlmResponse`/`Event`/persistence, clamped LiteLLM reasoning tokens, preserved nullable JSON schemas (`lowercaseSchemaTypes`), renumbered duplicate FC IDs, and added DeepSeek-V3.1 inline tool call parsing.
+  - **Agents, Flows, Runners & Workflow**: Answered failed `TaskAgentTool` delegations with error payloads, validated `temp:_adk_grounding_metadata` after parallel tool calls, filtered tool sub-branch events from compaction summaries, defaulted `rerunOnResume` for transferred `RemoteA2aAgent`, triggered `onRunErrorCallback` for setup failures, superseded parent state deltas on child writes, and emitted events for action-only agent callbacks.
+  - **Sessions & Artifacts**: Rejected hierarchical name collisions & pruned empty dirs in `FsspecArtifactService`, rejected Windows trailing dots/spaces & reserved device names in `FileArtifactService`, and batched `NetworkDatabaseSessionService.appendEvents` in one transaction.
+  - **Tools, MCP, Auth, Plugins & CLI**: Added `SessionContext.runGuarded` crash guards, `LoadMcpResourceTool.checkRequireConfirmation`, shared camelCase & HITL credential redaction, non-interactive OAuth2 `client_credentials` exchange in `ToolAuthHandler`, `computeProjectId` enforcement in `askDataInsights`, and `--api_key` `env_vars` preservation in `adk deploy agent_engine`.
 - **2026.12.17 (`adk-python` `v2.17.0` Parity Sync, `2459a46e3..c5571403a`)**:
   - **Models, Examples & Workflow**: Added `ToolDeclaration.fileSearch` and `LlmToolConfig.includeServerSideToolInvocations` (`4be4c461b`), `GeminiDecisionsClassifier.defaultModel = 'gemini-decision-2'` across Gemini API & Vertex AI (`8e6fea923`), `example_util.dart` string escaping (`24a2fcc4b`), `debug_output.dart` language formatting (`4ce0e9bb6`), and `workflow_execution_helpers.dart` resume `result` preservation (`3510ebf45`).
   - **Sessions, Memory & Artifacts**: Added `FeatureName.inMemorySessionServiceEventIdIndex` (`e8c8a136a`), preserved turns outside truncated sessions in `InMemoryMemoryService` (`6574a4fe3`), and added Windows filename validation in `FileArtifactService.saveArtifact` (`038cbc26f`).
@@ -72,7 +77,7 @@ developer ergonomics.
 
 ADK Dart is intended to behave like `adk-python` while using Dart-native
 types, async streams, package structure, and platform constraints. The current
-release baseline tracks `adk-python` `2.17.0`.
+release baseline tracks `adk-python` `2.17.1`.
 
 Status legend:
 
@@ -82,7 +87,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.17`; exported ADK baseline is `2.17.0`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.18`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -274,9 +279,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.17
+  adk_dart: ^2026.12.18
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.17
+  # adk: ^2026.12.18
 ```
 
 If you prefer a shorter import path, use the facade package:

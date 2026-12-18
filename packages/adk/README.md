@@ -13,10 +13,11 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.18 Sync**: Aligned with `adk_dart ^2026.12.18` and `adk_mcp ^2026.12.18` (`adk-python` `v2.17.1` / `c5571403a..a6a10be53`, `adk-web` `v1.0.8` / `4b7d115`); includes `--api_key` `env_vars` preservation in `adk deploy agent_engine`, `urlContextMetadata`, DeepSeek-V3.1 inline tool calls, `DatabaseSessionService` batched `appendEvents`, and OAuth2 `client_credentials` non-interactive auth.
 - **2026.12.17 Sync**: Aligned with `adk_dart ^2026.12.17` and `adk_mcp ^2026.12.17` (`adk-python` `v2.17.0` / `2459a46e3..c5571403a`, `adk-web` `v1.0.8` / `4b7d115`); includes `fileSearch` / `includeServerSideToolInvocations`, `AuthHandler.getAuthResponseAsync` locking, strict `BaseTool.fromConfig`, and hardened MCP session cancellation/race guards.
 - **2026.12.16 Sync**: Aligned with `adk_dart ^2026.12.16` and `adk_mcp ^2026.12.16` (`adk-python` `v2.16.1` / `80e48f7ce..2459a46e3`, `adk-web` `v1.0.8` / `4b7d11542`); includes A2A `-32602` invalid params handling and judge `rationale` formatting in `prettyPrintEvalResult`.
 - **2026.12.12 Sync**: Aligned with `adk_dart ^2026.12.12` and `adk_mcp ^2026.12.12` (`adk-python` `v2.16.1` / `4fcf00dab..5b3096eb3`, `adk-web` `v1.0.8` / `4b7d11542`); includes optional `ADK_API_TOKEN` Bearer authentication middleware and Agent Engine `--otel_to_cloud` `env_vars` preservation.
-- **100% `adk-python` `2.17.0` & `adk-web` CLI Parity**: Full support for `adk create` (`--type CODE|CONFIG|BASIC|WORKFLOW`), `adk run [query]` (`--jsonl`, `--timeout`, `--in_memory`, `--resume`, `--replay`), `adk web` / `adk api_server` (Eventarc/PubSub/Webhook triggers, OIDC validation, Enterprise/Express mode, `/dev/apps` routes, HTTP 500 unconfigured eval manager guard, UTF-8 `data:` URL decoding), `adk deploy` (`cloud_run`, `docker`, `agent_engine`, `gke`), `adk eval` (`pass@k` and `pass^k` multi-run criteria), `adk eval_set` (`create`, `add_eval_case`, `generate_eval_cases`), `adk optimize`, `adk generate_agent_card`, `adk migrate session --allow-unsafe-unpickling`, and `adk test --rebuild`.
+- **100% `adk-python` `2.17.1` & `adk-web` CLI Parity**: Full support for `adk create` (`--type CODE|CONFIG|BASIC|WORKFLOW`), `adk run [query]` (`--jsonl`, `--timeout`, `--in_memory`, `--resume`, `--replay`), `adk web` / `adk api_server` (Eventarc/PubSub/Webhook triggers, OIDC validation, Enterprise/Express mode, `/dev/apps` routes, HTTP 500 unconfigured eval manager guard, UTF-8 `data:` URL decoding), `adk deploy` (`cloud_run`, `docker`, `agent_engine`, `gke`), `adk eval` (`pass@k` and `pass^k` multi-run criteria), `adk eval_set` (`create`, `add_eval_case`, `generate_eval_cases`), `adk optimize`, `adk generate_agent_card`, `adk migrate session --allow-unsafe-unpickling`, and `adk test --rebuild`.
 - **Modularized CLI & Dev Web Server Architecture**: Split CLI command dispatchers and Dev Web Server routes into focused `part` / `part of` modules (`cli_run_and_web.dart`, `cli_eval_and_optimize.dart`, `cli_conformance_and_migrate.dart`, `web_server_session_and_run_routes.dart`, `web_server_eval_and_a2a_routes.dart`, `web_server_assets_and_helpers.dart`).
 - **ADK 2.0 Workflows, CascadeLive & Managed Agent**: Exposes upstream ADK 2.0 Workflows, `CascadeLive` + `ElevenLabs` speech pipelines, and GCP Managed Agent APIs.
 - **Unified CLI Toolchain**: Ships the `adk` executable entrypoint for global activation (`dart pub global activate adk`) and local package workflows.
@@ -111,7 +112,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.17
+  adk: ^2026.12.18
 ```
 
 For local repository development:

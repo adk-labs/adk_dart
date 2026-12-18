@@ -2,7 +2,7 @@
 library;
 
 /// Semantic version string for this package release.
-const String adkVersion = '2.17.0';
+const String adkVersion = '2.17.1';
 
 /// The current release version of the `adk_dart` package.
-const String adkPackageVersion = '2026.12.17';
+const String adkPackageVersion = '2026.12.18';

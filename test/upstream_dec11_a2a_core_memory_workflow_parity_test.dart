@@ -22,8 +22,8 @@ InvocationContext _buildContext({required BaseAgent agent}) {
 
 void main() {
   group('Dec 11 Unit 1 parity (A2A, Core, Memory, Workflow)', () {
-    test('adkVersion is updated to 2.17.0', () {
-      expect(adkVersion, '2.17.0');
+    test('adkVersion is updated to 2.17.1', () {
+      expect(adkVersion, '2.17.1');
     });
 
     test('a2aClientErrorCode remapping and metadata stripping', () {

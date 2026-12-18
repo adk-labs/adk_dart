@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.18
+
+- Synced with `adk_dart: ^2026.12.18` and `adk_mcp: ^2026.12.18` (`adk-python` `c5571403a..a6a10be53` / `v2.17.1`; `adk-web` `v1.0.8` / `4b7d115`).
+- Preserved agent platform config `env_vars` and rejected non-object `env_vars` when `--api_key` or `--otel_to_cloud` is set in `adk deploy agent_engine`.
+
 ## 2026.12.17
 
 - Synced with `adk_dart: ^2026.12.17` and `adk_mcp: ^2026.12.17` (`adk-python` `2459a46e3..c5571403a` / `v2.17.0`; `adk-web` `v1.0.8` / `4b7d115`).

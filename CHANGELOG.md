@@ -1,3 +1,23 @@
+## 2026.12.18
+
+- **Upstream sync baseline (2026-12-18)**:
+  - Ported upstream `adk-python` commits `c5571403a..a6a10be53` (33 commits including `v2.17.1` release; bumped `adkVersion` to `'2.17.1'`); `adk-web` remains at `v1.0.8` (`4b7d115`, no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.18` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.18`.
+- **Models, Schemas & Streaming (`2bc971c15`, `69a9db474`, `5c900bb8b`, `e263c3741`, `4959b1851`, `f6e44cbfa`, `b1f08e605`, `a6a10be53`)**:
+  - Treated unversioned Gemini aliases (e.g. `gemini-flash-latest`) as current models via `isGeminiMajorOrNewer` while keeping legacy pre-Gemini-3 exclusions; normalized Anthropic inline image/PDF MIME types and dropped unsupported tool result images.
+  - Added `LlmRequest.sessionId` & `LiteLlm` `x-litellm-session-id` proxy header injection; added `urlContextMetadata` across `LlmResponse`, `StreamingResponseAggregator`, `Event`, and persistence layers.
+  - Prevented double-counting LiteLLM reasoning tokens with clamping; preserved nullable values in `lowercaseSchemaTypes` and `enforceStrictOpenAiSchema`; renumbered duplicate function call IDs in `populateClientFunctionCallId` & guarded ambiguous workflow interrupt owners; added DeepSeek-V3.1 inline tool call parsing.
+- **Agents, Flows, Runners & Workflow (`ad82350c4`, `0aee58651`, `65403237c`, `2b6986a9f`, `f2e6782bf`, `6323360e5`, `9cce97796`)**:
+  - Answered failed `TaskAgentTool` delegations with structured error payloads (unless config/invariant/interrupt/closed-queue); validated `temp:_adk_grounding_metadata` after parallel tool calls.
+  - Filtered tool sub-branch events out of sliding-window and token-threshold compaction summaries while widening compacted timestamp ranges; defaulted `rerunOnResume` to `true` for transferred `RemoteA2aAgent` nodes.
+  - Triggered `onRunErrorCallback` for invocation setup failures (without double-firing); dropped parent pending state deltas superseded by child runs; emitted events for action-only agent callbacks (`EventActions.isNotEmpty`).
+- **Sessions & Artifacts (`8b4930707`, `13e808dc0`, `846d01735`)**:
+  - Rejected hierarchical artifact name collisions and pruned empty directories in `FsspecArtifactService`; rejected Windows trailing dots/spaces and reserved device names in `FileArtifactService`.
+  - Batched `NetworkDatabaseSessionService.appendEvents` in one transaction without pre-commit session mutation, and short-circuited empty/partial-only batches before locking in both `NetworkDatabaseSessionService` and `SqliteSessionService`.
+- **Tools, MCP, Auth, Plugins & CLI (`889222270`, `acf67b087`, `fc09331ed`, `d139c00d5`, `b5606d0b1`, `5c12a7feb`, `0e36879bf`, `feedbdb51`)**:
+  - Added `SessionContext.runGuarded` transport crash guards in `McpToolset`, shared `evaluateRequireConfirmation` for `LoadMcpResourceTool` and `McpTool`, and shared camelCase/PEM/HITL credential redaction across `DebugLoggingPlugin` and `BigQueryAgentAnalyticsPlugin`.
+  - Added non-interactive OAuth2 `client_credentials` exchange in `ToolAuthHandler` (with secret stripping and `CredentialExchangeError` handling in `RestApiTool` / `IntegrationConnectorTool`), enforced `computeProjectId` in `askDataInsights`, hardened `DiscoveryEngineSearchTool` and sandbox template parsing, added `LangchainTool.resolveToolRunner`, and preserved config `env_vars` in `adk deploy agent_engine --api_key`.
+
 ## 2026.12.17
 
 - **Upstream sync baseline (2026-12-17)**:
