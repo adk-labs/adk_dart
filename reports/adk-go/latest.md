@@ -1,71 +1,85 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-17
+- Date (UTC): 2026-12-18
 - Source: `google/adk-go`
-- Latest SHA: `adddb7f923555b5d11b2e3745e74bb6d26325daf`
-- Previous SHA: `6ca4f5104a949aa4d2fbf5c0f9fff264f8ce94ce`
+- Latest SHA: `4e860f2787b95c3d09311819e1a93fb1c436433c`
+- Previous SHA: `adddb7f923555b5d11b2e3745e74bb6d26325daf`
 
 ## Summary
 
-- New commits: 13
+- New commits: 10
 
 ## Commits
 
-- [adddb7f](https://github.com/google/adk-go/commit/adddb7f923555b5d11b2e3745e74bb6d26325daf) feat(adka2a): add an option to reject tool confirmations from unauthenticated callers (#2847) (João Westerberg, 2026-12-17)
-- [1a3af07](https://github.com/google/adk-go/commit/1a3af07f543b138f9d173ac54f15b78e6546c218) fix(adka2a): strip internal metadata over A2A (#2995) (wolo, 2026-12-17)
-- [8690b82](https://github.com/google/adk-go/commit/8690b82b8d1e59cc6c51e79c3327163202fbb76b) fix(memory/vertexai): guard nil inputs and parse RFC3339 state timestamps (#2883) (Karthik Thota, 2026-12-17)
-- [279d2bc](https://github.com/google/adk-go/commit/279d2bcc7488608d92679845a449f1c69b7bcc28) docs(skills): add adk-go-agent-builder skill (#2817) (wolo, 2026-12-17)
-- [4060b49](https://github.com/google/adk-go/commit/4060b49ecc286d32c9d5d580d75cdc872053e350) docs(examples): add redaction plugin example (#2813) (wolo, 2026-12-17)
-- [78d4f53](https://github.com/google/adk-go/commit/78d4f539b68f427fa5a64eef6771a687f2ca0706) test(agentregistry): cover behavior adk-python already tests (#2990) (Olivier Charrez, 2026-12-17)
-- [81ae128](https://github.com/google/adk-go/commit/81ae128a27da6385b64036fd718183e47a04c27b) fix(session/vertexai): preserve sub-second precision in After filter (#2879) (Karthik Thota, 2026-12-17)
-- [db196bf](https://github.com/google/adk-go/commit/db196bf2cb626465047abfc50dfce68a7ef23ed7) fix(model/anthropicmodel): move schema keywords Claude rejects into the description (#2044) (João Westerberg, 2026-12-17)
-- [ca2da29](https://github.com/google/adk-go/commit/ca2da29aa44581096eadb858d360ef9d9e1c9da9) test(adkrest): wait for second live handler to exit (#2987) (indurireddy-TF, 2026-12-17)
-- [2f44f8b](https://github.com/google/adk-go/commit/2f44f8b21362032e791cfb5e96012f01172a05d7) fix(adkrest): ignore closed-socket writes during live teardown (#2972) (Mangesh Raut, 2026-12-17)
-- [0b78520](https://github.com/google/adk-go/commit/0b7852022a40d6d3ba8b8d1c2450443d3cb44dee) docs(agentregistry): bring the examples up to date with v2.6 and v2.9 (#2988) (Olivier Charrez, 2026-12-17)
-- [8cf04b9](https://github.com/google/adk-go/commit/8cf04b9ba48b6f20d852c6b288d5213a5923e676) fix(agenttool): allow concurrent artifact saves (#2899) (ktsoator, 2026-12-17)
-- [1f0d43c](https://github.com/google/adk-go/commit/1f0d43cce4913df89c788fe0beb752cf93e27998) fix(mcptoolset): adapt to MCP go-sdk v1.9.0 (#2942) (João Westerberg, 2026-12-17)
+- [4e860f2](https://github.com/google/adk-go/commit/4e860f2787b95c3d09311819e1a93fb1c436433c) feat(artifact): add filesystem store package for fileartifact (#2985) (Artsiom Shut, 2026-12-18)
+- [fe46fa6](https://github.com/google/adk-go/commit/fe46fa6593e1abcf21729b9d62e1455073062110) chore(main): release 2.11.0 (#2976) (ADK Go Bot, 2026-12-18)
+- [df61cf5](https://github.com/google/adk-go/commit/df61cf5ee9ab9e633707a60a3df7895a50ba3e3f) Merge commit from fork (Olivier Charrez, 2026-12-18)
+- [c01653c](https://github.com/google/adk-go/commit/c01653c1636ed5e63ae73b419065a4cd6de349d0) fix(agentregistry): keep the request query out of transport errors (#3010) (Olivier Charrez, 2026-12-18)
+- [83bc2a0](https://github.com/google/adk-go/commit/83bc2a050c8b3cdb1ac6c9f5581387dafcbc462f) fix(agentregistry): leave the response body out of APIError.Error (#3009) (Olivier Charrez, 2026-12-18)
+- [79ed65a](https://github.com/google/adk-go/commit/79ed65af99c4e59a47f5341dc93fd696862d86ad) chore(deps): bump the go-minor-patch group across 1 directory with 24 updates (#2993) (dependabot[bot], 2026-12-18)
+- [65fa1c4](https://github.com/google/adk-go/commit/65fa1c445ede28fa52f6468cd83414b472afd6fc) fix: adapt to google.golang.org/genai v1.82.0 (#2999) (João Westerberg, 2026-12-18)
+- [b843b3e](https://github.com/google/adk-go/commit/b843b3e90e3170099065b768deb2498c42ee0a79) fix(model): recognize Gemini model names without a numeric version as current models (#3004) (João Westerberg, 2026-12-18)
+- [782b310](https://github.com/google/adk-go/commit/782b310ff7627bb126d5d5e68c4cf55a6ed520fc) test(mcptoolset): end elicit handler with test (#3011) (wolo, 2026-12-18)
+- [dd18db7](https://github.com/google/adk-go/commit/dd18db7076d2dd6dcd79ed1737905fd2a338ef36) refactor(telemetry): extract internal/telemetry/metrics subpackage (#2989) (argaj, 2026-12-17)
 
 ## Changed Files
 
-- `A	.agents/skills/adk-go-agent-builder/SKILL.md`
-- `A	.agents/skills/adk-go-agent-builder/references/plugins-and-callbacks.md`
-- `M	CONTRIBUTING.md`
-- `M	agentregistry/factory.go`
-- `M	agentregistry/mcptoolset_e2e_test.go`
-- `M	agentregistry/registry.go`
-- `M	agentregistry/registry_test.go`
-- `M	agentregistry/remoteagent_e2e_test.go`
-- `M	agentregistry/resolve_test.go`
-- `M	examples/agentregistry/README.md`
-- `M	examples/agentregistry/bind/README.md`
+- `M	.github/.release-please-manifest.json`
+- `M	CHANGELOG.md`
+- `M	agentregistry/doc.go`
+- `M	agentregistry/requester.go`
+- `M	agentregistry/requester_test.go`
+- `A	agentregistry/requester_urlerror_test.go`
+- `A	artifact/fileartifact/internal/store/fs.go`
+- `A	artifact/fileartifact/internal/store/fs_test.go`
+- `A	artifact/fileartifact/internal/store/fs_unix_test.go`
+- `A	artifact/fileartifact/internal/store/store.go`
+- `A	artifact/fileartifact/internal/store/store_test.go`
+- `A	artifact/gcsartifact/MIGRATION.md`
+- `M	artifact/gcsartifact/gcs_client.go`
+- `M	artifact/gcsartifact/gcs_client_test.go`
+- `A	artifact/gcsartifact/gcs_http_test.go`
+- `M	artifact/gcsartifact/gcs_test.go`
+- `A	artifact/gcsartifact/legacy_test.go`
+- `A	artifact/gcsartifact/names_test.go`
+- `A	artifact/gcsartifact/review_test.go`
+- `M	artifact/gcsartifact/service.go`
+- `A	artifact/gcsartifact/testdata/object_names.json`
+- `M	examples/agentregistry/a2a/main.go`
 - `M	examples/agentregistry/bind/main.go`
-- `A	examples/redaction/README.md`
-- `A	examples/redaction/main.go`
-- `A	examples/redaction/main_test.go`
-- `A	examples/redaction/redaction.go`
+- `M	examples/agentregistry/discover/README.md`
+- `M	examples/agentregistry/discover/main.go`
 - `M	go.mod`
 - `M	go.sum`
-- `M	internal/artifact/forwarding.go`
-- `M	internal/artifact/forwarding_test.go`
-- `M	memory/vertexai/vertexai.go`
-- `M	memory/vertexai/vertexai_client.go`
-- `M	memory/vertexai/vertexai_test.go`
+- `M	internal/llminternal/base_flow_live_config_test.go`
+- `M	internal/llminternal/contents_processor.go`
+- `M	internal/llminternal/googlellm/live_connection.go`
+- `M	internal/llminternal/googlellm/live_connection_test.go`
+- `M	internal/llminternal/googlellm/variant.go`
+- `M	internal/llminternal/googlellm/variant_test.go`
+- `M	internal/llminternal/live_flow.go`
+- `D	internal/telemetry/agent_metrics.go`
+- `M	internal/telemetry/agent_metrics_test.go`
+- `M	internal/telemetry/experimental_semconv.go`
+- `M	internal/telemetry/instrumentation.go`
+- `M	internal/telemetry/instrumentation_test.go`
+- `A	internal/telemetry/metric_helpers_test.go`
+- `A	internal/telemetry/metrics/agent.go`
+- `A	internal/telemetry/metrics/agent_test.go`
+- `R084	internal/telemetry/inference_metrics.go	internal/telemetry/metrics/inference.go`
+- `R089	internal/telemetry/inference_metrics_test.go	internal/telemetry/metrics/inference_test.go`
+- `R089	internal/telemetry/metrics.go	internal/telemetry/metrics/metrics.go`
+- `R074	internal/telemetry/metrics_test.go	internal/telemetry/metrics/metrics_test.go`
+- `M	internal/telemetry/node_tracing.go`
+- `M	internal/telemetry/override_test.go`
+- `M	internal/telemetry/telemetry.go`
+- `M	internal/telemetry/telemetry_test.go`
+- `M	internal/version/version.go`
 - `M	model/anthropicmodel/anthropicmodel_test.go`
+- `M	model/anthropicmodel/config.go`
 - `M	model/anthropicmodel/doc.go`
-- `M	model/anthropicmodel/thinking.go`
-- `M	plugin/plugin.go`
-- `M	server/adka2a/v2/executor.go`
-- `M	server/adka2a/v2/input_required.go`
-- `M	server/adka2a/v2/metadata.go`
-- `M	server/adka2a/v2/metadata_test.go`
-- `A	server/adka2a/v2/tool_confirmation_test.go`
-- `M	server/adkrest/controllers/runtime.go`
-- `M	server/adkrest/controllers/runtime_live_test.go`
-- `M	session/vertexai/filter_test.go`
-- `M	session/vertexai/vertexai_client.go`
-- `M	tool/mcptoolset/client.go`
-- `M	tool/mcptoolset/client_cancellation_test.go`
+- `M	model/gemini/gemini.go`
+- `M	model/gemini/gemini_test.go`
+- `M	server/fileuri/policy.go`
+- `M	server/fileuri/policy_test.go`
 - `M	tool/mcptoolset/client_test.go`
-- `M	tool/mcptoolset/redirect_test.go`
-- `M	tool/mcptoolset/set.go`
-- `M	tool/mcptoolset/set_test.go`

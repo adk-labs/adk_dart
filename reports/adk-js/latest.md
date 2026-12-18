@@ -1,63 +1,285 @@
 # ADK JS Daily Change Report
 
-- Date (UTC): 2026-12-17
+- Date (UTC): 2026-12-18
 - Source: `google/adk-js`
-- Latest SHA: `215d7a409c81c8d8cf10e9533e17ad96729e9de3`
-- Previous SHA: `9a9de14558eb955282c5f573e6d073b86fe5826c`
+- Latest SHA: `b0f884a887ad674cd3d1f87afbce43e07f36b346`
+- Previous SHA: `215d7a409c81c8d8cf10e9533e17ad96729e9de3`
 
 ## Summary
 
-- New commits: 6
+- New commits: 46
 
 ## Commits
 
-- [215d7a4](https://github.com/google/adk-js/commit/215d7a409c81c8d8cf10e9533e17ad96729e9de3) fix(utils): keep thought signatures in streamed responses and add a YAML file loader (#1657) (adk-foundry-bot, 2026-12-17)
-- [31929d7](https://github.com/google/adk-js/commit/31929d70795a8f03c2419e47f784d1ee791af06d) feat(integrations): add BigQuery maximumBytesBilled config and job labels (#1650) (adk-foundry-bot, 2026-12-17)
-- [2086f8d](https://github.com/google/adk-js/commit/2086f8d25bb9ea8e25babe552d4cad8252f16d92) feat(sessions): add SqliteSessionService and update session tests (#1653) (adk-foundry-bot, 2026-12-17)
-- [032f490](https://github.com/google/adk-js/commit/032f490ad97da3598769934a775a74f12b37a685) feat(features): add experimental and stable feature decorators and harden registry (#1654) (adk-foundry-bot, 2026-12-17)
-- [bc54dae](https://github.com/google/adk-js/commit/bc54dae1b3398700c2938bd68bea2387e456b6b2) fix(core): include RestApiTool HTTP status codes and required parameter defaults (#1652) (adk-foundry-bot, 2026-12-17)
-- [a080cf7](https://github.com/google/adk-js/commit/a080cf72e30a5f4afb3b2b8d2346e13cda5516a9) feat(artifacts): scope FileArtifactService by app with atomic staging and refs (#1648) (adk-foundry-bot, 2026-12-17)
+- [b0f884a](https://github.com/google/adk-js/commit/b0f884a887ad674cd3d1f87afbce43e07f36b346) feat(cli): add local .adk storage helpers and harden log symlinks (#1690) (adk-foundry-bot, 2026-12-18)
+- [119b7c0](https://github.com/google/adk-js/commit/119b7c06f562353a516192ce67cdab5530a88121) fix(flows): log unmatched function responses and add flow tests and guide updates (#1687) (adk-foundry-bot, 2026-12-18)
+- [4b9b233](https://github.com/google/adk-js/commit/4b9b233b5d2d2daeb39cecdffde41be4aa817744) Release: v2.7.0 (#1616) (Alexey Kalenkevich, 2026-12-17)
+- [57b02cf](https://github.com/google/adk-js/commit/57b02cf8dae6ab37efc1d99a426e88cb2904c94f) test(apps): cover App constructor name validation and edge cases (#1668) (adk-foundry-bot, 2026-12-17)
+- [2b76b83](https://github.com/google/adk-js/commit/2b76b836e5e6281d3a654d52d0e90a543d35ef55) fix(telemetry): detect tool response errors and propagate MCP trace context (#1683) (adk-foundry-bot, 2026-12-17)
+- [339838d](https://github.com/google/adk-js/commit/339838d2d5c2aa92c70cf6910c8818f060d3454e) fix(tools): close nested runner in AgentTool and skip closing inherited plugins (#1667) (adk-foundry-bot, 2026-12-17)
+- [82f8ebb](https://github.com/google/adk-js/commit/82f8ebba08320b5ddc0c812f5d2d355b148bc3ab) feat(plugins): forward BigQuery analytics close timeout and require AGENT_STARTING in eval views (#1663) (adk-foundry-bot, 2026-12-17)
+- [428ed76](https://github.com/google/adk-js/commit/428ed76582406982d89f86cf4c101fdfa6d3df84) feat(core): add model error callbacks, context accessors, and MCP JSON schema support (#1661) (adk-foundry-bot, 2026-12-17)
+- [2a04170](https://github.com/google/adk-js/commit/2a04170d0baf273739c4377f4e703872311f74f7) fix(dev): enforce FileUriPolicy, inbound part validation, and RunConfig allowlist on server (#1615) (adk-foundry-bot, 2026-12-17)
+- [821eadc](https://github.com/google/adk-js/commit/821eadcacbad80bcf7dc94c1ac10eea600bdc184) fix(a2a): enforce FileUriPolicy, SSRF guards, and AsyncLocalStorage metadata (#1609) (adk-foundry-bot, 2026-12-17)
+- [3e9e9e9](https://github.com/google/adk-js/commit/3e9e9e98b4d42f658aca21c029cc2b6e006802e3) fix(agents): guard built-in search tools with agent transfer on pre-Gemini-3 models (#1681) (adk-foundry-bot, 2026-12-17)
+- [67dda76](https://github.com/google/adk-js/commit/67dda7625e9de2abee8c8647ea7dcb5c5416f0f5) feat(classifiers): add Vertex AI support and default to gemini-decision-2 (#1672) (adk-foundry-bot, 2026-12-17)
+- [90e6fa9](https://github.com/google/adk-js/commit/90e6fa993fc7be2372bba316ce07b36ea8dc3345) fix(models): enable includeServerSideToolInvocations for mixed tools on Gemini 3+ (#1686) (adk-foundry-bot, 2026-12-17)
+- [3a13baa](https://github.com/google/adk-js/commit/3a13baa4fa257cae3d141ef3b4524fd95b725292) feat(plugins): add MultimodalToolResultsPlugin and PluginManager.close (#1660) (adk-foundry-bot, 2026-12-17)
+- [5938155](https://github.com/google/adk-js/commit/593815591bee7feb7faae13815b046de47bc0dcf) fix(telemetry): use monotonic HrTime for span start and end timestamps (#1677) (adk-foundry-bot, 2026-12-17)
+- [bf99b44](https://github.com/google/adk-js/commit/bf99b440348ddbfb33bc8708fbbae22f361ca17e) fix(telemetry): move @opentelemetry/api to peerDependencies and warn on missing TracerProvider (#1676) (adk-foundry-bot, 2026-12-17)
+- [f5bc340](https://github.com/google/adk-js/commit/f5bc34030db6677b2c4288c50cc289ab0f628d77) fix(live): strip unsupported affective dialog and proactive audio on Gemini 3+ and 4+ Live (#1673) (adk-foundry-bot, 2026-12-17)
+- [5c0cead](https://github.com/google/adk-js/commit/5c0cead4a71b34cf9c2631a7ffe3c6791f20c90d) feat(classifiers): add multi-question and dynamic routing to ClassifierNode (#1671) (adk-foundry-bot, 2026-12-17)
+- [550ea4c](https://github.com/google/adk-js/commit/550ea4cea7fdc8973f15dbc291bd370fa25a58fd) feat(models): add 429 guidance, Anthropic content extraction, and live logging (#1659) (adk-foundry-bot, 2026-12-17)
+- [06b8dfa](https://github.com/google/adk-js/commit/06b8dfa823360e7518b7ca3be804370c71443084) ci: parallelize validation checks and speed up slow tests (#1679) (Scott Mansfield, 2026-12-17)
+- [91d87e8](https://github.com/google/adk-js/commit/91d87e8c95c99f91978228609953b89bd638a856) fix: eliminate Windows NTFS fs.rm and Date.now races (#1678) (Scott Mansfield, 2026-12-17)
+- [9f978f8](https://github.com/google/adk-js/commit/9f978f8ffc23047c05973c0006564e2417c778ea) fix(tests): fix openapi toolset and dynamic resume tests on main (#1675) (adk-foundry-bot, 2026-12-17)
+- [c1d4521](https://github.com/google/adk-js/commit/c1d452181bf46744ac8dfa164616670a74eaa3ee) fix(agents): keep the turn going when context compaction fails (#1337) (ni, 2026-12-17)
+- [899c58a](https://github.com/google/adk-js/commit/899c58aa7f53848eea03e7f211231004952eea32) fix(code-executors): stop returning skill inputs as outputs on Windows (#1448) (Jae Birdsall, 2026-12-17)
+- [837af1c](https://github.com/google/adk-js/commit/837af1c092763d263b038296193f4bdddc4295ac) fix(agents): copy nested generateContentConfig fields for each request (#1666) (Yathharth karanjikar, 2026-12-18)
+- [b3cf417](https://github.com/google/adk-js/commit/b3cf417238f63a4382d7811d1ddaff871d43918c) fix(tools): keep Chinese, Japanese and Thai lines in loadWebPage (#1257) (Ishkirat Singh, 2026-12-18)
+- [1922e9c](https://github.com/google/adk-js/commit/1922e9c26e18266b6027f719d01f9478211d09cb) fix(tools): preserve executable code and execution output in AgentTool results (#1621) (ktsoator, 2026-12-18)
+- [08078b4](https://github.com/google/adk-js/commit/08078b4df40c31ed2535c8e0309a9173bf5a514a) fix(skills): return resource paths from load_skill instead of contents (#1569) (Andres Campos, 2026-12-17)
+- [825f092](https://github.com/google/adk-js/commit/825f0928895a70283a5bc3747985fc980d4cea96) fix(utils): keep the description and constraints beside an optional anyOf (#1409) (Omkar Bandikatte, 2026-12-18)
+- [40fb86b](https://github.com/google/adk-js/commit/40fb86bf5f9cb8eeb9adfb91ec8f26bb6cc12e96) fix(tools): format non-Error executor rejections in the inline script tool (#1528) (mlscpqyz, 2026-12-18)
+- [38b928f](https://github.com/google/adk-js/commit/38b928fe00f85e968dd471436d257e86736526f6) fix(tools): build preload memory queries from all text parts (#1628) (ktsoator, 2026-12-18)
+- [84f2e87](https://github.com/google/adk-js/commit/84f2e87d5160dd7e96984e1eb86ad70075087d9d) test(artifacts): cover metadata across saved artifact versions (#1412) (Twiink, 2026-12-17)
+- [85567f0](https://github.com/google/adk-js/commit/85567f0b8e8f579cd0ddb0a08dfbb4fd3babcb04) chore(deps): bump npm_and_yarn group with 6 updates (#1670) (dependabot[bot], 2026-12-17)
+- [40b7c36](https://github.com/google/adk-js/commit/40b7c360ed67ae0e10e230b83e1806d105f80470) feat(core): improve snapshot-safe IDs with urandomIdProvider (#1386) (Collin Park, 2026-12-17)
+- [2b58f6a](https://github.com/google/adk-js/commit/2b58f6a6864402f9353f7f0d553e8164bad41403) fix(tools): decode numeric HTML character references in loadWebPage (#1449) (Soroush Baraouf, 2026-12-17)
+- [4a151a8](https://github.com/google/adk-js/commit/4a151a80158a5eaaea76c072b7257a242bb2c1fc) fix(tools): preserve repeated Google Discovery parameters (#1411) (Twiink, 2026-12-17)
+- [4aad272](https://github.com/google/adk-js/commit/4aad27278ab5a191113aed0a3b0a440a77725c55) fix(core): use multipart prompt text for few-shot example lookup (#1403) (Twiink, 2026-12-17)
+- [35916ac](https://github.com/google/adk-js/commit/35916aca360ec875115eb80c55d67d710f2aeecf) feat(tools): add ModelConsultTool for advisor model escalation (#1009) (Varun-S10, 2026-12-18)
+- [b87dc17](https://github.com/google/adk-js/commit/b87dc17798fa1db5365435b254b48b18b96fd073) fix(streaming): keep parallel function calls in one event instead of copying signatures (#1214) (Alexey Kalenkevich, 2026-12-17)
+- [7b59e1b](https://github.com/google/adk-js/commit/7b59e1be6b3786e1bdb64202b45b10b292112171) fix(workflow): keep a node waiting when a reply answers another interrupt (#1249) (coder-abu, 2026-12-18)
+- [1e917ab](https://github.com/google/adk-js/commit/1e917ab0066859cde278f4f040e5e6c52bb7451b) fix(tools): ask for confirmation before running a consequential WebMCP tool (#1629) (Sascha, 2026-12-17)
+- [c1534af](https://github.com/google/adk-js/commit/c1534af1ef701f1da4357657993028d99cec0529) fix(core): treat Gemini names without a version number as current models (#1669) (alan blount, 2026-12-17)
+- [5c4a00d](https://github.com/google/adk-js/commit/5c4a00d65930077a9aacfa1ee5603f15bfb60423) fix(tools): respect empty and optional operation security in OpenApiSpecParser (#1317) (Varun-S10, 2026-12-18)
+- [02442ed](https://github.com/google/adk-js/commit/02442edd8d6e4dc7ee8ff069ea3b6c9e2a33fe1e) test(sessions): cover live state views when appending database events (#1143) (Kevin Dong, 2026-12-18)
+- [da3a825](https://github.com/google/adk-js/commit/da3a825c2cf8e62bea52ec32fe6b600a876e31a0) chore(deps): bump fast-xml-parser from 5.11.2 to 5.12.0 (#1258) (dependabot[bot], 2026-12-17)
+- [3539b8c](https://github.com/google/adk-js/commit/3539b8cfa66952244b6a3771bae10a4ee0217a11) fix(dev): bump ADK_WEB_VERSION to v1.0.8 to resolve mermaid and yaml CVEs (#1662) (hirematha, 2026-12-18)
 
 ## Changed Files
 
+- `M	.github/workflows/validation.yaml`
+- `M	.release-please-manifest.json`
+- `M	core/CHANGELOG.md`
+- `M	core/package.json`
+- `M	core/src/a2a/a2a_remote_agent.ts`
+- `M	core/src/a2a/agent_executor.ts`
+- `M	core/src/a2a/agent_to_a2a.ts`
+- `M	core/src/a2a/event_converter_utils.ts`
+- `M	core/src/a2a/index.ts`
+- `M	core/src/a2a/request_metadata.ts`
+- `M	core/src/agents/base_agent.ts`
+- `M	core/src/agents/context.ts`
+- `M	core/src/agents/functions.ts`
+- `M	core/src/agents/invocation_context.ts`
+- `M	core/src/agents/live_request_queue.ts`
+- `M	core/src/agents/llm_agent.ts`
+- `M	core/src/agents/processors/agent_transfer_llm_request_processor.ts`
+- `M	core/src/agents/processors/basic_llm_request_processor.ts`
+- `M	core/src/agents/processors/content_processor_utils.ts`
+- `M	core/src/agents/processors/context_compactor_request_processor.ts`
+- `M	core/src/agents/readonly_context.ts`
 - `M	core/src/artifacts/file_artifact_service.ts`
+- `M	core/src/classifiers/classifier_node.ts`
+- `M	core/src/classifiers/gemini_decisions_classifier.ts`
+- `M	core/src/classifiers/index.ts`
+- `M	core/src/classifiers/types.ts`
+- `A	core/src/cli/utils/dot_adk_folder.ts`
+- `A	core/src/cli/utils/local_storage.ts`
+- `M	core/src/cli/utils/logs.ts`
+- `M	core/src/code_executors/unsafe_local_code_executor.ts`
 - `M	core/src/common.ts`
-- `A	core/src/features/feature_decorator.ts`
 - `M	core/src/features/feature_registry.ts`
-- `M	core/src/index.ts`
 - `M	core/src/internal.ts`
-- `M	core/src/sessions/database_session_service.ts`
-- `A	core/src/sessions/persistent_session_utils.ts`
-- `A	core/src/sessions/sqlite_session_service.ts`
+- `M	core/src/models/base_llm.ts`
+- `M	core/src/models/gemini_llm_connection.ts`
+- `M	core/src/models/google_llm.ts`
+- `M	core/src/plugins/base_plugin.ts`
+- `A	core/src/plugins/multimodal_tool_results_plugin.ts`
+- `M	core/src/plugins/plugin_manager.ts`
+- `M	core/src/telemetry/api/instrumentation.ts`
+- `M	core/src/telemetry/api/internal/common/config.ts`
+- `M	core/src/telemetry/api/internal/common/error.ts`
+- `A	core/src/telemetry/api/internal/trace/clock.ts`
+- `M	core/src/telemetry/api/internal/trace/compaction.ts`
+- `M	core/src/telemetry/api/internal/trace/inference.ts`
+- `M	core/src/telemetry/api/internal/trace/node.ts`
+- `M	core/src/telemetry/api/internal/trace/tracer.ts`
+- `M	core/src/telemetry/api/internal/trace/workflow.ts`
+- `M	core/src/telemetry/export/setup.ts`
+- `A	core/src/telemetry/tracer_provider.ts`
+- `M	core/src/tools/agent_tool.ts`
+- `M	core/src/tools/base_tool.ts`
+- `M	core/src/tools/discovery_engine_search_tool.ts`
+- `M	core/src/tools/example_tool.ts`
+- `M	core/src/tools/function_tool.ts`
+- `M	core/src/tools/google_api_tool/google_api_tool.ts`
+- `M	core/src/tools/google_api_tool/googleapi_to_openapi_converter.ts`
+- `M	core/src/tools/google_tool.ts`
+- `M	core/src/tools/load_web_page.ts`
+- `M	core/src/tools/mcp/mcp_session_manager.ts`
+- `M	core/src/tools/mcp/mcp_tool.ts`
+- `M	core/src/tools/mcp/mcp_toolset.ts`
+- `A	core/src/tools/model_consult/advisor.ts`
+- `A	core/src/tools/model_consult/context.ts`
+- `A	core/src/tools/model_consult/index.ts`
+- `A	core/src/tools/model_consult/model_consult_tool.ts`
+- `A	core/src/tools/model_consult/prompts.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/openapi_spec_parser.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/operation_parser.ts`
 - `M	core/src/tools/openapi_tool/rest_api_tool.ts`
-- `M	core/src/utils/experimental.ts`
+- `M	core/src/tools/preload_memory_tool.ts`
+- `A	core/src/tools/skill/error_detection.ts`
+- `M	core/src/tools/skill/load_skill_resource_tool.ts`
+- `M	core/src/tools/skill/load_skill_tool.ts`
+- `M	core/src/tools/skill/run_skill_inline_script_tool.ts`
+- `M	core/src/tools/skill/run_skill_script_tool.ts`
+- `M	core/src/tools/skill/search_skills_tool.ts`
+- `M	core/src/tools/webmcp/webmcp_tool.ts`
+- `M	core/src/utils/client_labels.ts`
+- `M	core/src/utils/content_utils.ts`
+- `M	core/src/utils/env_aware_utils.ts`
+- `M	core/src/utils/file_uri_policy.ts`
+- `M	core/src/utils/file_utils.ts`
+- `M	core/src/utils/gemini_schema_util.ts`
+- `M	core/src/utils/id_provider.ts`
+- `M	core/src/utils/model_name.ts`
+- `M	core/src/utils/output_schema_utils.ts`
 - `M	core/src/utils/streaming_utils.ts`
-- `A	core/src/utils/yaml_utils.ts`
-- `M	core/test/artifacts/file_artifact_service_test.ts`
-- `M	core/test/auth/oauth2/oauth2_utils_test.ts`
-- `A	core/test/features/feature_decorator_test.ts`
+- `M	core/src/version.ts`
+- `M	core/src/workflow/dynamic_node_scheduler.ts`
+- `M	core/src/workflow/utils/rehydration_utils.ts`
+- `M	core/src/workflow/workflow.ts`
+- `M	core/test/a2a/a2a_remote_agent_test.ts`
+- `M	core/test/a2a/agent_executor_test.ts`
+- `M	core/test/a2a/agent_to_a2a_body_parsing_test.ts`
+- `M	core/test/a2a/agent_to_a2a_test.ts`
+- `M	core/test/a2a/event_converter_utils_test.ts`
+- `M	core/test/a2a/request_metadata_test.ts`
+- `A	core/test/a2a/to_a2a_security_test.ts`
+- `M	core/test/agents/base_agent_test.ts`
+- `M	core/test/agents/context_test.ts`
+- `M	core/test/agents/functions_telemetry_test.ts`
+- `M	core/test/agents/invocation_context_test.ts`
+- `M	core/test/agents/live_request_queue_test.ts`
+- `M	core/test/agents/llm_agent_live_storage_test.ts`
+- `M	core/test/agents/llm_agent_test.ts`
+- `M	core/test/agents/processors/agent_transfer_llm_request_processor_test.ts`
+- `M	core/test/agents/processors/basic_llm_request_processor_test.ts`
+- `M	core/test/agents/processors/content_processor_utils_test.ts`
+- `M	core/test/agents/processors/content_request_processor_test.ts`
+- `M	core/test/agents/processors/context_compactor_request_processor_test.ts`
+- `M	core/test/agents/readonly_context_test.ts`
+- `M	core/test/apps/app_test.ts`
+- `M	core/test/classifiers/classifier_node_test.ts`
+- `M	core/test/classifiers/gemini_decisions_classifier_test.ts`
+- `A	core/test/cli/utils/dot_adk_folder_test.ts`
+- `A	core/test/cli/utils/local_storage_test.ts`
+- `M	core/test/cli/utils/logs_test.ts`
+- `M	core/test/code_executors/unsafe_local_code_executor_test.ts`
 - `M	core/test/features/feature_registry_test.ts`
+- `M	core/test/models/gemini_llm_connection_test.ts`
+- `M	core/test/models/google_llm_test.ts`
+- `M	core/test/package_install_weight_test.ts`
+- `M	core/test/plugins/base_plugin_test.ts`
+- `A	core/test/plugins/multimodal_tool_results_plugin_test.ts`
+- `M	core/test/plugins/plugin_manager_test.ts`
+- `M	core/test/runner/runner_test.ts`
 - `M	core/test/sessions/database_session_service_test.ts`
-- `M	core/test/sessions/in_memory_session_service_test.ts`
-- `A	core/test/sessions/sqlite_session_service_test.ts`
 - `M	core/test/sessions/vertex_ai_session_service_test.ts`
-- `M	core/test/tools/openapi_tool/rest_api_tool_test.ts`
+- `A	core/test/telemetry/clock_test.ts`
+- `M	core/test/telemetry/instrumentation_test.ts`
+- `A	core/test/telemetry/peer_dependencies_test.ts`
+- `A	core/test/telemetry/tracer_provider_test.ts`
+- `A	core/test/telemetry/tracer_test.ts`
+- `M	core/test/tools/agent_tool_test.ts`
+- `M	core/test/tools/example_tool_test.ts`
+- `M	core/test/tools/forwarding_artifact_service_test.ts`
+- `M	core/test/tools/function_tool_test.ts`
+- `M	core/test/tools/google_api_tool/google_api_toolset_test.ts`
+- `M	core/test/tools/google_api_tool/googleapi_to_openapi_converter_test.ts`
+- `M	core/test/tools/load_web_page_test.ts`
+- `M	core/test/tools/mcp/mcp_session_manager_test.ts`
+- `M	core/test/tools/mcp/mcp_tool_test.ts`
+- `M	core/test/tools/mcp/mcp_toolset_test.ts`
+- `A	core/test/tools/model_consult/advisor_test.ts`
+- `A	core/test/tools/model_consult/context_test.ts`
+- `A	core/test/tools/model_consult/model_consult_tool_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_spec_parser_test.ts`
+- `M	core/test/tools/openapi_tool/openapi_toolset_test.ts`
+- `M	core/test/tools/openapi_tool/operation_parser_test.ts`
+- `M	core/test/tools/preload_memory_tool_test.ts`
+- `A	core/test/tools/skills/error_detection_test.ts`
+- `M	core/test/tools/skills/load_skill_tool_test.ts`
+- `M	core/test/tools/skills/run_skill_inline_script_tool_test.ts`
+- `M	core/test/tools/url_context_tool_test.ts`
+- `M	core/test/tools/webmcp/webmcp_tool_test.ts`
+- `M	core/test/utils/client_labels_test.ts`
+- `M	core/test/utils/content_utils_test.ts`
+- `M	core/test/utils/env_aware_utils_test.ts`
+- `M	core/test/utils/file_uri_policy_test.ts`
+- `M	core/test/utils/file_utils_test.ts`
+- `M	core/test/utils/gemini_schema_util_test.ts`
+- `M	core/test/utils/model_name_test.ts`
+- `M	core/test/utils/output_schema_utils_test.ts`
 - `M	core/test/utils/streaming_utils_test.ts`
-- `A	core/test/utils/yaml_utils_test.ts`
+- `A	core/test/utils/urandom_id_provider_test.ts`
+- `M	core/test/workflow/dynamic_resume_test.ts`
+- `A	core/test/workflow/partial_resume_test.ts`
+- `M	core/test/workflow/rehydration_scope_test.ts`
+- `M	core/test/workflow/resume_test.ts`
+- `M	dev/CHANGELOG.md`
+- `M	dev/build.js`
+- `M	dev/package.json`
+- `M	dev/src/cli/cli.ts`
+- `M	dev/src/index.ts`
+- `M	dev/src/server/adk_api_server.ts`
+- `A	dev/src/server/record_utils.ts`
+- `M	dev/src/server/session_event_utils.ts`
+- `M	dev/src/server/websocket_utils.ts`
+- `M	dev/src/version.ts`
+- `M	dev/test/cli/cli_test.ts`
+- `M	dev/test/index_test.ts`
+- `M	dev/test/server/adk_api_server_test.ts`
+- `M	dev/test/server/adk_api_server_ws_security_test.ts`
+- `M	dev/test/server/session_event_utils_test.ts`
 - `M	docs/guides/README.md`
-- `M	docs/guides/artifacts/index.md`
-- `M	docs/guides/integrations/bigquery/index.md`
-- `M	docs/guides/runners/index.md`
-- `M	docs/guides/sessions/index.md`
-- `M	docs/guides/tools/openapi_tool/index.md`
-- `M	integrations/src/bigquery/bigquery_toolset.ts`
-- `M	integrations/src/bigquery/client.ts`
-- `M	integrations/src/bigquery/config.ts`
-- `M	integrations/src/bigquery/query_tool.ts`
-- `M	integrations/test/bigquery/bigquery_metadata_and_query_tool_test.ts`
-- `M	integrations/test/bigquery/bigquery_tool_config_test.ts`
-- `M	integrations/test/bigquery/bigquery_toolset_test.ts`
-- `M	samples/integrations/bigquery/README.md`
-- `M	samples/integrations/bigquery/agent.ts`
-- `M	tests/integration/lazy_load_heavy_deps/lazy_load_heavy_deps_test.ts`
-- `M	typedoc.json`
+- `M	docs/guides/agents/index.md`
+- `M	docs/guides/cli/index.md`
+- `M	docs/guides/flows/index.md`
+- `M	docs/guides/integrations/models/anthropic_llm/index.md`
+- `M	docs/guides/integrations/plugins/bigquery_agent_analytics_plugin/index.md`
+- `M	docs/guides/models/index.md`
+- `M	docs/guides/plugins/index.md`
+- `M	docs/guides/telemetry/index.md`
+- `M	docs/guides/tools/index.md`
+- `M	docs/guides/tools/mcp_tool/index.md`
+- `M	integrations/CHANGELOG.md`
+- `M	integrations/package.json`
+- `M	integrations/src/bigquery_analytics/plugin.ts`
+- `M	integrations/src/bigquery_analytics/views.ts`
+- `M	integrations/src/models/anthropic_utils.ts`
+- `M	integrations/src/version.ts`
+- `M	integrations/test/bigquery_analytics/batch_processor_test.ts`
+- `M	integrations/test/bigquery_analytics/plugin_test.ts`
+- `M	integrations/test/bigquery_analytics/trace_manager_test.ts`
+- `M	integrations/test/bigquery_analytics/views_test.ts`
+- `M	integrations/test/models/anthropic_utils_test.ts`
+- `M	package-lock.json`
+- `M	package.json`
+- `M	samples/plugins/README.md`
+- `M	samples/plugins/agent.ts`
+- `M	tests/integration/agent_loader/agent_dirname_test.ts`
+- `M	tests/integration/app_loader/app_loader_test.ts`
+- `M	tests/integration/build_setup/build_setup_test.ts`
+- `M	tests/integration/security/hitl_intent_binding_test.ts`
+- `M	tests/integration/skills/inline/events_turn_2.json`
+- `M	tests/integration/skills/loader/events_turn_2.json`
+- `M	tests/integration/skills/script_js/agent_test.ts`
+- `A	tests/integration/streaming_sse/parallel_calls_sse_test.ts`
+- `M	tests/integration/telemetry/mcp/experimental-span-and-event.json`
+- `M	tests/integration/telemetry/mcp/http-exchange.json`
+- `M	tests/integration/telemetry/skill/skill-script-telemetry.json`
+- `M	tests/integration/test_case_utils.ts`
