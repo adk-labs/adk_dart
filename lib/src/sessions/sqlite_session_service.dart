@@ -490,6 +490,9 @@ class SqliteSessionService extends BaseSessionService {
   /// Appends [event] to [session] and persists derived state updates.
   @override
   Future<Event> appendEvent({required Session session, required Event event}) async {
+    if (event.partial == true) {
+      return event;
+    }
     final List<Event> appended = await _appendEvents(
       session: session,
       events: <Event>[event],
@@ -510,14 +513,14 @@ class SqliteSessionService extends BaseSessionService {
     required Session session,
     required List<Event> events,
   }) {
+    final List<Event> stored = <Event>[
+      for (final Event event in events)
+        if (event.partial != true) event,
+    ];
+    if (stored.isEmpty) {
+      return Future<List<Event>>.value(List<Event>.from(events));
+    }
     return _withLock<List<Event>>(() async {
-      final List<Event> stored = <Event>[
-        for (final Event event in events)
-          if (event.partial != true) event,
-      ];
-      if (stored.isEmpty) {
-        return List<Event>.from(events);
-      }
 
       final Map<String, Object?> appStateDelta = <String, Object?>{};
       double appUpdateTime = 0.0;

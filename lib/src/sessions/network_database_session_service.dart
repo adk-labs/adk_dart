@@ -561,20 +561,73 @@ class NetworkDatabaseSessionService extends BaseSessionService {
     });
   }
 
+  @override
+  bool get supportsBatchAppendEvents => true;
+
   /// Appends [event] to [session] and persists derived state updates.
   @override
-  Future<Event> appendEvent({required Session session, required Event event}) {
-    return _withLock<Event>(() async {
+  Future<Event> appendEvent({required Session session, required Event event}) async {
+    if (event.partial == true) {
+      return event;
+    }
+    final List<Event> appended = await _appendEvents(
+      session: session,
+      events: <Event>[event],
+    );
+    return appended.first;
+  }
+
+  /// Appends [events] to [session] in a single database transaction.
+  @override
+  Future<List<Event>> appendEvents({
+    required Session session,
+    required List<Event> events,
+  }) {
+    return _appendEvents(session: session, events: events);
+  }
+
+  Future<List<Event>> _appendEvents({
+    required Session session,
+    required List<Event> events,
+  }) async {
+    final List<Event> stored = <Event>[
+      for (final Event event in events)
+        if (event.partial != true) event,
+    ];
+    if (stored.isEmpty) {
+      return List<Event>.from(events);
+    }
+
+    return _withLock<List<Event>>(() async {
       await _ensureInitialized();
-      if (event.partial == true) {
-        return event;
+
+      final Map<String, Object?> appStateDelta = <String, Object?>{};
+      double appUpdateTime = 0.0;
+      final Map<String, Object?> userStateDelta = <String, Object?>{};
+      double userUpdateTime = 0.0;
+      final Map<String, Object?> sessionStateDelta = <String, Object?>{};
+      final List<(Event, Event)> persistedRows = <(Event, Event)>[];
+
+      for (final Event event in stored) {
+        final Event persistedEvent = eventForPersistence(event);
+        final SessionStateDelta delta = extractStateDelta(
+          persistedEvent.actions.stateDelta,
+        );
+        if (delta.app.isNotEmpty) {
+          appStateDelta.addAll(delta.app);
+          appUpdateTime = event.timestamp;
+        }
+        if (delta.user.isNotEmpty) {
+          userStateDelta.addAll(delta.user);
+          userUpdateTime = event.timestamp;
+        }
+        if (delta.session.isNotEmpty) {
+          sessionStateDelta.addAll(delta.session);
+        }
+        persistedRows.add((event, persistedEvent));
       }
 
-      final Event persistedEvent = eventForPersistence(event);
-      final SessionStateDelta delta = extractStateDelta(
-        persistedEvent.actions.stateDelta,
-      );
-
+      final double lastTimestamp = stored.last.timestamp;
       await _withTransaction<void>((_NetworkDbExecutor db) async {
         final List<Map<String, Object?>> rows = await db.query(
           'SELECT state, update_time '
@@ -597,48 +650,45 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           if (session.storageUpdateMarker != storedUpdateMarker) {
             throw StaleSessionError(_staleSessionErrorMessage);
           }
-          session.lastUpdateTime = storedLastUpdateTime;
         } else if (storedLastUpdateTime > session.lastUpdateTime) {
           if (!await _sessionMatchesStorageRevision(db, session: session)) {
             throw StaleSessionError(_staleSessionErrorMessage);
           }
-          session.lastUpdateTime = storedLastUpdateTime;
         }
-        session.storageUpdateMarker = storedUpdateMarker;
 
-        if (delta.app.isNotEmpty) {
+        if (appStateDelta.isNotEmpty) {
           final Map<String, Object?> current = await _lockAndGetAppState(
             db: db,
             appName: session.appName,
-            updateTime: event.timestamp,
+            updateTime: appUpdateTime,
           );
           await _upsertAppState(
             db: db,
             appName: session.appName,
-            state: _mergeJsonState(current, delta.app),
-            updateTime: event.timestamp,
+            state: _mergeJsonState(current, appStateDelta),
+            updateTime: appUpdateTime,
           );
         }
 
-        if (delta.user.isNotEmpty) {
+        if (userStateDelta.isNotEmpty) {
           final Map<String, Object?> current = await _lockAndGetUserState(
             db: db,
             appName: session.appName,
             userId: session.userId,
-            updateTime: event.timestamp,
+            updateTime: userUpdateTime,
           );
           await _upsertUserState(
             db: db,
             appName: session.appName,
             userId: session.userId,
-            state: _mergeJsonState(current, delta.user),
-            updateTime: event.timestamp,
+            state: _mergeJsonState(current, userStateDelta),
+            updateTime: userUpdateTime,
           );
         }
 
         final Map<String, Object?> sessionState = _mergeJsonState(
           _decodeJsonMap(rows.first['state']),
-          delta.session,
+          sessionStateDelta,
         );
         await db.execute(
           'UPDATE sessions '
@@ -646,32 +696,42 @@ class NetworkDatabaseSessionService extends BaseSessionService {
           'WHERE app_name=? AND user_id=? AND id=?',
           <Object?>[
             jsonEncode(makeJsonSafeState(sessionState)),
-            event.timestamp,
+            lastTimestamp,
             session.appName,
             session.userId,
             session.id,
           ],
         );
 
-        await db.execute(
-          'INSERT INTO events '
-          '(id, app_name, user_id, session_id, invocation_id, timestamp, event_data) '
-          'VALUES (?, ?, ?, ?, ?, ?, ?)',
-          <Object?>[
-            event.id,
-            session.appName,
-            session.userId,
-            session.id,
-            event.invocationId,
-            event.timestamp,
-            jsonEncode(makeJsonSafeValue(encodeEventData(persistedEvent))),
-          ],
-        );
+        for (final (Event event, Event persistedEvent) in persistedRows) {
+          await db.execute(
+            'INSERT INTO events '
+            '(id, app_name, user_id, session_id, invocation_id, timestamp, event_data) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            <Object?>[
+              event.id,
+              session.appName,
+              session.userId,
+              session.id,
+              event.invocationId,
+              event.timestamp,
+              jsonEncode(makeJsonSafeValue(encodeEventData(persistedEvent))),
+            ],
+          );
+        }
       });
 
-      session.lastUpdateTime = event.timestamp;
-      session.storageUpdateMarker = _storageUpdateMarker(event.timestamp);
-      return super.appendEvent(session: session, event: event);
+      session.lastUpdateTime = lastTimestamp;
+      session.storageUpdateMarker = _storageUpdateMarker(lastTimestamp);
+      final List<Event> processed = <Event>[];
+      for (final Event event in events) {
+        if (event.partial == true) {
+          processed.add(event);
+          continue;
+        }
+        processed.add(await super.appendEvent(session: session, event: event));
+      }
+      return processed;
     });
   }
 

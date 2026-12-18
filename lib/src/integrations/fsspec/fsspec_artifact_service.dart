@@ -18,6 +18,7 @@ const String _userNamespacePrefix = 'user:';
 const String _userNamespaceSegment = 'user';
 const String _defaultMimeType = 'application/octet-stream';
 const Set<String> _localProtocols = <String>{'file', 'local'};
+const Set<String> _hierarchicalProtocols = <String>{'file', 'local', 'memory'};
 const int _maxSaveVersionAttempts = 10;
 const int _maxArtifactReferenceDepth = 5;
 
@@ -452,8 +453,49 @@ bool _isFileExistsError(Object error) {
   if (error is PathExistsException || error is FsspecFileExistsException) {
     return true;
   }
-  if (error is FileSystemException && error.osError?.errorCode == 17) {
+  if (error is FileSystemException) {
+    final int? code = error.osError?.errorCode;
+    if (code == 17 || code == 80 || code == 183) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _isCollisionCandidateError(Object error) {
+  if (_isFileExistsError(error) ||
+      error is PathAccessException ||
+      error is FsspecPermissionException) {
     return true;
+  }
+  if (error is FileSystemException) {
+    final int? code = error.osError?.errorCode;
+    if (code != null &&
+        const <int>{1, 5, 13, 17, 20, 21, 80, 183, 267}.contains(code)) {
+      return true;
+    }
+    final String lower = error.message.toLowerCase();
+    return lower.contains('is a directory') ||
+        lower.contains('not a directory') ||
+        lower.contains('permission denied') ||
+        lower.contains('access denied');
+  }
+  return false;
+}
+
+bool _isHierarchicalMissingOrInvalidError(Object error) {
+  if (_isMissingError(error)) {
+    return true;
+  }
+  if (error is FileSystemException) {
+    final int? code = error.osError?.errorCode;
+    if (code == 2 || code == 3 || code == 22 || code == 87) {
+      return true;
+    }
+    final String lower = error.message.toLowerCase();
+    return lower.contains('not found') ||
+        lower.contains('no such file') ||
+        lower.contains('invalid argument');
   }
   return false;
 }
@@ -642,6 +684,11 @@ abstract class FilesystemProtocol {
   /// Creates [path] and its parent directories if needed.
   FutureOr<void> makedirs(String path, {bool existOk = false}) {}
 
+  /// Removes an empty directory at [path].
+  FutureOr<void> rmdir(String path) {
+    throw UnsupportedError('rmdir is not supported by $runtimeType.');
+  }
+
   /// Updates extended attributes (`contentType` and custom `metadata`) on an
   /// existing object at [path].
   FutureOr<void> setxattrs(
@@ -690,6 +737,9 @@ class _InMemoryWriteStream extends FsspecWriteStream {
     this.metadata,
     this.contentSettings,
   }) {
+    if (fs._isHierarchical) {
+      fs._assertWritableFileTarget(key);
+    }
     if (exclusive && fs._files.containsKey(key)) {
       closed = true;
       throw FsspecFileExistsException(key);
@@ -769,6 +819,58 @@ class InMemoryFsspecFilesystem extends FilesystemProtocol {
   final Map<String, List<int>> _files = <String, List<int>>{};
   final Map<String, Map<String, Object?>> _metadata =
       <String, Map<String, Object?>>{};
+  final Set<String> _dirs = <String>{};
+
+  bool get _isHierarchical => _fsProtocols(
+    this,
+  ).toSet().intersection(_hierarchicalProtocols).isNotEmpty;
+
+  Iterable<String> _ancestorDirsOf(String normalizedPath) sync* {
+    String current = normalizedPath;
+    while (true) {
+      final int slash = current.lastIndexOf('/');
+      if (slash <= 0) {
+        if (slash == 0 && rootMarker == '/' && current != '/') {
+          yield '/';
+        }
+        break;
+      }
+      current = current.substring(0, slash);
+      if (current.isEmpty) {
+        break;
+      }
+      yield current;
+    }
+  }
+
+  void _assertWritableFileTarget(String normalized) {
+    if (_dirs.contains(normalized) ||
+        _files.keys.any((String k) => k.startsWith('$normalized/'))) {
+      throw FileSystemException(
+        'Is a directory',
+        normalized,
+        const OSError('Is a directory', 21),
+      );
+    }
+    for (final String ancestor in _ancestorDirsOf(normalized)) {
+      if (_files.containsKey(ancestor)) {
+        throw FileSystemException(
+          'Not a directory',
+          ancestor,
+          const OSError('Not a directory', 20),
+        );
+      }
+    }
+  }
+
+  void _recordParentDirs(String normalized) {
+    if (!_isHierarchical) {
+      return;
+    }
+    for (final String ancestor in _ancestorDirsOf(normalized)) {
+      _dirs.add(ancestor);
+    }
+  }
 
   /// Read-only view of stored keys mapped to `(bytes, info)` records.
   Map<String, (List<int>, Map<String, Object?>)> get objects =>
@@ -784,6 +886,10 @@ class InMemoryFsspecFilesystem extends FilesystemProtocol {
     Map<String, Object?>? info,
   }) {
     final String normalized = stripProtocol(path);
+    if (_isHierarchical) {
+      _assertWritableFileTarget(normalized);
+      _recordParentDirs(normalized);
+    }
     final List<int> copied = List<int>.unmodifiable(bytes);
     _files[normalized] = copied;
     _metadata[normalized] = <String, Object?>{
@@ -922,10 +1028,66 @@ class InMemoryFsspecFilesystem extends FilesystemProtocol {
           prefix.isEmpty ||
           (prefix == '/' ? key.startsWith('/') : key.startsWith(prefix)),
     );
-    if (hasChild) {
+    if (hasChild || (_isHierarchical && _dirs.contains(normalized))) {
       return <String, Object?>{'name': normalized, 'type': 'directory'};
     }
     throw PathNotFoundException(path, const OSError('File not found', 2));
+  }
+
+  @override
+  void makedirs(String path, {bool existOk = false}) {
+    if (!_isHierarchical) {
+      return;
+    }
+    final String normalized = stripProtocol(path);
+    if (_files.containsKey(normalized)) {
+      throw FileSystemException(
+        'Not a directory',
+        normalized,
+        const OSError('Not a directory', 20),
+      );
+    }
+    for (final String ancestor in _ancestorDirsOf(normalized)) {
+      if (_files.containsKey(ancestor)) {
+        throw FileSystemException(
+          'Not a directory',
+          ancestor,
+          const OSError('Not a directory', 20),
+        );
+      }
+    }
+    if (!existOk && _dirs.contains(normalized)) {
+      throw FsspecFileExistsException(normalized);
+    }
+    _dirs.add(normalized);
+    _recordParentDirs(normalized);
+  }
+
+  @override
+  void rmdir(String path) {
+    final String normalized = stripProtocol(path);
+    if (_files.containsKey(normalized)) {
+      throw FileSystemException(
+        'Not a directory',
+        normalized,
+        const OSError('Not a directory', 20),
+      );
+    }
+    final String prefix = normalized == '/' ? '/' : '$normalized/';
+    final bool hasChild =
+        _files.keys.any((String k) => k.startsWith(prefix)) ||
+        _dirs.any((String d) => d != normalized && d.startsWith(prefix));
+    if (!_dirs.contains(normalized) && !hasChild) {
+      throw PathNotFoundException(path, const OSError('File not found', 2));
+    }
+    if (hasChild) {
+      throw FileSystemException(
+        'Directory not empty',
+        normalized,
+        const OSError('Directory not empty', 39),
+      );
+    }
+    _dirs.remove(normalized);
   }
 
   @override
@@ -1340,6 +1502,12 @@ class LocalFsspecFilesystem extends FilesystemProtocol {
     }
     dir.createSync(recursive: true);
   }
+
+  @override
+  void rmdir(String path) {
+    final String stripped = stripProtocol(path);
+    Directory(stripped).deleteSync(recursive: false);
+  }
 }
 
 final Map<String, InMemoryFsspecFilesystem> _sharedMemoryFilesystems =
@@ -1460,6 +1628,9 @@ class FsspecArtifactService extends BaseArtifactService {
     _fs = resolvedFs;
     _scheme = protocol;
     _root = root.replaceAll(RegExp(r'/+$'), '');
+    _hierarchical = _fsProtocols(
+      resolvedFs,
+    ).toSet().intersection(_hierarchicalProtocols).isNotEmpty;
   }
 
   /// Root URL or path passed at construction time.
@@ -1474,6 +1645,7 @@ class FsspecArtifactService extends BaseArtifactService {
       FsspecBackendAdapter.forFilesystem(_fs, clock: _clock);
   late final String? _scheme;
   late final String _root;
+  late final bool _hierarchical;
 
   /// Underlying fsspec filesystem instance.
   FilesystemProtocol get fs => _fs;
@@ -1547,6 +1719,70 @@ class FsspecArtifactService extends BaseArtifactService {
     _validateFilename(filename);
     final String scope = _scopePath(appName, userId, sessionId, filename);
     return '$scope/$filename';
+  }
+
+  Future<String?> _pathType(String path) async {
+    _fs.invalidateCache(path);
+    try {
+      final Map<String, Object?> info = await _fs.info(path);
+      return '${info['type'] ?? 'file'}';
+    } catch (error) {
+      if (_isMissingError(error)) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Iterable<String> _artifactAncestors(
+    String artifactPath,
+    String filename,
+  ) sync* {
+    final String suffix = '/$filename';
+    final String scope = artifactPath.endsWith(suffix)
+        ? artifactPath.substring(0, artifactPath.length - suffix.length)
+        : artifactPath;
+    final String strippedScope = _fs.stripProtocol(scope).replaceAll(
+      RegExp(r'/+$'),
+      '',
+    );
+    final String scopePrefix = strippedScope.isEmpty ? '' : '$strippedScope/';
+    String path = _fs.stripProtocol(artifactPath);
+    while (path.startsWith(scopePrefix) && path.length > scopePrefix.length) {
+      yield _fs.unstripProtocol(path);
+      final int slash = path.lastIndexOf('/');
+      if (slash <= 0) {
+        break;
+      }
+      path = path.substring(0, slash);
+    }
+  }
+
+  Future<bool> _hasFileAncestor(String artifactPath, String filename) async {
+    for (final String ancestor in _artifactAncestors(artifactPath, filename)) {
+      if (await _pathType(ancestor) == 'file') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _pruneEmptyDirs(String artifactPath, String filename) async {
+    for (final String path in _artifactAncestors(artifactPath, filename)) {
+      try {
+        await _fs.rmdir(path);
+      } on UnsupportedError {
+        break;
+      } on FileSystemException {
+        break;
+      } catch (error) {
+        if (_isMissingError(error) || _isCollisionCandidateError(error)) {
+          break;
+        }
+        rethrow;
+      }
+      _fs.invalidateCache(path);
+    }
   }
 
   Future<Map<String, Map<String, Object?>>> _findDetail(String path) async {
@@ -1717,15 +1953,52 @@ class FsspecArtifactService extends BaseArtifactService {
           metadata: blobMetadata,
         );
       } catch (error) {
-        if (!_isFileExistsError(error)) {
-          rethrow;
+        if (_isCollisionCandidateError(error)) {
+          if (_hierarchical) {
+            if (await _pathType(key) == 'directory') {
+              throw FsspecInputValidationError(
+                "Artifact name '$filename' conflicts with an existing nested "
+                'artifact on this filesystem.',
+              );
+            }
+            if (await _hasFileAncestor(artifactPath, filename)) {
+              throw FsspecInputValidationError(
+                "Artifact name '$filename' conflicts with an existing "
+                'artifact on this filesystem.',
+              );
+            }
+          }
+          if (!_isFileExistsError(error)) {
+            rethrow;
+          }
+          attemptsLeft -= 1;
+          if (attemptsLeft == 0) {
+            rethrow;
+          }
+          version += 1;
+          continue;
         }
-        attemptsLeft -= 1;
-        if (attemptsLeft == 0) {
-          rethrow;
+        if (_isHierarchicalMissingOrInvalidError(error)) {
+          if (!_hierarchical) {
+            rethrow;
+          }
+          if (await _hasFileAncestor(artifactPath, filename)) {
+            throw FsspecInputValidationError(
+              "Artifact name '$filename' conflicts with an existing "
+              'artifact on this filesystem.',
+            );
+          }
+          final String? dirType = await _pathType(artifactPath);
+          if (dirType != null && dirType != 'directory') {
+            rethrow;
+          }
+          attemptsLeft -= 1;
+          if (attemptsLeft == 0) {
+            rethrow;
+          }
+          continue;
         }
-        version += 1;
-        continue;
+        rethrow;
       }
       _fs.invalidateCache(artifactPath);
       _fs.invalidateCache(key);
@@ -1916,6 +2189,9 @@ class FsspecArtifactService extends BaseArtifactService {
       _fs.invalidateCache(key);
     }
     _fs.invalidateCache(artifactPath);
+    if (_hierarchical) {
+      await _pruneEmptyDirs(artifactPath, filename);
+    }
   }
 
   @override

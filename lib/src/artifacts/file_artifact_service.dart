@@ -24,6 +24,31 @@ final Set<String> _windowsInvalidNameChars = <String>{
   for (int code = 1; code < 32; code += 1) String.fromCharCode(code),
 };
 
+const Set<String> _windowsReservedDeviceNames = <String>{
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'com1',
+  'com2',
+  'com3',
+  'com4',
+  'com5',
+  'com6',
+  'com7',
+  'com8',
+  'com9',
+  'lpt1',
+  'lpt2',
+  'lpt3',
+  'lpt4',
+  'lpt5',
+  'lpt6',
+  'lpt7',
+  'lpt8',
+  'lpt9',
+};
+
 /// Optional override for Windows path-character validation in tests.
 bool? fileArtifactServiceIsWindowsForTest;
 
@@ -40,15 +65,35 @@ void _checkStorableOnWindows(String value, String fieldName) {
       invalidChars.add(ch);
     }
   }
-  if (invalidChars.isEmpty) {
-    return;
+  if (invalidChars.isNotEmpty) {
+    final List<String> sortedInvalid = invalidChars.toList()..sort();
+    throw InputValidationError(
+      "$fieldName '$value' cannot be stored by FileArtifactService on "
+      "Windows: it contains '${sortedInvalid.join()}', which Windows does not "
+      'allow in file names.',
+    );
   }
-  final List<String> sortedInvalid = invalidChars.toList()..sort();
-  throw InputValidationError(
-    "$fieldName '$value' cannot be stored by FileArtifactService on "
-    "Windows: it contains '${sortedInvalid.join()}', which Windows does not "
-    'allow in file names.',
-  );
+  for (final String component in value.replaceAll(r'\', '/').split('/')) {
+    if (component.isEmpty || component == '.') {
+      continue;
+    }
+    if (component.endsWith('.') || component.endsWith(' ')) {
+      throw InputValidationError(
+        "$fieldName '$value' cannot be stored by FileArtifactService on "
+        "Windows: the part '$component' ends in a dot or space, which "
+        'Windows drops, so it would be stored under another name.',
+      );
+    }
+    final int dotIdx = component.indexOf('.');
+    final String stem = dotIdx >= 0 ? component.substring(0, dotIdx) : component;
+    final String device = stem.replaceFirst(RegExp(r' +$'), '').toLowerCase();
+    if (_windowsReservedDeviceNames.contains(device)) {
+      throw InputValidationError(
+        "$fieldName '$value' cannot be stored by FileArtifactService on "
+        "Windows: '$component' is a reserved device name.",
+      );
+    }
+  }
 }
 
 bool _isReservedArtifactName(String name) {
@@ -531,7 +576,7 @@ class FileArtifactService extends BaseArtifactService {
     if (sessionId != null && !_fileHasUserNamespace(filename)) {
       _checkStorableOnWindows(sessionId, 'session_id');
     }
-    _checkStorableOnWindows(artifactPath.relativePath, 'filename');
+    _checkStorableOnWindows(_stripUserNamespace(filename).trim(), 'filename');
     artifactDir.createSync(recursive: true);
 
     final Directory versionsDir = _versionsDir(artifactDir);
