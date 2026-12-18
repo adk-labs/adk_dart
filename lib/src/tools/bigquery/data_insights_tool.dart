@@ -42,7 +42,8 @@ BigQueryInsightsStreamProvider _insightsStreamProvider =
 ///
 /// Provide [tableReferences] when exact tables are known, [searchScope] when
 /// only the BigQuery projects or datasets holding relevant tables are known,
-/// or both.
+/// or both. When [settings] configures `computeProjectId`, [projectId] must
+/// match it.
 Future<Map<String, Object?>> askDataInsights({
   required String projectId,
   required String userQueryWithContext,
@@ -53,6 +54,20 @@ Future<Map<String, Object?>> askDataInsights({
 }) async {
   try {
     validateProjectId(projectId);
+    final BigQueryToolConfig toolSettings = settings == null
+        ? BigQueryToolConfig()
+        : BigQueryToolConfig.fromObject(settings);
+    if (toolSettings.computeProjectId != null &&
+        toolSettings.computeProjectId!.isNotEmpty &&
+        projectId != toolSettings.computeProjectId) {
+      return <String, Object?>{
+        'status': 'ERROR',
+        'error_details':
+            'Cannot execute ask_data_insights in the project $projectId, '
+            'as the tool is restricted to execute queries only in the '
+            'project ${toolSettings.computeProjectId}.',
+      };
+    }
     final Map<String, Object?> bqDatasourceReferences =
         _buildBqDatasourceReferences(tableReferences, searchScope);
     if (credentials == null) {
@@ -60,9 +75,6 @@ Future<Map<String, Object?>> askDataInsights({
         'credentials are required to call the Conversational Analytics API.',
       );
     }
-    final BigQueryToolConfig toolSettings = settings == null
-        ? BigQueryToolConfig()
-        : BigQueryToolConfig.fromObject(settings);
 
     final String? accessToken = _extractAccessToken(credentials);
     if (accessToken == null || accessToken.isEmpty) {

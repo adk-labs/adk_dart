@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import '../models/llm_request.dart';
 import '../types/content.dart';
+import '_confirmation_utils.dart';
 import 'base_tool.dart';
 import 'mcp_tool/mcp_session_manager.dart';
 import 'mcp_tool/mcp_toolset.dart';
@@ -22,6 +23,18 @@ NOTE: Call when you need access to resources.''',
       );
 
   final McpToolset _mcpToolset;
+
+  @override
+  Future<bool> checkRequireConfirmation(
+    Map<String, dynamic> args,
+    ToolContext toolContext,
+  ) {
+    return evaluateRequireConfirmation(
+      _mcpToolset.requireConfirmation,
+      args: args,
+      toolContext: toolContext,
+    );
+  }
 
   /// Declares resource-name arguments for model function-calling.
   @override

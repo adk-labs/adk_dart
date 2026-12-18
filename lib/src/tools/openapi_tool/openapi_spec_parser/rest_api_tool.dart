@@ -6,6 +6,7 @@ import 'dart:io';
 
 import '../../../agents/readonly_context.dart';
 import '../../../auth/auth_credential.dart';
+import '../../../auth/exchanger/base_credential_exchanger.dart';
 import '../../../errors/input_validation_error.dart';
 import '../../../features/_feature_registry.dart';
 import '../../../models/llm_request.dart';
@@ -509,8 +510,17 @@ class RestApiTool extends BaseTool {
       credentialKey: _credentialKey,
     );
 
-    final AuthPreparationResult authResult = await authHandler
-        .prepareAuthCredentials();
+    final AuthPreparationResult authResult;
+    try {
+      authResult = await authHandler.prepareAuthCredentials();
+    } on CredentialExchangeError catch (error) {
+      return <String, Object?>{
+        'error':
+            'Tool $name execution failed. Analyze this execution error and your '
+            "inputs. Retry with adjustments if applicable. But make sure don't "
+            'retry more than 3 times. Execution Error: $error',
+      };
+    }
     final String authState = authResult.state;
     final Object? effectiveAuthScheme = authResult.authScheme;
     final AuthCredential? effectiveAuthCredential = authResult.authCredential;

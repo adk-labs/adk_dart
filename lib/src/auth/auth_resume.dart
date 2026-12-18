@@ -7,12 +7,13 @@ import '../events/event.dart';
 import '../flows/llm_flows/functions.dart' as flow_functions;
 import '../sessions/state.dart';
 import '../types/content.dart';
+import '../utils/function_call_names.dart';
 import 'auth_credential.dart';
 import 'auth_handler.dart';
 import 'auth_tool.dart';
 
 const String _oauthStateKeyPrefix = 'adk_oauth_state:';
-const String _oauthCredentialKeyPrefix = 'adk_oauth_credential:';
+const String _oauthCredentialKeyPrefix = oauthCredentialStatePrefix;
 
 /// Returns the session state key holding the generated OAuth state.
 String oauthStateKey(String interruptId) => '$_oauthStateKeyPrefix$interruptId';
@@ -59,7 +60,7 @@ Map<String, AuthToolArguments> findRequestedAuthConfigs(
   return requestedById;
 }
 
-const String _workflowAuthInterruptPrefix = 'wf_auth:';
+const String _workflowAuthInterruptPrefix = workflowAuthInterruptPrefix;
 
 /// Returns the node-scoped [AuthToolArguments] for [interruptId] in [events].
 ///

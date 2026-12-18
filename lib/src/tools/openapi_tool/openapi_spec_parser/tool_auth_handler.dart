@@ -6,6 +6,8 @@ import 'dart:convert';
 import '../../../auth/auth_credential.dart';
 import '../../../auth/auth_schemes.dart';
 import '../../../auth/auth_tool.dart';
+import '../../../auth/exchanger/base_credential_exchanger.dart';
+import '../../../auth/exchanger/oauth2_credential_exchanger.dart';
 import '../../../auth/refresher/oauth2_credential_refresher.dart';
 import '../../tool_context.dart';
 import '../auth/credential_exchangers/auto_auth_credential_exchanger.dart';
@@ -145,11 +147,14 @@ class ToolAuthHandler {
     this.credentialStore,
     String? credentialKey,
     OAuth2CredentialRefresher? oauth2CredentialRefresher,
+    OAuth2CredentialExchanger? oauth2CredentialExchanger,
   }) : _credentialKey = credentialKey,
        credentialExchanger =
            credentialExchanger ?? AutoAuthCredentialExchanger(),
        _oauth2CredentialRefresher =
-           oauth2CredentialRefresher ?? OAuth2CredentialRefresher();
+           oauth2CredentialRefresher ?? OAuth2CredentialRefresher(),
+       _oauth2CredentialExchanger =
+           oauth2CredentialExchanger ?? OAuth2CredentialExchanger();
 
   /// The active tool context for auth request and state persistence.
   final ToolContext? toolContext;
@@ -167,6 +172,7 @@ class ToolAuthHandler {
   /// The credential store used to cache exchanged credentials.
   final ToolContextCredentialStore? credentialStore;
   final OAuth2CredentialRefresher _oauth2CredentialRefresher;
+  final OAuth2CredentialExchanger _oauth2CredentialExchanger;
 
   /// Whether exchanged credentials should be cached in [credentialStore].
   bool shouldStoreCredential = true;
@@ -207,6 +213,7 @@ class ToolAuthHandler {
     BaseAuthCredentialExchanger? credentialExchanger,
     String? credentialKey,
     OAuth2CredentialRefresher? oauth2CredentialRefresher,
+    OAuth2CredentialExchanger? oauth2CredentialExchanger,
   }) {
     final ToolContextCredentialStore? store = toolContext == null
         ? null
@@ -219,7 +226,79 @@ class ToolAuthHandler {
       credentialExchanger: credentialExchanger,
       credentialStore: store,
       oauth2CredentialRefresher: oauth2CredentialRefresher,
+      oauth2CredentialExchanger: oauth2CredentialExchanger,
     );
+  }
+
+  AuthCredential _credentialWithoutClientSecret(AuthCredential credential) {
+    final AuthCredential copy = credential.copyWith();
+    if (copy.oauth2 != null) {
+      copy.oauth2!.clientSecret = null;
+    }
+    return copy;
+  }
+
+  bool _isClientCredentialsFlow() {
+    final AuthCredential? cred = authCredential;
+    if (cred == null || cred.oauth2 == null) {
+      return false;
+    }
+    if (cred.authType != AuthCredentialType.oauth2 &&
+        cred.authType != AuthCredentialType.openIdConnect) {
+      return false;
+    }
+    final Object? scheme = authScheme;
+    if (scheme is ExtendedOAuth2) {
+      final OAuthFlows flows = scheme.flows;
+      return flows.clientCredentials != null &&
+          flows.authorizationCode == null &&
+          flows.implicit == null &&
+          flows.password == null;
+    }
+    if (scheme is OpenIdConnectWithConfig) {
+      final Set<String> grants = scheme.grantTypesSupported.toSet();
+      return grants.length == 1 && grants.contains('client_credentials');
+    }
+    if (scheme is Map) {
+      final Object? rawFlows = scheme['flows'];
+      if (rawFlows is Map) {
+        final Object? cc =
+            rawFlows['clientCredentials'] ?? rawFlows['client_credentials'];
+        final Object? authCode =
+            rawFlows['authorizationCode'] ?? rawFlows['authorization_code'];
+        final Object? implicit = rawFlows['implicit'];
+        final Object? password = rawFlows['password'];
+        return cc != null &&
+            authCode == null &&
+            implicit == null &&
+            password == null;
+      }
+      final Object? rawGrants =
+          scheme['grantTypesSupported'] ?? scheme['grant_types_supported'];
+      if (rawGrants is List) {
+        final Set<String> grants = rawGrants.whereType<String>().toSet();
+        return grants.length == 1 && grants.contains('client_credentials');
+      }
+    }
+    return false;
+  }
+
+  Future<AuthCredential?> _exchangeClientCredentials() async {
+    final AuthCredential? cred = authCredential;
+    if (cred == null || cred.oauth2 == null) {
+      return null;
+    }
+    final AuthCredential candidate = cred.copyWith();
+    candidate.oauth2!.accessToken = null;
+    final ExchangeResult result = await _oauth2CredentialExchanger.exchange(
+      authCredential: candidate,
+      authScheme: _serializeAuthScheme(authScheme),
+    );
+    final String? accessToken = result.credential.oauth2?.accessToken;
+    if (!result.wasExchanged || accessToken == null || accessToken.isEmpty) {
+      return null;
+    }
+    return _credentialWithoutClientSecret(result.credential);
   }
 
   Future<AuthCredential?> _getExistingCredential() async {
@@ -236,10 +315,35 @@ class ToolAuthHandler {
             authScheme: _serializeAuthScheme(authScheme),
           );
       if (refreshNeeded) {
-        existing = await _oauth2CredentialRefresher.refresh(
-          authCredential: existing,
-          authScheme: _serializeAuthScheme(authScheme),
-        );
+        final String? refreshToken = existing.oauth2!.refreshToken;
+        if ((refreshToken == null || refreshToken.isEmpty) &&
+            _isClientCredentialsFlow()) {
+          final AuthCredential? minted = await _exchangeClientCredentials();
+          if (minted != null) {
+            _storeCredential(minted);
+            return minted;
+          }
+          return null;
+        }
+        final String? existingSecret = existing.oauth2!.clientSecret;
+        final String? configSecret = authCredential?.oauth2?.clientSecret;
+        final bool restoreSecret =
+            (existingSecret == null || existingSecret.isEmpty) &&
+            _isClientCredentialsFlow() &&
+            configSecret != null &&
+            configSecret.isNotEmpty;
+        final AuthCredential toRefresh = restoreSecret
+            ? (existing.copyWith()..oauth2!.clientSecret = configSecret)
+            : existing;
+        final AuthCredential refreshed = await _oauth2CredentialRefresher
+            .refresh(
+              authCredential: toRefresh,
+              authScheme: _serializeAuthScheme(authScheme),
+            );
+        existing = restoreSecret
+            ? _credentialWithoutClientSecret(refreshed)
+            : refreshed;
+        _storeCredential(existing);
       }
     }
     return existing;
@@ -361,6 +465,23 @@ class ToolAuthHandler {
       }
     }
 
+    if (_isClientCredentialsFlow()) {
+      final AuthCredential? minted = await _exchangeClientCredentials();
+      if (minted == null) {
+        throw CredentialExchangeError(
+          'Failed to exchange OAuth2 client credentials for an access token.',
+        );
+      }
+      _storeCredential(minted);
+      final AuthCredential? exchanged = await _exchangeCredential(minted);
+      return AuthPreparationResult(
+        state: 'done',
+        authScheme: authScheme,
+        authCredential: exchanged ?? minted,
+        sourceAuthType: minted.authType,
+      );
+    }
+
     credential = await _getAuthResponse();
     if (credential != null) {
       _storeCredential(credential);
@@ -432,6 +553,26 @@ class ToolAuthHandler {
         toolContext?.state[refreshKey] = refreshes + 1;
         return 'refreshed';
       }
+    }
+
+    if (_isClientCredentialsFlow()) {
+      if (toolContext == null ||
+          credentialStore == null ||
+          refreshes >= _maxRecoveryRefreshes) {
+        return 'failed';
+      }
+      final AuthCredential? minted = await _exchangeClientCredentials();
+      final String? oldAccessToken = target?.oauth2?.accessToken;
+      final String? newAccessToken = minted?.oauth2?.accessToken;
+      if (minted != null &&
+          newAccessToken != null &&
+          newAccessToken.isNotEmpty &&
+          newAccessToken != oldAccessToken) {
+        _storeCredential(minted);
+        toolContext!.state[refreshKey] = refreshes + 1;
+        return 'refreshed';
+      }
+      return 'failed';
     }
 
     return 'failed';

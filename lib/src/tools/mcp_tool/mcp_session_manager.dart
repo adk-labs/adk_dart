@@ -114,6 +114,20 @@ class McpSessionManager {
     _sessionContexts[key] = sessionContext;
   }
 
+  /// Returns the registered [SessionContext] for [connectionParams] or
+  /// [sessionKey], if any.
+  SessionContext<Object?>? getSessionContext(
+    McpConnectionParams connectionParams, {
+    Map<String, String>? headers,
+    String? sessionKey,
+  }) {
+    if (sessionKey != null && _sessionContexts.containsKey(sessionKey)) {
+      return _sessionContexts[sessionKey];
+    }
+    final String key = _connectionKey(connectionParams);
+    return _sessionContexts[key];
+  }
+
   /// Registers a cached mTLS transport [closer] under [key] for teardown.
   void registerMtlsTransportCloser(
     String key,

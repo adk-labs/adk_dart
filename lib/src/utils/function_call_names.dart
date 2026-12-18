@@ -7,6 +7,12 @@ const String afFunctionCallIdPrefix = 'adk-';
 /// Internal function name used to request credentials.
 const String requestEucFunctionCallName = 'adk_request_credential';
 
+/// Session state key prefix used for OAuth credential exchanges.
+const String oauthCredentialStatePrefix = 'adk_oauth_credential:';
+
+/// Interrupt ID prefix used for workflow auth interrupts.
+const String workflowAuthInterruptPrefix = 'wf_auth:';
+
 /// Internal function name used to request tool confirmation.
 const String requestConfirmationFunctionCallName = 'adk_request_confirmation';
 

@@ -2677,10 +2677,19 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     );
     final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
-    if (response is Map && response['name'] is String) {
-      return response['name'] as String;
+    if (response is Map) {
+      final Object? rawName = response['name'];
+      final Object? state = response['state'];
+      if (rawName is String &&
+          rawName.isNotEmpty &&
+          (state == null || state == 'ACTIVE')) {
+        return rawName;
+      }
     }
-    return '${op['name'] ?? ''}';
+    throw AgentEngineSandboxApiException(
+      message:
+          'Failed to create sandbox template $displayName: ${op['error']}',
+    );
   }
 
   @override
@@ -2719,10 +2728,19 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     );
     final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
-    if (response is Map && response['name'] is String) {
-      return response['name'] as String;
+    if (response is Map) {
+      final Object? rawName = response['name'];
+      final Object? state = response['state'];
+      if (rawName is String &&
+          rawName.isNotEmpty &&
+          (state == null || state == 'ACTIVE')) {
+        return rawName;
+      }
     }
-    return '${op['name'] ?? ''}';
+    throw AgentEngineSandboxApiException(
+      message:
+          'Failed to create sandbox template $displayName: ${op['error']}',
+    );
   }
 
   @override
@@ -2746,10 +2764,19 @@ class HttpVmaasVertexAiControlClient implements VmaasVertexAiControlClient {
     );
     final Map<String, Object?> op = await _pollLro(initialOp);
     final Object? response = op['response'];
-    if (response is Map && response['name'] is String) {
-      return response['name'] as String;
+    if (response is Map) {
+      final Object? rawName = response['name'];
+      final Object? state = response['state'];
+      if (rawName is String &&
+          rawName.isNotEmpty &&
+          (state == null || state == 'ACTIVE')) {
+        return rawName;
+      }
     }
-    return '${op['name'] ?? ''}';
+    throw AgentEngineSandboxApiException(
+      message:
+          'Failed to create sandbox template $displayName: ${op['error']}',
+    );
   }
 
   @override
@@ -2997,7 +3024,8 @@ class SandboxManager {
     for (final Map<String, Object?> tmpl in templates) {
       if (tmpl['displayName'] == displayName &&
           tmpl['state'] == 'ACTIVE' &&
-          tmpl['name'] is String) {
+          tmpl['name'] is String &&
+          (tmpl['name'] as String).isNotEmpty) {
         return tmpl['name'] as String;
       }
     }
@@ -3030,7 +3058,8 @@ class SandboxManager {
     for (final Map<String, Object?> tmpl in templates) {
       if (tmpl['displayName'] == displayName &&
           tmpl['state'] == 'ACTIVE' &&
-          tmpl['name'] is String) {
+          tmpl['name'] is String &&
+          (tmpl['name'] as String).isNotEmpty) {
         return tmpl['name'] as String;
       }
     }

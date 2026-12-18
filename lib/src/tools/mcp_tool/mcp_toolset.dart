@@ -7,11 +7,13 @@ import '../../utils/system_environment/system_environment.dart';
 import '../../agents/readonly_context.dart';
 import '../../auth/auth_credential.dart';
 import '../../auth/auth_tool.dart';
+import '../../features/_feature_registry.dart';
 import '../base_tool.dart';
 import '../base_toolset.dart';
 import '../load_mcp_resource_tool.dart';
 import 'mcp_session_manager.dart';
 import 'mcp_tool.dart';
+import 'session_context.dart';
 
 /// Header-builder callback applied to MCP tool calls in this toolset.
 typedef McpHeaderProvider =
@@ -149,6 +151,26 @@ class McpToolset extends BaseToolset {
     );
   }
 
+  Future<T> _executeWithSession<T>(
+    Future<T> Function() action, {
+    Map<String, String>? headers,
+    Duration? timeout,
+  }) async {
+    final McpSessionManager manager = McpSessionManager.instance;
+    if (isFeatureEnabled(FeatureName.mcpGracefulErrorHandling)) {
+      final SessionContext<Object?>? ctx = manager.getSessionContext(
+        connectionParams,
+        headers: headers,
+      );
+      if (ctx != null) {
+        final Future<T> guarded = ctx.runGuarded(action);
+        return timeout != null ? guarded.timeout(timeout) : guarded;
+      }
+    }
+    final Future<T> future = action();
+    return timeout != null ? future.timeout(timeout) : future;
+  }
+
   /// Returns filtered MCP tools discovered from cache or remote server.
   @override
   Future<List<BaseTool>> getTools({ReadonlyContext? readonlyContext}) async {
@@ -159,9 +181,12 @@ class McpToolset extends BaseToolset {
     if (tools.isEmpty) {
       final List<Map<String, Object?>> descriptors;
       try {
-        descriptors = await manager.listRemoteToolDescriptors(
-          connectionParams: connectionParams,
-          forceRefresh: true,
+        descriptors = await _executeWithSession(
+          () => manager.listRemoteToolDescriptors(
+            connectionParams: connectionParams,
+            forceRefresh: true,
+            headers: headers,
+          ),
           headers: headers,
         );
       } catch (error) {
@@ -231,9 +256,13 @@ class McpToolset extends BaseToolset {
 
   /// Lists available MCP resource names.
   Future<List<String>> listResources({ReadonlyContext? readonlyContext}) async {
-    return McpSessionManager.instance.listResourcesAsync(
-      connectionParams,
-      headers: _buildHeaders(readonlyContext),
+    final Map<String, String>? headers = _buildHeaders(readonlyContext);
+    return _executeWithSession(
+      () => McpSessionManager.instance.listResourcesAsync(
+        connectionParams,
+        headers: headers,
+      ),
+      headers: headers,
     );
   }
 
@@ -242,10 +271,14 @@ class McpToolset extends BaseToolset {
     String resourceName, {
     ReadonlyContext? readonlyContext,
   }) async {
-    return McpSessionManager.instance.readResourceAsync(
-      connectionParams: connectionParams,
-      resourceName: resourceName,
-      headers: _buildHeaders(readonlyContext),
+    final Map<String, String>? headers = _buildHeaders(readonlyContext);
+    return _executeWithSession(
+      () => McpSessionManager.instance.readResourceAsync(
+        connectionParams: connectionParams,
+        resourceName: resourceName,
+        headers: headers,
+      ),
+      headers: headers,
     );
   }
 

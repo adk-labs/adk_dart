@@ -3,6 +3,22 @@ library;
 
 import 'dart:async';
 
+/// Exception raised when an MCP session transport terminates before or during
+/// an operation.
+class McpSessionConnectionException implements Exception {
+  /// Creates an MCP session connection exception.
+  McpSessionConnectionException(this.message, {this.cause});
+
+  /// Human-readable error message.
+  final String message;
+
+  /// Optional underlying transport failure.
+  final Object? cause;
+
+  @override
+  String toString() => 'McpSessionConnectionException: $message';
+}
+
 /// Lifecycle helper that lazily starts and closes session resources.
 class SessionContext<T> {
   /// Creates a session lifecycle context.
@@ -32,6 +48,47 @@ class SessionContext<T> {
   Future<void>? _activeTeardown;
   T? _session;
   bool _closed = false;
+  final Completer<void> _transportFailureCompleter = Completer<void>();
+  Object? _transportError;
+  bool _transportFailed = false;
+
+  /// Signals that the underlying session transport has crashed or exited.
+  void failTransport(Object error, [StackTrace? stackTrace]) {
+    if (_transportFailed) {
+      return;
+    }
+    _transportFailed = true;
+    _transportError = error;
+    if (!_transportFailureCompleter.isCompleted) {
+      _transportFailureCompleter.complete();
+    }
+  }
+
+  /// Runs [operation] while racing against background transport termination.
+  Future<R> runGuarded<R>(Future<R> Function() operation) async {
+    if (_session == null && _starting == null) {
+      throw McpSessionConnectionException(
+        'MCP session task has not been started',
+      );
+    }
+    if (_transportFailed || _closed) {
+      throw McpSessionConnectionException(
+        'MCP session task has already terminated: $_transportError',
+        cause: _transportError,
+      );
+    }
+    final Future<R> opFuture = operation();
+    // Prevent unhandled async error if transport failure wins the race.
+    opFuture.ignore();
+    final Future<R> failureFuture = _transportFailureCompleter.future.then<R>(
+      (_) => throw McpSessionConnectionException(
+        'MCP session task terminated unexpectedly: $_transportError',
+        cause: _transportError,
+      ),
+    );
+    failureFuture.ignore();
+    return Future.any<R>(<Future<R>>[opFuture, failureFuture]);
+  }
 
   /// Current started session, if any.
   T? get session => _session;

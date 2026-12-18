@@ -522,6 +522,18 @@ class DiscoveryEngineSearchTool extends FunctionTool {
     };
   }
 
+  static String _asText(Object? value) => value is String ? value : '';
+
+  static Object? _jsonEncodableDefault(Object? value) {
+    if (value is Map) {
+      return value.map((Object? k, Object? v) => MapEntry('$k', v));
+    }
+    if (value is Iterable) {
+      return value.toList(growable: false);
+    }
+    throw JsonUnsupportedObjectError(value);
+  }
+
   DiscoveryEngineSearchResult? _parseChunkResult(Map<String, Object?> item) {
     final Object? chunkRaw = item['chunk'];
     if (chunkRaw is! Map) {
@@ -535,20 +547,20 @@ class DiscoveryEngineSearchTool extends FunctionTool {
             (Object? key, Object? value) => MapEntry('$key', value),
           )
         : <String, Object?>{};
-    String title = '${metadata['title'] ?? ''}';
-    String uriValue = '${metadata['uri'] ?? ''}';
+    final String title = _asText(metadata['title']);
+    String uriValue = _asText(metadata['uri']);
     final Object? structDataRaw = metadata['structData'];
     if (structDataRaw is Map && structDataRaw.containsKey('uri')) {
       final Object? structUri = structDataRaw['uri'];
-      if (structUri != null && '$structUri'.isNotEmpty) {
-        uriValue = '$structUri';
+      if (structUri is String && structUri.isNotEmpty) {
+        uriValue = structUri;
       }
     }
 
     return DiscoveryEngineSearchResult(
       title: title,
       url: uriValue,
-      content: '${chunk['content'] ?? ''}',
+      content: _asText(chunk['content']),
     );
   }
 
@@ -573,19 +585,19 @@ class DiscoveryEngineSearchTool extends FunctionTool {
       final Map<String, Object?> contentData = Map<String, Object?>.from(
         structData,
       );
-      title = '${contentData.remove('title') ?? ''}';
-      final Object? preferredUri =
-          contentData.remove('uri') ?? contentData.remove('link');
-      uriValue = preferredUri == null ? '' : '$preferredUri';
-      content = jsonEncode(contentData);
+      title = _asText(contentData.remove('title'));
+      final String link = _asText(contentData.remove('link'));
+      final String rawUri = _asText(contentData.remove('uri'));
+      uriValue = rawUri.isNotEmpty ? rawUri : link;
+      content = jsonEncode(contentData, toEncodable: _jsonEncodableDefault);
     } else {
       final Object? derivedRaw = document['derivedStructData'];
       if (derivedRaw is Map) {
         final Map<String, Object?> derived = derivedRaw.map(
           (Object? key, Object? value) => MapEntry('$key', value),
         );
-        title = '${derived['title'] ?? ''}';
-        uriValue = '${derived['link'] ?? ''}';
+        title = _asText(derived['title']);
+        uriValue = _asText(derived['link']);
         final List<String> snippets = <String>[];
         final Object? snippetsRaw = derived['snippets'];
         if (snippetsRaw is List) {

@@ -1150,6 +1150,7 @@ Future<int> runDeployCommand(
           pythonVersion: options.pythonVersion,
           validateAgentImport: options.validateAgentImport,
           otelToCloud: options.otelToCloud,
+          apiKey: options.apiKey,
           envVars: _parseDeployEnvVars(options.envVars),
           out: out,
           err: err,
@@ -2426,6 +2427,25 @@ Future<List<AgentEngineRuntimeInfo>> findAgentEngineRuntimesByDisplayName(
   }
 }
 
+Map<String, Object?> _deployedEnvVars(Map<String, Object?> agentConfig) {
+  final Object? raw = agentConfig['env_vars'];
+  if (raw == null) {
+    final Map<String, Object?> created = <String, Object?>{};
+    agentConfig['env_vars'] = created;
+    return created;
+  }
+  if (raw is Map) {
+    final Map<String, Object?> map = raw is Map<String, Object?>
+        ? raw
+        : raw.map((Object? k, Object? v) => MapEntry<String, Object?>('$k', v));
+    agentConfig['env_vars'] = map;
+    return map;
+  }
+  throw const AgentEngineDeployException(
+    'env_vars in agent platform config must be a JSON object.',
+  );
+}
+
 /// Deploys an agent to Vertex AI Agent Engine using [client].
 ///
 /// Handles duplicate display-name warnings, `--update_if_exists` resolution,
@@ -2446,6 +2466,7 @@ Future<String> deployToAgentEngine({
   String? pythonVersion,
   bool validateAgentImport = true,
   bool otelToCloud = false,
+  String? apiKey,
   Map<String, String>? envVars,
   IOSink? out,
   IOSink? err,
@@ -2501,12 +2522,31 @@ Future<String> deployToAgentEngine({
         ? Map<String, String>.from(envVars)
         : null;
   }
+  String? effectiveApiKey =
+      (apiKey != null && apiKey.trim().isNotEmpty) ? apiKey.trim() : null;
+  if (effectiveApiKey != null) {
+    final Map<String, Object?> deployedEnvVars = _deployedEnvVars(agentConfig);
+    if (envVars != null && envVars.containsKey('GOOGLE_API_KEY')) {
+      out?.writeln(
+        'Ignoring GOOGLE_API_KEY in .env as `--api_key` was explicitly passed '
+        'and takes precedence',
+      );
+    } else if (deployedEnvVars.containsKey('GOOGLE_API_KEY')) {
+      out?.writeln(
+        'Ignoring GOOGLE_API_KEY in agent platform config env_vars as '
+        '`--api_key` was explicitly passed and takes precedence',
+      );
+    }
+    deployedEnvVars['GOOGLE_GENAI_USE_ENTERPRISE'] = '1';
+    deployedEnvVars['GOOGLE_API_KEY'] = effectiveApiKey;
+  } else if ((project == null || project.trim().isEmpty) &&
+      envVars != null &&
+      envVars.containsKey('GOOGLE_API_KEY')) {
+    effectiveApiKey = envVars['GOOGLE_API_KEY'];
+    out?.writeln('api_key set by GOOGLE_API_KEY in env_vars');
+  }
   if (otelToCloud) {
-    final Object? rawExisting = agentConfig['env_vars'];
-    final Map<String, Object?> deployedEnvVars = rawExisting is Map
-        ? Map<String, Object?>.from(rawExisting)
-        : <String, Object?>{};
-    agentConfig['env_vars'] = deployedEnvVars;
+    final Map<String, Object?> deployedEnvVars = _deployedEnvVars(agentConfig);
     if (deployedEnvVars.containsKey('GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY')) {
       out?.writeln(
         'Ignoring GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY in env_vars '
@@ -3009,6 +3049,9 @@ Future<String?> executeAgentEngineDeploy(
         adkVersion: command.adkVersion,
         pythonVersion: command.pythonVersion,
         validateAgentImport: command.validateAgentImport,
+        otelToCloud: command.otelToCloud,
+        apiKey: command.apiKey,
+        envVars: _parseDeployEnvVars(command.envVars),
         out: out,
         err: err,
       );

@@ -16,46 +16,24 @@ const int _maxJsonInspectChars = 512 * 1024;
 const int _maxSanitizeDepth = 32;
 const int _maxBasicAuthTokenChars = 16 * 1024;
 
-const Set<String> _sensitiveKeys = <String>{
-  'client_secret',
-  'access_token',
-  'refresh_token',
-  'id_token',
-  'api_key',
-  'password',
-  'private_key',
-  'proxy_authorization',
-  'google_access_id',
-  'sig',
-  'signature',
-  'token',
-  'secret',
-  'authorization',
-  'x_api_key',
-  'x_amz_credential',
-  'x_amz_signature',
-  'x_goog_credential',
-  'x_goog_security_token',
-  'x_goog_signature',
-};
-
 final List<String> _sortedSensitiveKeyPatterns = (() {
-  final List<String> keys = _sensitiveKeys.toList()
+  final List<String> keys = sensitiveKeys.toList()
     ..sort((String a, String b) => b.length.compareTo(a.length));
   return keys
-      .map((String k) => RegExp.escape(k).replaceAll('_', '[-_]'))
+      .map((String k) => RegExp.escape(k).replaceAll('_', '[-_]?'))
       .toList(growable: false);
 })();
 
 final RegExp _sensitiveTextKeyRe = RegExp(
   r'''(?<![A-Za-z0-9_-])((?:["'])?(?:temp:[A-Za-z0-9_.-]+|'''
+  '${RegExp.escape(oauthCredentialStatePrefix)}[A-Za-z0-9_.-]+|'
   '${_sortedSensitiveKeyPatterns.join('|')}'
   r''')(?:["'])?\s*[:=]\s*)("(?:\\.|[^"\\])*(")?|'(?:\\.|[^'\\])*(')?|[^\s,;&}]+)''',
   caseSensitive: false,
 );
 
 final RegExp _authHeaderRe = RegExp(
-  r'(\b(?:authorization|proxy-authorization|x-api-key|api-key)[ \t]*:[ \t]*)[^\r\n]*',
+  r'(\b(?:authorization|proxy-authorization|x-api-key|api-key|set-cookie|cookie)[ \t]*:[ \t]*)[^\r\n]*',
   caseSensitive: false,
   multiLine: true,
 );
@@ -112,11 +90,6 @@ bool _isAsciiHexDigit(int codeUnit) {
   return (codeUnit >= 0x30 && codeUnit <= 0x39) ||
       (codeUnit >= 0x41 && codeUnit <= 0x46) ||
       (codeUnit >= 0x61 && codeUnit <= 0x66);
-}
-
-bool _isSensitiveTextKey(String text) {
-  final String normalized = text.toLowerCase().replaceAll('-', '_');
-  return _sensitiveKeys.contains(normalized) || normalized.startsWith('temp:');
 }
 
 String _canonicalizeCommonAsciiEscapes(String text) {
@@ -306,6 +279,8 @@ _SensitivePatternScan _scanSensitivePatterns(String text) {
     incrementMarker('basic');
     return '$prefix[REDACTED]';
   });
+
+  sanitized = redactPrivateKeys(sanitized);
 
   return _SensitivePatternScan(
     sanitized: sanitized,
@@ -1283,7 +1258,12 @@ Map<String, Object?> _partToJson(Part part) {
       'function_response': <String, Object?>{
         if (part.functionResponse!.id != null) 'id': part.functionResponse!.id,
         'name': part.functionResponse!.name,
-        'response': Map<String, dynamic>.from(part.functionResponse!.response),
+        'response': isCredentialHitlPart(
+          name: part.functionResponse!.name,
+          callId: part.functionResponse!.id,
+        )
+            ? sanitizeCredentialResponse(part.functionResponse!.response)
+            : Map<String, dynamic>.from(part.functionResponse!.response),
       },
     if (part.inlineData != null)
       'inline_data': <String, Object?>{
@@ -1323,13 +1303,17 @@ _TruncateResult _recursiveSmartTruncate(
     if (blobChanged && blobValue == '[UNPARSEABLE_JSON_BLOB]') {
       return _TruncateResult(value: blobValue, isTruncated: true);
     }
-    if (maxLength != -1 && blobValue.length > maxLength) {
+    final String redacted = redactPrivateKeys(blobValue);
+    if (maxLength != -1 && redacted.length > maxLength) {
       return _TruncateResult(
-        value: '${blobValue.substring(0, maxLength)}...[TRUNCATED]',
+        value: '${redacted.substring(0, maxLength)}...[TRUNCATED]',
         isTruncated: true,
       );
     }
-    return _TruncateResult(value: blobValue, isTruncated: blobTruncated);
+    return _TruncateResult(value: redacted, isTruncated: blobTruncated);
+  }
+  if (isCredentialModel(value)) {
+    return _TruncateResult(value: redactedSentinel, isTruncated: false);
   }
   if (value is CacheMetadata) {
     return _recursiveSmartTruncate(
@@ -1397,8 +1381,9 @@ _TruncateResult _recursiveSmartTruncate(
       for (final MapEntry<Object?, Object?> entry in value.entries) {
         final String keyStr = '${entry.key}';
         final String canonicalKey = _canonicalizeCommonAsciiEscapes(keyStr);
-        if (_isSensitiveTextKey(keyStr) || _isSensitiveTextKey(canonicalKey)) {
-          converted[keyStr] = '[REDACTED]';
+        if (isSensitiveKey(keyStr, identifierOnly: true) ||
+            isSensitiveKey(canonicalKey, identifierOnly: true)) {
+          converted[keyStr] = redactedSentinel;
           continue;
         }
         final _TruncateResult child = _recursiveSmartTruncate(

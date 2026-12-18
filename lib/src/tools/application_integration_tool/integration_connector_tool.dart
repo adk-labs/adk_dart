@@ -2,6 +2,7 @@
 library;
 
 import '../../auth/auth_credential.dart';
+import '../../auth/exchanger/base_credential_exchanger.dart';
 import '../../features/_feature_registry.dart';
 import '../../models/llm_request.dart';
 import '../_gemini_schema_util.dart';
@@ -155,8 +156,14 @@ class IntegrationConnectorTool extends BaseTool {
       authCredential,
       credentialKey: credentialKey,
     );
-    final AuthPreparationResult authResult = await toolAuthHandler
-        .prepareAuthCredentials();
+    final AuthPreparationResult authResult;
+    try {
+      authResult = await toolAuthHandler.prepareAuthCredentials();
+    } on CredentialExchangeError catch (error) {
+      return <String, Object?>{
+        'error': 'Tool $name execution failed: $error',
+      };
+    }
 
     if (authResult.state == 'pending') {
       return <String, Object?>{

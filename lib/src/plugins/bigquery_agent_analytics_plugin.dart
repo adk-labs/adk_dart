@@ -682,12 +682,21 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         if (response == null) {
           continue;
         }
-        final String? hitlEvent = _hitlEventMap[response.name];
+        final bool isCredHitl = isCredentialHitlPart(
+          name: response.name,
+          callId: response.id,
+        );
+        final String? hitlEvent = isCredHitl
+            ? _hitlEventMap[requestEucFunctionCallName]
+            : _hitlEventMap[response.name];
         if (hitlEvent == null) {
           continue;
         }
+        final Object rawResp = isCredHitl
+            ? sanitizeCredentialResponse(response.response)
+            : response.response;
         final _TruncateResult truncated = _recursiveSmartTruncate(
-          response.response,
+          rawResp,
           config.maxContentLength,
         );
         await _logEvent(
@@ -870,7 +879,13 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
         for (final Part part in content.parts) {
           final FunctionCall? functionCall = part.functionCall;
           if (functionCall != null) {
-            final String? hitlEvent = _hitlEventMap[functionCall.name];
+            final bool isCredCall = isCredentialHitlPart(
+              name: functionCall.name,
+              callId: functionCall.id,
+            );
+            final String? hitlEvent = isCredCall
+                ? _hitlEventMap[requestEucFunctionCallName]
+                : _hitlEventMap[functionCall.name];
             if (hitlEvent != null) {
               final _TruncateResult args = _recursiveSmartTruncate(
                 functionCall.args,
@@ -892,7 +907,10 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
                 longRunningIds.contains(functionCallId)) {
               pausedIdsEmitted.add(functionCallId);
               final String pauseKind =
-                  _hitlPauseKindMap[functionCall.name] ?? 'tool';
+                  (isCredCall
+                      ? _hitlPauseKindMap[requestEucFunctionCallName]
+                      : _hitlPauseKindMap[functionCall.name]) ??
+                  'tool';
               final _TruncateResult args = _recursiveSmartTruncate(
                 functionCall.args,
                 config.maxContentLength,
@@ -922,10 +940,19 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
                 isFinishTaskTerminalFr(event)) {
               _TraceManager.popTaskAgentSpan(callbackContext, event.author);
             }
-            final String? hitlEvent = _hitlEventMap[functionResponse.name];
+            final bool isCredResp = isCredentialHitlPart(
+              name: functionResponse.name,
+              callId: functionResponse.id,
+            );
+            final String? hitlEvent = isCredResp
+                ? _hitlEventMap[requestEucFunctionCallName]
+                : _hitlEventMap[functionResponse.name];
             if (hitlEvent != null) {
+              final Object rawResp = isCredResp
+                  ? sanitizeCredentialResponse(functionResponse.response)
+                  : functionResponse.response;
               final _TruncateResult result = _recursiveSmartTruncate(
-                functionResponse.response,
+                rawResp,
                 config.maxContentLength,
               );
               await _logEvent(
@@ -2237,7 +2264,7 @@ WHERE event_type = '$escapedEventType'
       return null;
     }
     final String canonicalKey = _canonicalizeCommonAsciiEscapes(key);
-    if (_isSensitiveTextKey(canonicalKey)) {
+    if (isSensitiveKey(canonicalKey, identifierOnly: true)) {
       return null;
     }
     Object? candidate;

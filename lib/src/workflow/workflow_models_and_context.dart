@@ -5,7 +5,8 @@ String confirmationInterruptId(String nodePath) =>
     'wf_tool_confirmation:$nodePath';
 
 /// Returns the auth interrupt identifier for [nodePath].
-String authInterruptId(String nodePath) => 'wf_auth:$nodePath';
+String authInterruptId(String nodePath) =>
+    '$workflowAuthInterruptPrefix$nodePath';
 
 /// Error thrown when a workflow graph fails static validation.
 class GraphValidationError extends ArgumentError {

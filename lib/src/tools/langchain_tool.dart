@@ -131,6 +131,68 @@ class LangchainTool extends FunctionTool {
     );
   }
 
+  /// Resolves the callable runner for a LangChain tool descriptor, matching
+  /// Python's `LangchainTool` (`func ?? coroutine` for plain/structured tools
+  /// that do not override `_run`).
+  static Function resolveToolRunner({
+    Function? func,
+    Function? coroutine,
+    Function? run,
+    bool isStructuredOrPlainTool = true,
+    bool overridesRun = false,
+  }) {
+    if (isStructuredOrPlainTool && !overridesRun) {
+      final Function? selected = func ?? coroutine;
+      if (selected != null) {
+        return selected;
+      }
+      throw ArgumentError(
+        'This is not supported. A StructuredTool or Tool must have a func, '
+        'a coroutine, or a subclass that overrides _run.',
+      );
+    }
+    final Function? fallback = run ?? func ?? coroutine;
+    if (fallback == null) {
+      throw ArgumentError(
+        'This is not supported. A StructuredTool or Tool must have a func, '
+        'a coroutine, or a subclass that overrides _run.',
+      );
+    }
+    return fallback;
+  }
+
+  /// Builds a [LangchainTool] from a tool descriptor's [func], [coroutine],
+  /// and [run] handlers.
+  factory LangchainTool.fromToolDescriptor({
+    Function? func,
+    Function? coroutine,
+    Function? run,
+    bool isStructuredOrPlainTool = true,
+    bool overridesRun = false,
+    String? name,
+    String? description,
+    String? toolName,
+    String? toolDescription,
+    Map<String, dynamic>? parametersJsonSchema,
+    bool returnDirect = false,
+  }) {
+    return LangchainTool(
+      toolRunner: resolveToolRunner(
+        func: func,
+        coroutine: coroutine,
+        run: run,
+        isStructuredOrPlainTool: isStructuredOrPlainTool,
+        overridesRun: overridesRun,
+      ),
+      name: name,
+      description: description,
+      toolName: toolName,
+      toolDescription: toolDescription,
+      parametersJsonSchema: parametersJsonSchema,
+      returnDirect: returnDirect,
+    );
+  }
+
   /// Builds a [LangchainTool] from serialized config values.
   static LangchainTool fromConfig(
     ToolArgsConfig config, {

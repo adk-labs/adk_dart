@@ -1,9 +1,11 @@
 /// Shared callback helpers and tool-result classification types for observability plugins.
 library;
 
+import '../auth/auth_credential.dart';
 import '../events/event.dart';
 import '../tools/base_tool.dart';
 import '../tools/tool_context.dart';
+import '../utils/function_call_names.dart';
 import 'reflect_retry_tool_plugin.dart';
 
 /// Error codes copied from an `LlmResponse` into [Event.errorCode] when the
@@ -222,4 +224,193 @@ bool popToolErrorRecorded(Object plugin, ToolContext toolContext) {
     contexts[toolContext] = null;
   }
   return recorded;
+}
+
+/// Sentinel string used to replace redacted secrets and credential payloads.
+const String redactedSentinel = '[REDACTED]';
+
+/// Maximum nesting depth walked when redacting debug/analytics payloads.
+const int maxCredentialWalkDepth = 20;
+
+const List<String> _statePrefixes = <String>['app:', 'user:'];
+const List<String> _sensitiveStatePrefixes = <String>[
+  'temp:',
+  oauthCredentialStatePrefix,
+];
+
+/// Canonical lowercase snake_case keys treated as sensitive credentials.
+const Set<String> sensitiveKeys = <String>{
+  'access_token',
+  'additional_headers',
+  'api_key',
+  'auth_code',
+  'auth_response_uri',
+  'authorization',
+  'client_secret',
+  'code_verifier',
+  'cookie',
+  'cookies',
+  'exchanged_auth_credential',
+  'google_access_id',
+  'id_token',
+  'password',
+  'private_key',
+  'private_key_id',
+  'proxy_authorization',
+  'raw_auth_credential',
+  'refresh_token',
+  'secret',
+  'set_cookie',
+  'sig',
+  'signature',
+  'token',
+  'x_amz_credential',
+  'x_amz_signature',
+  'x_api_key',
+  'x_goog_credential',
+  'x_goog_security_token',
+  'x_goog_signature',
+};
+
+final Set<String> _unseparatedSensitiveKeys = <String>{
+  for (final String key in sensitiveKeys) key.replaceAll('_', ''),
+};
+
+/// Sensitive key substrings matched after camelCase/hyphen normalization.
+const List<String> sensitiveSubstrings = <String>[
+  'api_key',
+  'credentials',
+  'passwd',
+  'password',
+  'private_key',
+  'secret',
+];
+
+/// Sensitive key suffixes matched after camelCase/hyphen normalization.
+const List<String> sensitiveSuffixes = <String>['_cookie', '_cookies', '_token'];
+
+const Set<String> _safeCredentialResponseKeys = <String>{
+  'auth_scheme',
+  'authScheme',
+  'auth_type',
+  'authType',
+  'credential_key',
+  'credentialKey',
+};
+
+const Set<String> _recurseCredentialResponseKeys = <String>{
+  'auth_config',
+  'authConfig',
+  'result',
+};
+
+final RegExp _camelBoundary = RegExp(
+  r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])',
+);
+final RegExp _namespacedIdentifierKeyRe = RegExp(
+  r'^[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)*$',
+);
+final RegExp _privateKeyBlockRe = RegExp(
+  r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----.*?(-----END [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)',
+  dotAll: true,
+);
+
+bool _matchesSensitivePart(String part) {
+  final String folded = part.toLowerCase().replaceAll('-', '_');
+  if (_unseparatedSensitiveKeys.contains(folded.replaceAll('_', ''))) {
+    return true;
+  }
+  final String splitCamel = part
+      .replaceAllMapped(_camelBoundary, (_) => '_')
+      .toLowerCase()
+      .replaceAll('-', '_');
+  for (final String candidate in <String>[splitCamel, folded]) {
+    if (sensitiveKeys.contains(candidate) ||
+        sensitiveSuffixes.any(candidate.endsWith) ||
+        sensitiveSubstrings.any(candidate.contains)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Returns whether [key] names a sensitive state key or credential field.
+bool isSensitiveKey(Object? key, {bool identifierOnly = false}) {
+  if (key is! String) {
+    return false;
+  }
+  final String lower = key.toLowerCase();
+  if (_sensitiveStatePrefixes.any(lower.startsWith)) {
+    return true;
+  }
+  if (_namespacedIdentifierKeyRe.hasMatch(key)) {
+    return key.split(':').any(_matchesSensitivePart);
+  }
+  if (identifierOnly) {
+    return false;
+  }
+  String stripped = key;
+  for (final String prefix in _statePrefixes) {
+    if (lower.startsWith(prefix)) {
+      stripped = key.substring(prefix.length);
+      break;
+    }
+  }
+  return _matchesSensitivePart(stripped);
+}
+
+/// Replaces PEM private key blocks in [value] with [redactedSentinel].
+String redactPrivateKeys(String value) {
+  if (!value.contains('-----BEGIN ') || !value.contains('PRIVATE KEY')) {
+    return value;
+  }
+  return value.replaceAll(_privateKeyBlockRe, redactedSentinel);
+}
+
+/// Returns whether [value] is a credential model instance that must be redacted.
+bool isCredentialModel(Object? value) {
+  return value is AuthCredential ||
+      value is HttpAuth ||
+      value is HttpCredentials ||
+      value is OAuth2Auth ||
+      value is ServiceAccountAuth ||
+      value is ServiceAccountCredential;
+}
+
+/// Returns whether a function call/response is a credential HITL event.
+bool isCredentialHitlPart({required String? name, required String? callId}) {
+  return name == requestEucFunctionCallName ||
+      (callId != null && callId.startsWith(workflowAuthInterruptPrefix));
+}
+
+/// Sanitizes an HITL credential function response payload before logging.
+Object sanitizeCredentialResponse(Object? payload, {int depth = 0}) {
+  if (payload == null) {
+    return <String, Object?>{};
+  }
+  if (depth > maxCredentialWalkDepth) {
+    return redactedSentinel;
+  }
+  if (payload is Map) {
+    if (payload.isEmpty) {
+      return <String, Object?>{};
+    }
+    final Map<String, Object?> sanitized = <String, Object?>{};
+    payload.forEach((Object? key, Object? item) {
+      final String keyStr = '$key';
+      if (_safeCredentialResponseKeys.contains(keyStr)) {
+        sanitized[keyStr] = item;
+      } else if (_recurseCredentialResponseKeys.contains(keyStr) &&
+          item is Map) {
+        sanitized[keyStr] = sanitizeCredentialResponse(
+          item,
+          depth: depth + 1,
+        );
+      } else {
+        sanitized[keyStr] = redactedSentinel;
+      }
+    });
+    return sanitized;
+  }
+  return redactedSentinel;
 }

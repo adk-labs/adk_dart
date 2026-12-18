@@ -229,5 +229,60 @@ void main() {
       expect(envVars['GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY'], 'true');
       expect(envVars['ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS'], 'false');
     });
+
+    test('preserves config env_vars when apiKey is set and rejects non-object env_vars', () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'adk_deploy_apikey_test_',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final File configFile = File('${tempDir.path}/.agent_engine_config.json');
+      await configFile.writeAsString(
+        jsonEncode(<String, Object?>{
+          'display_name': 'apikey-agent',
+          'env_vars': <String, Object?>{
+            'CUSTOM_FLAG': 'enabled',
+            'GOOGLE_API_KEY': 'old-config-key',
+          },
+        }),
+      );
+
+      final _FakeRuntimesClient client = _FakeRuntimesClient();
+      await deployToAgentEngine(
+        client: client,
+        agentFolder: tempDir.path,
+        project: 'my-proj',
+        region: 'us-central1',
+        agentEngineConfigFile: configFile.path,
+        apiKey: 'flag-key',
+        validateAgentImport: false,
+      );
+
+      final Map<String, Object?> deployedConfig = client.updates.single.$2;
+      final Map<String, Object?> envVars =
+          deployedConfig['env_vars'] as Map<String, Object?>;
+      expect(envVars['CUSTOM_FLAG'], 'enabled');
+      expect(envVars['GOOGLE_GENAI_USE_ENTERPRISE'], '1');
+      expect(envVars['GOOGLE_API_KEY'], 'flag-key');
+
+      await configFile.writeAsString(
+        jsonEncode(<String, Object?>{
+          'display_name': 'bad-env-agent',
+          'env_vars': <Object?>['not-an-object'],
+        }),
+      );
+      await expectLater(
+        () => deployToAgentEngine(
+          client: client,
+          agentFolder: tempDir.path,
+          project: 'my-proj',
+          region: 'us-central1',
+          agentEngineConfigFile: configFile.path,
+          apiKey: 'flag-key',
+          validateAgentImport: false,
+        ),
+        throwsA(isA<AgentEngineDeployException>()),
+      );
+    });
   });
 }

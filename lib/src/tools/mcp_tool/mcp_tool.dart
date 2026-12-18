@@ -13,6 +13,7 @@ import '../../features/_feature_registry.dart';
 import '../../flows/llm_flows/_fencing.dart';
 import '../../models/llm_request.dart';
 import '../../utils/function_call_names.dart';
+import '../_confirmation_utils.dart';
 import '../_function_tool_declarations.dart';
 import '../_gemini_schema_util.dart';
 import '../base_authenticated_tool.dart';
@@ -365,7 +366,11 @@ class McpTool extends BaseAuthenticatedTool {
     Map<String, dynamic> args,
     ToolContext toolContext,
   ) {
-    return _evaluateRequireConfirmation(args: args, toolContext: toolContext);
+    return evaluateRequireConfirmation(
+      _requireConfirmation,
+      args: args,
+      toolContext: toolContext,
+    );
   }
 
   /// Executes an authenticated MCP tool call.
@@ -502,61 +507,6 @@ class McpTool extends BaseAuthenticatedTool {
     return null;
   }
 
-  Future<bool> _evaluateRequireConfirmation({
-    required Map<String, dynamic> args,
-    required ToolContext toolContext,
-  }) async {
-    if (_requireConfirmation is bool) {
-      return _requireConfirmation;
-    }
-    if (_requireConfirmation is! Function) {
-      return false;
-    }
-
-    final Function predicate = _requireConfirmation as Function;
-    final List<_InvocationPlan> plans = <_InvocationPlan>[
-      _InvocationPlan(
-        positional: const <Object?>[],
-        named: <Symbol, Object?>{
-          ..._toNamedArgs(args),
-          #toolContext: toolContext,
-        },
-      ),
-      _InvocationPlan(positional: const <Object?>[], named: _toNamedArgs(args)),
-      _InvocationPlan(positional: <Object?>[args, toolContext]),
-      _InvocationPlan(positional: <Object?>[args]),
-      _InvocationPlan(positional: const <Object?>[]),
-    ];
-
-    for (final _InvocationPlan plan in plans) {
-      try {
-        final Object? value = Function.apply(
-          predicate,
-          plan.positional,
-          plan.named,
-        );
-        if (value is Future<bool>) {
-          return await value;
-        }
-        if (value is Future) {
-          final Object? resolved = await value;
-          return resolved == true;
-        }
-        return value == true;
-      } catch (_) {
-        continue;
-      }
-    }
-    return true;
-  }
-
-  Map<Symbol, Object?> _toNamedArgs(Map<String, dynamic> args) {
-    return <Symbol, Object?>{
-      for (final MapEntry<String, dynamic> entry in args.entries)
-        Symbol(entry.key): entry.value,
-    };
-  }
-
   String _apiKeyHeaderName() {
     final String? rawScheme = _authConfig?.authScheme;
     if (rawScheme != null && rawScheme.isNotEmpty) {
@@ -625,12 +575,4 @@ class McpTool extends BaseAuthenticatedTool {
     }
     return headers;
   }
-}
-
-class _InvocationPlan {
-  _InvocationPlan({required this.positional, Map<Symbol, Object?>? named})
-    : named = named ?? const <Symbol, Object?>{};
-
-  final List<Object?> positional;
-  final Map<Symbol, Object?> named;
 }
