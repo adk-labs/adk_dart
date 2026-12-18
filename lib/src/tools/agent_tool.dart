@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 
+import '../agents/abort_signal.dart';
 import '../agents/base_agent.dart';
 import '../agents/common_configs.dart';
 import '../agents/config_agent_utils.dart';
@@ -15,6 +16,9 @@ import '../apps/app.dart';
 import '../apps/llm_event_summarizer.dart';
 import '../errors/input_validation_error.dart';
 import '../events/event.dart';
+import '../events/interrupts.dart';
+import '../events/node_path_builder.dart';
+import '../events/rewind_events.dart';
 import '../flows/llm_flows/persist_barrier.dart';
 import '../agents/llm/task/finish_task_tool.dart';
 import '../models/base_llm.dart';
@@ -981,15 +985,49 @@ class TaskAgentTool extends AgentTool {
       toolContext.actions.skipSummarization = true;
     }
 
-    final _InlineAgentRunResult result = await _runAgentInCurrentSession(
-      agent: agent,
-      args: args,
-      toolContext: toolContext,
-      branch: toolContext.invocationContext.branch,
-      isolationScope: toolContext.functionCallId,
-      appendUserContent: false,
-      includePlugins: includePlugins,
-    );
+    final _InlineAgentRunResult result;
+    try {
+      result = await _runAgentInCurrentSession(
+        agent: agent,
+        args: args,
+        toolContext: toolContext,
+        branch: toolContext.invocationContext.branch,
+        isolationScope: toolContext.functionCallId,
+        appendUserContent: false,
+        includePlugins: includePlugins,
+      );
+    } on AdkAbortException {
+      rethrow;
+    } on NodeInterruptedError {
+      rethrow;
+    } on WorkflowConfigurationError {
+      rethrow;
+    } on WorkflowInvariantError {
+      rethrow;
+    } catch (error) {
+      final Object unwrapped =
+          error is DynamicNodeFailError ? error.error : error;
+      if (unwrapped is WorkflowConfigurationError ||
+          unwrapped is WorkflowInvariantError ||
+          unwrapped is NodeInterruptedError ||
+          unwrapped is AdkAbortException) {
+        rethrow;
+      }
+      if (toolContext.invocationContext.liveRequestQueue?.closed == true) {
+        rethrow;
+      }
+      if (await _hasOpenTaskInterrupt(
+        toolContext,
+        fcId: toolContext.functionCallId,
+        targetName: agent.name,
+      )) {
+        rethrow;
+      }
+      return <String, Object?>{
+        'error': '${unwrapped.runtimeType}: $unwrapped',
+        'is_error': true,
+      };
+    }
     _propagateRunResult(
       result,
       toolContext,
@@ -1004,6 +1042,37 @@ class TaskAgentTool extends AgentTool {
       outputSchema: _getOutputSchema(agent),
     );
     return fallback == '' ? null : fallback;
+  }
+
+  Future<bool> _hasOpenTaskInterrupt(
+    ToolContext toolContext, {
+    required String? fcId,
+    required String targetName,
+  }) async {
+    final InvocationContext ctx = toolContext.invocationContext;
+    final List<Event> activeEvents = applyRewinds(ctx.session.events);
+    final Set<String> openIds = indexOpenInterrupts(activeEvents).keys.toSet();
+    if (openIds.isEmpty) {
+      return false;
+    }
+    final String taskPath = (fcId != null && fcId.isNotEmpty)
+        ? joinNodePath(ctx.nodePath, targetName, fcId)
+        : joinNodePath(ctx.nodePath, targetName);
+    final String taskPathPrefix = '$taskPath/';
+    for (final Event event in activeEvents) {
+      final bool matchesScope =
+          fcId != null && fcId.isNotEmpty && event.isolationScope == fcId;
+      final String path = event.nodeInfo.path;
+      final bool matchesPath =
+          path == taskPath || path.startsWith(taskPathPrefix);
+      if (!matchesScope && !matchesPath) {
+        continue;
+      }
+      if (extractEventInterruptIds(event).any(openIds.contains)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 

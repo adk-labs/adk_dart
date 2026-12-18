@@ -226,20 +226,21 @@ class BranchPath {
   }
 
   /// Finds the common prefix of [paths].
-  static BranchPath commonPrefix(List<BranchPath> paths) {
-    if (paths.isEmpty) {
+  static BranchPath commonPrefix(Iterable<BranchPath> paths) {
+    final List<BranchPath> pathList = paths.toList(growable: false);
+    if (pathList.isEmpty) {
       return BranchPath(const <String>[]);
     }
-    int minLen = paths.first._segments.length;
-    for (final BranchPath p in paths) {
+    int minLen = pathList.first._segments.length;
+    for (final BranchPath p in pathList) {
       if (p._segments.length < minLen) {
         minLen = p._segments.length;
       }
     }
     final List<String> common = <String>[];
     for (int i = 0; i < minLen; i += 1) {
-      final String seg = paths.first._segments[i];
-      if (paths.every((BranchPath p) => p._segments[i] == seg)) {
+      final String seg = pathList.first._segments[i];
+      if (pathList.every((BranchPath p) => p._segments[i] == seg)) {
         common.add(seg);
       } else {
         break;

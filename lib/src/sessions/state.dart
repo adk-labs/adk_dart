@@ -1,9 +1,53 @@
 /// State wrapper that tracks value mutations as deltas.
 library;
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
+
+final Object _stateWriteTrackersZoneKey = Object();
+
+/// Runs [body] while tracking state keys committed to [stateMap] across
+/// awaited child runs in the same zone.
+Future<T> runWithStateWriteTracking<T>(
+  Map<String, Object?> stateMap,
+  Future<T> Function(Set<String> writtenKeys) body,
+) {
+  final Set<String> writtenKeys = <String>{};
+  final List<(Map<String, Object?>, Set<String>)> existing =
+      (Zone.current[_stateWriteTrackersZoneKey]
+          as List<(Map<String, Object?>, Set<String>)>?) ??
+      const <(Map<String, Object?>, Set<String>)>[];
+  final List<(Map<String, Object?>, Set<String>)> next =
+      <(Map<String, Object?>, Set<String>)>[
+        ...existing,
+        (stateMap, writtenKeys),
+      ];
+  return runZoned(
+    () => body(writtenKeys),
+    zoneValues: <Object, Object?>{_stateWriteTrackersZoneKey: next},
+  );
+}
+
+/// Records committed state [keys] for any active tracker bound to [stateMap].
+void recordCommittedStateWriteKeys(
+  Map<String, Object?> stateMap,
+  Iterable<String> keys,
+) {
+  final List<(Map<String, Object?>, Set<String>)>? trackers =
+      Zone.current[_stateWriteTrackersZoneKey]
+          as List<(Map<String, Object?>, Set<String>)>?;
+  if (trackers == null || trackers.isEmpty) {
+    return;
+  }
+  for (final (Map<String, Object?> targetMap, Set<String> writtenKeys)
+      in trackers) {
+    if (identical(targetMap, stateMap)) {
+      writtenKeys.addAll(keys);
+    }
+  }
+}
 
 /// Map-like state container with change tracking.
 class State extends MapBase<String, Object?> {
@@ -32,6 +76,7 @@ class State extends MapBase<String, Object?> {
       <String, (Object?, Object?)>{};
   final Set<String> _recordedNestedKeys = <String>{};
   final Set<String> _removedKeys = <String>{};
+  final Map<String, Object?> _writtenValues = <String, Object?>{};
 
   /// Optional schema used to validate unprefixed state mutations.
   Object? get schema => _schema;
@@ -54,6 +99,7 @@ class State extends MapBase<String, Object?> {
     _removedKeys.remove(key);
     _value[key] = value;
     _delta[key] = value;
+    _writtenValues[key] = value;
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
   }
@@ -121,6 +167,7 @@ class State extends MapBase<String, Object?> {
           _snapshots.remove(key);
           if (_recordedNestedKeys.remove(key)) {
             _delta.remove(key);
+            _writtenValues.remove(key);
           }
           continue;
         }
@@ -129,6 +176,7 @@ class State extends MapBase<String, Object?> {
         }
         _value[key] = current;
         _delta[key] = current;
+        _writtenValues[key] = current;
         _takeSnapshot(key, current);
       }
     }
@@ -156,6 +204,7 @@ class State extends MapBase<String, Object?> {
     final Object? old = _delta.containsKey(key) ? _delta[key] : _value[key];
     _value.remove(key);
     _delta[key] = null;
+    _writtenValues[key] = null;
     _removedKeys.add(key);
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
@@ -195,10 +244,55 @@ class State extends MapBase<String, Object?> {
     }
     _value.addAll(delta);
     _delta.addAll(delta);
-    for (final String key in delta.keys) {
+    for (final MapEntry<String, Object?> entry in delta.entries) {
+      final String key = entry.key;
+      _writtenValues[key] = entry.value;
       _removedKeys.remove(key);
       _snapshots.remove(key);
       _recordedNestedKeys.remove(key);
+    }
+  }
+
+  /// Drops pending deltas and snapshots superseded by a child run's writes.
+  void dropSupersededDeltas(Iterable<String> keys) {
+    final Set<String> keySet = keys.toSet();
+    if (keySet.isNotEmpty) {
+      for (final String k in _writtenValues.keys.toList(growable: false)) {
+        if (!keySet.contains(k)) {
+          continue;
+        }
+        final Object? written = _writtenValues[k];
+        if (!_delta.containsKey(k) || !identical(_delta[k], written)) {
+          _writtenValues.remove(k);
+          continue;
+        }
+        if (!_value.containsKey(k) || !identical(_value[k], written)) {
+          _delta.remove(k);
+          _writtenValues.remove(k);
+          _snapshots.remove(k);
+          _recordedNestedKeys.remove(k);
+          _removedKeys.remove(k);
+        }
+      }
+    }
+    for (final MapEntry<String, (Object?, Object?)> entry
+        in _snapshots.entries.toList(growable: false)) {
+      final String k = entry.key;
+      final Object? handedOut = entry.value.$1;
+      if (!_delta.containsKey(k) && !_value.containsKey(k)) {
+        _snapshots.remove(k);
+        _recordedNestedKeys.remove(k);
+        continue;
+      }
+      final Object? current = _delta.containsKey(k) ? _delta[k] : _value[k];
+      if (!identical(current, handedOut)) {
+        _snapshots.remove(k);
+        _recordedNestedKeys.remove(k);
+      } else if (keySet.contains(k) &&
+          _value.containsKey(k) &&
+          identical(_value[k], current)) {
+        _takeSnapshot(k, current);
+      }
     }
   }
 

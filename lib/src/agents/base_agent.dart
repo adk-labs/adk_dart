@@ -45,6 +45,10 @@ abstract class BaseAgent {
   List<BaseAgent> subAgents;
 
   /// Callback(s) invoked before agent execution.
+  ///
+  /// Returning `Content` skips the agent run; setting actions on the callback
+  /// context without returning `Content` emits an action-only event and still
+  /// runs the agent.
   Object? beforeAgentCallback;
 
   /// Callback(s) invoked after agent execution.
@@ -468,13 +472,13 @@ abstract class BaseAgent {
       );
     }
 
-    if (callbackContext.state.hasDelta() ||
-        callbackContext.actions.artifactDelta.isNotEmpty) {
+    final EventActions actions = callbackContext.actions;
+    if (actions.isNotEmpty) {
       return Event(
         invocationId: context.invocationId,
         author: name,
         branch: context.branch,
-        actions: callbackContext.actions,
+        actions: actions,
       );
     }
 
@@ -515,13 +519,13 @@ abstract class BaseAgent {
       );
     }
 
-    if (callbackContext.state.hasDelta() ||
-        callbackContext.actions.artifactDelta.isNotEmpty) {
+    final EventActions actions = callbackContext.actions;
+    if (actions.isNotEmpty) {
       return Event(
         invocationId: context.invocationId,
         author: name,
         branch: context.branch,
-        actions: callbackContext.actions,
+        actions: actions,
       );
     }
 

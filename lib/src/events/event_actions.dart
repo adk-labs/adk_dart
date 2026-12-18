@@ -163,6 +163,27 @@ class EventActions {
               .toList(growable: false),
     );
   }
+
+  /// Whether all action fields on this instance are unset / empty.
+  bool get isEmpty =>
+      skipSummarization == null &&
+      stateDelta.isEmpty &&
+      artifactDelta.isEmpty &&
+      transferToAgent == null &&
+      transferReason == null &&
+      escalate == null &&
+      requestedAuthConfigs.isEmpty &&
+      requestedToolConfirmations.isEmpty &&
+      compaction == null &&
+      endOfAgent == null &&
+      agentState == null &&
+      rewindBeforeInvocationId == null &&
+      route == null &&
+      setModelResponse == null &&
+      renderUiWidgets.isEmpty;
+
+  /// Whether any action field on this instance is set / non-empty.
+  bool get isNotEmpty => !isEmpty;
 }
 
 /// Serializes [actions] into a JSON-compatible map.

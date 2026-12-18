@@ -1609,6 +1609,10 @@ void _deepMergeStateDelta(
   Map<String, Object?> source,
 ) {
   source.forEach((String key, Object? value) {
+    if (key == 'temp:_adk_grounding_metadata') {
+      target[key] = value;
+      return;
+    }
     final Object? existing = target[key];
     if (existing is Map && value is Map) {
       final Map<String, Object?> nested = existing.map(
@@ -2880,13 +2884,22 @@ void launchFunctionCallsLive(
   }
 }
 
+/// Deprecated alias for [waitForToolCallsToFinish].
+@Deprecated('Use waitForToolCallsToFinish instead.')
+Future<void> waitForLiveToolCalls(
+  InvocationContext invocationContext, {
+  Duration timeout = defaultLiveToolFinishTimeout,
+}) {
+  return waitForToolCallsToFinish(invocationContext, timeout: timeout);
+}
+
 /// Waits up to [timeout] for running non-streaming background tool calls on
 /// [invocationContext] to finish.
 ///
 /// Streaming calls (`isGenerator == true`) run until stopped, so they are not
 /// waited for. Calls still running after [timeout] are logged and left for
 /// [stopBackgroundToolTasks] to cancel.
-Future<void> waitForLiveToolCalls(
+Future<void> waitForToolCallsToFinish(
   InvocationContext invocationContext, {
   Duration timeout = defaultLiveToolFinishTimeout,
 }) async {

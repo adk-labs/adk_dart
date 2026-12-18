@@ -652,8 +652,15 @@ bool _recordNodeResult(
   final Session? session = context.invocationContext?.session;
   if (session != null) {
     _mergeStateDelta(session, result.stateDelta);
+    if (result.stateDelta.isNotEmpty) {
+      recordCommittedStateWriteKeys(session.state, result.stateDelta.keys);
+    }
   } else if (result.stateDelta.isNotEmpty) {
-    context.state.addAll(result.stateDelta);
+    context._fallbackState.addAll(result.stateDelta);
+    recordCommittedStateWriteKeys(
+      context._fallbackState,
+      result.stateDelta.keys,
+    );
   }
   if (result.eventOutput != null) {
     context._nodeOutputEvents[result.name] = result.eventOutput!;

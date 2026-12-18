@@ -526,6 +526,12 @@ class WorkflowContext {
   }
 
   void _emitEvent(Event event) {
+    if (invocationContext != null && event.actions.stateDelta.isNotEmpty) {
+      recordCommittedStateWriteKeys(
+        invocationContext!.session.state,
+        event.actions.stateDelta.keys,
+      );
+    }
     _onEvent?.call(event);
   }
 
@@ -802,119 +808,131 @@ class WorkflowContext {
     );
     final Completer<void> tracker = Completer<void>();
     _cancellation.pendingDynamicChildren.add(tracker.future);
-    final Object? rawOutput;
-    try {
-      rawOutput = await _runNodeWithRetry(
-        context: childContext,
-        node: node,
-        nodeInput: input,
-        stateKey: stateKey,
-        runId: effectiveRunId,
-        parentKey: parentKey,
-      );
-    } on NodeInterruptedError catch (error) {
-      _cancellation.pendingDynamicChildren.remove(tracker.future);
-      if (!tracker.isCompleted) {
-        tracker.complete();
-      }
-      if (_callerFinished) {
-        _cancellation.recordDetachedError(
-          StateError(
-            'A dynamic node started without awaiting ctx.runNode() '
-            'requested human input, but a detached node cannot be '
-            'resumed. Await ctx.runNode() directly.',
-          ),
-          StackTrace.current,
-        );
-        return outputs[stateKey];
-      }
-      interruptIds
-        ..addAll(childContext.interruptIds)
-        ..addAll(error.interruptIds);
-      if (raiseOnWait) {
-        rethrow;
-      }
-      return outputs[stateKey];
-    } catch (error, stackTrace) {
-      _cancellation.pendingDynamicChildren.remove(tracker.future);
-      if (_callerFinished) {
-        _cancellation.recordDetachedError(error, stackTrace);
-      }
-      if (!tracker.isCompleted) {
-        tracker.complete();
-      }
-      _failedInDynamicChild = true;
-      rethrow;
-    } finally {
-      childContext._callerFinished = true;
-    }
-    _cancellation.pendingDynamicChildren.remove(tracker.future);
-    if (!tracker.isCompleted) {
-      tracker.complete();
-    }
-    if (branch != null) {
-      nodeStates[stateKey]?.branch = branch;
-    }
-    if (useAsOutput) {
-      nodeStates[stateKey]?.outputBranch = claimerBranch;
-    }
-    final _NodeRunResult result = _resultFromRawNodeOutput(
-      node,
-      rawOutput,
-      context: childContext,
-      name: stateKey,
-    );
-    if (useAsOutput) {
-      final NodeState? childState = nodeStates[stateKey];
-      if (childState != null && parentKey != null) {
-        childState.outputFor
-          ..clear()
-          ..add(stateKey)
-          ..addAll(
-            parentState?.outputFor.isNotEmpty == true
-                ? parentState!.outputFor
-                : <String>[parentKey],
+    return runWithStateWriteTracking(
+      invocationContext?.session.state ?? _fallbackState,
+      (Set<String> childWrittenKeys) async {
+        try {
+          final Object? rawOutput;
+          try {
+            rawOutput = await _runNodeWithRetry(
+              context: childContext,
+              node: node,
+              nodeInput: input,
+              stateKey: stateKey,
+              runId: effectiveRunId,
+              parentKey: parentKey,
+            );
+          } on NodeInterruptedError catch (error) {
+            _cancellation.pendingDynamicChildren.remove(tracker.future);
+            if (!tracker.isCompleted) {
+              tracker.complete();
+            }
+            if (_callerFinished) {
+              _cancellation.recordDetachedError(
+                StateError(
+                  'A dynamic node started without awaiting ctx.runNode() '
+                  'requested human input, but a detached node cannot be '
+                  'resumed. Await ctx.runNode() directly.',
+                ),
+                StackTrace.current,
+              );
+              return outputs[stateKey];
+            }
+            interruptIds
+              ..addAll(childContext.interruptIds)
+              ..addAll(error.interruptIds);
+            if (raiseOnWait) {
+              rethrow;
+            }
+            return outputs[stateKey];
+          } catch (error, stackTrace) {
+            _cancellation.pendingDynamicChildren.remove(tracker.future);
+            if (_callerFinished) {
+              _cancellation.recordDetachedError(error, stackTrace);
+            }
+            if (!tracker.isCompleted) {
+              tracker.complete();
+            }
+            _failedInDynamicChild = true;
+            rethrow;
+          } finally {
+            childContext._callerFinished = true;
+          }
+          _cancellation.pendingDynamicChildren.remove(tracker.future);
+          if (!tracker.isCompleted) {
+            tracker.complete();
+          }
+          if (branch != null) {
+            nodeStates[stateKey]?.branch = branch;
+          }
+          if (useAsOutput) {
+            nodeStates[stateKey]?.outputBranch = claimerBranch;
+          }
+          final _NodeRunResult result = _resultFromRawNodeOutput(
+            node,
+            rawOutput,
+            context: childContext,
+            name: stateKey,
           );
-      }
-    }
-    _recordNodeResult(this, result, nodeContext: childContext);
-    if (useAsOutput &&
-        _currentNode is! Workflow &&
-        result.output != null &&
-        nodeStates[stateKey]?.error == null &&
-        result.interruptIds.isEmpty &&
-        !result.waiting) {
-      _delegatedOutput = result.output;
-    }
-    if (parentPath != null && parentPath.isNotEmpty) {
-      _replayManager!.advanceSequence(parentPath, stateKey);
-    }
-    if (useAsOutput && result.route != null) {
-      route ??= result.route;
-    }
-    if (result.interruptIds.isNotEmpty) {
-      interruptIds.addAll(result.interruptIds);
-    }
-    if (_callerFinished && result.interruptIds.isNotEmpty) {
-      _cancellation.recordDetachedError(
-        StateError(
-          'A dynamic node started without awaiting ctx.runNode() '
-          'requested human input, but a detached node cannot be '
-          'resumed. Await ctx.runNode() directly.',
-        ),
-        StackTrace.current,
-      );
-      return result.output;
-    }
-    if (!useAsOutput || result.interruptIds.isNotEmpty || result.waiting) {
-      _emitContextNodeEvent(this, stateKey, nodeContext: childContext);
-    } else {
-      _deferredChildContexts[stateKey] = childContext;
-    }
-    if (raiseOnWait && (result.waiting || result.interruptIds.isNotEmpty)) {
-      throw NodeInterruptedError(interruptIds: result.interruptIds);
-    }
-    return result.output;
+          if (useAsOutput) {
+            final NodeState? childState = nodeStates[stateKey];
+            if (childState != null && parentKey != null) {
+              childState.outputFor
+                ..clear()
+                ..add(stateKey)
+                ..addAll(
+                  parentState?.outputFor.isNotEmpty == true
+                      ? parentState!.outputFor
+                      : <String>[parentKey],
+                );
+            }
+          }
+          _recordNodeResult(this, result, nodeContext: childContext);
+          if (useAsOutput &&
+              _currentNode is! Workflow &&
+              result.output != null &&
+              nodeStates[stateKey]?.error == null &&
+              result.interruptIds.isEmpty &&
+              !result.waiting) {
+            _delegatedOutput = result.output;
+          }
+          if (parentPath != null && parentPath.isNotEmpty) {
+            _replayManager!.advanceSequence(parentPath, stateKey);
+          }
+          if (useAsOutput && result.route != null) {
+            route ??= result.route;
+          }
+          if (result.interruptIds.isNotEmpty) {
+            interruptIds.addAll(result.interruptIds);
+          }
+          if (_callerFinished && result.interruptIds.isNotEmpty) {
+            _cancellation.recordDetachedError(
+              StateError(
+                'A dynamic node started without awaiting ctx.runNode() '
+                'requested human input, but a detached node cannot be '
+                'resumed. Await ctx.runNode() directly.',
+              ),
+              StackTrace.current,
+            );
+            return result.output;
+          }
+          if (!useAsOutput ||
+              result.interruptIds.isNotEmpty ||
+              result.waiting) {
+            _emitContextNodeEvent(this, stateKey, nodeContext: childContext);
+          } else {
+            _deferredChildContexts[stateKey] = childContext;
+          }
+          if (raiseOnWait &&
+              (result.waiting || result.interruptIds.isNotEmpty)) {
+            throw NodeInterruptedError(interruptIds: result.interruptIds);
+          }
+          return result.output;
+        } finally {
+          _state?.dropSupersededDeltas(childWrittenKeys);
+        }
+      },
+    );
   }
 
   /// Records every numeric `runId` in [nodePath] as allocated so future dynamic

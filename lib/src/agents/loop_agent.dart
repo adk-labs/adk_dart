@@ -35,6 +35,9 @@ class LoopAgentState extends BaseAgentState {
 
 /// Workflow agent that iterates through sub-agents repeatedly.
 ///
+/// Execution stops when a sub-agent (or its agent callback) emits an event with
+/// `actions.escalate == true`, or when [maxIterations] is reached.
+///
 /// ```dart
 /// final drafter = LlmAgent(
 ///   name: 'drafter',

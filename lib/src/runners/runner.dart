@@ -102,13 +102,133 @@ bool _isTerminalEvent(Event event) {
 }
 
 Set<(String, String)> _findFinishedScopeRuns(List<Event> liveEvents) {
-  final Set<(String, String)> permanentlyFinishedRuns = <(String, String)>{};
-  final Set<(String, String)> completedOrErroredRuns = <(String, String)>{};
   final Set<String> abortedInvocations = <String>{
     for (final Event event in liveEvents)
       if (isAbortEvent(event)) event.invocationId,
   };
-  for (final Event event in liveEvents) {
+  final Map<String, Set<String>> invocationsByScope = <String, Set<String>>{};
+  final Map<(String, String), Set<String>> fcIdsByRun =
+      <(String, String), Set<String>>{};
+  final Map<(String, String), Set<String>> nodePathsByRun =
+      <(String, String), Set<String>>{};
+  final Map<String, Set<String>> callInvocations = <String, Set<String>>{};
+  final List<(int, String, String?, String)> answers =
+      <(int, String, String?, String)>[];
+
+  for (int index = 0; index < liveEvents.length; index += 1) {
+    final Event event = liveEvents[index];
+    if (event.actions.compaction != null || event.partial == true) {
+      continue;
+    }
+    final String? scope = event.isolationScope;
+    final String nodePath = event.nodeInfo.path;
+    final (String, String)? runKey = (scope != null && scope.isNotEmpty)
+        ? (scope, event.invocationId)
+        : null;
+    if (runKey != null) {
+      invocationsByScope
+          .putIfAbsent(scope!, () => <String>{})
+          .add(event.invocationId);
+      if (nodePath.isNotEmpty) {
+        nodePathsByRun
+            .putIfAbsent(runKey, () => <String>{})
+            .add(nodePath);
+      }
+    }
+    for (final FunctionCall fc in event.getFunctionCalls()) {
+      final String? fcId = fc.id;
+      if (fcId != null && fcId.isNotEmpty) {
+        if (runKey != null) {
+          fcIdsByRun.putIfAbsent(runKey, () => <String>{}).add(fcId);
+        }
+        callInvocations
+            .putIfAbsent(fcId, () => <String>{})
+            .add(event.invocationId);
+      }
+    }
+    for (final FunctionResponse fr in event.getFunctionResponses()) {
+      final String? frId = fr.id;
+      if (frId != null && frId.isNotEmpty && frId != scope) {
+        final String? childPath = fr.name.isNotEmpty
+            ? joinNodePath(nodePath, fr.name, frId)
+            : null;
+        answers.add((index, frId, childPath, event.invocationId));
+      }
+    }
+  }
+
+  final Map<(String, String), Set<(String, String)>> runsBelow =
+      <(String, String), Set<(String, String)>>{};
+  for (final MapEntry<(String, String), Set<String>> entry
+      in nodePathsByRun.entries) {
+    final (String, String) runKey = entry.key;
+    final String inv = runKey.$2;
+    for (final String path in entry.value) {
+      String? ancestor = path;
+      while (ancestor != null && ancestor.isNotEmpty) {
+        runsBelow
+            .putIfAbsent((ancestor, inv), () => <(String, String)>{})
+            .add(runKey);
+        ancestor = parentNodePath(ancestor);
+      }
+    }
+  }
+
+  List<(String, String)> runsOf(String scope) {
+    final Set<String>? invs = invocationsByScope[scope];
+    if (invs == null || invs.isEmpty) {
+      return const <(String, String)>[];
+    }
+    return <(String, String)>[for (final String inv in invs) (scope, inv)];
+  }
+
+  final Map<(String, String), int> closedBefore = <(String, String), int>{};
+  final List<((String, String), int)> worklist = <((String, String), int)>[];
+  for (final (int index, String frId, String? childPath, String answerInv)
+      in answers) {
+    for (final (String, String) runKey in runsOf(frId)) {
+      worklist.add((runKey, index));
+    }
+    if (childPath != null && childPath.isNotEmpty) {
+      final Set<String> invs = <String>{
+        ...?callInvocations[frId],
+        answerInv,
+      };
+      for (final String inv in invs) {
+        for (final (String, String) runKey
+            in runsBelow[(childPath, inv)] ?? const <(String, String)>{}) {
+          worklist.add((runKey, index));
+        }
+      }
+    }
+  }
+
+  while (worklist.isNotEmpty) {
+    final ((String, String) runKey, int idx) = worklist.removeLast();
+    final int? prevIdx = closedBefore[runKey];
+    if (prevIdx != null && idx <= prevIdx) {
+      continue;
+    }
+    closedBefore[runKey] = idx;
+    for (final String fcId
+        in fcIdsByRun[runKey] ?? const <String>{}) {
+      for (final (String, String) childRun in runsOf(fcId)) {
+        worklist.add((childRun, idx));
+      }
+    }
+    final String inv = runKey.$2;
+    for (final String path in nodePathsByRun[runKey] ?? const <String>{}) {
+      for (final (String, String) childRun
+          in runsBelow[(path, inv)] ?? const <(String, String)>{}) {
+        worklist.add((childRun, idx));
+      }
+    }
+  }
+
+  final Set<(String, String)> permanentlyFinishedRuns = <(String, String)>{};
+  final Set<(String, String)> completedOrErroredRuns = <(String, String)>{};
+  for (int index = 0; index < liveEvents.length; index += 1) {
+    final Event event = liveEvents[index];
     if (event.actions.compaction != null) {
       continue;
     }
@@ -117,7 +237,8 @@ Set<(String, String)> _findFinishedScopeRuns(List<Event> liveEvents) {
       continue;
     }
     final (String, String) runKey = (scope, event.invocationId);
-    if (abortedInvocations.contains(event.invocationId)) {
+    if (abortedInvocations.contains(event.invocationId) ||
+        index < (closedBefore[runKey] ?? -1)) {
       permanentlyFinishedRuns.add(runKey);
       continue;
     }
@@ -141,7 +262,7 @@ Set<(String, String)> _findFinishedScopeRuns(List<Event> liveEvents) {
       completedOrErroredRuns.remove(runKey);
     }
   }
-  return < (String, String)>{
+  return <(String, String)>{
     ...permanentlyFinishedRuns,
     ...completedOrErroredRuns,
   };
@@ -192,6 +313,22 @@ Future<void> _notifyRunError(
     );
   } catch (_) {
     // Suppress so the original run error propagates.
+  }
+}
+
+Future<T> _notifyRunErrorOnException<T>(
+  InvocationContext invocationContext,
+  Future<T> Function() action,
+) async {
+  try {
+    return await action();
+  } catch (error) {
+    await _notifyRunError(
+      invocationContext.pluginManager,
+      invocationContext,
+      error,
+    );
+    rethrow;
   }
 }
 
@@ -1002,20 +1139,22 @@ class Runner {
       abortSignal: abortSignal,
     );
 
-    if (newMessage != null) {
-      await _handleNewMessage(
-        session: session,
-        newMessage: newMessage,
-        context: context,
-        runConfig: runConfig,
-        stateDelta: stateDelta,
-        continuesPausedTask: continuesPausedTask,
-      );
-      if (context.isAborted) {
-        return context;
+    await _notifyRunErrorOnException(context, () async {
+      if (newMessage != null) {
+        await _handleNewMessage(
+          session: session,
+          newMessage: newMessage,
+          context: context,
+          runConfig: runConfig,
+          stateDelta: stateDelta,
+          continuesPausedTask: continuesPausedTask,
+        );
+      } else if (stateDelta != null && stateDelta.isNotEmpty) {
+        await _appendStateDeltaEvent(context, stateDelta);
       }
-    } else if (stateDelta != null && stateDelta.isNotEmpty) {
-      await _appendStateDeltaEvent(context, stateDelta);
+    });
+    if (context.isAborted) {
+      return context;
     }
 
     context.agent = _findAgentToRun(context.session, agent);
@@ -1075,23 +1214,28 @@ class Runner {
       abortSignal: abortSignal,
     );
 
-    if (newMessage != null) {
-      await _handleNewMessage(
-        session: session,
-        newMessage: newMessage,
-        context: context,
-        runConfig: runConfig,
-        stateDelta: stateDelta,
-      );
-      if (originalUserContent != null) {
-        context.userContent = originalUserContent.copyWith();
+    await _notifyRunErrorOnException(context, () async {
+      if (newMessage != null) {
+        await _handleNewMessage(
+          session: session,
+          newMessage: newMessage,
+          context: context,
+          runConfig: runConfig,
+          stateDelta: stateDelta,
+        );
+        if (originalUserContent != null) {
+          context.userContent = originalUserContent.copyWith();
+        }
+      } else if (stateDelta != null && stateDelta.isNotEmpty) {
+        final Event deltaEvent = await _appendStateDeltaEvent(
+          context,
+          stateDelta,
+        );
+        context.privateMetadata['_adk_appended_user_event'] = deltaEvent;
       }
-      if (context.isAborted) {
-        return context;
-      }
-    } else if (stateDelta != null && stateDelta.isNotEmpty) {
-      final Event deltaEvent = await _appendStateDeltaEvent(context, stateDelta);
-      context.privateMetadata['_adk_appended_user_event'] = deltaEvent;
+    });
+    if (context.isAborted) {
+      return context;
     }
 
     context.populateInvocationAgentStates();
@@ -1272,32 +1416,24 @@ class Runner {
     }
 
     // Failures in these setup hooks (on_user_message_callback and the
-    // user-event session append) are part of runner execution even though they
-    // run before the main event loop, so notify on_run_error_callback.
-    // Notification-only; the original exception is always re-raised.
-    try {
-      final Content? modifiedMessage = await context.pluginManager
-          .runOnUserMessageCallback(
-            userMessage: newMessage,
-            invocationContext: context,
-          );
+    final Content? modifiedMessage = await context.pluginManager
+        .runOnUserMessageCallback(
+          userMessage: newMessage,
+          invocationContext: context,
+        );
 
-      final Content finalMessage = modifiedMessage ?? newMessage;
-      context.userContent = finalMessage;
+    final Content finalMessage = modifiedMessage ?? newMessage;
+    context.userContent = finalMessage;
 
-      final Event? appended = await _appendNewMessageToSession(
-        session: session,
-        newMessage: finalMessage,
-        context: context,
-        saveInputBlobsAsArtifacts: runConfig.saveInputBlobsAsArtifacts,
-        stateDelta: stateDelta,
-      );
-      if (appended != null) {
-        context.privateMetadata['_adk_appended_user_event'] = appended;
-      }
-    } catch (error) {
-      await _notifyRunError(context.pluginManager, context, error);
-      rethrow;
+    final Event? appended = await _appendNewMessageToSession(
+      session: session,
+      newMessage: finalMessage,
+      context: context,
+      saveInputBlobsAsArtifacts: runConfig.saveInputBlobsAsArtifacts,
+      stateDelta: stateDelta,
+    );
+    if (appended != null) {
+      context.privateMetadata['_adk_appended_user_event'] = appended;
     }
   }
 

@@ -326,6 +326,17 @@ Future<bool> runCompactionForTokenThresholdConfig({
     return false;
   }
 
+  final List<Event> compactedRange = eventsToCompact;
+  eventsToCompact = _withoutToolSubBranchEvents(
+    compactedRange,
+    events: events,
+    currentBranch: currentBranch,
+    agentName: lookupAgentName,
+  );
+  if (eventsToCompact.isEmpty) {
+    return false;
+  }
+
   _ensureCompactionSummarizer(
     config: config,
     agent: agent,
@@ -337,6 +348,7 @@ Future<bool> runCompactionForTokenThresholdConfig({
     config: config,
     events: events,
     eventsToCompact: eventsToCompact,
+    compactedRange: compactedRange,
     trigger: 'token_threshold',
     author: resolvedAgentName,
     branch: currentBranch,
@@ -572,6 +584,17 @@ Future<Event?> _buildSlidingWindowCompactionEvent({
     return null;
   }
 
+  final List<Event> compactedRange = eventsToCompact;
+  eventsToCompact = _withoutToolSubBranchEvents(
+    compactedRange,
+    events: events,
+    currentBranch: null,
+    agentName: '',
+  );
+  if (eventsToCompact.isEmpty) {
+    return null;
+  }
+
   _ensureCompactionSummarizer(
     config: config,
     agent: agent,
@@ -583,6 +606,7 @@ Future<Event?> _buildSlidingWindowCompactionEvent({
     config: config,
     events: events,
     eventsToCompact: eventsToCompact,
+    compactedRange: compactedRange,
     trigger: 'sliding_window',
     author: resolvedAgentName,
     branch: currentBranch,
@@ -773,11 +797,80 @@ Future<T?> _awaitWithAbort<T>(
   return completer.future;
 }
 
+List<Event> _withoutToolSubBranchEvents(
+  List<Event> eventsToCompact, {
+  required List<Event> events,
+  required String? currentBranch,
+  required String agentName,
+}) {
+  final Set<String> toolCallIds = <String>{};
+  for (final Event event in events) {
+    for (final FunctionCall call in event.getFunctionCalls()) {
+      final String? id = call.id;
+      if (id != null && id.isNotEmpty) {
+        toolCallIds.add(id);
+      }
+    }
+  }
+  return <Event>[
+    for (final Event event in eventsToCompact)
+      if (!_isFilteredToolSubBranchEvent(
+        event,
+        currentBranch: currentBranch,
+        agentName: agentName,
+        toolCallIds: toolCallIds,
+      ))
+        event,
+  ];
+}
+
+bool _isFilteredToolSubBranchEvent(
+  Event event, {
+  required String? currentBranch,
+  required String agentName,
+  required Set<String> toolCallIds,
+}) {
+  final String? branch = event.branch;
+  if (currentBranch != null &&
+      currentBranch.isNotEmpty &&
+      branch != null &&
+      branch.isNotEmpty &&
+      branch != currentBranch &&
+      !branch.startsWith('$currentBranch.') &&
+      !currentBranch.startsWith('$branch.')) {
+    return contents_flow.isToolSubBranchEvent(null, event, '', toolCallIds);
+  }
+  return contents_flow.isToolSubBranchEvent(
+    currentBranch,
+    event,
+    agentName,
+    toolCallIds,
+  );
+}
+
+void _widenToCompactedRange(
+  Event compactionEvent, {
+  required List<Event> summarized,
+  required List<Event> compactedRange,
+}) {
+  final EventCompaction? compaction = compactionEvent.actions.compaction;
+  if (compaction == null || summarized.isEmpty || compactedRange.isEmpty) {
+    return;
+  }
+  if (compaction.startTimestamp == summarized.first.timestamp) {
+    compaction.startTimestamp = compactedRange.first.timestamp;
+  }
+  if (compaction.endTimestamp == summarized.last.timestamp) {
+    compaction.endTimestamp = compactedRange.last.timestamp;
+  }
+}
+
 Future<Event?> _createCompactionEventWithTrace({
   required Session session,
   required EventsCompactionConfig config,
   required List<Event> events,
   required List<Event> eventsToCompact,
+  List<Event>? compactedRange,
   required String trigger,
   required String author,
   String? branch,
@@ -800,6 +893,13 @@ Future<Event?> _createCompactionEventWithTrace({
             return null;
           }
           if (summarizedEvent != null) {
+            if (compactedRange != null && compactedRange.isNotEmpty) {
+              _widenToCompactedRange(
+                summarizedEvent,
+                summarized: eventsToCompact,
+                compactedRange: compactedRange,
+              );
+            }
             final int charsSaved = _promptCharsSaved(
               events: events,
               compactionEvent: summarizedEvent,
@@ -853,6 +953,13 @@ Future<Event?> _createCompactionEventWithTrace({
           ),
         ),
       );
+      if (compactedRange != null && compactedRange.isNotEmpty) {
+        _widenToCompactedRange(
+          compactionEvent,
+          summarized: eventsToCompact,
+          compactedRange: compactedRange,
+        );
+      }
       final int charsSaved = _promptCharsSaved(
         events: events,
         compactionEvent: compactionEvent,

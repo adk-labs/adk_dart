@@ -94,9 +94,15 @@ abstract class BaseSessionService {
 
   /// Commits [event] to the in-memory [session], updating state and appending it to events.
   Event commitEventToSession({required Session session, required Event event}) {
+    final List<String> writtenKeys = event.actions.stateDelta.keys.toList(
+      growable: false,
+    );
     _updateSessionState(session: session, event: event);
     final Event persisted = eventForPersistence(event);
     session.events.add(persisted);
+    if (writtenKeys.isNotEmpty) {
+      recordCommittedStateWriteKeys(session.state, writtenKeys);
+    }
     return persisted;
   }
 

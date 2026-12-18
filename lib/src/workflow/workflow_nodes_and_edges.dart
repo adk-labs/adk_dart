@@ -560,6 +560,24 @@ BaseNode buildNode(
         waitForOutput ??
         ((nodeLike is LlmAgent && nodeLike.mode == 'task') ||
             (nodeLike is RemoteA2aAgent && nodeLike.mode == 'task'));
+    if (nodeLike is RemoteA2aAgent) {
+      final bool effectiveRerunOnResume =
+          rerunOnResume ?? (nodeLike.parentAgent != null);
+      final RemoteA2aAgent targetAgent = nodeLike.parentAgent != null
+          ? (nodeLike.clone()..parentAgent = nodeLike.parentAgent)
+          : nodeLike;
+      return AgentNode(
+        agent: targetAgent,
+        name: name,
+        description: description,
+        dependsOn: dependsOn,
+        rerunOnResume: effectiveRerunOnResume,
+        waitForOutput: agentWaitForOutput,
+        retryConfig: retryConfig,
+        timeout: timeout,
+        outputSchema: outputSchema,
+      );
+    }
     return AgentNode(
       agent: nodeLike,
       name: name,

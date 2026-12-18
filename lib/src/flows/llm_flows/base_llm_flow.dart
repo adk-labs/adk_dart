@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:developer' as developer;
 
 import '../../agents/abort_signal.dart';
 import '../../agents/base_agent.dart';
@@ -543,7 +544,7 @@ class BaseLlmFlow {
     bool keepLiveQueueOpen = false;
 
     Stream<Event> finishInFlightCalls() async* {
-      await flow_functions.waitForLiveToolCalls(
+      await flow_functions.waitForToolCallsToFinish(
         context,
         timeout: liveToolFinishTimeout,
       );
@@ -2543,10 +2544,92 @@ class BaseLlmFlow {
     if (groundingMetadata == null) {
       return override;
     }
+    if (!_isValidGroundingMetadata(groundingMetadata)) {
+      developer.log(
+        'Ignoring invalid temp:_adk_grounding_metadata: '
+        '${groundingMetadata.runtimeType}',
+        name: 'adk_dart.flows',
+      );
+      return override;
+    }
 
     final LlmResponse target = override ?? response;
     target.groundingMetadata = groundingMetadata;
     return target;
+  }
+
+  static const Set<String> _groundingMetadataAllowedKeys = <String>{
+    'groundingChunks',
+    'grounding_chunks',
+    'groundingSupports',
+    'grounding_supports',
+    'webSearchQueries',
+    'web_search_queries',
+    'searchEntryPoint',
+    'search_entry_point',
+    'retrievalMetadata',
+    'retrieval_metadata',
+    'retrievalQueries',
+    'retrieval_queries',
+    'googleMapsWidgetContextToken',
+    'google_maps_widget_context_token',
+    'sourceFlaggingUris',
+    'source_flagging_uris',
+    'imageSearchQueries',
+    'image_search_queries',
+  };
+
+  bool _isValidGroundingMetadata(Object? raw) {
+    if (raw is! Map) {
+      return false;
+    }
+    for (final MapEntry<Object?, Object?> entry in raw.entries) {
+      final Object? key = entry.key;
+      if (key is! String || !_groundingMetadataAllowedKeys.contains(key)) {
+        return false;
+      }
+      final Object? value = entry.value;
+      if (value == null) {
+        continue;
+      }
+      switch (key) {
+        case 'webSearchQueries':
+        case 'web_search_queries':
+        case 'retrievalQueries':
+        case 'retrieval_queries':
+        case 'imageSearchQueries':
+        case 'image_search_queries':
+          if (value is! List || value.any((Object? e) => e is! String)) {
+            return false;
+          }
+          break;
+        case 'groundingChunks':
+        case 'grounding_chunks':
+        case 'groundingSupports':
+        case 'grounding_supports':
+        case 'sourceFlaggingUris':
+        case 'source_flagging_uris':
+          if (value is! List) {
+            return false;
+          }
+          break;
+        case 'searchEntryPoint':
+        case 'search_entry_point':
+        case 'retrievalMetadata':
+        case 'retrieval_metadata':
+          if (value is! Map) {
+            return false;
+          }
+          break;
+        case 'googleMapsWidgetContextToken':
+        case 'google_maps_widget_context_token':
+          if (value is! String) {
+            return false;
+          }
+          break;
+      }
+    }
+    return true;
   }
 
   Future<LlmResponse?> _handleModelErrorCallbacks(
