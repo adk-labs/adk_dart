@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.19
+
+- Synced with `adk_dart: ^2026.12.19` and `adk_mcp: ^2026.12.19` (`adk-python` `a6a10be53..0a39bd4e6` / `v2.17.1`; `adk-web` `33b24b4`).
+- Updated CLI `schemaExpectsText` to compare `'string'`/`'null'` case-insensitively and flatten list-typed `type` fields in `anyOf`/`oneOf`.
+
 ## 2026.12.18
 
 - Synced with `adk_dart: ^2026.12.18` and `adk_mcp: ^2026.12.18` (`adk-python` `c5571403a..a6a10be53` / `v2.17.1`; `adk-web` `v1.0.8` / `4b7d115`).

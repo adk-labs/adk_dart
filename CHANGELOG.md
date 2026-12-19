@@ -1,3 +1,32 @@
+## 2026.12.19
+
+- **Upstream sync baseline (2026-12-19)**:
+  - Audited the past week of upstream `adk-python` (`af5986850^..a6a10be53`, 135 commits) and `adk-web` (`4b7d115` v1.0.8) and closed 23 partial/edge-case parity gaps (`6048a58b`).
+  - Ported upstream `adk-python` commits `a6a10be53..0a39bd4e6` (19 commits; `adkVersion` remains `'2.17.1'`); `adk-web` updated to `33b24b4` (docs-only `README.md` change, browser bundle unchanged).
+  - Aligned `adk_mcp` dependency to `^2026.12.19` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.19`.
+- **Past-Week Audit Hardening (`6048a58b`)**:
+  - Exempted root `Workflow` agents from missing-input checks, enforced empty `invocationId` and `_hasAlternateLlmInputSource` truthiness checks, and fixed `runsBelow` strict-ancestor and `_hasOpenTaskInterrupt` invocation scoping.
+  - Added caller `outputSchema` validation on delegated workflow outputs, `RetryConfig.shouldRetry` filter validation, case-insensitive `_schemaAllowsNull`, `ReplayManager` ambiguous interrupt owner & per-owner error sealing, and A2A custom `requestConverter` `toUserParts` enforcement.
+  - Hardened DeepSeek-V3.1 inline tool call parsing, LiteLLM empty correlation header suppression, `gemini-3.0rc1` version parsing, public adapter `includeOutputSchema` feature flag defaults, rubric verdict normalization, `LocalEvalService` `inferenceCallCount` & key-order-independent rubric equality, and list-wrapped `parseReasoning`.
+  - Hardened MCP `SessionContext` cancel/close startup draining and `McpSessionManager.close()` error isolation, `evaluateRequireConfirmation` `toolContext`-only plans, `AuthHandler.hasExchangeableCredential`, `ToolAuthHandler` 401 budget handling, `BaseTool.fromConfig` (`list`/`tuple`, unannotated `**kwargs`, `Annotated` unions, cross-OS `PurePath`, `ExecuteBashTool`), legacy enum fallbacks, `LangchainTool` `isStructuredTool`, `MongoDbMemoryService` count mismatch `StateError`, and `FsspecArtifactService` `#`/`?`/`%` local filenames.
+- **Models, Plugins, A2A, OpenAPI & VMaaS (`2ed51748f`, `68c4781dc`, `9017dc11a`, `d0cc51ed3`, `d256ab00c`, `8686dfd9b`)**:
+  - Mapped Apigee reasoning (`thoughts_token_count`) and cached (`cached_content_token_count`) tokens preserving reported `0`.
+  - Allowed HTTP PDF `file_uri` for `openai` models in `LiteLlm` with URI/displayName MIME inference and rejected unsupported non-proxied `openai`/`azure` document URLs.
+  - Ignored `partial == true` streamed chunks in `ReflectAndRetryModelPlugin.afterModelCallback`.
+  - Shared card/client resolution state across `RemoteA2aAgent.clone()` instances and reset resolution/auto-created factory on `cleanup()` in both IO and web stub implementations.
+  - Substituted OpenAPI server URL variable defaults (including empty string `""`) before relative/HTTPS-downgrade checks and logged escaped warnings for unfilled placeholders.
+  - Added `AgentEngineEnvironment.pause()`, opt-in `idlePauseSeconds`, concurrency locks around `execute`/`readFile`/`writeBytes`, and paused-sandbox resume in `_runWithRetry`.
+- **Core Flows, Workflow, State, Rewind & Config Security (`4c4b1b755`, `d46f5f478`, `0cef686bb`, `c6c15ef9b`, `37b946eae`, `62b1abebf`, `7571e70e3`)**:
+  - Split multi-turn shared tool response events so each `FunctionResponse` is sent only once under its owning call event.
+  - Preserved literal JSON text answers for workflow `RequestInput` object schemas with a string `result` field.
+  - Preserved temporal write order for parallel scalar `ToolContext.state` writes via `StateWriteSequence` and stripped internal tracking metadata on merged and single-event returns.
+  - Preserved artifact `customMetadata` during `Runner.rewindAsync` when `getArtifactVersion` is available.
+  - Blocked `pydantic`, `fastapi`, and private/dunder module segments across all packages in `config_agent_utils.dart`.
+- **SQLite Sessions & Traces (`dfb5a2d85`, `98f15af34`, `52f714b03`)**:
+  - Kept `SqliteSessionService` `sessions.update_time` strictly increasing using IEEE-754 next-after progression (rejecting overflow/`NaN`) and updated `_sessionMatchesStorageRevision` to `ORDER BY rowid DESC LIMIT 1`.
+  - Wrapped `SqliteSessionService.getSession` and `listSessions` reads in single-snapshot `BEGIN` / `ROLLBACK` transactions with decoding outside the lock.
+  - Preserved `SpanLink` entries in `SqliteSpanExporter` (`PRAGMA user_version = 4`, `links_json` migration, `TraceState.toHeader()`/`fromHeader()`, malformed entry isolation).
+
 ## 2026.12.18
 
 - **Upstream sync baseline (2026-12-18)**:

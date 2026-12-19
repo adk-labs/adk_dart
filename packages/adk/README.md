@@ -13,6 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.19 Sync**: Aligned with `adk_dart ^2026.12.19` and `adk_mcp ^2026.12.19` (`adk-python` `v2.17.1` / `a6a10be53..0a39bd4e6`, `adk-web` `33b24b4`); includes case-insensitive list-typed `schemaExpectsText` parity, past-week audit fixes, and SQLite monotonic session `update_time` / snapshot read / span links updates.
 - **2026.12.18 Sync**: Aligned with `adk_dart ^2026.12.18` and `adk_mcp ^2026.12.18` (`adk-python` `v2.17.1` / `c5571403a..a6a10be53`, `adk-web` `v1.0.8` / `4b7d115`); includes `--api_key` `env_vars` preservation in `adk deploy agent_engine`, `urlContextMetadata`, DeepSeek-V3.1 inline tool calls, `DatabaseSessionService` batched `appendEvents`, and OAuth2 `client_credentials` non-interactive auth.
 - **2026.12.17 Sync**: Aligned with `adk_dart ^2026.12.17` and `adk_mcp ^2026.12.17` (`adk-python` `v2.17.0` / `2459a46e3..c5571403a`, `adk-web` `v1.0.8` / `4b7d115`); includes `fileSearch` / `includeServerSideToolInvocations`, `AuthHandler.getAuthResponseAsync` locking, strict `BaseTool.fromConfig`, and hardened MCP session cancellation/race guards.
 - **2026.12.16 Sync**: Aligned with `adk_dart ^2026.12.16` and `adk_mcp ^2026.12.16` (`adk-python` `v2.16.1` / `80e48f7ce..2459a46e3`, `adk-web` `v1.0.8` / `4b7d11542`); includes A2A `-32602` invalid params handling and judge `rationale` formatting in `prettyPrintEvalResult`.
@@ -112,7 +113,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.18
+  adk: ^2026.12.19
 ```
 
 For local repository development:

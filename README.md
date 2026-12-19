@@ -17,6 +17,8 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.19 (`adk-python` `v2.17.1` Parity Sync, `a6a10be53..0a39bd4e6`)**:
+  - Closes past-week Dec 11–18 audit gaps (`6048a58b`) and ports Dec 19 upstream updates: Apigee reasoning/cached token usage, LiteLLM OpenAI HTTP PDF `file_uri`, `ReflectAndRetryModelPlugin` streamed partial skip, `RemoteA2aAgent` shared resolution across clones, OpenAPI server URL variable defaults, multi-turn shared tool response splitting, workflow string `result` JSON text preservation, parallel scalar state write ordering, rewind artifact `customMetadata`, config module denylist (`pydantic`, `fastapi`, private segments), monotonic `SqliteSessionService` `update_time` & snapshot read transactions, and SQLite span links (`PRAGMA user_version = 4`).
 - **2026.12.18 (`adk-python` `v2.17.1` Parity Sync, `c5571403a..a6a10be53`)**:
   - **Models, Schemas & Streaming**: Classified unversioned Gemini aliases as current models (`isGeminiMajorOrNewer`), normalized Anthropic inline media MIME types, injected `x-litellm-session-id` for proxied LiteLLM calls, propagated `urlContextMetadata` across `LlmResponse`/`Event`/persistence, clamped LiteLLM reasoning tokens, preserved nullable JSON schemas (`lowercaseSchemaTypes`), renumbered duplicate FC IDs, and added DeepSeek-V3.1 inline tool call parsing.
   - **Agents, Flows, Runners & Workflow**: Answered failed `TaskAgentTool` delegations with error payloads, validated `temp:_adk_grounding_metadata` after parallel tool calls, filtered tool sub-branch events from compaction summaries, defaulted `rerunOnResume` for transferred `RemoteA2aAgent`, triggered `onRunErrorCallback` for setup failures, superseded parent state deltas on child writes, and emitted events for action-only agent callbacks.
@@ -87,7 +89,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.18`; exported ADK baseline is `2.17.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.19`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -279,9 +281,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.18
+  adk_dart: ^2026.12.19
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.18
+  # adk: ^2026.12.19
 ```
 
 If you prefer a shorter import path, use the facade package:
