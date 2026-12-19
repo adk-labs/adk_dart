@@ -370,12 +370,13 @@ void main() {
           userId: 'u1',
           sessionId: 's1',
         );
+        final double base = session.lastUpdateTime;
         final List<Event> batch = <Event>[
           Event(
             id: 'e1',
             invocationId: 'inv1',
             author: 'user',
-            timestamp: 10.0,
+            timestamp: base + 10.0,
             content: Content.userText('hi'),
             actions: EventActions(
               stateDelta: <String, Object?>{
@@ -390,7 +391,7 @@ void main() {
             id: 'e_partial',
             invocationId: 'inv1',
             author: 'agent',
-            timestamp: 11.0,
+            timestamp: base + 11.0,
             partial: true,
             content: Content.modelText('partial'),
           ),
@@ -398,7 +399,7 @@ void main() {
             id: 'e2',
             invocationId: 'inv1',
             author: 'agent',
-            timestamp: 12.0,
+            timestamp: base + 12.0,
             content: Content.modelText('done'),
             actions: EventActions(
               stateDelta: <String, Object?>{'step': 2},
@@ -411,7 +412,7 @@ void main() {
           events: batch,
         );
         expect(result, hasLength(3));
-        expect(session.lastUpdateTime, 12.0);
+        expect(session.lastUpdateTime, base + 12.0);
         expect(session.state['temp:secret'], 'ephemeral');
         expect(session.state['step'], 2);
         expect(session.events.map((Event e) => e.id), <String>['e1', 'e2']);

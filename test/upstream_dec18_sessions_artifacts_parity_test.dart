@@ -185,10 +185,11 @@ void main() {
         state: <String, Object?>{'k': 'v0'},
       );
 
+      final double base = session.lastUpdateTime;
       final Event e1 = Event(
         invocationId: 'inv-1',
         author: 'user',
-        timestamp: 10.0,
+        timestamp: base + 10.0,
         content: Content.userText('one'),
         actions: EventActions(
           stateDelta: <String, Object?>{'k': 'v1', 'temp:t': 'tmp'},
@@ -197,7 +198,7 @@ void main() {
       final Event e2 = Event(
         invocationId: 'inv-1',
         author: 'model',
-        timestamp: 20.0,
+        timestamp: base + 20.0,
         content: Content.modelText('two'),
         actions: EventActions(stateDelta: <String, Object?>{'k2': 'v2'}),
       );
@@ -216,7 +217,7 @@ void main() {
       expect(reloaded.state['k'], 'v1');
       expect(reloaded.state['k2'], 'v2');
       expect(reloaded.state.containsKey('temp:t'), isFalse);
-      expect(reloaded.lastUpdateTime, 20.0);
+      expect(reloaded.lastUpdateTime, base + 20.0);
 
       // NetworkDatabaseSessionService reports supportsBatchAppendEvents == true
       // and short-circuits partial-only batches without initializing DB.

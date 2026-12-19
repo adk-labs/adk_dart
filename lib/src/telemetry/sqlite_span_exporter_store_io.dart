@@ -35,7 +35,7 @@ class SqliteSpanExporter implements SpanExporter {
     final int userVersion = versionRows.isEmpty
         ? 0
         : (versionRows.first.values.first as int? ?? 0);
-    if (userVersion >= 2) {
+    if (userVersion >= 4) {
       return;
     }
 
@@ -47,7 +47,7 @@ class SqliteSpanExporter implements SpanExporter {
       final int lockedVersion = lockedVersionRows.isEmpty
           ? 0
           : (lockedVersionRows.first.values.first as int? ?? 0);
-      if (lockedVersion < 2) {
+      if (lockedVersion < 4) {
         _database.execute('''
           CREATE TABLE IF NOT EXISTS spans (
             span_id TEXT PRIMARY KEY,
@@ -63,7 +63,8 @@ class SqliteSpanExporter implements SpanExporter {
             kind TEXT NOT NULL DEFAULT 'INTERNAL',
             status_code TEXT NOT NULL DEFAULT 'UNSET',
             status_description TEXT,
-            events_json TEXT NOT NULL DEFAULT '[]'
+            events_json TEXT NOT NULL DEFAULT '[]',
+            links_json TEXT NOT NULL DEFAULT '[]'
           )
         ''');
         final sqlite.ResultSet columns = _database.select(
@@ -92,6 +93,11 @@ class SqliteSpanExporter implements SpanExporter {
             "ALTER TABLE spans ADD COLUMN events_json TEXT NOT NULL DEFAULT '[]'",
           );
         }
+        if (!existingColumns.contains('links_json')) {
+          _database.execute(
+            "ALTER TABLE spans ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]'",
+          );
+        }
         _database.execute(
           'CREATE INDEX IF NOT EXISTS idx_spans_session_id ON spans(session_id)',
         );
@@ -101,7 +107,7 @@ class SqliteSpanExporter implements SpanExporter {
         _database.execute(
           'CREATE INDEX IF NOT EXISTS idx_spans_event_id ON spans(event_id)',
         );
-        _database.execute('PRAGMA user_version = 2');
+        _database.execute('PRAGMA user_version = 4');
       }
       _database.execute('COMMIT');
     } catch (_) {
@@ -195,6 +201,103 @@ class SqliteSpanExporter implements SpanExporter {
     }
   }
 
+  String _serializeLinks(List<SpanLink> links) {
+    if (links.isEmpty) {
+      return '[]';
+    }
+    try {
+      final List<Map<String, Object?>> serialized = links
+          .map((SpanLink link) {
+            final Map<String, Object?>? attrs = link.attributes;
+            return <String, Object?>{
+              'trace_id': link.context.traceIdHex,
+              'span_id': link.context.spanIdHex,
+              'is_remote': link.context.isRemote,
+              'trace_flags': link.context.traceFlags.value,
+              'trace_state': link.context.traceState.toHeader(),
+              'attributes': attrs == null ? null : _normalizeJsonValue(attrs),
+            };
+          })
+          .toList(growable: false);
+      return jsonEncode(serialized);
+    } catch (_) {
+      return '[]';
+    }
+  }
+
+  List<SpanLink> _deserializeLinks(Object? linksJson) {
+    String raw;
+    if (linksJson is String) {
+      raw = linksJson;
+    } else if (linksJson is List<int>) {
+      try {
+        raw = utf8.decode(linksJson);
+      } catch (_) {
+        return const <SpanLink>[];
+      }
+    } else {
+      return const <SpanLink>[];
+    }
+    if (raw.isEmpty) {
+      return const <SpanLink>[];
+    }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return const <SpanLink>[];
+    }
+    if (decoded is! List) {
+      return const <SpanLink>[];
+    }
+    final List<SpanLink> links = <SpanLink>[];
+    for (final Object? item in decoded) {
+      if (item is! Map) {
+        continue;
+      }
+      try {
+        final Object? rawTraceId = item['trace_id'];
+        final Object? rawSpanId = item['span_id'];
+        final Object? rawIsRemote = item['is_remote'];
+        final Object? rawTraceFlags = item['trace_flags'];
+        final Object? rawTraceState = item['trace_state'];
+        if (rawTraceId is! String ||
+            rawSpanId is! String ||
+            rawIsRemote is! bool ||
+            rawTraceFlags is! int ||
+            rawTraceState is! String ||
+            !item.containsKey('attributes')) {
+          continue;
+        }
+        final BigInt traceId = BigInt.parse(rawTraceId, radix: 16).toUnsigned(
+          128,
+        );
+        final BigInt spanId = BigInt.parse(rawSpanId, radix: 16).toUnsigned(64);
+        final Object? rawAttributes = item['attributes'];
+        final Map<String, Object?>? attributes = rawAttributes is Map
+            ? rawAttributes.map(
+                (Object? key, Object? value) => MapEntry('$key', value),
+              )
+            : null;
+        links.add(
+          SpanLink(
+            context: SpanContext(
+              traceId: traceId,
+              spanId: spanId,
+              isRemote: rawIsRemote,
+              traceFlags: TraceFlags(rawTraceFlags),
+              traceState: TraceState.fromHeader(<String>[rawTraceState]),
+            ),
+            attributes: attributes,
+          ),
+        );
+      } catch (_) {
+        // Skip malformed entries without dropping the span or other links.
+      }
+    }
+    return links;
+  }
+
   SpanStatus _deserializeStatus(Object? rawCode, Object? rawDescription) {
     final StatusCode code = StatusCode.fromWireName(rawCode as String?);
     final String? description = rawDescription is String ? rawDescription : null;
@@ -228,9 +331,10 @@ class SqliteSpanExporter implements SpanExporter {
             kind,
             status_code,
             status_description,
-            events_json
+            events_json,
+            links_json
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(span_id) DO UPDATE SET
             trace_id = excluded.trace_id,
             parent_span_id = excluded.parent_span_id,
@@ -244,7 +348,8 @@ class SqliteSpanExporter implements SpanExporter {
             kind = excluded.kind,
             status_code = excluded.status_code,
             status_description = excluded.status_description,
-            events_json = excluded.events_json
+            events_json = excluded.events_json,
+            links_json = excluded.links_json
         ''');
         try {
           for (final ReadableSpan span in spans) {
@@ -272,6 +377,7 @@ class SqliteSpanExporter implements SpanExporter {
               span.status.statusCode.wireName,
               span.status.description,
               _serializeEvents(span.events),
+              _serializeLinks(span.links),
             ]);
           }
         } finally {
@@ -343,6 +449,7 @@ class SqliteSpanExporter implements SpanExporter {
         row['status_description'],
       ),
       events: _deserializeEvents(row['events_json']),
+      links: _deserializeLinks(row['links_json']),
     );
   }
 
@@ -362,7 +469,8 @@ class SqliteSpanExporter implements SpanExporter {
         kind,
         status_code,
         status_description,
-        events_json
+        events_json,
+        links_json
       FROM spans
       WHERE trace_id IN (
         SELECT DISTINCT trace_id FROM spans WHERE session_id = ?
@@ -392,7 +500,8 @@ class SqliteSpanExporter implements SpanExporter {
         attributes_json,
         status_code,
         status_description,
-        events_json
+        events_json,
+        links_json
       FROM spans
       WHERE event_id = ?
       ORDER BY COALESCE(start_time_unix_nano, 0), span_id
@@ -409,6 +518,7 @@ class SqliteSpanExporter implements SpanExporter {
       row['status_description'],
     );
     final List<SpanEvent> events = _deserializeEvents(row['events_json']);
+    final List<SpanLink> links = _deserializeLinks(row['links_json']);
     return <String, Object?>{
       'name': '${row['name'] ?? ''}',
       'span_id': '${row['span_id'] ?? ''}',
@@ -432,6 +542,19 @@ class SqliteSpanExporter implements SpanExporter {
                 'name': event.name,
                 'timestamp': event.timestampUnixNano,
                 'attributes': event.attributes,
+              },
+            )
+            .toList(growable: false),
+      if (links.isNotEmpty)
+        'links': links
+            .map(
+              (SpanLink link) => <String, Object?>{
+                'trace_id': link.context.traceIdHex,
+                'span_id': link.context.spanIdHex,
+                'is_remote': link.context.isRemote,
+                'trace_flags': link.context.traceFlags.value,
+                'trace_state': link.context.traceState.toHeader(),
+                'attributes': link.attributes,
               },
             )
             .toList(growable: false),

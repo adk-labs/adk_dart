@@ -9,8 +9,63 @@ class TraceState {
   const TraceState([Map<String, String>? values])
     : values = values ?? const <String, String>{};
 
+  /// Parses W3C `tracestate` header strings into a [TraceState].
+  factory TraceState.fromHeader(List<String> headerList) {
+    final Map<String, String> parsed = <String, String>{};
+    for (final String header in headerList) {
+      if (header.trim().isEmpty) {
+        continue;
+      }
+      for (final String part in header.split(',')) {
+        final String entry = part.trim();
+        if (entry.isEmpty) {
+          continue;
+        }
+        final int eq = entry.indexOf('=');
+        if (eq <= 0 || eq >= entry.length - 1) {
+          continue;
+        }
+        parsed[entry.substring(0, eq).trim()] = entry
+            .substring(eq + 1)
+            .trim();
+      }
+    }
+    return parsed.isEmpty ? const TraceState() : TraceState(parsed);
+  }
+
   /// Trace-state entries.
   final Map<String, String> values;
+
+  /// Serializes [values] as a W3C `tracestate` header string.
+  String toHeader() {
+    if (values.isEmpty) {
+      return '';
+    }
+    return values.entries
+        .map((MapEntry<String, String> e) => '${e.key}=${e.value}')
+        .join(',');
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    if (other is! TraceState || other.values.length != values.length) {
+      return false;
+    }
+    for (final MapEntry<String, String> entry in values.entries) {
+      if (other.values[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(
+    values.entries.map((MapEntry<String, String> e) => Object.hash(e.key, e.value)),
+  );
 }
 
 /// Trace flags for span context.
@@ -21,8 +76,18 @@ class TraceFlags {
   /// Raw trace flags value.
   final int value;
 
+  /// Unsampled trace flag.
+  static const TraceFlags none = TraceFlags(0x00);
+
   /// Sampled trace flag.
   static const TraceFlags sampled = TraceFlags(0x01);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || (other is TraceFlags && other.value == value);
+
+  @override
+  int get hashCode => value.hashCode;
 }
 
 /// Span context identifier fields.
@@ -101,6 +166,23 @@ class SpanContext {
     }
     return trimmed;
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) {
+      return true;
+    }
+    return other is SpanContext &&
+        other.traceIdHex == traceIdHex &&
+        other.spanIdHex == spanIdHex &&
+        other.isRemote == isRemote &&
+        other.traceFlags == traceFlags &&
+        other.traceState == traceState;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(traceIdHex, spanIdHex, isRemote, traceFlags, traceState);
 }
 
 /// OpenTelemetry span kind classification.
@@ -210,6 +292,23 @@ class SpanEvent {
   int? get timestamp => timestampUnixNano;
 }
 
+/// Link from a span to another span context.
+class SpanLink {
+  /// Creates a span link referencing [context] with optional [attributes].
+  SpanLink({
+    required this.context,
+    Map<String, Object?>? attributes,
+  }) : attributes = attributes == null
+           ? null
+           : Map<String, Object?>.unmodifiable(attributes);
+
+  /// Linked span context.
+  final SpanContext context;
+
+  /// Optional link attributes.
+  final Map<String, Object?>? attributes;
+}
+
 /// Readable span model used for export and retrieval.
 class ReadableSpan {
   /// Creates a readable span.
@@ -223,8 +322,12 @@ class ReadableSpan {
     this.kind = SpanKind.internal,
     this.status = SpanStatus.unset,
     List<SpanEvent>? events,
+    List<SpanLink>? links,
   }) : attributes = attributes ?? <String, Object?>{},
-       events = events ?? const <SpanEvent>[];
+       events = events ?? const <SpanEvent>[],
+       links = links == null
+           ? const <SpanLink>[]
+           : List<SpanLink>.unmodifiable(links);
 
   /// Span name.
   final String name;
@@ -252,6 +355,9 @@ class ReadableSpan {
 
   /// Events recorded on this span.
   final List<SpanEvent> events;
+
+  /// Links from this span to other span contexts.
+  final List<SpanLink> links;
 }
 
 /// Export result status.

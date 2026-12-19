@@ -266,6 +266,10 @@ class SqliteSessionService extends BaseSessionService {
     });
   }
 
+  /// Optional test hook invoked inside read transactions right before reading
+  /// app state, enabling deterministic snapshot isolation tests.
+  void Function()? onBeforeReadAppStateForTesting;
+
   /// Loads a session and its events for [sessionId], or returns `null`.
   @override
   Future<Session?> getSession({
@@ -275,85 +279,107 @@ class SqliteSessionService extends BaseSessionService {
     GetSessionConfig? config,
   }) {
     return _withLock<Session?>(() async {
-      return _withDatabase<Session?>((_SqliteDatabase db) {
-        final String resolvedSessionId = _resolveSessionId(
-          db,
-          appName: appName,
-          userId: userId,
-          sessionId: sessionId,
-        );
-        final List<Map<String, Object?>> rows = db.query(
-          'SELECT state, update_time FROM sessions WHERE app_name=? AND user_id=? AND id=?',
-          <Object?>[appName, userId, resolvedSessionId],
-        );
-        if (rows.isEmpty) {
-          return null;
-        }
+      final ({
+        String resolvedSessionId,
+        Object? rawState,
+        Object? rawUpdateTime,
+        List<Map<String, Object?>> eventRows,
+        Map<String, Object?> appState,
+        Map<String, Object?> userState,
+      })? snapshot = _withDatabase((_SqliteDatabase db) {
+        return _runReadTransaction(db, () {
+          final String resolvedSessionId = _resolveSessionId(
+            db,
+            appName: appName,
+            userId: userId,
+            sessionId: sessionId,
+          );
+          final List<Map<String, Object?>> rows = db.query(
+            'SELECT state, update_time FROM sessions WHERE app_name=? AND user_id=? AND id=?',
+            <Object?>[appName, userId, resolvedSessionId],
+          );
+          if (rows.isEmpty) {
+            return null;
+          }
 
-        final Map<String, Object?> sessionState = _decodeJsonMap(
-          rows.first['state'],
-        );
-        final double lastUpdateTime = _asDouble(rows.first['update_time']);
-        final String? storageUpdateMarker = _storageUpdateMarker(
-          rows.first['update_time'],
-        );
+          final int? recentLimit = config?.numRecentEvents;
+          final List<Map<String, Object?>> eventRows;
+          if (recentLimit != null && recentLimit == 0) {
+            eventRows = const <Map<String, Object?>>[];
+          } else {
+            final List<Object?> eventParams = <Object?>[
+              appName,
+              userId,
+              resolvedSessionId,
+            ];
+            final StringBuffer eventQuery = StringBuffer(
+              'SELECT event_data FROM events '
+              'WHERE app_name=? AND user_id=? AND session_id=?',
+            );
+            if (config?.afterTimestamp != null) {
+              eventQuery.write(' AND timestamp >= ?');
+              eventParams.add(config!.afterTimestamp);
+            }
+            // Break timestamp ties on rowid so tied events reload in append order.
+            eventQuery.write(' ORDER BY timestamp DESC, rowid DESC');
+            if (recentLimit != null && recentLimit > 0) {
+              eventQuery.write(' LIMIT ?');
+              eventParams.add(recentLimit);
+            }
 
-        final int? recentLimit = config?.numRecentEvents;
-        final List<Map<String, Object?>> eventRows;
-        if (recentLimit != null && recentLimit == 0) {
-          eventRows = const <Map<String, Object?>>[];
-        } else {
-          final List<Object?> eventParams = <Object?>[
+            eventRows = db.query(eventQuery.toString(), eventParams);
+          }
+
+          onBeforeReadAppStateForTesting?.call();
+          final Map<String, Object?> appState = _getAppState(db, appName);
+          final Map<String, Object?> userState = _getUserState(
+            db,
             appName,
             userId,
-            resolvedSessionId,
-          ];
-          final StringBuffer eventQuery = StringBuffer(
-            'SELECT event_data FROM events '
-            'WHERE app_name=? AND user_id=? AND session_id=?',
           );
-          if (config?.afterTimestamp != null) {
-            eventQuery.write(' AND timestamp >= ?');
-            eventParams.add(config!.afterTimestamp);
-          }
-          // Break timestamp ties on rowid so tied events reload in append order.
-          eventQuery.write(' ORDER BY timestamp DESC, rowid DESC');
-          if (recentLimit != null && recentLimit > 0) {
-            eventQuery.write(' LIMIT ?');
-            eventParams.add(recentLimit);
-          }
 
-          eventRows = db.query(eventQuery.toString(), eventParams);
-        }
-
-        final List<Event> events = eventRows.reversed
-            .map(
-              (Map<String, Object?> row) =>
-                  _eventFromJson(_decodeJsonMap(row['event_data'])),
-            )
-            .toList();
-
-        final Map<String, Object?> appState = _getAppState(db, appName);
-        final Map<String, Object?> userState = _getUserState(
-          db,
-          appName,
-          userId,
-        );
-
-        return Session(
-          id: resolvedSessionId,
-          appName: appName,
-          userId: userId,
-          state: _mergeState(
+          return (
+            resolvedSessionId: resolvedSessionId,
+            rawState: rows.first['state'],
+            rawUpdateTime: rows.first['update_time'],
+            eventRows: eventRows,
             appState: appState,
             userState: userState,
-            sessionState: sessionState,
-          ),
-          events: events,
-          lastUpdateTime: lastUpdateTime,
-          storageUpdateMarker: storageUpdateMarker,
-        );
+          );
+        });
       });
+
+      if (snapshot == null) {
+        return null;
+      }
+
+      final Map<String, Object?> sessionState = _decodeJsonMap(
+        snapshot.rawState,
+      );
+      final double lastUpdateTime = _asDouble(snapshot.rawUpdateTime);
+      final String? storageUpdateMarker = _storageUpdateMarker(
+        snapshot.rawUpdateTime,
+      );
+      final List<Event> events = snapshot.eventRows.reversed
+          .map(
+            (Map<String, Object?> row) =>
+                _eventFromJson(_decodeJsonMap(row['event_data'])),
+          )
+          .toList();
+
+      return Session(
+        id: snapshot.resolvedSessionId,
+        appName: appName,
+        userId: userId,
+        state: _mergeState(
+          appState: snapshot.appState,
+          userState: snapshot.userState,
+          sessionState: sessionState,
+        ),
+        events: events,
+        lastUpdateTime: lastUpdateTime,
+        storageUpdateMarker: storageUpdateMarker,
+      );
     });
   }
 
@@ -364,60 +390,81 @@ class SqliteSessionService extends BaseSessionService {
     String? userId,
   }) {
     return _withLock<ListSessionsResponse>(() async {
-      return _withDatabase<ListSessionsResponse>((_SqliteDatabase db) {
-        final List<Map<String, Object?>> rows = userId == null
-            ? db.query(
-                'SELECT id, user_id, state, update_time FROM sessions '
-                'WHERE app_name=? ORDER BY update_time, user_id, id',
-                <Object?>[appName],
-              )
-            : db.query(
-                'SELECT id, user_id, state, update_time FROM sessions '
-                'WHERE app_name=? AND user_id=? ORDER BY update_time, id',
-                <Object?>[appName, userId],
-              );
+      final ({
+        List<Map<String, Object?>> rows,
+        Map<String, Object?> appState,
+        Map<String, Object?>? singleUserState,
+        List<Map<String, Object?>> userRows,
+      }) snapshot = _withDatabase((_SqliteDatabase db) {
+        return _runReadTransaction(db, () {
+          final List<Map<String, Object?>> rows = userId == null
+              ? db.query(
+                  'SELECT id, user_id, state, update_time FROM sessions '
+                  'WHERE app_name=? ORDER BY update_time, user_id, id',
+                  <Object?>[appName],
+                )
+              : db.query(
+                  'SELECT id, user_id, state, update_time FROM sessions '
+                  'WHERE app_name=? AND user_id=? ORDER BY update_time, id',
+                  <Object?>[appName, userId],
+                );
 
-        final Map<String, Object?> appState = _getAppState(db, appName);
-        final Map<String, Map<String, Object?>> userStates =
-            <String, Map<String, Object?>>{};
+          onBeforeReadAppStateForTesting?.call();
+          final Map<String, Object?> appState = _getAppState(db, appName);
+          final Map<String, Object?>? singleUserState = userId != null
+              ? _getUserState(db, appName, userId)
+              : null;
+          final List<Map<String, Object?>> userRows = userId == null
+              ? db.query(
+                  'SELECT user_id, state FROM user_states WHERE app_name=?',
+                  <Object?>[appName],
+                )
+              : const <Map<String, Object?>>[];
 
-        if (userId != null) {
-          userStates[userId] = _getUserState(db, appName, userId);
-        } else {
-          final List<Map<String, Object?>> userRows = db.query(
-            'SELECT user_id, state FROM user_states WHERE app_name=?',
-            <Object?>[appName],
+          return (
+            rows: rows,
+            appState: appState,
+            singleUserState: singleUserState,
+            userRows: userRows,
           );
-          for (final Map<String, Object?> row in userRows) {
-            final String rowUserId = (row['user_id'] ?? '') as String;
-            userStates[rowUserId] = _decodeJsonMap(row['state']);
-          }
-        }
-
-        final List<Session> sessions = rows
-            .map((Map<String, Object?> row) {
-              final String rowUserId = (row['user_id'] ?? '') as String;
-              final Map<String, Object?> sessionState = _decodeJsonMap(
-                row['state'],
-              );
-              return Session(
-                id: (row['id'] ?? '') as String,
-                appName: appName,
-                userId: rowUserId,
-                state: _mergeState(
-                  appState: appState,
-                  userState: userStates[rowUserId],
-                  sessionState: sessionState,
-                ),
-                events: <Event>[],
-                lastUpdateTime: _asDouble(row['update_time']),
-                storageUpdateMarker: _storageUpdateMarker(row['update_time']),
-              );
-            })
-            .toList(growable: false);
-
-        return ListSessionsResponse(sessions: sessions);
+        });
       });
+
+      final Map<String, Map<String, Object?>> userStates =
+          <String, Map<String, Object?>>{};
+      if (userId != null) {
+        userStates[userId] =
+            snapshot.singleUserState ?? const <String, Object?>{};
+      } else {
+        for (final Map<String, Object?> row in snapshot.userRows) {
+          final String rowUserId = (row['user_id'] ?? '') as String;
+          userStates[rowUserId] = _decodeJsonMap(row['state']);
+        }
+      }
+
+      final List<Session> sessions = snapshot.rows
+          .map((Map<String, Object?> row) {
+            final String rowUserId = (row['user_id'] ?? '') as String;
+            final Map<String, Object?> sessionState = _decodeJsonMap(
+              row['state'],
+            );
+            return Session(
+              id: (row['id'] ?? '') as String,
+              appName: appName,
+              userId: rowUserId,
+              state: _mergeState(
+                appState: snapshot.appState,
+                userState: userStates[rowUserId],
+                sessionState: sessionState,
+              ),
+              events: <Event>[],
+              lastUpdateTime: _asDouble(row['update_time']),
+              storageUpdateMarker: _storageUpdateMarker(row['update_time']),
+            );
+          })
+          .toList(growable: false);
+
+      return ListSessionsResponse(sessions: sessions);
     });
   }
 
@@ -556,9 +603,8 @@ class SqliteSessionService extends BaseSessionService {
         ]);
       }
 
-      final double lastTimestamp = stored.last.timestamp;
-
-      _withDatabase<void>((_SqliteDatabase db) {
+      final double nextUpdateTime = _withDatabase<double>((_SqliteDatabase db) {
+        double computedUpdateTime = 0.0;
         _runTransaction(db, () {
           final List<Map<String, Object?>> rows = db.query(
             'SELECT update_time FROM sessions WHERE app_name=? AND user_id=? AND id=?',
@@ -583,6 +629,23 @@ class SqliteSessionService extends BaseSessionService {
               throw StaleSessionError(_staleSessionErrorMessage);
             }
           }
+
+          double updateTime = storedLastUpdateTime;
+          for (final Event event in stored) {
+            if (event.timestamp.isNaN) {
+              throw ArgumentError(
+                'Session update time cannot be updated with NaN timestamp.',
+              );
+            }
+            final double next = _nextAfterPositiveInfinity(updateTime);
+            updateTime = event.timestamp > next ? event.timestamp : next;
+            if (!updateTime.isFinite) {
+              throw ArgumentError(
+                'Session update time would overflow to infinity.',
+              );
+            }
+          }
+          computedUpdateTime = updateTime;
 
           if (appStateDelta.isNotEmpty) {
             _upsertAppState(
@@ -615,7 +678,7 @@ class SqliteSessionService extends BaseSessionService {
               <Object?>[
                 deltaJson,
                 deltaJson,
-                lastTimestamp,
+                updateTime,
                 session.appName,
                 session.userId,
                 session.id,
@@ -627,7 +690,7 @@ class SqliteSessionService extends BaseSessionService {
               'SET update_time=? '
               'WHERE app_name=? AND user_id=? AND id=?',
               <Object?>[
-                lastTimestamp,
+                updateTime,
                 session.appName,
                 session.userId,
                 session.id,
@@ -644,10 +707,11 @@ class SqliteSessionService extends BaseSessionService {
             );
           }
         });
+        return computedUpdateTime;
       });
 
-      session.lastUpdateTime = lastTimestamp;
-      session.storageUpdateMarker = _storageUpdateMarker(lastTimestamp);
+      session.lastUpdateTime = nextUpdateTime;
+      session.storageUpdateMarker = _storageUpdateMarker(nextUpdateTime);
       final List<Event> processed = <Event>[];
       for (final Event event in events) {
         if (event.partial == true) {
@@ -758,7 +822,7 @@ class SqliteSessionService extends BaseSessionService {
     final List<Map<String, Object?>> rows = db.query(
       'SELECT id FROM events '
       'WHERE app_name=? AND user_id=? AND session_id=? '
-      'ORDER BY timestamp DESC, id DESC LIMIT 1',
+      'ORDER BY rowid DESC LIMIT 1',
       <Object?>[session.appName, session.userId, session.id],
     );
     if (rows.isEmpty) {
@@ -792,6 +856,38 @@ class SqliteSessionService extends BaseSessionService {
     db.execute(_sessionsTableSchema);
     db.execute(_eventsTableSchema);
     db.execute(_eventsLookupIndexSchema);
+  }
+
+  T _runReadTransaction<T>(_SqliteDatabase db, T Function() action) {
+    db.execute('BEGIN');
+    try {
+      return action();
+    } finally {
+      try {
+        db.execute('ROLLBACK');
+      } catch (_) {
+        // Best effort rollback only.
+      }
+    }
+  }
+
+  double _nextAfterPositiveInfinity(double value) {
+    if (value.isNaN) {
+      return double.nan;
+    }
+    if (value == double.infinity) {
+      return double.infinity;
+    }
+    if (value == double.negativeInfinity) {
+      return -double.maxFinite;
+    }
+    if (value == 0.0) {
+      return double.minPositive;
+    }
+    final ByteData data = ByteData(8)..setFloat64(0, value, Endian.big);
+    final int bits = data.getUint64(0, Endian.big);
+    data.setUint64(0, value > 0 ? bits + 1 : bits - 1, Endian.big);
+    return data.getFloat64(0, Endian.big);
   }
 
   void _runTransaction(_SqliteDatabase db, void Function() action) {
