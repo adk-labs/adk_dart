@@ -1105,6 +1105,46 @@ int _bisectLeftInt(List<int> sortedValues, int target) {
   return lo;
 }
 
+Event _responsePartsForCallEvent(
+  List<Event> events,
+  int responseEventIndex,
+  int callEventIndex,
+  Set<int> owningCallEventIndices,
+  int lastUsingCallEventIndex,
+  Map<String?, List<int>> callEventIndicesById,
+) {
+  final Event responseEvent = events[responseEventIndex];
+  if (owningCallEventIndices.length == 1 &&
+      owningCallEventIndices.contains(callEventIndex)) {
+    return responseEvent;
+  }
+  final bool keepsOtherParts = callEventIndex == lastUsingCallEventIndex;
+  final List<Part> keptParts = <Part>[];
+  for (final Part part in responseEvent.content?.parts ?? const <Part>[]) {
+    final FunctionResponse? fr = part.functionResponse;
+    final List<int>? callEventIndices = fr != null
+        ? callEventIndicesById[_normalizedCallId(fr.id)]
+        : null;
+    if (callEventIndices == null || callEventIndices.isEmpty) {
+      if (keepsOtherParts) {
+        keptParts.add(part.copyWith());
+      }
+      continue;
+    }
+    final int precedingCalls = _bisectLeftInt(
+      callEventIndices,
+      responseEventIndex,
+    );
+    final int clampedPos = precedingCalls > 0 ? precedingCalls - 1 : 0;
+    if (callEventIndices[clampedPos] == callEventIndex) {
+      keptParts.add(part.copyWith());
+    }
+  }
+  return responseEvent.copyWith(
+    content: responseEvent.content?.copyWith(parts: keptParts),
+  );
+}
+
 List<Event> _rearrangeEventsForAsyncFunctionResponsesInHistory(
   List<Event> events,
 ) {
@@ -1122,6 +1162,8 @@ List<Event> _rearrangeEventsForAsyncFunctionResponsesInHistory(
 
   final Map<(String?, int), List<int>> responseEventIndicesByCall =
       <(String?, int), List<int>>{};
+  final Map<int, Set<int>> owningCallEventIndicesByResponseEvent =
+      <int, Set<int>>{};
   bool historyHasFunctionResponses = false;
   for (int i = 0; i < events.length; i += 1) {
     final Event event = events[i];
@@ -1138,11 +1180,27 @@ List<Event> _rearrangeEventsForAsyncFunctionResponsesInHistory(
       final int owningCallEventIndex = callEventIndices[clampedPos];
       final (String?, int) callKey = (key, owningCallEventIndex);
       (responseEventIndicesByCall[callKey] ??= <int>[]).add(i);
+      (owningCallEventIndicesByResponseEvent[i] ??= <int>{}).add(
+        owningCallEventIndex,
+      );
     }
   }
 
   if (!historyHasFunctionResponses) {
     return events;
+  }
+
+  final Map<int, int> lastUsingCallEventIndexByResponseEvent = <int, int>{};
+  for (final MapEntry<(String?, int), List<int>> entry
+      in responseEventIndicesByCall.entries) {
+    final int callEventIndex = entry.key.$2;
+    final int usedResponseIndex = entry.value.last;
+    final int? existing =
+        lastUsingCallEventIndexByResponseEvent[usedResponseIndex];
+    if (existing == null || callEventIndex > existing) {
+      lastUsingCallEventIndexByResponseEvent[usedResponseIndex] =
+          callEventIndex;
+    }
   }
 
   final Set<int> staleModelEventIndices = <int>{};
@@ -1199,16 +1257,24 @@ List<Event> _rearrangeEventsForAsyncFunctionResponsesInHistory(
       if (functionResponseEventIndices.isEmpty) {
         continue;
       }
-      if (functionResponseEventIndices.length == 1) {
-        resultEvents.add(events[functionResponseEventIndices.first]);
+      final List<int> sortedIndices = functionResponseEventIndices.toList()
+        ..sort();
+      final List<Event> functionResponseEvents = sortedIndices
+          .map(
+            (int idx) => _responsePartsForCallEvent(
+              events,
+              idx,
+              i,
+              owningCallEventIndicesByResponseEvent[idx] ?? const <int>{},
+              lastUsingCallEventIndexByResponseEvent[idx] ?? i,
+              callEventIndicesById,
+            ),
+          )
+          .toList(growable: false);
+      if (functionResponseEvents.length == 1) {
+        resultEvents.add(functionResponseEvents.single);
       } else {
-        final List<int> sortedIndices = functionResponseEventIndices.toList()
-          ..sort();
-        resultEvents.add(
-          _mergeFunctionResponseEvents(
-            sortedIndices.map((int idx) => events[idx]).toList(growable: false),
-          ),
-        );
+        resultEvents.add(_mergeFunctionResponseEvents(functionResponseEvents));
       }
     } else {
       resultEvents.add(event);

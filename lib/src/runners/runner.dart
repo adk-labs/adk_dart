@@ -919,24 +919,46 @@ class Runner {
       }
 
       Part artifact;
+      Map<String, Object?>? customMetadata;
       if (vt == null) {
         artifact = Part.fromInlineData(
           mimeType: 'application/octet-stream',
           data: <int>[],
         );
       } else {
-        artifact =
-            await service.loadArtifact(
+        final Part? loadedArtifact = await service.loadArtifact(
+          appName: appName,
+          userId: session.userId,
+          sessionId: session.id,
+          filename: filename,
+          version: vt,
+        );
+        if (loadedArtifact == null) {
+          artifact = Part.fromInlineData(
+            mimeType: 'application/octet-stream',
+            data: <int>[],
+          );
+        } else {
+          artifact = loadedArtifact;
+          ArtifactVersion? artifactVersion;
+          try {
+            artifactVersion = await service.getArtifactVersion(
               appName: appName,
               userId: session.userId,
               sessionId: session.id,
               filename: filename,
               version: vt,
-            ) ??
-            Part.fromInlineData(
-              mimeType: 'application/octet-stream',
-              data: <int>[],
             );
+          } on UnimplementedError {
+            artifactVersion = null;
+          } on UnsupportedError {
+            artifactVersion = null;
+          }
+          if (artifactVersion != null &&
+              artifactVersion.customMetadata.isNotEmpty) {
+            customMetadata = artifactVersion.customMetadata;
+          }
+        }
       }
 
       final int savedVersion = await service.saveArtifact(
@@ -945,6 +967,7 @@ class Runner {
         sessionId: session.id,
         filename: filename,
         artifact: artifact,
+        customMetadata: customMetadata,
       );
       rewindArtifactDelta[filename] = savedVersion;
     }

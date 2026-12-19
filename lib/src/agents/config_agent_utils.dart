@@ -197,12 +197,12 @@ const Set<String> _blockedConfigModules = <String>{
   'graphviz',
   'uvicorn',
   'watchdog',
+  'fastapi',
+  'pydantic',
 };
 
 const List<String> _blockedConfigModulePrefixes = <String>[
   'google.adk.cli',
-  'pydantic._internal',
-  'pydantic.v1',
   'adk_dart.cli',
   'package:adk_dart/cli',
 ];
@@ -338,12 +338,10 @@ void _validateSymbolReference(String name) {
       "Private symbol '$name' cannot be referenced from agent config.",
     );
   }
-  if ((trimmed.startsWith('google.adk.') ||
-          trimmed.startsWith('adk_dart.') ||
-          trimmed.startsWith('package:adk_dart/')) &&
-      parts.any((String segment) => segment.startsWith('_'))) {
+  final List<String> allSegments = trimmed.split(RegExp(r'[./]'));
+  if (allSegments.any((String segment) => segment.startsWith('_'))) {
     throw ArgumentError(
-      "Private ADK module or symbol '$name' cannot be referenced from agent "
+      "Private module or symbol '$name' cannot be referenced from agent "
       'config.',
     );
   }

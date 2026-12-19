@@ -49,6 +49,21 @@ void recordCommittedStateWriteKeys(
   }
 }
 
+/// Monotonic sequence counter shared across parallel tool [State] instances.
+class StateWriteSequence {
+  int _next = 0;
+
+  /// Returns the next monotonic write sequence number.
+  int next() => _next++;
+}
+
+class _StateAccesses {
+  _StateAccesses(this.sequence);
+
+  final StateWriteSequence sequence;
+  final Map<String, (int, Object?)> writes = <String, (int, Object?)>{};
+}
+
 /// Map-like state container with change tracking.
 class State extends MapBase<String, Object?> {
   /// Creates state from base [value] and mutable [delta] map.
@@ -77,6 +92,43 @@ class State extends MapBase<String, Object?> {
   final Set<String> _recordedNestedKeys = <String>{};
   final Set<String> _removedKeys = <String>{};
   final Map<String, Object?> _writtenValues = <String, Object?>{};
+  _StateAccesses? _accesses;
+
+  /// Attaches a shared [sequence] counter so writes record their temporal order.
+  void trackWrites(StateWriteSequence sequence) {
+    _accesses = _StateAccesses(sequence);
+  }
+
+  /// Returns a copy of tracked `(sequence, value)` writes, or `null` if untracked.
+  Map<String, (int, Object?)>? snapshotTrackedWrites() {
+    final _StateAccesses? accesses = _accesses;
+    if (accesses == null) {
+      return null;
+    }
+    return Map<String, (int, Object?)>.of(accesses.writes);
+  }
+
+  void _assign(Map<String, Object?> updates) {
+    if (_schema != null) {
+      for (final MapEntry<String, Object?> entry in updates.entries) {
+        _validateStateEntry(_schema, entry.key, entry.value);
+      }
+    }
+    final _StateAccesses? accesses = _accesses;
+    for (final MapEntry<String, Object?> entry in updates.entries) {
+      final String key = entry.key;
+      final Object? value = entry.value;
+      _removedKeys.remove(key);
+      _value[key] = value;
+      _delta[key] = value;
+      _writtenValues[key] = value;
+      _snapshots.remove(key);
+      _recordedNestedKeys.remove(key);
+      if (accesses != null) {
+        accesses.writes[key] = (accesses.sequence.next(), value);
+      }
+    }
+  }
 
   /// Optional schema used to validate unprefixed state mutations.
   Object? get schema => _schema;
@@ -95,13 +147,7 @@ class State extends MapBase<String, Object?> {
 
   @override
   void operator []=(String key, Object? value) {
-    _validateStateEntry(_schema, key, value);
-    _removedKeys.remove(key);
-    _value[key] = value;
-    _delta[key] = value;
-    _writtenValues[key] = value;
-    _snapshots.remove(key);
-    _recordedNestedKeys.remove(key);
+    _assign(<String, Object?>{key: value});
   }
 
   @override
@@ -208,6 +254,10 @@ class State extends MapBase<String, Object?> {
     _removedKeys.add(key);
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
+    final _StateAccesses? accesses = _accesses;
+    if (accesses != null) {
+      accesses.writes[key] = (accesses.sequence.next(), null);
+    }
     return old;
   }
 
@@ -237,20 +287,7 @@ class State extends MapBase<String, Object?> {
 
   /// Applies [delta] updates to this state.
   void updateFromDelta(Map<String, Object?> delta) {
-    if (_schema != null) {
-      for (final MapEntry<String, Object?> entry in delta.entries) {
-        _validateStateEntry(_schema, entry.key, entry.value);
-      }
-    }
-    _value.addAll(delta);
-    _delta.addAll(delta);
-    for (final MapEntry<String, Object?> entry in delta.entries) {
-      final String key = entry.key;
-      _writtenValues[key] = entry.value;
-      _removedKeys.remove(key);
-      _snapshots.remove(key);
-      _recordedNestedKeys.remove(key);
-    }
+    _assign(delta);
   }
 
   /// Drops pending deltas and snapshots superseded by a child run's writes.

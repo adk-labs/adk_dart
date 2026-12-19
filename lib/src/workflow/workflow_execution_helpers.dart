@@ -1123,7 +1123,8 @@ void _applyWorkflowResumeResponses(
         schema['type'] == 'object' &&
         schema['properties'] is Map &&
         (schema['properties'] as Map).containsKey('result') &&
-        !(response.response['result'] is String && responseData is Map)) {
+        !(response.response['result'] is String &&
+            _isWorkflowObjectAnswer(responseData, schema))) {
       responseData = response.response;
     }
     responseData = _validateWorkflowResumeResponse(responseData, schema);
@@ -1429,6 +1430,24 @@ Set<String>? _schemaTypeNames(Object? node) {
     return <String>{for (final Object? t in raw) (t as String).toLowerCase()};
   }
   return null;
+}
+
+bool _isWorkflowObjectAnswer(Object? value, Map<dynamic, dynamic> schema) {
+  if (value is! Map) {
+    return false;
+  }
+  final Map<dynamic, dynamic> properties =
+      schema['properties'] as Map<dynamic, dynamic>;
+  if (!_schemaExpectsText(properties['result'])) {
+    return true;
+  }
+  if (value.isEmpty) {
+    return false;
+  }
+  final Set<String> schemaKeys = properties.keys
+      .map((Object? k) => '$k')
+      .toSet();
+  return value.keys.every((Object? k) => schemaKeys.contains('$k'));
 }
 
 bool _schemaExpectsText(Object? schema) {

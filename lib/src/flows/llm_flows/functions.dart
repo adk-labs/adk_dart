@@ -19,6 +19,7 @@ import '../../auth/auth_tool.dart';
 import '../../events/event.dart';
 import '../../events/event_actions.dart';
 import '../../plugins/base_plugin.dart';
+import '../../sessions/state.dart';
 import '../../telemetry/tracing.dart';
 import '../../tools/agent_tool.dart';
 import '../../tools/base_tool.dart';
@@ -37,6 +38,14 @@ export '../../utils/function_call_names.dart';
 final Expando<Event> _keptFunctionResponseEvents = Expando<Event>(
   '_adk_kept_function_response_event',
 );
+
+final Expando<Map<String, (int, Object?)>> _toolStateWrites =
+    Expando<Map<String, (int, Object?)>>('_adk_tool_state_writes');
+
+const Object _noStateWrite = Object();
+
+/// Returns whether [event] still carries internal parallel tool state writes.
+bool hasTrackedToolStateWrites(Event event) => _toolStateWrites[event] != null;
 
 /// Pops and returns any kept function response event attached to [error].
 Event? popKeptFunctionResponseEvent(Object error) {
@@ -373,6 +382,7 @@ Future<Event?> handleFunctionCallListAsync(
       }
     }
   } else {
+    final StateWriteSequence stateWriteSequence = StateWriteSequence();
     final List<_ParallelToolCallState> states = filtered
         .map(_ParallelToolCallState.new)
         .toList(growable: false);
@@ -390,6 +400,7 @@ Future<Event?> handleFunctionCallListAsync(
               : toolConfirmationDict?[state.call.id!],
           callState: state,
           ignoreFinishTaskForDelegation: hasTaskDelegation,
+          stateWriteSequence: stateWriteSequence,
         );
         state.finished = true;
         state.completedEvent = event;
@@ -561,6 +572,7 @@ Future<Event?> _executeSingleFunctionCallAsync(
   ToolConfirmation? toolConfirmation,
   _ParallelToolCallState? callState,
   bool ignoreFinishTaskForDelegation = false,
+  StateWriteSequence? stateWriteSequence,
 }) async {
   if (invocationContext.isAborted || (callState?.cancelled ?? false)) {
     return null;
@@ -597,6 +609,9 @@ Future<Event?> _executeSingleFunctionCallAsync(
     functionCallId: functionCall.id,
     toolConfirmation: toolConfirmation,
   );
+  if (stateWriteSequence != null) {
+    toolContext.state.trackWrites(stateWriteSequence);
+  }
 
   BaseTool tool;
   Exception? toolLookupError;
@@ -1382,13 +1397,19 @@ Event _buildResponseEvent({
     parts.add(Part.text(resultText));
   }
 
-  return Event(
+  final Event event = Event(
     invocationId: invocationContext.invocationId,
     author: invocationContext.agent.name,
     branch: invocationContext.branch,
     content: Content(role: 'user', parts: parts),
     actions: toolContext.actions,
   );
+  final Map<String, (int, Object?)>? trackedWrites = toolContext.state
+      .snapshotTrackedWrites();
+  if (trackedWrites != null) {
+    _toolStateWrites[event] = trackedWrites;
+  }
+  return event;
 }
 
 Part? _decodeComputerUseImagePart(
@@ -1469,7 +1490,9 @@ Event mergeParallelFunctionResponseEvents(
   }
 
   if (functionResponseEvents.length == 1) {
-    return functionResponseEvents.first;
+    final Event single = functionResponseEvents.first;
+    _toolStateWrites[single] = null;
+    return single;
   }
 
   final Event base = functionResponseEvents.first;
@@ -1544,35 +1567,57 @@ Event mergeParallelFunctionResponseEvents(
   return merged;
 }
 
+Object? _latestScalarStateWrite(String key, List<Event> writers) {
+  (int, Object?)? latestWrite;
+  for (final Event event in writers) {
+    final (int, Object?)? write = _toolStateWrites[event]?[key];
+    if (write == null || !identical(write.$2, event.actions.stateDelta[key])) {
+      return _noStateWrite;
+    }
+    if (latestWrite == null || write.$1 > latestWrite.$1) {
+      latestWrite = write;
+    }
+  }
+  if (latestWrite == null ||
+      latestWrite.$2 is Map ||
+      latestWrite.$2 is List) {
+    return _noStateWrite;
+  }
+  return latestWrite.$2;
+}
+
 void _applyLatestStateWrites(
   Event mergedEvent,
   List<Event> functionResponseEvents,
   Map<String, dynamic>? sessionState,
 ) {
-  if (sessionState == null) {
-    return;
-  }
   final Map<String, Object?> mergedDelta = mergedEvent.actions.stateDelta;
   final Map<String, Object?> latestWrites = <String, Object?>{};
   for (final String key in mergedDelta.keys) {
-    final Object? latest = sessionState[key];
-    if (latest is! Map && latest is! List) {
+    final List<Event> writers = <Event>[
+      for (final Event event in functionResponseEvents)
+        if (event.actions.stateDelta.containsKey(key)) event,
+    ];
+    if (writers.length < 2) {
       continue;
     }
-    final List<Object?> writes = <Object?>[];
-    for (final Event event in functionResponseEvents) {
-      if (event.actions.stateDelta.containsKey(key)) {
-        writes.add(event.actions.stateDelta[key]);
-      }
-    }
-    if (writes.length > 1 &&
-        writes.any((Object? write) => _areValuesEqual(write, latest))) {
+    final Object? latest = sessionState?[key];
+    if ((latest is Map || latest is List) &&
+        writers.any(
+          (Event event) => identical(event.actions.stateDelta[key], latest),
+        )) {
       latestWrites[key] = latest;
+      continue;
+    }
+    final Object? scalarWrite = _latestScalarStateWrite(key, writers);
+    if (!identical(scalarWrite, _noStateWrite)) {
+      latestWrites[key] = scalarWrite;
     }
   }
   if (latestWrites.isNotEmpty) {
-    mergedDelta.addAll(latestWrites);
+    _deepMergeStateDelta(mergedDelta, latestWrites);
   }
+  _toolStateWrites[mergedEvent] = null;
 }
 
 bool _areValuesEqual(Object? a, Object? b) {
