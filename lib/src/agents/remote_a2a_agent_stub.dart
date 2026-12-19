@@ -963,6 +963,23 @@ Map<String, Object?> _a2aPartToWireJson(A2aPart part) {
   };
 }
 
+class _SharedResolution {
+  _SharedResolution({
+    this.a2aClientFactory,
+    this.httpClient,
+    required this.httpClientNeedsCleanup,
+    required this.a2aClientFactoryNeedsCleanup,
+  });
+
+  AgentCard? agentCard;
+  A2aClient? a2aClient;
+  A2aClientFactory? a2aClientFactory;
+  http.Client? httpClient;
+  bool httpClientNeedsCleanup;
+  bool a2aClientFactoryNeedsCleanup;
+  bool isResolved = false;
+}
+
 /// Agent that forwards user/context messages to a remote A2A endpoint.
 class RemoteA2aAgent extends BaseAgent {
   /// Creates a remote A2A agent.
@@ -995,9 +1012,76 @@ class RemoteA2aAgent extends BaseAgent {
        _policyPartConverter = config.fileUriPolicy != null
            ? makeA2aPartConverter(config.fileUriPolicy!)
            : null,
-       _a2aClientFactory = a2aClientFactory,
-       _httpClient = httpClient,
-       _httpClientNeedsCleanup = httpClient == null {
+       _resolution = _SharedResolution(
+         a2aClientFactory: a2aClientFactory,
+         httpClient:
+             httpClient ??
+             (a2aClientFactory is DefaultA2aClientFactory
+                 ? a2aClientFactory._httpClient
+                 : null),
+         httpClientNeedsCleanup:
+             httpClient == null &&
+             !(a2aClientFactory is DefaultA2aClientFactory &&
+                 a2aClientFactory._httpClient != null),
+         a2aClientFactoryNeedsCleanup: a2aClientFactory == null,
+       ) {
+    _initAgentCard(
+      agentCard: agentCard,
+      a2aPartConverter: a2aPartConverter,
+      hasSharedResolution: false,
+    );
+  }
+
+  RemoteA2aAgent._internal({
+    required super.name,
+    required Object? agentCard,
+    super.description = '',
+    http.Client? httpClient,
+    this.timeout = defaultA2aTimeoutSeconds,
+    GenAIPartToA2APartConverter genaiPartConverter = convertGenaiPartToA2aPart,
+    A2APartToGenAIPartConverter a2aPartConverter = convertA2aPartToGenaiPart,
+    A2aClientFactory? a2aClientFactory,
+    this.a2aRequestMetaProvider,
+    this.fullHistoryWhenStateless = false,
+    this.config = const A2aRemoteAgentConfig(),
+    this.mode,
+    this.outputSchema,
+    _SharedResolution? sharedResolution,
+    super.subAgents,
+    super.beforeAgentCallback,
+    super.afterAgentCallback,
+  }) : _genaiPartConverter = genaiPartConverter,
+       _a2aPartConverter = a2aPartConverter,
+       _policyPartConverter = config.fileUriPolicy != null
+           ? makeA2aPartConverter(config.fileUriPolicy!)
+           : null,
+       _resolution =
+           sharedResolution ??
+           _SharedResolution(
+             a2aClientFactory: a2aClientFactory,
+             httpClient:
+                 httpClient ??
+                 (a2aClientFactory is DefaultA2aClientFactory
+                     ? a2aClientFactory._httpClient
+                     : null),
+             httpClientNeedsCleanup:
+                 httpClient == null &&
+                 !(a2aClientFactory is DefaultA2aClientFactory &&
+                     a2aClientFactory._httpClient != null),
+             a2aClientFactoryNeedsCleanup: a2aClientFactory == null,
+           ) {
+    _initAgentCard(
+      agentCard: agentCard,
+      a2aPartConverter: a2aPartConverter,
+      hasSharedResolution: sharedResolution != null,
+    );
+  }
+
+  void _initAgentCard({
+    required Object? agentCard,
+    required A2APartToGenAIPartConverter a2aPartConverter,
+    required bool hasSharedResolution,
+  }) {
     if (config.fileUriPolicy != null &&
         !identical(a2aPartConverter, convertA2aPartToGenaiPart)) {
       throw ArgumentError(
@@ -1015,7 +1099,9 @@ class RemoteA2aAgent extends BaseAgent {
     }
 
     if (agentCard is AgentCard) {
-      _agentCard = agentCard;
+      if (!hasSharedResolution) {
+        _agentCard = agentCard;
+      }
       if (description.isEmpty && agentCard.description.isNotEmpty) {
         description = agentCard.description;
       }
@@ -1061,13 +1147,28 @@ class RemoteA2aAgent extends BaseAgent {
   /// Optional output schema used to unwrap task-mode outputs.
   final Object? outputSchema;
 
-  AgentCard? _agentCard;
+  final _SharedResolution _resolution;
   String? _agentCardSource;
-  A2aClient? _a2aClient;
-  A2aClientFactory? _a2aClientFactory;
-  http.Client? _httpClient;
-  bool _httpClientNeedsCleanup;
-  bool _isResolved = false;
+
+  AgentCard? get _agentCard => _resolution.agentCard;
+  set _agentCard(AgentCard? value) => _resolution.agentCard = value;
+
+  A2aClient? get _a2aClient => _resolution.a2aClient;
+  set _a2aClient(A2aClient? value) => _resolution.a2aClient = value;
+
+  A2aClientFactory? get _a2aClientFactory => _resolution.a2aClientFactory;
+  set _a2aClientFactory(A2aClientFactory? value) =>
+      _resolution.a2aClientFactory = value;
+
+  http.Client? get _httpClient => _resolution.httpClient;
+  set _httpClient(http.Client? value) => _resolution.httpClient = value;
+
+  bool get _httpClientNeedsCleanup => _resolution.httpClientNeedsCleanup;
+  set _httpClientNeedsCleanup(bool value) =>
+      _resolution.httpClientNeedsCleanup = value;
+
+  bool get _isResolved => _resolution.isResolved;
+  set _isResolved(bool value) => _resolution.isResolved = value;
 
   /// Resolved remote agent card, when available.
   AgentCard? get resolvedAgentCard => _agentCard;
@@ -1187,7 +1288,12 @@ class RemoteA2aAgent extends BaseAgent {
       );
     }
 
-    final RemoteA2aAgent clonedAgent = RemoteA2aAgent(
+    final bool shareResolution =
+        !cloneUpdate.containsKey('agentCard') &&
+        !cloneUpdate.containsKey('httpClient') &&
+        !cloneUpdate.containsKey('a2aClientFactory');
+
+    final RemoteA2aAgent clonedAgent = RemoteA2aAgent._internal(
       name: cloneFieldValue<String>(
         update: cloneUpdate,
         fieldName: 'name',
@@ -1249,6 +1355,7 @@ class RemoteA2aAgent extends BaseAgent {
         fieldName: 'outputSchema',
         currentValue: outputSchema,
       ),
+      sharedResolution: shareResolution ? _resolution : null,
       subAgents: <BaseAgent>[],
       beforeAgentCallback: cloneObjectFieldValue(
         update: cloneUpdate,
@@ -1270,6 +1377,21 @@ class RemoteA2aAgent extends BaseAgent {
     if (_httpClient == null) {
       _httpClient = http.Client();
       _httpClientNeedsCleanup = true;
+      final A2aClientFactory? currentFactory = _a2aClientFactory;
+      if (currentFactory == null || currentFactory is DefaultA2aClientFactory) {
+        _a2aClientFactory = DefaultA2aClientFactory(
+          httpClient: _httpClient,
+          timeout: currentFactory is DefaultA2aClientFactory
+              ? currentFactory.timeout
+              : Duration(milliseconds: (timeout * 1000).round()),
+          streaming: currentFactory is DefaultA2aClientFactory
+              ? currentFactory.streaming
+              : null,
+          defaultHeaders: currentFactory is DefaultA2aClientFactory
+              ? currentFactory.defaultHeaders
+              : null,
+        );
+      }
     }
     _a2aClientFactory ??= DefaultA2aClientFactory(
       httpClient: _httpClient,
@@ -2207,16 +2329,24 @@ class RemoteA2aAgent extends BaseAgent {
 
   /// Closes owned HTTP resources created by this agent.
   Future<void> cleanup() async {
-    if (_httpClientNeedsCleanup && _httpClient != null) {
+    if (!_httpClientNeedsCleanup) {
+      return;
+    }
+    final http.Client? client = _httpClient;
+    _httpClient = null;
+    _a2aClient = null;
+    _isResolved = false;
+    if (_resolution.a2aClientFactoryNeedsCleanup) {
+      _a2aClientFactory = null;
+    }
+    if (client != null) {
       try {
-        _httpClient!.close();
+        client.close();
       } catch (error) {
         developer.log(
           'Failed to close HTTP client for agent `$name`: $error',
           name: 'adk_dart.remote_a2a_agent',
         );
-      } finally {
-        _httpClient = null;
       }
     }
   }

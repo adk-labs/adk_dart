@@ -1298,18 +1298,9 @@ class ApigeeLlm extends Gemini {
       }
     }
 
-    final Map<String, Object?> usage = _asMap(response['usage']);
-    final Map<String, Object?> completionTokenDetails = _asMap(
-      usage['completion_tokens_details'],
+    final Map<String, Object?> usageMetadata = _parseUsage(
+      _asMap(response['usage']),
     );
-    final Object? reasoningTokens = completionTokenDetails['reasoning_tokens'];
-    final Map<String, Object?> usageMetadata = <String, Object?>{
-      'prompt_token_count': usage['prompt_tokens'] ?? 0,
-      'candidates_token_count': usage['completion_tokens'] ?? 0,
-      'total_token_count': usage['total_tokens'] ?? 0,
-      if (reasoningTokens != null && reasoningTokens != 0)
-        'thoughts_token_count': reasoningTokens,
-    };
 
     final LlmResponse llmResponse = LlmResponse(
       modelVersion: response['model'] as String?,
@@ -1776,21 +1767,29 @@ bool _hasValidJsonObjectArgs(Object? rawArgs) {
   }
 }
 
-Map<String, Object?>? _mapUsage(Map<String, Object?>? usage) {
-  if (usage == null || usage.isEmpty) {
-    return null;
-  }
+Map<String, Object?> _parseUsage(Map<String, Object?> usage) {
   final Map<String, Object?> completionTokenDetails = _asMap(
     usage['completion_tokens_details'],
   );
+  final Map<String, Object?> promptTokenDetails = _asMap(
+    usage['prompt_tokens_details'],
+  );
   final Object? reasoningTokens = completionTokenDetails['reasoning_tokens'];
+  final Object? cachedTokens = promptTokenDetails['cached_tokens'];
   return <String, Object?>{
     'prompt_token_count': usage['prompt_tokens'] ?? 0,
     'candidates_token_count': usage['completion_tokens'] ?? 0,
     'total_token_count': usage['total_tokens'] ?? 0,
-    if (reasoningTokens != null && reasoningTokens != 0)
-      'thoughts_token_count': reasoningTokens,
+    'thoughts_token_count': ?reasoningTokens,
+    'cached_content_token_count': ?cachedTokens,
   };
+}
+
+Map<String, Object?>? _mapUsage(Map<String, Object?>? usage) {
+  if (usage == null || usage.isEmpty) {
+    return null;
+  }
+  return _parseUsage(usage);
 }
 
 Map<String, String> get _safeEnvironment {

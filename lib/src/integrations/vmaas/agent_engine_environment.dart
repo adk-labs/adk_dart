@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -316,10 +317,14 @@ class ShellBackedAgentEngineSandboxClient
     Future<void> Function(String sandboxResourceName)? deleteSandboxFn,
     Future<String> Function(String sandboxResourceName)? getSandboxStateFn,
     Future<void> Function(String sandboxResourceName)? waitUntilRunningFn,
+    Future<void> Function(String sandboxResourceName)? pauseSandboxFn,
+    Future<void> Function(String sandboxResourceName)? resumeSandboxFn,
   }) : _createSandboxFn = createSandboxFn,
        _deleteSandboxFn = deleteSandboxFn,
        _getSandboxStateFn = getSandboxStateFn,
-       _waitUntilRunningFn = waitUntilRunningFn;
+       _waitUntilRunningFn = waitUntilRunningFn,
+       _pauseSandboxFn = pauseSandboxFn,
+       _resumeSandboxFn = resumeSandboxFn;
 
   /// Callback that executes a shell command in the remote Agent Engine sandbox.
   final Future<EnvironmentExecutionResult> Function({
@@ -341,6 +346,8 @@ class ShellBackedAgentEngineSandboxClient
   final Future<void> Function(String sandboxResourceName)? _deleteSandboxFn;
   final Future<String> Function(String sandboxResourceName)? _getSandboxStateFn;
   final Future<void> Function(String sandboxResourceName)? _waitUntilRunningFn;
+  final Future<void> Function(String sandboxResourceName)? _pauseSandboxFn;
+  final Future<void> Function(String sandboxResourceName)? _resumeSandboxFn;
 
   @override
   Future<String> createSandbox({
@@ -588,10 +595,18 @@ class ShellBackedAgentEngineSandboxClient
   }
 
   @override
-  Future<void> pauseSandbox(String sandboxResourceName) async {}
+  Future<void> pauseSandbox(String sandboxResourceName) async {
+    if (_pauseSandboxFn != null) {
+      await _pauseSandboxFn(sandboxResourceName);
+    }
+  }
 
   @override
-  Future<void> resumeSandbox(String sandboxResourceName) async {}
+  Future<void> resumeSandbox(String sandboxResourceName) async {
+    if (_resumeSandboxFn != null) {
+      await _resumeSandboxFn(sandboxResourceName);
+    }
+  }
 }
 
 /// Default workspace directory inside Agent Engine sandboxes.
@@ -625,6 +640,98 @@ Directory _coerceAgentEngineWorkingDir(
 ///       'projects/my-proj/locations/us-central1/reasoningEngines/123',
 /// );
 /// ```
+class _AsyncLock {
+  Future<void> _chain = Future<void>.value();
+
+  Future<T> synchronized<T>(Future<T> Function() action) {
+    final Completer<T> completer = Completer<T>();
+    _chain = _chain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+}
+
+class _AsyncEvent {
+  _AsyncEvent({bool isSet = false}) : _isSet = isSet {
+    if (_isSet) {
+      _completer = null;
+    } else {
+      _completer = Completer<void>();
+    }
+  }
+
+  bool _isSet;
+  Completer<void>? _completer;
+
+  bool get isSet => _isSet;
+
+  void set() {
+    if (_isSet) {
+      return;
+    }
+    _isSet = true;
+    final Completer<void>? completer = _completer;
+    _completer = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  void clear() {
+    if (!_isSet) {
+      return;
+    }
+    _isSet = false;
+    _completer = Completer<void>();
+  }
+
+  Future<void> wait() {
+    if (_isSet) {
+      return Future<void>.value();
+    }
+    return _completer!.future;
+  }
+}
+
+class _ScheduledPauseHandle {
+  bool cancelled = false;
+  Timer? _timer;
+  Completer<void>? _sleepCompleter;
+
+  Future<void> sleep(Duration duration) {
+    if (cancelled || duration <= Duration.zero) {
+      return Future<void>.value();
+    }
+    final Completer<void> completer = Completer<void>();
+    _sleepCompleter = completer;
+    _timer = Timer(duration, () {
+      _timer = null;
+      _sleepCompleter = null;
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    return completer.future;
+  }
+
+  void cancel() {
+    cancelled = true;
+    _timer?.cancel();
+    _timer = null;
+    final Completer<void>? completer = _sleepCompleter;
+    _sleepCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+}
+
+/// Execution environment backed by Vertex AI Agent Engine sandboxes.
 class AgentEngineEnvironment extends BaseEnvironment {
   /// Creates an Agent Engine execution environment.
   AgentEngineEnvironment({
@@ -636,6 +743,7 @@ class AgentEngineEnvironment extends BaseEnvironment {
     this.ttl,
     this.sandboxConfig,
     this.deleteOnClose = false,
+    this.idlePauseSeconds,
     this.maxUnreachableRetries = defaultMaxUnreachableRetries,
     this.unreachableRetryDelay = const Duration(seconds: 2),
     this.unreachableRetryTimeout = const Duration(seconds: 60),
@@ -654,6 +762,14 @@ class AgentEngineEnvironment extends BaseEnvironment {
            fallback: workingDirectory ?? Directory(agentEngineSandboxWorkspace),
          ),
        ) {
+    if (idlePauseSeconds != null &&
+        (!idlePauseSeconds!.isFinite || idlePauseSeconds! < 0)) {
+      throw ArgumentError.value(
+        idlePauseSeconds,
+        'idlePauseSeconds',
+        'idle_pause_seconds must be a finite non-negative number.',
+      );
+    }
     final bool hasEngine =
         agentEngineResourceName != null &&
         agentEngineResourceName!.trim().isNotEmpty;
@@ -667,6 +783,9 @@ class AgentEngineEnvironment extends BaseEnvironment {
       );
     }
   }
+
+  /// Optional idle duration in seconds after which the sandbox is paused.
+  final double? idlePauseSeconds;
 
   /// Running lifecycle state constant returned by Agent Engine sandboxes.
   static const String sandboxStateRunning = 'STATE_RUNNING';
@@ -739,18 +858,176 @@ class AgentEngineEnvironment extends BaseEnvironment {
   bool _createdSandbox = false;
   bool _initialized = false;
   bool _paused = false;
-  Future<void> _lifecycleChain = Future<void>.value();
+  final _AsyncLock _lifecycleLock = _AsyncLock();
+  final _AsyncLock _pauseLock = _AsyncLock();
+  final _AsyncEvent _commandsIdle = _AsyncEvent(isSet: true);
+  final _AsyncEvent _commandsAllowed = _AsyncEvent(isSet: true);
+  int _activeCommands = 0;
+  int _pendingPauses = 0;
+  _ScheduledPauseHandle? _scheduledPause;
+  final Stopwatch _clock = Stopwatch()..start();
+  int _lastUsedMicros = 0;
 
-  Future<T> _withLifecycleLock<T>(Future<T> Function() action) {
-    final Completer<T> completer = Completer<T>();
-    _lifecycleChain = _lifecycleChain.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
+  Future<T> _withLifecycleLock<T>(Future<T> Function() action) =>
+      _lifecycleLock.synchronized(action);
+
+  void _cancelScheduledPause() {
+    final _ScheduledPauseHandle? scheduled = _scheduledPause;
+    _scheduledPause = null;
+    scheduled?.cancel();
+  }
+
+  void _schedulePause(double idleSeconds) {
+    _cancelScheduledPause();
+    final _ScheduledPauseHandle handle = _ScheduledPauseHandle();
+    _scheduledPause = handle;
+    unawaited(_pauseWhenUnused(idleSeconds, handle));
+  }
+
+  Future<bool> _pauseActiveSandbox(String sandboxName) async {
+    if (_sandboxManager != null && _client == null) {
+      return _sandboxManager.pauseSandbox(sandboxName);
+    }
+    final String state = await _effectiveClient.getSandboxState(sandboxName);
+    if (state == 'STATE_PAUSED' || state == 'STATE_PAUSING') {
+      return false;
+    }
+    await _effectiveClient.pauseSandbox(sandboxName);
+    return true;
+  }
+
+  Future<void> _pauseWhenUnused(
+    double idleSeconds,
+    _ScheduledPauseHandle handle,
+  ) async {
+    final int idleMicros = (idleSeconds * Duration.microsecondsPerSecond)
+        .round();
+    while (!handle.cancelled) {
+      await _commandsIdle.wait();
+      if (handle.cancelled) {
+        return;
       }
-    });
-    return completer.future;
+      final int remainingMicros =
+          _lastUsedMicros + idleMicros - _clock.elapsedMicroseconds;
+      if (remainingMicros > 0) {
+        await handle.sleep(Duration(microseconds: remainingMicros));
+        continue;
+      }
+
+      _pendingPauses += 1;
+      _commandsAllowed.clear();
+      try {
+        final bool paused = await _pauseLock.synchronized<bool>(() async {
+          if (handle.cancelled) {
+            return false;
+          }
+          await _commandsIdle.wait();
+          if (handle.cancelled) {
+            return false;
+          }
+          if (_activeCommands > 0) {
+            return false;
+          }
+          final int stillRemaining =
+              _lastUsedMicros + idleMicros - _clock.elapsedMicroseconds;
+          if (stillRemaining > 0) {
+            return false;
+          }
+          return _withLifecycleLock<bool>(() async {
+            if (handle.cancelled) {
+              return false;
+            }
+            final String? sandboxName = _activeSandboxResourceName;
+            if (!_initialized || sandboxName == null) {
+              return false;
+            }
+            if (identical(_scheduledPause, handle)) {
+              _scheduledPause = null;
+            }
+            try {
+              await _pauseActiveSandbox(sandboxName);
+              _paused = true;
+            } catch (error, stackTrace) {
+              developer.log(
+                'Scheduled pause of the sandbox failed: $error',
+                name: 'adk_dart.agent_engine_environment',
+                level: 900,
+                error: error,
+                stackTrace: stackTrace,
+              );
+            }
+            return true;
+          });
+        });
+        if (paused) {
+          return;
+        }
+      } finally {
+        _pendingPauses -= 1;
+        if (_pendingPauses == 0) {
+          _commandsAllowed.set();
+        }
+      }
+    }
+  }
+
+  Future<T> _inUse<T>(Future<T> Function() action) async {
+    _cancelScheduledPause();
+    while (!_commandsAllowed.isSet) {
+      await _commandsAllowed.wait();
+    }
+    _activeCommands += 1;
+    _commandsIdle.clear();
+    try {
+      return await action();
+    } finally {
+      _activeCommands -= 1;
+      _lastUsedMicros = _clock.elapsedMicroseconds;
+      if (_activeCommands == 0) {
+        _commandsIdle.set();
+        if (idlePauseSeconds != null &&
+            _pendingPauses == 0 &&
+            _initialized &&
+            _activeSandboxResourceName != null) {
+          _schedulePause(idlePauseSeconds!);
+        }
+      }
+    }
+  }
+
+  /// Pauses the running sandbox while keeping this environment initialized.
+  ///
+  /// Waits for in-flight commands to finish and blocks newly arriving commands
+  /// until the pause completes. Returns `true` if a pause transition occurred,
+  /// or `false` if the sandbox was already paused or pausing.
+  Future<bool> pause() async {
+    if (!_initialized || _activeSandboxResourceName == null) {
+      throw StateError('Sandbox is not started. Call initialize() first.');
+    }
+    _cancelScheduledPause();
+    _pendingPauses += 1;
+    _commandsAllowed.clear();
+    try {
+      return await _pauseLock.synchronized<bool>(() async {
+        await _commandsIdle.wait();
+        return _withLifecycleLock<bool>(() async {
+          final String? sandboxName = _activeSandboxResourceName;
+          if (!_initialized || sandboxName == null) {
+            throw StateError(
+              'Sandbox is not started. Call initialize() first.',
+            );
+          }
+          final bool paused = await _pauseActiveSandbox(sandboxName);
+          _paused = true;
+          return paused;
+        });
+      });
+    } finally {
+      _pendingPauses -= 1;
+      if (_pendingPauses == 0) {
+        _commandsAllowed.set();
+      }
+    }
   }
 
   /// Active sandbox resource name once initialized.
@@ -779,6 +1056,7 @@ class AgentEngineEnvironment extends BaseEnvironment {
       'ttlMicroseconds': ttl?.inMicroseconds,
       'sandboxConfig': sandboxConfig,
       'deleteOnClose': deleteOnClose,
+      'idlePauseSeconds': idlePauseSeconds,
       'maxUnreachableRetries': maxUnreachableRetries,
       'unreachableRetryDelayMicroseconds':
           unreachableRetryDelay.inMicroseconds,
@@ -810,6 +1088,7 @@ class AgentEngineEnvironment extends BaseEnvironment {
       ttl: ttlMicros == null ? null : Duration(microseconds: ttlMicros),
       sandboxConfig: state['sandboxConfig'] as String?,
       deleteOnClose: (state['deleteOnClose'] as bool?) ?? false,
+      idlePauseSeconds: (state['idlePauseSeconds'] as num?)?.toDouble(),
       maxUnreachableRetries:
           (state['maxUnreachableRetries'] as int?) ??
           defaultMaxUnreachableRetries,
@@ -940,31 +1219,33 @@ class AgentEngineEnvironment extends BaseEnvironment {
     String? workingDir,
     Map<String, String>? envVars,
     Context? ctx,
-  }) async {
-    _requireInitialized();
-    final Duration? effectiveTimeout = timeout == null
-        ? null
-        : (timeout > maxExecutionTimeout ? maxExecutionTimeout : timeout);
-    final String effectiveWorkingDir = workingDir ?? this.workingDir.path;
-    final String wrappedCommand = _wrapCommandWithEnvAndWorkingDir(
-      command: command,
-      workingDir: effectiveWorkingDir,
-      envVars: envVars,
-    );
-    return _runWithRetry<EnvironmentExecutionResult>(
-      sandboxName: _activeSandboxResourceName!,
-      onTimeout: () => const EnvironmentExecutionResult(
-        exitCode: -1,
-        timedOut: true,
-      ),
-      action: () => _effectiveClient.execute(
-        sandboxResourceName: _activeSandboxResourceName!,
-        command: wrappedCommand,
+  }) {
+    return _inUse<EnvironmentExecutionResult>(() async {
+      _requireInitialized();
+      final Duration? effectiveTimeout = timeout == null
+          ? null
+          : (timeout > maxExecutionTimeout ? maxExecutionTimeout : timeout);
+      final String effectiveWorkingDir = workingDir ?? this.workingDir.path;
+      final String wrappedCommand = _wrapCommandWithEnvAndWorkingDir(
+        command: command,
         workingDir: effectiveWorkingDir,
-        timeout: effectiveTimeout,
         envVars: envVars,
-      ),
-    );
+      );
+      return _runWithRetry<EnvironmentExecutionResult>(
+        sandboxName: _activeSandboxResourceName!,
+        onTimeout: () => const EnvironmentExecutionResult(
+          exitCode: -1,
+          timedOut: true,
+        ),
+        action: () => _effectiveClient.execute(
+          sandboxResourceName: _activeSandboxResourceName!,
+          command: wrappedCommand,
+          workingDir: effectiveWorkingDir,
+          timeout: effectiveTimeout,
+          envVars: envVars,
+        ),
+      );
+    });
   }
 
   Future<T> _runWithRetry<T>({
@@ -1002,7 +1283,17 @@ class AgentEngineEnvironment extends BaseEnvironment {
         if (state == sandboxStateRunning) {
           rethrow;
         }
-        await _effectiveClient.waitUntilRunning(sandboxName);
+        if (state == 'STATE_PAUSED' || state == 'STATE_PAUSING') {
+          if (_sandboxManager != null && _client == null) {
+            await _sandboxManager.resumeSandboxIfPaused(sandboxName);
+          } else {
+            await _effectiveClient.resumeSandbox(sandboxName);
+            await _effectiveClient.waitUntilRunning(sandboxName);
+          }
+          _paused = false;
+        } else {
+          await _effectiveClient.waitUntilRunning(sandboxName);
+        }
         resumed = true;
         unreachableRetries = 0;
         unreachableStopwatch = null;
@@ -1011,17 +1302,19 @@ class AgentEngineEnvironment extends BaseEnvironment {
   }
 
   @override
-  Future<List<int>> readFile(Object path, {Context? ctx}) async {
-    final String resolved = _resolvePath(path);
-    _requireInitialized();
-    final String sandboxName = _activeSandboxResourceName!;
-    return _runWithRetry<List<int>>(
-      sandboxName: sandboxName,
-      action: () => _effectiveClient.readFile(
-        sandboxResourceName: sandboxName,
-        path: resolved,
-      ),
-    );
+  Future<List<int>> readFile(Object path, {Context? ctx}) {
+    return _inUse<List<int>>(() async {
+      final String resolved = _resolvePath(path);
+      _requireInitialized();
+      final String sandboxName = _activeSandboxResourceName!;
+      return _runWithRetry<List<int>>(
+        sandboxName: sandboxName,
+        action: () => _effectiveClient.readFile(
+          sandboxResourceName: sandboxName,
+          path: resolved,
+        ),
+      );
+    });
   }
 
   @override
@@ -1030,36 +1323,41 @@ class AgentEngineEnvironment extends BaseEnvironment {
   }
 
   /// Writes raw [bytes] to [path] inside the Agent Engine sandbox.
-  Future<void> writeBytes(Object path, List<int> bytes, {Context? ctx}) async {
-    if (bytes.length > maxWriteFileBytes) {
-      throw ArgumentError(
-        'Content size (${bytes.length} bytes) exceeds the 64 MiB write limit '
-        '($maxWriteFileBytes bytes).',
+  Future<void> writeBytes(Object path, List<int> bytes, {Context? ctx}) {
+    return _inUse<void>(() async {
+      if (bytes.length > maxWriteFileBytes) {
+        throw ArgumentError(
+          'Content size (${bytes.length} bytes) exceeds the 64 MiB write limit '
+          '($maxWriteFileBytes bytes).',
+        );
+      }
+      final String resolved = _resolvePath(path);
+      _requireInitialized();
+      final String sandboxName = _activeSandboxResourceName!;
+      await _runWithRetry<void>(
+        sandboxName: sandboxName,
+        action: () => _effectiveClient.writeFile(
+          sandboxResourceName: sandboxName,
+          path: resolved,
+          bytes: bytes,
+        ),
       );
-    }
-    final String resolved = _resolvePath(path);
-    _requireInitialized();
-    final String sandboxName = _activeSandboxResourceName!;
-    await _runWithRetry<void>(
-      sandboxName: sandboxName,
-      action: () => _effectiveClient.writeFile(
-        sandboxResourceName: sandboxName,
-        path: resolved,
-        bytes: bytes,
-      ),
-    );
+    });
   }
 
   @override
   Future<void> close() {
+    _cancelScheduledPause();
     return _withLifecycleLock<void>(() async {
       if (!_initialized) {
+        _cancelScheduledPause();
         return;
       }
       final String? active = _activeSandboxResourceName;
       final bool shouldDelete = deleteOnClose && _createdSandbox;
       _initialized = false;
       super.isInitialized = false;
+      _cancelScheduledPause();
       if (shouldDelete) {
         _activeSandboxResourceName = null;
         _createdSandbox = false;

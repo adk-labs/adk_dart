@@ -504,7 +504,65 @@ bool _isHttpUrl(String uri) {
 }
 
 bool _looksLikeOpenAiFileId(String uri) {
-  return uri.startsWith('file-');
+  return uri.startsWith('file-') || uri.startsWith('assistant-');
+}
+
+const Map<String, String> _extensionMimeTypes = <String, String>{
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.txt': 'text/plain',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.html': 'text/html',
+  '.xml': 'application/xml',
+  '.docx':
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.doc': 'application/msword',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx':
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+String _guessMimeTypeFromName(String name) {
+  final String lower = name.trim().toLowerCase();
+  final int dot = lower.lastIndexOf('.');
+  if (dot < 0 || dot == lower.length - 1) {
+    return '';
+  }
+  return _extensionMimeTypes[lower.substring(dot)] ?? '';
+}
+
+String _inferMimeTypeFromUri(String uri) {
+  final String trimmed = uri.trim();
+  if (trimmed.isEmpty) {
+    return '';
+  }
+  final String path = Uri.tryParse(trimmed)?.path ?? trimmed.split('?').first.split('#').first;
+  final List<String> segments = path
+      .split('/')
+      .where((String s) => s.isNotEmpty)
+      .toList(growable: false);
+  if (segments.isEmpty) {
+    return '';
+  }
+  String candidate = segments.last;
+  if (RegExp(r'^\d+$').hasMatch(candidate)) {
+    if (segments.length >= 3 && segments[segments.length - 2] == 'versions') {
+      candidate = segments[segments.length - 3];
+    } else if (segments.length >= 2) {
+      candidate = segments[segments.length - 2];
+    }
+  }
+  return _guessMimeTypeFromName(candidate);
 }
 
 bool _isGroqProvider(String model, {String? customLlmProvider}) {
@@ -638,7 +696,13 @@ List<Map<String, Object?>> _contentToMessages(
       }
     } else if (part.fileData != null && part.fileData!.fileUri.isNotEmpty) {
       final String fileUri = part.fileData!.fileUri;
-      final String provider = LiteLlm.getProviderFromModel(model);
+      final String custom = (customLlmProvider ?? '').trim().toLowerCase();
+      final bool isProxied =
+          model.trim().toLowerCase().startsWith('litellm_proxy/') ||
+          custom == 'litellm_proxy';
+      final String provider = (custom.isNotEmpty && custom != 'litellm_proxy')
+          ? custom
+          : LiteLlm.getProviderFromModel(model);
       if ((provider == 'openai' || provider == 'azure') &&
           _looksLikeOpenAiFileId(fileUri)) {
         parts.add(<String, Object?>{
@@ -647,8 +711,19 @@ List<Map<String, Object?>> _contentToMessages(
         });
         continue;
       }
-      final String mimeType =
-          (part.fileData!.mimeType ?? '').split(';').first.trim().toLowerCase();
+      final String rawMime = part.fileData!.mimeType ?? '';
+      final String resolvedMime = rawMime.isNotEmpty
+          ? rawMime
+          : (_inferMimeTypeFromUri(fileUri).isNotEmpty
+                ? _inferMimeTypeFromUri(fileUri)
+                : (part.fileData!.displayName != null
+                      ? _guessMimeTypeFromName(part.fileData!.displayName!)
+                      : ''));
+      final String mimeType = resolvedMime
+          .split(';')
+          .first
+          .trim()
+          .toLowerCase();
       if ((provider == 'openai' || provider == 'azure') &&
           _isHttpUrl(fileUri) &&
           mimeType.isNotEmpty) {
@@ -666,6 +741,28 @@ List<Map<String, Object?>> _contentToMessages(
           });
           continue;
         }
+        if (provider == 'openai' && mimeType == 'application/pdf') {
+          parts.add(<String, Object?>{
+            'type': 'file',
+            'file': <String, Object?>{
+              'file_id': fileUri,
+              'format': mimeType,
+            },
+          });
+          continue;
+        }
+      }
+      if (!isProxied &&
+          (provider == 'openai' || provider == 'azure') &&
+          !_looksLikeOpenAiFileId(fileUri) &&
+          !_isAudioMimeType(mimeType)) {
+        final String redactedFileUri = redactFileUriForLog(
+          fileUri,
+          displayName: part.fileData!.displayName,
+        );
+        throw ArgumentError(
+          'File URI `$redactedFileUri` not supported for provider: $provider.',
+        );
       }
       if (mimeType.isEmpty || mimeType == 'application/octet-stream') {
         final String typeLabel = mimeType.isEmpty ? '(unknown)' : mimeType;

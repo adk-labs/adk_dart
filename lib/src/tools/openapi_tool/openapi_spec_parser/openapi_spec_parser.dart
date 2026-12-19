@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import '../../_gemini_schema_util.dart';
 import '../../../auth/auth_credential.dart';
@@ -33,6 +34,47 @@ const Set<String> _allowedHttpMethods = <String>{
   'trace',
 };
 
+/// Optional warning sink for OpenAPI server variable substitution tests.
+void Function(String message)? openapiServerWarningSinkForTesting;
+
+final RegExp _serverVariablePattern = RegExp(r'\{([^{}]+)\}');
+
+String _serverUrl(String url, Object? variables) {
+  final Map<Object?, Object?> varMap = variables is Map
+      ? variables
+      : const <Object?, Object?>{};
+  return url.replaceAllMapped(_serverVariablePattern, (Match match) {
+    final String name = match.group(1)!;
+    final Object? variable = varMap[name];
+    final Object? defaultValue = variable is Map ? variable['default'] : null;
+    if (defaultValue != null) {
+      return '$defaultValue';
+    }
+    final String reason;
+    if (variable == null) {
+      reason = 'no server variable defines it';
+    } else if (variable is! Map) {
+      reason = 'its server variable is not an object';
+    } else {
+      reason = 'its server variable has no default';
+    }
+    final String warning =
+        'Cannot fill placeholder ${jsonEncode(match.group(0)!)} in server URL '
+        '${jsonEncode(url)}: $reason. Requests will be sent to the URL with '
+        'the placeholder unfilled.';
+    if (openapiServerWarningSinkForTesting != null) {
+      openapiServerWarningSinkForTesting!(warning);
+    } else {
+      developer.log(
+        warning,
+        name: 'adk_dart.openapi_spec_parser',
+        level: 900,
+      );
+    }
+    return match.group(0)!;
+  });
+}
+
 String? _firstServerUrl(Object? servers) {
   if (servers is! List || servers.isEmpty) {
     return null;
@@ -45,7 +87,7 @@ String? _firstServerUrl(Object? servers) {
   if (url is! String || url.isEmpty) {
     return null;
   }
-  return url;
+  return _serverUrl(url, first['variables']);
 }
 
 String _resolveServerUrl(Object? servers, String enclosingUrl) {

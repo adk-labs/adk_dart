@@ -97,6 +97,10 @@ Formulate a new plan based on your analysis and try a corrected or different app
     required CallbackContext callbackContext,
     required LlmResponse llmResponse,
   }) async {
+    if (llmResponse.partial == true) {
+      return null;
+    }
+
     if (_hasReservedToolCall(llmResponse)) {
       return _handleReservedToolCall(
         callbackContext: callbackContext,
