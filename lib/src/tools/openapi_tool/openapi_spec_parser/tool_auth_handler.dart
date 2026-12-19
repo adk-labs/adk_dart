@@ -323,7 +323,9 @@ class ToolAuthHandler {
             _storeCredential(minted);
             return minted;
           }
-          return null;
+          throw CredentialExchangeError(
+            'Failed to exchange OAuth2 client credentials for an access token.',
+          );
         }
         final String? existingSecret = existing.oauth2!.clientSecret;
         final String? configSecret = authCredential?.oauth2?.clientSecret;
@@ -335,15 +337,19 @@ class ToolAuthHandler {
         final AuthCredential toRefresh = restoreSecret
             ? (existing.copyWith()..oauth2!.clientSecret = configSecret)
             : existing;
-        final AuthCredential refreshed = await _oauth2CredentialRefresher
-            .refresh(
-              authCredential: toRefresh,
-              authScheme: _serializeAuthScheme(authScheme),
-            );
-        existing = restoreSecret
-            ? _credentialWithoutClientSecret(refreshed)
-            : refreshed;
-        _storeCredential(existing);
+        try {
+          final AuthCredential refreshed = await _oauth2CredentialRefresher
+              .refresh(
+                authCredential: toRefresh,
+                authScheme: _serializeAuthScheme(authScheme),
+              );
+          existing = restoreSecret
+              ? _credentialWithoutClientSecret(refreshed)
+              : refreshed;
+          _storeCredential(existing);
+        } catch (_) {
+          return null;
+        }
       }
     }
     return existing;
@@ -512,7 +518,10 @@ class ToolAuthHandler {
   Future<UnauthorizedRecoveryState> handleUnauthorizedError({
     AuthCredential? activeCredential,
   }) async {
-    final AuthCredential? existing = await _getExistingCredential();
+    final AuthCredential? existing = credentialStore?.getCredential(
+      authScheme,
+      authCredential,
+    );
     final AuthCredential? target =
         existing ?? authCredential ?? activeCredential;
     final String refreshKey =

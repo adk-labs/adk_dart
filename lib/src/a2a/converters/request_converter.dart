@@ -103,11 +103,11 @@ AgentRunRequest convertA2aRequestToAgentRunRequest(
     }
   }
 
-  // The runner rejects a function response mixed with text parts.
-  if (outputParts.any((Part p) => p.functionResponse != null)) {
-    outputParts.removeWhere(isFileUriPlaceholder);
-  }
   final List<Part> userParts = toUserParts(outputParts);
+  // The runner rejects a function response mixed with text parts.
+  if (userParts.any((Part p) => p.functionResponse != null)) {
+    userParts.removeWhere(isFileUriPlaceholder);
+  }
 
   return AgentRunRequest(
     userId: _getUserId(request),

@@ -246,7 +246,7 @@ _typeMirrorToSchema(TypeMirror type) {
       schema: <String, dynamic>{
         'type': 'string',
         if (values.isNotEmpty)
-          'enum': values.map((Enum value) => value.name).toList(),
+          'enum': values.map((Enum value) => renderEnumMembers(value)).toList(),
       },
       enumValues: values.isEmpty ? null : values,
       itemEnumValues: null,

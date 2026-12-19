@@ -325,6 +325,7 @@ class McpSessionManager {
   Future<void> close({Duration? timeout, Future<void>? cancel}) async {
     Future<void>? activeUnwindFuture;
     bool cancelled = false;
+    bool stdioCloseStarted = false;
 
     final Completer<void> cancelSignal = Completer<void>();
     if (cancel != null) {
@@ -374,9 +375,24 @@ class McpSessionManager {
         final SessionContext<Object?> context = _sessionContexts.remove(key)!;
         _remoteToolDescriptorsByUrl.remove(key);
         final Future<void> closing = context.close(timeout: timeout);
+        closing.ignore();
         activeUnwindFuture = closing;
-        await raceCancel<void>(closing);
-        activeUnwindFuture = null;
+        try {
+          await raceCancel<void>(closing);
+        } catch (error) {
+          if (cancelled) {
+            rethrow;
+          }
+          developer.log(
+            'Error closing MCP session ($key): $error',
+            name: 'adk_dart.mcp_session_manager',
+            level: 900,
+          );
+        } finally {
+          if (!cancelled) {
+            activeUnwindFuture = null;
+          }
+        }
       }
 
       final List<Future<void>> existingEvictions = List<Future<void>>.from(
@@ -389,6 +405,7 @@ class McpSessionManager {
       _mtlsProbeFailedAt.clear();
 
       _remoteClient.clear();
+      stdioCloseStarted = true;
       await raceCancel<void>(_stdioClient.close());
 
       final List<Future<void>> pending = List<Future<void>>.from(
@@ -399,7 +416,10 @@ class McpSessionManager {
       }
     } catch (_) {
       if (cancelled) {
-        _detachRemainingOnCancel(activeUnwindFuture: activeUnwindFuture);
+        _detachRemainingOnCancel(
+          activeUnwindFuture: activeUnwindFuture,
+          skipStdioClose: stdioCloseStarted,
+        );
       }
       rethrow;
     }
@@ -424,7 +444,10 @@ class McpSessionManager {
     return task;
   }
 
-  void _detachRemainingOnCancel({Future<void>? activeUnwindFuture}) {
+  void _detachRemainingOnCancel({
+    Future<void>? activeUnwindFuture,
+    bool skipStdioClose = false,
+  }) {
     final List<Future<void>> priorTasks = List<Future<void>>.from(
       _evictionTasks,
     );
@@ -445,7 +468,9 @@ class McpSessionManager {
     );
     _mtlsProbeFailedAt.clear();
     _remoteClient.clear();
-    _detachCleanup(() => _stdioClient.close());
+    if (!skipStdioClose) {
+      _detachCleanup(() => _stdioClient.close());
+    }
   }
 
   void _detachRemainingMtlsTransports({

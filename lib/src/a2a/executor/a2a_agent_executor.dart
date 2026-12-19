@@ -243,6 +243,19 @@ class A2aAgentExecutorConfig {
 
   /// Optional execution interceptors.
   List<A2aExecuteInterceptor>? executeInterceptors;
+
+  /// Converts [context] into an [AgentRunRequest] and enforces user-only parts.
+  AgentRunRequest convertRequest(A2aRequestContext context) {
+    final AgentRunRequest runRequest = requestConverter(
+      context,
+      effectiveA2aPartConverter,
+    );
+    final Content? newMessage = runRequest.newMessage;
+    if (newMessage != null && newMessage.parts.isNotEmpty) {
+      newMessage.parts = toUserParts(newMessage.parts);
+    }
+    return runRequest;
+  }
 }
 
 class _ActiveTaskRun {
@@ -413,10 +426,7 @@ class A2aAgentExecutor {
 
     final AgentRunRequest runRequest;
     try {
-      runRequest = _config.requestConverter(
-        context,
-        _config.effectiveA2aPartConverter,
-      );
+      runRequest = _config.convertRequest(context);
     } on DisallowedFileUriError catch (error) {
       throw A2aInvalidParamsError(error.message);
     } on DisallowedUserPartError catch (error) {
@@ -532,8 +542,7 @@ class A2aAgentExecutor {
     final Runner runner = await _resolveRunner();
 
     final AgentRunRequest runRequest =
-        preconvertedRequest ??
-        _config.requestConverter(context, _config.effectiveA2aPartConverter);
+        preconvertedRequest ?? _config.convertRequest(context);
 
     final Session session = await _prepareSession(context, runRequest, runner);
     runRequest.invocationId ??= 'a2a_invocation_${newUuid()}';

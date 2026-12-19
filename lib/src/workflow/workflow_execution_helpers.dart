@@ -598,9 +598,16 @@ _NodeRunResult _resultFromRawNodeOutput(
   final Object? explicitOutput = context?._hasDirectOutput == true
       ? context!._directOutput
       : _workflowOutputFromRaw(rawOutput);
-  final Object? workflowOutput =
+  final Object? rawWorkflowOutput =
       explicitOutput ??
       (interruptIds.isEmpty ? context?._delegatedOutput : null);
+  final Object? workflowOutput =
+      explicitOutput == null &&
+          interruptIds.isEmpty &&
+          context?._delegatedOutput != null &&
+          node.outputSchema != null
+      ? validateNodeData(node.outputSchema, rawWorkflowOutput)
+      : rawWorkflowOutput;
   final Object? route = _routeFromOutput(rawOutput) ?? context?.route;
   final bool hasOutput =
       outputDelegated ||
@@ -1541,16 +1548,19 @@ bool _schemaAllowsNull(Map<dynamic, dynamic> schema) {
     return true;
   }
   final Object? typeValue = schema['type'];
-  if (typeValue == 'null') {
+  if (typeValue is String && typeValue.toLowerCase() == 'null') {
     return true;
   }
-  if (typeValue is List && typeValue.contains('null')) {
+  if (typeValue is List &&
+      typeValue.any(
+        (Object? item) => item is String && item.toLowerCase() == 'null',
+      )) {
     return true;
   }
   final Object? options = schema['anyOf'] ?? schema['oneOf'];
   if (options is List) {
     return options.any(
-      (Object? option) => option is Map && option['type'] == 'null',
+      (Object? option) => option is Map && _schemaAllowsNull(option),
     );
   }
   return false;

@@ -161,8 +161,26 @@ String _decodeJsonString(String raw) {
 
 /// Extracts the `"reasoning"` field from auto-rater [response] text, if any.
 String? parseReasoning(String response) {
+  final RegExp listPattern = RegExp(
+    r'"reasoning"\s*:\s*\[(\s*"(?:[^"\\]|\\.)*"(?:\s*,\s*"(?:[^"\\]|\\.)*")*)\s*(?:,\s*)?\]',
+    dotAll: true,
+  );
+  final RegExpMatch? listMatch = listPattern.firstMatch(response);
+  if (listMatch != null) {
+    final RegExp itemPattern = RegExp(r'"((?:[^"\\]|\\.)*)"', dotAll: true);
+    final List<String> parts = <String>[];
+    for (final RegExpMatch item in itemPattern.allMatches(
+      listMatch.group(1) ?? '',
+    )) {
+      final String text = _decodeJsonString(item.group(1) ?? '').trim();
+      if (text.isNotEmpty) {
+        parts.add(text);
+      }
+    }
+    return parts.isEmpty ? null : parts.join(' ');
+  }
   final RegExp pattern = RegExp(
-    r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)"',
+    r'"reasoning"\s*:\s*\[?\s*"((?:[^"\\]|\\.)*)"',
     dotAll: true,
   );
   final RegExpMatch? match = pattern.firstMatch(response);

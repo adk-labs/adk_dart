@@ -173,7 +173,7 @@ Map<String, dynamic> processPydanticSchema(
 
 /// Maps JSON/Pydantic types in a single [propertySchema] to Gemini `Schema` uppercase types.
 void mapPydanticTypeToPropertySchema(Map<String, dynamic> propertySchema) {
-  if (propertySchema['enum'] is List) {
+  if (propertySchema['enum'] is List || propertySchema['default'] != null) {
     final Map<String, dynamic> normalized = normalizeLegacyEnumSchema(
       propertySchema,
     );

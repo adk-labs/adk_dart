@@ -76,10 +76,13 @@ int? geminiMajorVersion(String? modelString) {
     return null;
   }
   final String versionToken = remainder.split('-').first;
-  if (!RegExp(r'^\d+(?:\.\d+)*$').hasMatch(versionToken)) {
+  final RegExpMatch? match = RegExp(
+    r'^(\d+)(?:\.\d+)*(?:(?:a|b|rc)\d*|\.post\d+|\.dev\d+)?$',
+  ).firstMatch(versionToken);
+  if (match == null) {
     return null;
   }
-  return int.tryParse(versionToken.split('.').first);
+  return int.tryParse(match.group(1)!);
 }
 
 final RegExp _preGemini3UnnumberedName = RegExp(

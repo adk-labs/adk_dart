@@ -298,8 +298,15 @@ class ReplayManager {
         for (final Part part in event.content!.parts) {
           final String? frId = part.functionResponse?.id;
           if (frId != null && frId.isNotEmpty) {
-            final Set<String>? directOwners = interruptOwners.remove(frId);
+            final Set<String>? directOwners = interruptOwners[frId];
             if (directOwners != null && directOwners.isNotEmpty) {
+              if (directOwners.length > 1) {
+                throw WorkflowDataError(
+                  'Ambiguous interrupt response for call id "$frId": '
+                  'multiple nodes claim ownership.',
+                );
+              }
+              interruptOwners.remove(frId);
               for (final String ownerSeg in directOwners) {
                 openInterrupts[ownerSeg]?.remove(frId);
               }
@@ -311,7 +318,14 @@ class ReplayManager {
                   in interruptOwners.keys
                       .where(branchRunIds.contains)
                       .toList(growable: false)) {
-                final Set<String>? segs = interruptOwners.remove(intId);
+                final Set<String>? segs = interruptOwners[intId];
+                if (segs != null && segs.length > 1) {
+                  throw WorkflowDataError(
+                    'Ambiguous interrupt response for call id "$intId": '
+                    'multiple nodes claim ownership.',
+                  );
+                }
+                interruptOwners.remove(intId);
                 if (segs != null) {
                   for (final String seg in segs) {
                     openInterrupts[seg]?.remove(intId);
@@ -331,17 +345,38 @@ class ReplayManager {
         for (final Part part in event.content!.parts) {
           final String? frId = part.functionResponse?.id;
           if (frId != null && frId.isNotEmpty) {
-            final Set<String>? ownerSegs = interruptOwners.remove(frId);
-            if (ownerSegs != null) {
-              for (final String ownerSeg in ownerSegs) {
-                final Set<String>? openSet = openInterrupts[ownerSeg];
-                if (openSet != null) {
-                  openSet.remove(frId);
-                  if (openSet.isEmpty &&
-                      (eventNodePath.isEmpty || !completed.contains(ownerSeg))) {
-                    completed.remove(ownerSeg);
-                    sequence.remove(ownerSeg);
-                  }
+            final Set<String>? owners = interruptOwners[frId];
+            final Set<String> sealedSegs;
+            if (owners == null) {
+              sealedSegs = const <String>{};
+            } else if (eventNodePath.isNotEmpty) {
+              final NodePathBuilder sealBuilder = NodePathBuilder.fromString(
+                eventNodePath,
+              );
+              if (sealBuilder.isDescendantOf(basePathBuilder)) {
+                final String sealingSeg = basePathBuilder
+                    .getDirectChild(sealBuilder)
+                    .leafSegment;
+                owners.remove(sealingSeg);
+                if (owners.isEmpty) {
+                  interruptOwners.remove(frId);
+                }
+                sealedSegs = <String>{sealingSeg};
+              } else {
+                sealedSegs = const <String>{};
+              }
+            } else {
+              interruptOwners.remove(frId);
+              sealedSegs = owners;
+            }
+            for (final String ownerSeg in sealedSegs) {
+              final Set<String>? openSet = openInterrupts[ownerSeg];
+              if (openSet != null) {
+                openSet.remove(frId);
+                if (openSet.isEmpty &&
+                    (eventNodePath.isEmpty || !completed.contains(ownerSeg))) {
+                  completed.remove(ownerSeg);
+                  sequence.remove(ownerSeg);
                 }
               }
             }

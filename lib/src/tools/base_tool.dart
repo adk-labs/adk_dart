@@ -252,7 +252,7 @@ abstract class BaseTool {
             symbolResolver: symbolResolver,
           );
         } else {
-          kwargs[entry.key] = entry.value;
+          throw ArgumentError('Unsupported parsing for argument: ${entry.key}.');
         }
       }
     }
@@ -326,6 +326,7 @@ Object? _validateAndAdaptConfigValue({
     }
     final List<String> nonNullBranches = unionBranches
         .where((String b) => !_isNullTypeName(b))
+        .map((String b) => _stripAnnotated(b.trim()))
         .toList(growable: false);
     if (nonNullBranches.isEmpty) {
       throw ArgumentError('Unsupported parsing for argument: $name.');
@@ -541,6 +542,7 @@ Object? _validateAndAdaptSingleBranch({
     }
     return _resolveConfigPath(
       value,
+      annotation: annotation,
       configAbsPath: configAbsPath,
       isWindows: isWindows,
     );
@@ -831,9 +833,15 @@ bool _isDictType(String typeName) {
 
 String _resolveConfigPath(
   String rawPath, {
+  String annotation = 'Path',
   required String configAbsPath,
   required bool isWindows,
 }) {
+  final String lower = annotation.trim().toLowerCase();
+  if ((lower == 'purewindowspath' && !isWindows) ||
+      (lower == 'pureposixpath' && isWindows)) {
+    return rawPath;
+  }
   if (configAbsPath.isEmpty || _isAbsoluteConfigPath(rawPath)) {
     return rawPath;
   }
@@ -900,15 +908,30 @@ bool _isPrimitiveTypeName(String typeName) {
 }
 
 bool _isListType(String typeName) {
-  return _startsWithGeneric(typeName, 'list') ||
-      _startsWithGeneric(typeName, 'List') ||
-      _startsWithGeneric(typeName, 'Sequence');
+  final String trimmed = typeName.trim();
+  return trimmed == 'list' ||
+      trimmed == 'List' ||
+      trimmed == 'Sequence' ||
+      trimmed == 'tuple' ||
+      trimmed == 'Tuple' ||
+      _startsWithGeneric(trimmed, 'list') ||
+      _startsWithGeneric(trimmed, 'List') ||
+      _startsWithGeneric(trimmed, 'Sequence') ||
+      _startsWithGeneric(trimmed, 'tuple') ||
+      _startsWithGeneric(trimmed, 'Tuple');
 }
 
 String _extractListInnerType(String typeName) {
-  for (final String prefix in const <String>['list', 'List', 'Sequence']) {
-    if (_startsWithGeneric(typeName, prefix)) {
-      return _extractGenericInner(typeName, prefix);
+  final String trimmed = typeName.trim();
+  for (final String prefix in const <String>[
+    'list',
+    'List',
+    'Sequence',
+    'tuple',
+    'Tuple',
+  ]) {
+    if (_startsWithGeneric(trimmed, prefix)) {
+      return _extractGenericInner(trimmed, prefix);
     }
   }
   return '';

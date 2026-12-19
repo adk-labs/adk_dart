@@ -591,7 +591,7 @@ class MongoDbMemoryService extends BaseMemoryService {
         }
       }
       if (batchVectors == null || batchVectors.length != batch.length) {
-        throw ArgumentError(
+        throw StateError(
           'Model $embeddingModelName returned ${batchVectors?.length ?? 0} '
           'embeddings for ${batch.length} texts.',
         );
@@ -601,15 +601,23 @@ class MongoDbMemoryService extends BaseMemoryService {
 
     Future<List<List<double>>> embedIndividually(List<Content> batch) async {
       final List<List<double>> result = <List<double>>[];
-      for (int start = 0; start < batch.length; start += _embedConcurrency) {
-        final int end = math.min(start + _embedConcurrency, batch.length);
-        final List<Content> chunk = batch.sublist(start, end);
-        final List<List<List<double>>> chunkResults = await Future.wait(
-          chunk.map((Content c) => embed(<Content>[c])),
-        );
-        for (final List<List<double>> item in chunkResults) {
-          result.addAll(item);
+      try {
+        for (int start = 0; start < batch.length; start += _embedConcurrency) {
+          final int end = math.min(start + _embedConcurrency, batch.length);
+          final List<Content> chunk = batch.sublist(start, end);
+          final List<List<List<double>>> chunkResults = await Future.wait(
+            chunk.map((Content c) => embed(<Content>[c])),
+            eagerError: true,
+          );
+          for (final List<List<double>> item in chunkResults) {
+            result.addAll(item);
+          }
         }
+      } catch (ex) {
+        if (ex is StateError) {
+          rethrow;
+        }
+        throw StateError('Failed to embed memory texts: $ex');
       }
       return result;
     }
@@ -631,14 +639,17 @@ class MongoDbMemoryService extends BaseMemoryService {
       final List<Content> batch = contents.sublist(start, end);
       try {
         vectors.addAll(await embed(batch));
-      } on ArgumentError {
+      } on ArgumentError catch (ex) {
         if (isVertex && start == 0 && batch.length > 1) {
           final List<List<double>> result = await embedIndividually(contents);
           _singleContentEmbeddings = true;
           return result;
         }
-        rethrow;
+        throw StateError('Failed to embed memory texts: $ex');
       } catch (ex) {
+        if (ex is StateError) {
+          rethrow;
+        }
         throw StateError('Failed to embed memory texts: $ex');
       }
     }

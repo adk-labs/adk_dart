@@ -164,7 +164,7 @@ Set<(String, String)> _findFinishedScopeRuns(List<Event> liveEvents) {
     final (String, String) runKey = entry.key;
     final String inv = runKey.$2;
     for (final String path in entry.value) {
-      String? ancestor = path;
+      String? ancestor = parentNodePath(path);
       while (ancestor != null && ancestor.isNotEmpty) {
         runsBelow
             .putIfAbsent((ancestor, inv), () => <(String, String)>{})
@@ -404,14 +404,21 @@ bool _hasAlternateLlmInputSource(
   if (stateDelta != null && stateDelta.isNotEmpty) {
     return true;
   }
-  if (agent.staticInstruction != null) {
+  final Object? staticInst = agent.staticInstruction;
+  final bool hasStaticInstruction =
+      staticInst != null &&
+      ((staticInst is String && staticInst.isNotEmpty) ||
+          (staticInst is Content && staticInst.parts.isNotEmpty) ||
+          (staticInst is! String && staticInst is! Content));
+  if (hasStaticInstruction) {
     final Object instruction = agent.instruction;
     if (instruction is Function ||
         (instruction is String && instruction.isNotEmpty)) {
       return true;
     }
   }
-  if (agent.beforeAgentCallback != null || agent.beforeModelCallback != null) {
+  if (agent.canonicalBeforeAgentCallbacks.isNotEmpty ||
+      agent.canonicalBeforeModelCallbacks.isNotEmpty) {
     return true;
   }
   return agent.runtimeType != LlmAgent;
@@ -644,6 +651,12 @@ class Runner {
           session.state.isEmpty) {
         throw ArgumentError(missingInputError);
       }
+    } else if (agent is Workflow) {
+      session = await _getOrCreateSession(
+        userId: userId,
+        sessionId: sessionId,
+        getSessionConfig: config.getSessionConfig,
+      );
     } else {
       if ((invocationId == null || invocationId.isEmpty) &&
           newMessage == null &&
@@ -655,13 +668,17 @@ class Runner {
         sessionId: sessionId,
         getSessionConfig: config.getSessionConfig,
       );
-      if (invocationId == null && newMessage == null) {
+      if ((invocationId == null || invocationId.isEmpty) &&
+          newMessage == null) {
         throw ArgumentError(missingInputError);
       }
     }
 
     final bool isResumable = resumabilityConfigOrDefault;
-    if (!isResumable && newMessage == null && agent is! LlmAgent) {
+    if (!isResumable &&
+        newMessage == null &&
+        agent is! LlmAgent &&
+        agent is! Workflow) {
       throw ArgumentError(
         'Running an agent requires newMessage when app is not resumable.',
       );

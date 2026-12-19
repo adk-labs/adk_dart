@@ -90,11 +90,38 @@ EvalJsonMap _copyRubricMap(EvalJsonMap source) {
   );
 }
 
-bool _rubricMapsEqual(EvalJsonMap a, EvalJsonMap b) {
-  if (a.length != b.length) {
-    return false;
+bool _deepEquals(Object? a, Object? b) {
+  if (identical(a, b)) {
+    return true;
   }
-  return jsonEncode(a) == jsonEncode(b);
+  if (a is Map && b is Map) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (final MapEntry<Object?, Object?> entry in a.entries) {
+      if (!b.containsKey(entry.key) ||
+          !_deepEquals(entry.value, b[entry.key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (int i = 0; i < a.length; i += 1) {
+      if (!_deepEquals(a[i], b[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return a == b;
+}
+
+bool _rubricMapsEqual(EvalJsonMap a, EvalJsonMap b) {
+  return _deepEquals(a, b);
 }
 
 List<Invocation> _prepareActualInvocationsWithRubrics({
@@ -181,7 +208,7 @@ List<Invocation> _prepareActualInvocationsWithRubrics({
         modelDuration: actual.modelDuration,
         toolDuration: actual.toolDuration,
         appDetails: actual.appDetails,
-      ),
+      )..inferenceCallCount = actual.inferenceCallCount,
     );
   }
   return prepared;

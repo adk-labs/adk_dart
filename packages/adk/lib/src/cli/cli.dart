@@ -37,21 +37,36 @@ bool schemaExpectsText(Object? schema) {
     return false;
   }
   final Object? typeValue = schema['type'];
-  if (typeValue == 'string') {
-    return true;
+  if (typeValue is String) {
+    return typeValue.toLowerCase() == 'string';
   }
   if (typeValue is List && typeValue.isNotEmpty) {
-    return typeValue.contains('string') &&
-        typeValue.every((Object? item) => item == 'string' || item == 'null');
+    final List<String> lowerTypes = <String>[
+      for (final Object? item in typeValue) '$item'.toLowerCase(),
+    ];
+    return lowerTypes.contains('string') &&
+        lowerTypes.every((String item) => item == 'string' || item == 'null');
   }
   final Object? options = schema['anyOf'] ?? schema['oneOf'];
   if (options is List && options.isNotEmpty) {
-    final Set<Object?> optionTypes = <Object?>{
-      for (final Object? option in options)
-        option is Map ? option['type'] : null,
-    };
+    final Set<String> optionTypes = <String>{};
+    for (final Object? option in options) {
+      if (option is! Map) {
+        return false;
+      }
+      final Object? optionType = option['type'];
+      if (optionType is String) {
+        optionTypes.add(optionType.toLowerCase());
+      } else if (optionType is List && optionType.isNotEmpty) {
+        for (final Object? item in optionType) {
+          optionTypes.add('$item'.toLowerCase());
+        }
+      } else {
+        return false;
+      }
+    }
     return optionTypes.contains('string') &&
-        optionTypes.every((Object? item) => item == 'string' || item == 'null');
+        optionTypes.every((String item) => item == 'string' || item == 'null');
   }
   return false;
 }

@@ -9,6 +9,7 @@ import '../models/llm_request.dart';
 import '../tools/agent_tool.dart';
 import '../tools/base_tool.dart';
 import '../tools/base_toolset.dart';
+import '../tools/bash_tool.dart';
 import '../tools/exit_loop_tool.dart';
 import '../tools/function_tool.dart';
 import '../tools/tool_configs.dart';
@@ -747,6 +748,14 @@ Object _resolveTool(
       toolConfig.args ?? ToolArgsConfig(),
       configAbsPath: configAbsPath,
       resolvers: resolvers,
+    );
+  }
+  if (toolConfig.name == 'ExecuteBashTool' ||
+      toolConfig.name == 'google.adk.tools.bash_tool.ExecuteBashTool' ||
+      toolConfig.name == 'adk_dart.ExecuteBashTool') {
+    return ExecuteBashTool.fromConfig(
+      toolConfig.args ?? ToolArgsConfig(),
+      configAbsPath,
     );
   }
   final Object obj = resolveFullyQualifiedName(

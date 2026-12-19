@@ -1429,14 +1429,17 @@ class AnthropicLlm extends BaseLlm {
   /// Converts a function [declaration] to Anthropic tool schema format.
   static Map<String, Object?> functionDeclarationToToolParam(
     FunctionDeclaration declaration, {
-    bool includeOutputSchema = false,
+    bool? includeOutputSchema,
     Set<String> fencedNames = const <String>{},
   }) {
+    final bool resolvedIncludeOutputSchema =
+        includeOutputSchema ??
+        isFeatureEnabled(FeatureName.toolOutputSchemaInDescription);
     final Map<String, Object?> inputSchema = declaration.parameters.isEmpty
         ? <String, Object?>{'type': 'object', 'properties': <String, Object?>{}}
         : _deepCopyJsonMap(declaration.parameters);
     _updateTypeStrings(inputSchema);
-    final String description = includeOutputSchema
+    final String description = resolvedIncludeOutputSchema
         ? appendResponseSchemaToDescription(
             declaration.description,
             declaration,

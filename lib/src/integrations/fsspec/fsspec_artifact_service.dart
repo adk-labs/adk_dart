@@ -1747,9 +1747,12 @@ class FsspecArtifactService extends BaseArtifactService {
       '',
     );
     final String scopePrefix = strippedScope.isEmpty ? '' : '$strippedScope/';
-    String path = _fs.stripProtocol(artifactPath);
+    String path = _fs.stripProtocol(artifactPath).replaceAll(
+      RegExp(r'/+$'),
+      '',
+    );
     while (path.startsWith(scopePrefix) && path.length > scopePrefix.length) {
-      yield _fs.unstripProtocol(path);
+      yield path;
       final int slash = path.lastIndexOf('/');
       if (slash <= 0) {
         break;

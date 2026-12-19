@@ -318,19 +318,22 @@ Map<String, dynamic> toOpenAiSchema(
 /// Converts ADK [ToolDeclaration] items into OpenAI Chat Completions tool definitions.
 List<Map<String, Object?>> toOpenAiChatTools(
   List<ToolDeclaration>? tools, {
-  bool includeOutputSchema = false,
+  bool? includeOutputSchema,
   Set<String> fencedNames = const <String>{},
 }) {
   if (tools == null || tools.isEmpty) {
     return const <Map<String, Object?>>[];
   }
+  final bool resolvedIncludeOutputSchema =
+      includeOutputSchema ??
+      isFeatureEnabled(FeatureName.toolOutputSchemaInDescription);
   final List<Map<String, Object?>> result = <Map<String, Object?>>[];
   for (final ToolDeclaration tool in tools) {
     for (final FunctionDeclaration declaration in tool.functionDeclarations) {
       if (declaration.name.isEmpty) {
         throw ArgumentError('FunctionDeclaration must have a name.');
       }
-      final String description = includeOutputSchema
+      final String description = resolvedIncludeOutputSchema
           ? schema_utils.appendResponseSchemaToDescription(
               declaration.description,
               declaration,
@@ -360,19 +363,22 @@ List<Map<String, Object?>> toOpenAiChatTools(
 /// Converts ADK [ToolDeclaration] items into OpenAI Responses API tool definitions.
 List<Map<String, Object?>> toOpenAiResponsesTools(
   List<ToolDeclaration>? tools, {
-  bool includeOutputSchema = false,
+  bool? includeOutputSchema,
   Set<String> fencedNames = const <String>{},
 }) {
   if (tools == null || tools.isEmpty) {
     return const <Map<String, Object?>>[];
   }
+  final bool resolvedIncludeOutputSchema =
+      includeOutputSchema ??
+      isFeatureEnabled(FeatureName.toolOutputSchemaInDescription);
   final List<Map<String, Object?>> result = <Map<String, Object?>>[];
   for (final ToolDeclaration tool in tools) {
     for (final FunctionDeclaration declaration in tool.functionDeclarations) {
       if (declaration.name.isEmpty) {
         throw ArgumentError('FunctionDeclaration must have a name.');
       }
-      final String description = includeOutputSchema
+      final String description = resolvedIncludeOutputSchema
           ? schema_utils.appendResponseSchemaToDescription(
               declaration.description,
               declaration,

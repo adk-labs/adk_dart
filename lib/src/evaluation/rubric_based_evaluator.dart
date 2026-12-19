@@ -77,7 +77,7 @@ class DefaultAutoRaterResponseParser implements AutoRaterResponseParser {
     final List<double?> scores = _verdictPattern
         .allMatches(autoRaterResponse)
         .map((RegExpMatch match) {
-          final String normalized = (match.group(1) ?? '').trim().toLowerCase();
+          final String normalized = _normalizeText(match.group(1) ?? '');
           final RegExpMatch? tokenMatch = _verdictTokenPattern.firstMatch(
             normalized,
           );

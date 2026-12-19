@@ -209,28 +209,18 @@ int? _dsWrappedBlockEnd(String text, int start) {
       return null;
     }
     final int nextBegin = text.indexOf(_dsTcallsBegin, pos);
-    if (nextBegin != -1 && nextBegin < endIdx) {
-      final RegExpMatch? header = _searchRe(_dsCallHeaderRe, text, pos, endIdx);
-      if (header == null || header.start >= nextBegin) {
-        return null;
-      }
-      final (String?, int)? call = _dsCallArgs(text, header.end);
-      if (call == null) {
-        return null;
-      }
-      pos = call.$2;
-      continue;
-    }
-    final RegExpMatch? header = _searchRe(_dsCallHeaderRe, text, pos, endIdx);
+    final int limit = (nextBegin != -1 && nextBegin < endIdx)
+        ? nextBegin
+        : endIdx;
+    final RegExpMatch? header = _searchRe(_dsCallHeaderRe, text, pos, limit);
     if (header == null) {
+      if (nextBegin != -1 && nextBegin < endIdx) {
+        return null;
+      }
       return endIdx + _dsTcallsEnd.length;
     }
     final (String?, int)? call = _dsCallArgs(text, header.end);
-    if (call == null) {
-      pos = header.end;
-      continue;
-    }
-    pos = call.$2;
+    pos = call != null ? call.$2 : header.end;
   }
 }
 
@@ -288,17 +278,34 @@ int? _dsWrappedBlockEnd(String text, int start) {
       final (String?, int)? call = header == null
           ? null
           : _dsCallArgs(textBlock, header.end);
-      if (call == null || call.$1 == null) {
-        final int nextBegin = _dsNextBoundary(
-          textBlock,
-          beginIdx + _dsTcallBegin.length,
-        );
-        remainderParts.add(textBlock.substring(beginIdx, nextBegin));
-        cursor = nextBegin;
-        continue;
+      final int blockEnd;
+      if (call != null && call.$1 != null) {
+        blockEnd = call.$2;
+      } else {
+        final int searchFrom = call != null
+            ? call.$2
+            : beginIdx + _dsTcallBegin.length;
+        int nextBegin = textBlock.indexOf(_dsTcallBegin, searchFrom);
+        int limit = nextBegin != -1 ? nextBegin : textBlock.length;
+        final int nextBlock = textBlock.indexOf(_dsTcallsBegin, searchFrom);
+        if (nextBlock != -1 && nextBlock < limit) {
+          nextBegin = limit = nextBlock;
+        }
+        final int endIdx = textBlock.indexOf(_dsTcallEnd, searchFrom);
+        final bool hasEndBeforeLimit = endIdx != -1 && endIdx < limit;
+        if (nextBegin != -1 && !hasEndBeforeLimit) {
+          remainderParts.add(textBlock.substring(beginIdx, nextBegin));
+          cursor = nextBegin;
+          continue;
+        }
+        if (!hasEndBeforeLimit) {
+          remainderParts.add(textBlock.substring(beginIdx));
+          break;
+        }
+        blockEnd = endIdx + _dsTcallEnd.length;
       }
-      block = textBlock.substring(beginIdx, call.$2);
-      cursor = call.$2;
+      block = textBlock.substring(beginIdx, blockEnd);
+      cursor = blockEnd;
     }
     int pos = 0;
     while (true) {

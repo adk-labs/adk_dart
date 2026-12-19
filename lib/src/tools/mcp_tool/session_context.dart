@@ -44,6 +44,7 @@ class SessionContext<T> {
   final Object? messageHandler;
 
   Future<T>? _starting;
+  Future<void>? _runnerTask;
   Completer<T>? _startCompleter;
   Future<void>? _activeTeardown;
   T? _session;
@@ -124,7 +125,8 @@ class SessionContext<T> {
       // Observe background startup failures even when a caller abandons start().
       pending.ignore();
 
-      () async {
+      late final Future<void> runner;
+      runner = () async {
         try {
           // Defer across one microtask so an immediate close() before the
           // first tick skips invoking _startSession() and unblocks start().
@@ -140,18 +142,17 @@ class SessionContext<T> {
 
           final Future<T> rawStart = _startSession();
           // Ensure a late completion after timeout/cancel still closes cleanly.
-          unawaited(
-            rawStart.then(
-              (T created) {
-                if (_closed && !identical(_session, created)) {
-                  _trackTeardown(_closeLeakedSession(created));
-                }
-              },
-              onError: (Object _, StackTrace _) {
-                // Handled by rawStart awaiter or absorbed after cancel/close.
-              },
-            ),
+          final Future<void> leakGuard = rawStart.then(
+            (T created) async {
+              if (_closed && !identical(_session, created)) {
+                await _closeLeakedSession(created);
+              }
+            },
+            onError: (Object _, StackTrace _) {
+              // Handled by rawStart awaiter or absorbed after cancel/close.
+            },
           );
+          _trackTeardown(leakGuard);
 
           final T created = await rawStart.timeout(timeout);
           if (_closed) {
@@ -179,8 +180,12 @@ class SessionContext<T> {
           if (identical(_startCompleter, completer)) {
             _startCompleter = null;
           }
+          if (identical(_runnerTask, runner)) {
+            _runnerTask = null;
+          }
         }
       }();
+      _runnerTask = runner;
     }
 
     final T result;
@@ -203,16 +208,20 @@ class SessionContext<T> {
             activeCompleter.completeError(error);
           }
           final Duration drain = cancelDrainTimeout ?? this.cancelDrainTimeout;
-          final Future<void>? teardown = _activeTeardown;
-          if (teardown != null) {
+          final Stopwatch stopwatch = Stopwatch()..start();
+          final Future<void>? runner = _runnerTask;
+          if (runner != null) {
             try {
-              await teardown.timeout(drain);
+              await runner.timeout(drain);
             } catch (_) {
               // Bounded drain.
             }
-          } else {
+          }
+          final Duration remaining = drain - stopwatch.elapsed;
+          final Future<void>? teardown = _activeTeardown;
+          if (teardown != null && remaining > Duration.zero) {
             try {
-              await pending.timeout(drain);
+              await teardown.timeout(remaining);
             } catch (_) {
               // Bounded drain.
             }
@@ -234,11 +243,13 @@ class SessionContext<T> {
   }
 
   void _trackTeardown(Future<void> teardown) {
-    _activeTeardown = teardown.whenComplete(() {
-      if (identical(_activeTeardown, teardown)) {
+    late final Future<void> tracked;
+    tracked = teardown.whenComplete(() {
+      if (identical(_activeTeardown, tracked)) {
         _activeTeardown = null;
       }
     });
+    _activeTeardown = tracked;
   }
 
   Future<void> _closeLeakedSession(T session) async {
@@ -262,15 +273,27 @@ class SessionContext<T> {
         StateError('Failed to create MCP session: session already closed.'),
       );
     }
-    final Future<T>? pendingStart = _starting;
-    if (pendingStart != null && _session == null) {
+    final Future<void>? runner = _runnerTask;
+    if (runner != null && _session == null) {
       // Unready startup cleanup: swallow errors from an abandoned start task.
       try {
-        await (timeout != null ? pendingStart.timeout(timeout) : pendingStart);
+        await (timeout != null ? runner.timeout(timeout) : runner);
       } on TimeoutException {
         // Best-effort bounded wait for unready startup.
       } catch (_) {
         // Absorb startup cancellation/errors when closing an unready session.
+      }
+    }
+    final Future<void>? startupTeardown = _activeTeardown;
+    if (startupTeardown != null) {
+      try {
+        await (timeout != null
+            ? startupTeardown.timeout(timeout)
+            : startupTeardown);
+      } on TimeoutException {
+        // Best-effort bounded wait for leaked-session teardown.
+      } catch (_) {
+        // Absorb teardown errors.
       }
     }
     final T? created = _session;

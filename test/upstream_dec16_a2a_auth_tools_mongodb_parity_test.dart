@@ -49,14 +49,9 @@ class _VertexFallbackEmbedClient {
     final List<Content> typed = contents.cast<Content>();
     calls.add(typed);
     if (typed.length > 1) {
-      // Simulate Vertex returning a single combined vector for batch > 1.
-      return <String, Object?>{
-        'embeddings': <Map<String, Object?>>[
-          <String, Object?>{
-            'values': <double>[0.1, 0.2, 0.3],
-          },
-        ],
-      };
+      throw ArgumentError(
+        'Vertex AI only supports one Content per embedContent request.',
+      );
     }
     return <String, Object?>{
       'embeddings': <Map<String, Object?>>[

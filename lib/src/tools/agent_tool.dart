@@ -1060,6 +1060,9 @@ class TaskAgentTool extends AgentTool {
         : joinNodePath(ctx.nodePath, targetName);
     final String taskPathPrefix = '$taskPath/';
     for (final Event event in activeEvents) {
+      if (event.invocationId != ctx.invocationId) {
+        continue;
+      }
       final bool matchesScope =
           fcId != null && fcId.isNotEmpty && event.isolationScope == fcId;
       final String path = event.nodeInfo.path;

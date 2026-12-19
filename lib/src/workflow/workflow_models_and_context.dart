@@ -207,6 +207,7 @@ class RetryConfig {
   /// Checks if a failed [attemptCount] (1-based) raising [exception] should be
   /// retried under this policy.
   bool shouldRetry(Object exception, int attemptCount) {
+    _validateRetryExceptionFilters(this);
     if (exception is WorkflowConfigurationError ||
         exception is WorkflowInvariantError) {
       return false;

@@ -60,6 +60,15 @@ Future<bool> evaluateRequireConfirmation(
         ),
         _ConfirmationInvocationPlan(positional: <Object?>[args, toolContext]),
         _ConfirmationInvocationPlan(positional: <Object?>[args]),
+        _ConfirmationInvocationPlan(
+          positional: const <Object?>[],
+          named: <Symbol, Object?>{#toolContext: toolContext},
+        ),
+        _ConfirmationInvocationPlan(
+          positional: const <Object?>[],
+          named: <Symbol, Object?>{#tool_context: toolContext},
+        ),
+        _ConfirmationInvocationPlan(positional: <Object?>[toolContext]),
         _ConfirmationInvocationPlan(positional: const <Object?>[]),
       ];
 

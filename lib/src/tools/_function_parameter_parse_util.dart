@@ -196,10 +196,67 @@ bool _isPrimitiveNumericOrBoolAnnotation(Object? annotation) {
         annotation == num ||
         annotation == bool;
   }
+  if (annotation is List) {
+    final List<Object?> nonNull = annotation
+        .where((Object? item) {
+          if (item == null || item == Null) {
+            return false;
+          }
+          if (item is String) {
+            final String lower = item.trim().toLowerCase();
+            return lower != 'none' && lower != 'nonetype' && lower != 'null';
+          }
+          return true;
+        })
+        .toList(growable: false);
+    if (nonNull.length == 1) {
+      return _isPrimitiveNumericOrBoolAnnotation(nonNull.first);
+    }
+    return false;
+  }
   if (annotation is String) {
     String normalized = annotation.trim();
-    if (normalized.endsWith('?')) {
-      normalized = normalized.substring(0, normalized.length - 1).trim();
+    while (true) {
+      if (normalized.endsWith('?')) {
+        normalized = normalized.substring(0, normalized.length - 1).trim();
+        continue;
+      }
+      if (normalized.startsWith('Annotated[') && normalized.endsWith(']')) {
+        final String inner = normalized.substring(10, normalized.length - 1);
+        final int commaIdx = _findTopLevelComma(inner);
+        if (commaIdx > 0) {
+          normalized = inner.substring(0, commaIdx).trim();
+          continue;
+        }
+      }
+      if (normalized.startsWith('Optional[') && normalized.endsWith(']')) {
+        normalized = normalized.substring(9, normalized.length - 1).trim();
+        continue;
+      }
+      if (normalized.startsWith('Union[') && normalized.endsWith(']')) {
+        final List<String> parts = _splitTopLevelUnion(
+          normalized.substring(6, normalized.length - 1),
+          ',',
+        );
+        final List<String> nonNull = parts
+            .where((String p) => !_isNullAnnotationString(p))
+            .toList(growable: false);
+        if (nonNull.length == 1) {
+          normalized = nonNull.first.trim();
+          continue;
+        }
+      }
+      final List<String> pipeParts = _splitTopLevelUnion(normalized, '|');
+      if (pipeParts.length > 1) {
+        final List<String> nonNull = pipeParts
+            .where((String p) => !_isNullAnnotationString(p))
+            .toList(growable: false);
+        if (nonNull.length == 1) {
+          normalized = nonNull.first.trim();
+          continue;
+        }
+      }
+      break;
     }
     final String lower = normalized.toLowerCase();
     return lower == 'int' ||
@@ -212,6 +269,90 @@ bool _isPrimitiveNumericOrBoolAnnotation(Object? annotation) {
         lower == 'boolean';
   }
   return false;
+}
+
+bool _isNullAnnotationString(String value) {
+  final String lower = value.trim().toLowerCase();
+  return lower == 'none' || lower == 'nonetype' || lower == 'null';
+}
+
+int _findTopLevelComma(String input) {
+  int depth = 0;
+  for (int i = 0; i < input.length; i += 1) {
+    final String ch = input[i];
+    if (ch == '[' || ch == '(' || ch == '{') {
+      depth += 1;
+    } else if (ch == ']' || ch == ')' || ch == '}') {
+      if (depth > 0) {
+        depth -= 1;
+      }
+    } else if (ch == ',' && depth == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+List<String> _splitTopLevelUnion(String input, String delimiter) {
+  final List<String> parts = <String>[];
+  int depth = 0;
+  int start = 0;
+  for (int i = 0; i < input.length; i += 1) {
+    final String ch = input[i];
+    if (ch == '[' || ch == '(' || ch == '{') {
+      depth += 1;
+    } else if (ch == ']' || ch == ')' || ch == '}') {
+      if (depth > 0) {
+        depth -= 1;
+      }
+    } else if (ch == delimiter && depth == 0) {
+      parts.add(input.substring(start, i));
+      start = i + 1;
+    }
+  }
+  parts.add(input.substring(start));
+  return parts;
+}
+
+String? _resolveScalarSchemaType(Map<dynamic, dynamic> schema) {
+  final Object? rawType = schema['type'];
+  if (rawType is String) {
+    final String lower = rawType.toLowerCase();
+    return lower == 'null' ? null : lower;
+  }
+  if (rawType is List) {
+    final List<String> nonNull = <String>[
+      for (final Object? item in rawType)
+        if (item != null && '$item'.toLowerCase() != 'null')
+          '$item'.toLowerCase(),
+    ];
+    if (nonNull.length == 1) {
+      return nonNull.first;
+    }
+    return null;
+  }
+  final Object? options = schema['anyOf'] ?? schema['oneOf'];
+  if (options is List) {
+    final List<String> nonNullBranches = <String>[];
+    for (final Object? option in options) {
+      if (option is! Map) {
+        return null;
+      }
+      final Object? optionType = option['type'];
+      if (optionType is String && optionType.toLowerCase() == 'null') {
+        continue;
+      }
+      final String? resolved = _resolveScalarSchemaType(option);
+      if (resolved == null) {
+        return null;
+      }
+      nonNullBranches.add(resolved);
+    }
+    if (nonNullBranches.length == 1) {
+      return nonNullBranches.first;
+    }
+  }
+  return null;
 }
 
 /// Normalizes non-string `enum` values and `default` values in [schema] to
@@ -233,7 +374,7 @@ Map<String, dynamic> normalizeLegacyEnumSchema(Map<String, dynamic> schema) {
           : renderEnumValue(def);
     }
   } else if (result.containsKey('default') && result['default'] != null) {
-    final String? t = result['type']?.toString().toLowerCase();
+    final String? t = _resolveScalarSchemaType(result);
     final bool isScalarNumOrBool =
         t == 'integer' || t == 'number' || t == 'boolean';
     if (!isScalarNumOrBool) {

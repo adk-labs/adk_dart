@@ -1576,18 +1576,12 @@ bool _hasProxyCorrelationHeader(Map<String, String> headers) {
     final String lowerKey = entry.key.toLowerCase();
     final String val = entry.value;
     if (_proxyCorrelationHeaders.contains(lowerKey)) {
-      if (val.isNotEmpty) {
-        return true;
-      }
-      continue;
+      return true;
     }
     if (lowerKey.startsWith('x-') &&
         lowerKey.endsWith('-session-id') &&
         lowerKey.length > 'x--session-id'.length) {
-      if (val.isNotEmpty) {
-        return true;
-      }
-      continue;
+      return true;
     }
     if (lowerKey == 'baggage' && _baggageHasSessionId(val)) {
       return true;

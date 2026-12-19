@@ -1111,9 +1111,12 @@ Map<String, Object?>? buildOciResponseFormat(GenerateContentConfig config) {
 /// Converts an ADK [FunctionDeclaration] into an OCI `FunctionDefinition` map.
 Map<String, Object?> functionDeclarationToOciTool(
   FunctionDeclaration decl, {
-  bool includeOutputSchema = false,
+  bool? includeOutputSchema,
   Set<String> fencedNames = const <String>{},
 }) {
+  final bool resolvedIncludeOutputSchema =
+      includeOutputSchema ??
+      isFeatureEnabled(FeatureName.toolOutputSchemaInDescription);
   Map<String, Object?> parameters = <String, Object?>{
     'type': 'object',
     'properties': <String, Object?>{},
@@ -1121,7 +1124,7 @@ Map<String, Object?> functionDeclarationToOciTool(
   if (decl.parameters.isNotEmpty) {
     parameters = schemaToJsonSchema(decl.parameters);
   }
-  final String description = includeOutputSchema
+  final String description = resolvedIncludeOutputSchema
       ? schema_utils.appendResponseSchemaToDescription(
           decl.description,
           decl,

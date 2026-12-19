@@ -139,9 +139,10 @@ class LangchainTool extends FunctionTool {
     Function? coroutine,
     Function? run,
     bool isStructuredOrPlainTool = true,
+    bool isStructuredTool = false,
     bool overridesRun = false,
   }) {
-    if (isStructuredOrPlainTool && !overridesRun) {
+    if (isStructuredTool || (isStructuredOrPlainTool && !overridesRun)) {
       final Function? selected = func ?? coroutine;
       if (selected != null) {
         return selected;
@@ -168,6 +169,7 @@ class LangchainTool extends FunctionTool {
     Function? coroutine,
     Function? run,
     bool isStructuredOrPlainTool = true,
+    bool isStructuredTool = false,
     bool overridesRun = false,
     String? name,
     String? description,
@@ -182,6 +184,7 @@ class LangchainTool extends FunctionTool {
         coroutine: coroutine,
         run: run,
         isStructuredOrPlainTool: isStructuredOrPlainTool,
+        isStructuredTool: isStructuredTool,
         overridesRun: overridesRun,
       ),
       name: name,
