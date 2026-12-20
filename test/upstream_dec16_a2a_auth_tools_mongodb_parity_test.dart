@@ -281,7 +281,7 @@ void main() {
         final _VertexFallbackEmbedClient client = _VertexFallbackEmbedClient();
         final MongoDbMemoryService service = MongoDbMemoryService(
           databaseName: 'test_db',
-          connectionString: 'mongodb://localhost:27017',
+          mongoClient: InMemoryMongoDbSessionClient(),
           retrievalMode: 'vector',
           genaiClient: client,
           embeddingOutputDimensionality: 3,

@@ -23,7 +23,8 @@ void main() {
   group('MongoDbSessionService (adk-python 983383519)', () {
     test('creates, gets, lists, updates state prefixes, and deletes sessions', () async {
       final MongoDbSessionService service = MongoDbSessionService(
-        dbUrl: 'mongodb://localhost:27017',
+        client: InMemoryMongoDbSessionClient(),
+        databaseName: 'adk_sessions',
       );
       addTearDown(service.close);
 

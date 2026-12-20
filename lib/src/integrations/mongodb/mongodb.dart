@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import '../../agents/readonly_context.dart';
 import '../../models/llm_request.dart';
+import '../../sessions/mongodb_session_service.dart';
 import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
 import '../../tools/tool_context.dart';
@@ -267,11 +268,94 @@ void resetMongoDbClientFactory() {
   _mongoDbClientFactory = _defaultMongoDbClientFactory;
 }
 
+/// Real [MongoDbClient] backed by the active [MongoDbSessionClient] factory
+/// (`package:mongo_dart` on IO platforms).
+class MongoDartClient extends MongoDbClient {
+  /// Creates a lazy MongoDB client targeting [connectionString].
+  MongoDartClient({
+    required this.connectionString,
+    this.timeoutMs,
+    MongoDbSessionClient? sessionClient,
+  }) : _client =
+           sessionClient ??
+           createMongoDbClientFromUrl(
+             connectionString,
+             mongoClientKwargs: timeoutMs != null
+                 ? <String, Object?>{'timeoutMS': timeoutMs}
+                 : null,
+           );
+
+  /// MongoDB connection URI.
+  final String connectionString;
+
+  /// Optional operation timeout in milliseconds.
+  final int? timeoutMs;
+
+  final MongoDbSessionClient _client;
+  bool _isClosed = false;
+
+  /// Whether [close] has been called on this client.
+  bool get isClosed => _isClosed;
+
+  @override
+  Future<List<Map<String, Object?>>> aggregate({
+    required String databaseName,
+    required String collectionName,
+    required List<Map<String, Object?>> pipeline,
+    int? maxTimeMs,
+  }) async {
+    final MongoDbSessionCollection collection = _client
+        .database(databaseName)
+        .collection(collectionName);
+    final dynamic dynCollection = collection;
+    final Object? result = await dynCollection.aggregate(
+      pipeline,
+      maxTimeMs: maxTimeMs ?? timeoutMs,
+    );
+    if (result is Iterable) {
+      return result
+          .whereType<Map>()
+          .map(_asMap)
+          .toList(growable: false);
+    }
+    return <Map<String, Object?>>[];
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> find({
+    required String databaseName,
+    required String collectionName,
+    Map<String, Object?>? filter,
+    int? limit,
+    List<String>? outputFields,
+  }) async {
+    checkMongoDbFilter(filter);
+    final MongoDbSessionCollection collection = _client
+        .database(databaseName)
+        .collection(collectionName);
+    final Map<String, Object?>? projection =
+        outputFields != null && outputFields.isNotEmpty
+        ? <String, Object?>{for (final String f in outputFields) f: 1}
+        : null;
+    return collection.find(
+      filter ?? const <String, Object?>{},
+      projection: projection,
+      limit: limit,
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    _isClosed = true;
+    await _client.close();
+  }
+}
+
 MongoDbClient _defaultMongoDbClientFactory(
   String connectionString, {
   int? timeoutMs,
 }) {
-  return InMemoryMongoDbClient(
+  return MongoDartClient(
     connectionString: connectionString,
     timeoutMs: timeoutMs,
   );

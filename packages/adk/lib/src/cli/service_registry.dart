@@ -10,11 +10,13 @@ import 'package:adk_dart/src/artifacts/gcs_artifact_service.dart';
 import 'package:adk_dart/src/artifacts/in_memory_artifact_service.dart';
 import 'package:adk_dart/src/memory/base_memory_service.dart';
 import 'package:adk_dart/src/memory/in_memory_memory_service.dart';
+import 'package:adk_dart/src/memory/mongodb_memory_service.dart';
 import 'package:adk_dart/src/memory/vertex_ai_memory_bank_service.dart';
 import 'package:adk_dart/src/memory/vertex_ai_rag_memory_service.dart';
 import 'package:adk_dart/src/sessions/base_session_service.dart';
 import 'package:adk_dart/src/sessions/database_session_service.dart';
 import 'package:adk_dart/src/sessions/in_memory_session_service.dart';
+import 'package:adk_dart/src/sessions/mongodb_session_service.dart';
 import 'package:adk_dart/src/sessions/sqlite_session_service.dart';
 import 'package:adk_dart/src/sessions/vertex_ai_session_service.dart';
 import 'package:adk_dart/src/tools/_google_access_token.dart';
@@ -237,6 +239,24 @@ extension on ServiceRegistry {
     }) {
       return _createNetworkDatabaseSessionService('mysql', uri);
     });
+    registerSessionService('mongodb', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      return MongoDbSessionService(
+        dbUrl: uri,
+        databaseName: kwargs?['database_name'] as String?,
+      );
+    });
+    registerSessionService('mongodb+srv', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      return MongoDbSessionService(
+        dbUrl: uri,
+        databaseName: kwargs?['database_name'] as String?,
+      );
+    });
 
     registerArtifactService('memory', (
       String uri, {
@@ -313,6 +333,19 @@ extension on ServiceRegistry {
         location: params['location'] as String?,
         agentEngineId: params['agent_engine_id'] as String,
       );
+    });
+
+    registerMemoryService('mongodb', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      return _createMongoDbMemoryService(uri, kwargs: kwargs);
+    });
+    registerMemoryService('mongodb+srv', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      return _createMongoDbMemoryService(uri, kwargs: kwargs);
     });
 
     registerTaskStoreService('memory', (
@@ -405,8 +438,48 @@ String _resolveGsBucketName(Uri parsed) {
 }
 
 String _uriScheme(String uri) {
+  final int schemeSep = uri.indexOf('://');
+  if (schemeSep > 0) {
+    return uri.substring(0, schemeSep).toLowerCase();
+  }
   final Uri parsed = Uri.parse(uri);
   return parsed.scheme;
+}
+
+String? _extractMongoDatabaseFromUri(String uri) {
+  final int schemeEnd = uri.indexOf('://');
+  if (schemeEnd < 0) {
+    return null;
+  }
+  final String afterScheme = uri.substring(schemeEnd + 3);
+  final int slashIndex = afterScheme.indexOf('/');
+  if (slashIndex < 0) {
+    return null;
+  }
+  String pathPart = afterScheme.substring(slashIndex + 1);
+  final int queryIndex = pathPart.indexOf('?');
+  if (queryIndex >= 0) {
+    pathPart = pathPart.substring(0, queryIndex);
+  }
+  final String trimmedPath = pathPart.replaceAll(RegExp(r'^/+|/+$'), '').trim();
+  if (trimmedPath.isEmpty) {
+    return null;
+  }
+  return Uri.decodeComponent(trimmedPath);
+}
+
+BaseMemoryService _createMongoDbMemoryService(
+  String uri, {
+  Map<String, Object?>? kwargs,
+}) {
+  final String? explicitDb = (kwargs?['database_name'] as String?)?.trim();
+  final String dbName = (explicitDb != null && explicitDb.isNotEmpty)
+      ? explicitDb
+      : (_extractMongoDatabaseFromUri(uri) ?? 'adk_memories');
+  return MongoDbMemoryService(
+    databaseName: dbName,
+    connectionString: uri,
+  );
 }
 
 BaseSessionService _createNetworkDatabaseSessionService(

@@ -12,6 +12,9 @@ import '../events/event.dart';
 import '../features/_feature_registry.dart';
 import '../platform/time.dart';
 import '../platform/uuid.dart';
+import '_mongodb_driver_stub.dart'
+    if (dart.library.io) '_mongodb_driver_io.dart'
+    as mongo_driver;
 import 'base_session_service.dart';
 import 'schemas/v1.dart';
 import 'session.dart';
@@ -40,6 +43,29 @@ class MongoDbDuplicateKeyException implements Exception {
 
   @override
   String toString() => 'MongoDbDuplicateKeyException: $message';
+}
+
+/// Exception representing a MongoDB server operation failure with an error [code].
+class MongoDbOperationFailure implements Exception {
+  /// Creates an operation failure with [message] and optional [code] / [codeName].
+  const MongoDbOperationFailure(
+    this.message, {
+    this.code,
+    this.codeName,
+  });
+
+  /// Human-readable error message.
+  final String message;
+
+  /// Numeric MongoDB server error code (e.g. `85` for `IndexOptionsConflict`, `13` for `Unauthorized`).
+  final int? code;
+
+  /// Symbolic MongoDB error code name.
+  final String? codeName;
+
+  @override
+  String toString() =>
+      'MongoDbOperationFailure(code: $code, codeName: $codeName, message: $message)';
 }
 
 /// Result returned by [MongoDbSessionCollection.updateOne].
@@ -134,12 +160,141 @@ typedef MongoDbSessionClientFactory =
 MongoDbSessionClientFactory _mongoDbSessionClientFactory =
     _defaultMongoDbSessionClientFactory;
 
+const Set<String> _forwardedMongoUriKwargs = <String>{
+  'timeoutms',
+  'sockettimeoutms',
+  'connecttimeoutms',
+  'tls',
+  'ssl',
+  'authsource',
+  'authmechanism',
+  'appname',
+  'replicaset',
+  'directconnection',
+  'maxpoolsize',
+  'retrywrites',
+  'w',
+  'loadbalanced',
+  'safeatlas',
+  'tlsallowinvalidcertificates',
+  'tlscafile',
+  'tlscertificatekeyfile',
+  'tlscertificatekeyfilepassword',
+};
+
+/// Rewrites [connectionString] to target [databaseName] without corrupting
+/// multi-host `mongodb://` seed lists.
+///
+/// Preserves existing query parameters, adds `authSource=admin` when
+/// credentials are present without an original database path or `authSource`,
+/// merges recognized [mongoClientKwargs] when not already present, and
+/// defaults `appname` to `'adk-dart'` (matching `mongo_dart`'s URI parser).
+String resolveMongoDbUriForDatabase(
+  String connectionString,
+  String databaseName, {
+  Map<String, Object?>? mongoClientKwargs,
+}) {
+  final String trimmed = connectionString.trim();
+  final int schemeEnd = trimmed.indexOf('://');
+  if (schemeEnd < 0) {
+    throw ArgumentError.value(
+      connectionString,
+      'connectionString',
+      'Invalid MongoDB URI scheme; expected `mongodb://` or `mongodb+srv://`.',
+    );
+  }
+  final String scheme = trimmed.substring(0, schemeEnd).toLowerCase();
+  if (scheme != 'mongodb' && scheme != 'mongodb+srv') {
+    throw ArgumentError.value(
+      connectionString,
+      'connectionString',
+      'Invalid MongoDB URI scheme; expected `mongodb://` or `mongodb+srv://`.',
+    );
+  }
+
+  final String afterScheme = trimmed.substring(schemeEnd + 3);
+  final int queryIdx = afterScheme.indexOf('?');
+  final String beforeQuery = queryIdx >= 0
+      ? afterScheme.substring(0, queryIdx)
+      : afterScheme;
+  final String rawQuery = queryIdx >= 0
+      ? afterScheme.substring(queryIdx + 1)
+      : '';
+
+  final int slashIdx = beforeQuery.indexOf('/');
+  final String authority = slashIdx >= 0
+      ? beforeQuery.substring(0, slashIdx)
+      : beforeQuery;
+  final String originalPath = slashIdx >= 0
+      ? beforeQuery.substring(slashIdx + 1).replaceAll(RegExp(r'^/+|/+$'), '')
+      : '';
+
+  final List<MapEntry<String, String>> params = <MapEntry<String, String>>[];
+  final Set<String> lowerKeys = <String>{};
+  if (rawQuery.isNotEmpty) {
+    for (final String part in rawQuery.split('&')) {
+      if (part.isEmpty) {
+        continue;
+      }
+      final int eqIdx = part.indexOf('=');
+      final String key = eqIdx >= 0 ? part.substring(0, eqIdx) : part;
+      final String val = eqIdx >= 0 ? part.substring(eqIdx + 1) : '';
+      final String decodedLower = Uri.decodeQueryComponent(key).toLowerCase();
+      // Normalize appName -> appname so mongo_dart applies it.
+      final String normalizedKey = decodedLower == 'appname' ? 'appname' : key;
+      params.add(MapEntry<String, String>(normalizedKey, val));
+      lowerKeys.add(decodedLower);
+    }
+  }
+
+  final bool hasCredentials = authority.contains('@');
+  if (hasCredentials &&
+      originalPath.isEmpty &&
+      !lowerKeys.contains('authsource') &&
+      !(mongoClientKwargs?.keys.any(
+            (String k) => k.toLowerCase() == 'authsource',
+          ) ??
+          false)) {
+    params.add(const MapEntry<String, String>('authSource', 'admin'));
+    lowerKeys.add('authsource');
+  }
+
+  if (mongoClientKwargs != null) {
+    mongoClientKwargs.forEach((String rawKey, Object? rawVal) {
+      if (rawVal == null) {
+        return;
+      }
+      final String lowerKey = rawKey.toLowerCase();
+      if (!_forwardedMongoUriKwargs.contains(lowerKey) ||
+          lowerKeys.contains(lowerKey)) {
+        return;
+      }
+      final String queryKey = lowerKey == 'appname' ? 'appname' : rawKey;
+      final String queryVal = rawVal is bool
+          ? (rawVal ? 'true' : 'false')
+          : Uri.encodeQueryComponent('$rawVal');
+      params.add(MapEntry<String, String>(queryKey, queryVal));
+      lowerKeys.add(lowerKey);
+    });
+  }
+
+  if (!lowerKeys.contains('appname')) {
+    params.add(const MapEntry<String, String>('appname', 'adk-dart'));
+  }
+
+  final String encodedDb = Uri.encodeComponent(databaseName.trim());
+  final String querySuffix = params.isEmpty
+      ? ''
+      : '?${params.map((MapEntry<String, String> e) => '${e.key}=${e.value}').join('&')}';
+  return '$scheme://$authority/$encodedDb$querySuffix';
+}
+
 MongoDbSessionClient _defaultMongoDbSessionClientFactory(
   String dbUrl, {
   Map<String, Object?>? mongoClientKwargs,
 }) {
-  return InMemoryMongoDbSessionClient(
-    dbUrl: dbUrl,
+  return mongo_driver.createDefaultMongoDbSessionClient(
+    dbUrl,
     mongoClientKwargs: mongoClientKwargs,
   );
 }

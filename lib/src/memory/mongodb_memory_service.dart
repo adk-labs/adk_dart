@@ -16,6 +16,8 @@ import '_utils.dart';
 import 'base_memory_service.dart';
 import 'memory_entry.dart';
 
+export '../sessions/mongodb_session_service.dart' show MongoDbOperationFailure;
+
 /// Default MongoDB collection name used by [MongoDbMemoryService].
 const String defaultMemoriesCollection = 'memories';
 
@@ -131,29 +133,6 @@ const Set<String> defaultStopWords = <String>{
 const String _unknownSessionId = '__unknown_session_id__';
 
 final RegExp _wordRegExp = RegExp(r'[\p{L}\p{N}_]+', unicode: true);
-
-/// Exception representing a MongoDB server operation failure with an error [code].
-class MongoDbOperationFailure implements Exception {
-  /// Creates an operation failure with [message] and optional [code] / [codeName].
-  const MongoDbOperationFailure(
-    this.message, {
-    this.code,
-    this.codeName,
-  });
-
-  /// Human-readable error message.
-  final String message;
-
-  /// Numeric MongoDB server error code (e.g. `85` for `IndexOptionsConflict`, `13` for `Unauthorized`).
-  final int? code;
-
-  /// Symbolic MongoDB error code name.
-  final String? codeName;
-
-  @override
-  String toString() =>
-      'MongoDbOperationFailure(code: $code, codeName: $codeName, message: $message)';
-}
 
 /// A MongoDB-backed memory service supporting keyword, vector, and auto-embedding retrieval.
 ///
@@ -1221,6 +1200,7 @@ bool _isIgnorableIndexError(Object error) {
       message.contains('indexkeyspecsconflict') ||
       message.contains('already exists with different options') ||
       message.contains('not authorized') ||
+      message.contains('not allowed to do action') ||
       message.contains('unauthorized');
 }
 

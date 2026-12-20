@@ -20,6 +20,7 @@ import 'package:adk_dart/src/memory/base_memory_service.dart';
 import 'package:adk_dart/src/memory/mongodb_memory_service.dart';
 import 'package:adk_dart/src/memory/sqlite_memory_service.dart';
 import 'package:adk_dart/src/memory/vertex_ai_memory_bank_service.dart';
+import 'package:adk_dart/src/sessions/mongodb_session_service.dart';
 import 'package:adk_dart/src/models/anthropic_llm.dart';
 import 'package:adk_dart/src/models/apigee_llm.dart';
 import 'package:adk_dart/src/models/interactions_utils.dart';
@@ -627,7 +628,7 @@ void main() {
       final _FakeEmbedGenaiClient embedClient = _FakeEmbedGenaiClient();
       final MongoDbMemoryService service = MongoDbMemoryService(
         databaseName: 'test_db',
-        connectionString: 'mongodb://localhost:27017',
+        mongoClient: InMemoryMongoDbSessionClient(),
         retrievalMode: 'vector',
         genaiClient: embedClient,
         embeddingOutputDimensionality: 3,

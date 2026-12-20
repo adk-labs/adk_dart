@@ -641,7 +641,7 @@ Verdict: “yes”
       int callCount = 0;
       final MongoDbMemoryService service = MongoDbMemoryService(
         databaseName: 'test_db',
-        connectionString: 'mongodb://localhost:27017',
+        mongoClient: InMemoryMongoDbSessionClient(),
         retrievalMode: 'vector',
         genaiClient: _FakeMongoGenaiClient(
           vertexai: true,
