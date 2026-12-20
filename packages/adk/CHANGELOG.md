@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.20
+
+- Synced with `adk_dart: ^2026.12.20` and `adk_mcp: ^2026.12.20` (`adkVersion` `'2.17.1'`).
+- Registered `mongodb://` and `mongodb+srv://` schemes for session and memory services in CLI `ServiceRegistry` (backed by real `mongo_dart` driver in `adk_dart`), and updated `_uriScheme` to handle multi-host replica set URIs cleanly.
+
 ## 2026.12.19
 
 - Synced with `adk_dart: ^2026.12.19` and `adk_mcp: ^2026.12.19` (`adk-python` `a6a10be53..0a39bd4e6` / `v2.17.1`; `adk-web` `33b24b4`).

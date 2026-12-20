@@ -1,3 +1,16 @@
+## 2026.12.20
+
+- **Real MongoDB Driver Integration (`252a9bb4`)**:
+  - Added `mongo_dart: ^0.10.10` and wired a real lazy wire-protocol driver (`lib/src/sessions/_mongodb_driver_io.dart`) behind conditional imports (`_mongodb_driver_stub.dart` for web/non-IO, preserving the exact `501,072`-char `adk_core` JS compile smoke bundle).
+  - Switched default factories for `MongoDbSessionService`, `MongoDbMemoryService`, `getMongoClient()`, and `MongoDbToolset` from implicit in-memory fallbacks to `MongoDartSessionClient` / `MongoDartClient` (keeping `InMemoryMongoDbSessionClient`, `MongoDbClient.inMemory`, and factory overrides intact for testing).
+  - Implemented `MongoDartSessionDatabase` / `MongoDartSessionCollection` with concurrent-safe lazy open, `createIndexes` (including TTL `expireAfterSeconds`), `modernFindOne`/`modernFind`, `insertOne`/`updateOne`/`deleteOne`/`deleteMany`, `modernAggregate` (`maxTimeMS`), Atlas `listSearchIndexes`/`createSearchIndex`, BSON `ObjectId`/`BsonBinary` normalization, and error mapping (`11000` -> `MongoDbDuplicateKeyException`, command/write errors -> `MongoDbOperationFailure`).
+  - Added pure-Dart `resolveMongoDbUriForDatabase` supporting `mongodb://`, `mongodb+srv://`, comma-separated replica set seed lists, automatic `authSource=admin` when credentials are present without a DB path or `authSource`, `mongoClientKwargs` forwarding, and `appname=adk-dart` default normalization.
+  - Moved `MongoDbOperationFailure` into `mongodb_session_service.dart` (re-exported from `mongodb_memory_service.dart`) and added `'not allowed to do action'` handling to `_isIgnorableIndexError` for Atlas privilege errors.
+  - Registered `mongodb://` and `mongodb+srv://` session and memory backends in CLI `ServiceRegistry` (handling multi-host replica set URIs before `Uri.parse`).
+  - Verified against live Docker `mongo:7` containers (unauthenticated and SCRAM-SHA-256 authenticated with auto-injected `authSource=admin`), confirming actual `sessions`, `events`, `memories`, and TTL (`memory_ttl`, `expireAfterSeconds: 0`) indexes.
+- **Release alignment**:
+  - Aligned `adk_mcp` dependency to `^2026.12.20` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.20`; `adkVersion` remains `'2.17.1'` (`adk-python` `0a39bd4e6`, `adk-web` `33b24b4`, no new upstream commits since `2026.12.19`).
+
 ## 2026.12.19
 
 - **Upstream sync baseline (2026-12-19)**:

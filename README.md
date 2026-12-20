@@ -17,6 +17,8 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.20 (Real MongoDB Driver Integration, `mongo_dart: ^0.10.10`)**:
+  - Wired a real lazy `mongo_dart` wire-protocol driver as the default backend for `MongoDbSessionService`, `MongoDbMemoryService`, `getMongoClient()`, `MongoDbToolset`, and CLI `ServiceRegistry` (`mongodb://` & `mongodb+srv://`, including multi-host replica sets and automatic `authSource=admin`), while keeping web builds isolated via conditional stub imports and verifying live CRUD, TTL indexes, and SCRAM-SHA-256 auth against Docker `mongo:7`.
 - **2026.12.19 (`adk-python` `v2.17.1` Parity Sync, `a6a10be53..0a39bd4e6`)**:
   - Closes past-week Dec 11–18 audit gaps (`6048a58b`) and ports Dec 19 upstream updates: Apigee reasoning/cached token usage, LiteLLM OpenAI HTTP PDF `file_uri`, `ReflectAndRetryModelPlugin` streamed partial skip, `RemoteA2aAgent` shared resolution across clones, OpenAPI server URL variable defaults, multi-turn shared tool response splitting, workflow string `result` JSON text preservation, parallel scalar state write ordering, rewind artifact `customMetadata`, config module denylist (`pydantic`, `fastapi`, private segments), monotonic `SqliteSessionService` `update_time` & snapshot read transactions, and SQLite span links (`PRAGMA user_version = 4`).
 - **2026.12.18 (`adk-python` `v2.17.1` Parity Sync, `c5571403a..a6a10be53`)**:
@@ -89,7 +91,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.19`; exported ADK baseline is `2.17.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.20`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -281,9 +283,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.19
+  adk_dart: ^2026.12.20
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.19
+  # adk: ^2026.12.20
 ```
 
 If you prefer a shorter import path, use the facade package:

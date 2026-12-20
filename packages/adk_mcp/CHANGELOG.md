@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.20
+
+- Release version sync for `2026.12.20` (`adk_dart` real MongoDB driver release).
+
 ## 2026.12.19
 
 - Release version sync for `2026.12.19` (`adk-python` `a6a10be53..0a39bd4e6` / `v2.17.1`).

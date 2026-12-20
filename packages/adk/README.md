@@ -13,6 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.20 Release**: Aligned with `adk_dart ^2026.12.20` and `adk_mcp ^2026.12.20`; registers `mongodb://` and `mongodb+srv://` (including multi-host replica sets) in CLI `ServiceRegistry` for `MongoDbSessionService` and `MongoDbMemoryService` backed by the real `mongo_dart` driver.
 - **2026.12.19 Sync**: Aligned with `adk_dart ^2026.12.19` and `adk_mcp ^2026.12.19` (`adk-python` `v2.17.1` / `a6a10be53..0a39bd4e6`, `adk-web` `33b24b4`); includes case-insensitive list-typed `schemaExpectsText` parity, past-week audit fixes, and SQLite monotonic session `update_time` / snapshot read / span links updates.
 - **2026.12.18 Sync**: Aligned with `adk_dart ^2026.12.18` and `adk_mcp ^2026.12.18` (`adk-python` `v2.17.1` / `c5571403a..a6a10be53`, `adk-web` `v1.0.8` / `4b7d115`); includes `--api_key` `env_vars` preservation in `adk deploy agent_engine`, `urlContextMetadata`, DeepSeek-V3.1 inline tool calls, `DatabaseSessionService` batched `appendEvents`, and OAuth2 `client_credentials` non-interactive auth.
 - **2026.12.17 Sync**: Aligned with `adk_dart ^2026.12.17` and `adk_mcp ^2026.12.17` (`adk-python` `v2.17.0` / `2459a46e3..c5571403a`, `adk-web` `v1.0.8` / `4b7d115`); includes `fileSearch` / `includeServerSideToolInvocations`, `AuthHandler.getAuthResponseAsync` locking, strict `BaseTool.fromConfig`, and hardened MCP session cancellation/race guards.
@@ -113,7 +114,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.19
+  adk: ^2026.12.20
 ```
 
 For local repository development:
