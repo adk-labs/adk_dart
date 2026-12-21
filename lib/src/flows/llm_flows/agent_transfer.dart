@@ -10,6 +10,7 @@ import '../../agents/llm_agent.dart';
 import '../../agents/managed_agent.dart';
 import '../../agents/remote_a2a_agent.dart';
 import '../../events/event.dart';
+import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
 import '../../tools/enterprise_search_tool.dart';
 import '../../tools/google_search_tool.dart';
@@ -17,6 +18,7 @@ import '../../tools/tool_context.dart';
 import '../../tools/transfer_to_agent_tool.dart';
 import '../../tools/vertex_ai_search_tool.dart';
 import '../../utils/model_name_utils.dart';
+import '_model_resolution.dart';
 import 'base_llm_flow.dart';
 
 /// Metadata describing an agent transfer target.
@@ -113,15 +115,29 @@ class AgentTransferLlmRequestProcessor extends BaseLlmRequestProcessor {
       return;
     }
 
-    final String? liveModelName = invocationContext.liveRequestQueue != null
-        ? _resolveLiveModelName(agent)
-        : null;
+    String? liveModelName;
+    if (invocationContext.liveRequestQueue != null &&
+        suppliesModel(agent, live: true)) {
+      final BaseLlm liveModel = await resolveModelAsync(
+        agent,
+        invocationContext,
+        live: true,
+        llmRequest: llmRequest,
+      );
+      if (liveModel.model.isNotEmpty) {
+        liveModelName = liveModel.model;
+      }
+    }
     final String effectiveModel =
         liveModelName ??
         llmRequest.model ??
         (agent.model is String && (agent.model as String).isNotEmpty
             ? agent.model as String
-            : agent.canonicalModel.model);
+            : (await resolveModelAsync(
+                agent,
+                invocationContext,
+                llmRequest: llmRequest,
+              )).model);
     final String? errMsg = _getIncompatibleBuiltinToolError(
       agent,
       effectiveModel,
@@ -318,9 +334,4 @@ bool _usesTaskTransferMode(BaseAgent agent) {
       ? agent.mode
       : null;
   return mode == 'task' || mode == 'single_turn';
-}
-
-String? _resolveLiveModelName(LlmAgent agent) {
-  final String name = agent.canonicalLiveModel.model;
-  return name.isNotEmpty ? name : null;
 }

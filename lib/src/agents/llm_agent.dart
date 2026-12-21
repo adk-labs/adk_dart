@@ -947,15 +947,19 @@ class LlmAgent extends BaseAgent {
   }
 
   /// Resolves configured tools into canonical [BaseTool] instances.
-  Future<List<BaseTool>> canonicalTools([ReadonlyContext? context]) async {
+  Future<List<BaseTool>> canonicalTools([
+    ReadonlyContext? context,
+    BaseLlm? model,
+  ]) async {
     final bool multipleTools =
         tools.length > 1 || getTransferTargets(this).isNotEmpty;
+    final BaseLlm resolvedModel = model ?? canonicalModel;
     final List<Future<List<BaseTool>>> futures = tools
         .map(
           (Object toolUnion) => _convertToolUnionToTools(
             toolUnion,
             context,
-            canonicalModel,
+            resolvedModel,
             multipleTools,
           ),
         )

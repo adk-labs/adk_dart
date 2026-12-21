@@ -5,7 +5,33 @@ import 'dart:developer' as developer;
 
 import '../tools/base_tool.dart';
 import '../types/content.dart';
+import 'base_llm.dart';
 import 'generate_content_body.dart' as body_converter;
+
+/// Per-step cache of resolved [BaseLlm] instances on an [LlmRequest].
+///
+/// Entries are separated by `live` mode and guarded by agent identity so
+/// reusing a request object with a different agent misses cleanly.
+class StepModelCache {
+  /// Creates an empty per-step model cache.
+  StepModelCache();
+
+  final Map<bool, (Object, BaseLlm)> _entries = <bool, (Object, BaseLlm)>{};
+
+  /// Returns the cached model for [agent] and [live] mode, or `null`.
+  BaseLlm? get(Object agent, {required bool live}) {
+    final (Object, BaseLlm)? entry = _entries[live];
+    if (entry != null && identical(entry.$1, agent)) {
+      return entry.$2;
+    }
+    return null;
+  }
+
+  /// Stores [model] for [agent] and [live] mode.
+  void put(Object agent, {required bool live, required BaseLlm model}) {
+    _entries[live] = (agent, model);
+  }
+}
 
 ToolDeclaration? _findToolWithFunctionDeclarations(LlmRequest request) {
   final List<ToolDeclaration>? tools = request.config.tools;
@@ -876,6 +902,11 @@ class LlmRequest {
   final List<String> _dynamicInstructions;
   final List<Content> _transientUserContents;
   final Set<String> _fencedToolNames;
+  final StepModelCache _resolvedModels = StepModelCache();
+
+  /// Returns the internal per-step model cache attached to [llmRequest].
+  static StepModelCache? getModelCache(LlmRequest? llmRequest) =>
+      llmRequest?._resolvedModels;
 
   /// Tool names whose descriptions were fenced (e.g. MCP tools).
   Set<String> get fencedToolNames => Set<String>.unmodifiable(_fencedToolNames);

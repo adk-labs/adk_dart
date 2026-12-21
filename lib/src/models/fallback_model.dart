@@ -128,6 +128,7 @@ class _RequestSnapshot {
     request.isManagedAgent = isManagedAgent;
     request.hasStaticInstruction = hasStaticInstruction;
     request.staticInstructionPrefixEndIndex = staticInstructionPrefixEndIndex;
+    // Deliberately leaves LlmRequest's per-step _resolvedModels cache intact.
   }
 }
 

@@ -35,6 +35,7 @@ import '../../tools/base_tool.dart';
 import '../../tools/base_toolset.dart';
 import '../../tools/tool_context.dart';
 import '../../types/content.dart';
+import '_model_resolution.dart';
 import 'agent_transfer.dart';
 import 'audio_cache_manager.dart';
 import 'contents.dart' show addInstructionsToUserContent;
@@ -44,7 +45,10 @@ import 'output_schema_processor.dart' as output_schema;
 import 'persist_barrier.dart';
 import 'resume.dart';
 
-bool _routesIntoContents(InvocationContext invocationContext) {
+Future<bool> _routesIntoContents(
+  InvocationContext invocationContext, [
+  LlmRequest? llmRequest,
+]) async {
   if (invocationContext.liveRequestQueue != null) {
     return false;
   }
@@ -53,8 +57,13 @@ bool _routesIntoContents(InvocationContext invocationContext) {
     return false;
   }
   final BaseAgent agent = invocationContext.agent;
-  if (agent is LlmAgent) {
-    return agent.canonicalModel.supportsDynamicInstructionRouting;
+  if (agent is LlmAgent && suppliesModel(agent)) {
+    final BaseLlm model = await resolveModelAsync(
+      agent,
+      invocationContext,
+      llmRequest: llmRequest,
+    );
+    return model.supportsDynamicInstructionRouting;
   }
   return true;
 }
@@ -71,7 +80,7 @@ Future<void> finalizeDynamicInstructions(
   final String combinedText = llmRequest.dynamicInstructions.join('\n\n');
 
   // Check routing support first: isFeatureEnabled warns while experimental.
-  if (_routesIntoContents(invocationContext) &&
+  if (await _routesIntoContents(invocationContext, llmRequest) &&
       isFeatureEnabled(FeatureName.dynamicInstructionRouting)) {
     final Content instructionContent = Content(
       role: 'user',
@@ -526,7 +535,8 @@ class BaseLlmFlow {
       return;
     }
 
-    final BaseLlm llm = await _getLlm(context);
+    final LlmRequest request = LlmRequest();
+    final BaseLlm llm = await _getFlowLlm(context, request);
     if (!_supportsLiveConnect(llm)) {
       try {
         await for (final Event event in _runLiveFallback(context, liveQueue)) {
@@ -555,7 +565,6 @@ class BaseLlmFlow {
 
     try {
       try {
-        final LlmRequest request = LlmRequest();
         await for (final Event event in _preprocessAsync(
           context,
           request,
@@ -568,6 +577,16 @@ class BaseLlmFlow {
         }
         if (context.endInvocation || context.isAborted) {
           return;
+        }
+        if (context.agent is LlmAgent) {
+          request.model = hasConformanceReplayConfig(context)
+              ? (await resolveModelAsync(
+                  context.agent as LlmAgent,
+                  context,
+                  live: true,
+                  llmRequest: request,
+                )).model
+              : llm.model;
         }
 
         int reconnectAttempts = 0;
@@ -1908,8 +1927,14 @@ class BaseLlmFlow {
       }
     }
 
+    final BaseLlm resolvedModel = await resolveModelAsync(
+      agent,
+      context,
+      llmRequest: request,
+    );
     final List<BaseTool> tools = await agent.canonicalTools(
       ReadonlyContext(context),
+      resolvedModel,
     );
     for (final BaseTool tool in tools) {
       await tool.processLlmRequest(
@@ -2188,7 +2213,7 @@ class BaseLlmFlow {
 
     request.config.labels['adk_agent_name'] ??= context.agent.name;
 
-    final BaseLlm llm = await _getLlm(context);
+    final BaseLlm llm = await _getFlowLlm(context, request);
     context.incrementLlmCallCount();
 
     bool streamCompleted = false;
@@ -2531,7 +2556,15 @@ class BaseLlmFlow {
     final LlmAgent agent = context.agent as LlmAgent;
     List<BaseTool>? tools = context.canonicalToolsCache;
     if (tools == null) {
-      tools = await agent.canonicalTools(ReadonlyContext(context));
+      final BaseLlm resolvedModel = await resolveModelAsync(
+        agent,
+        context,
+        llmRequest: currentBoundLlmRequest(context),
+      );
+      tools = await agent.canonicalTools(
+        ReadonlyContext(context),
+        resolvedModel,
+      );
       context.canonicalToolsCache = tools;
     }
     final bool hasGroundingTool = tools.any(_toolPropagatesGroundingMetadata);
@@ -2800,6 +2833,10 @@ class BaseLlmFlow {
         tool.name == 'google_search_agent';
   }
 
+  Future<BaseLlm> _getFlowLlm(InvocationContext context, LlmRequest request) {
+    return runWithBoundLlmRequest(context, request, () => _getLlm(context));
+  }
+
   Future<BaseLlm> _getLlm(InvocationContext context) async {
     final LlmAgent agent = context.agent as LlmAgent;
     final Object? rawConfig = context.session.state['_adk_replay_config'];
@@ -2824,12 +2861,12 @@ class BaseLlmFlow {
       return ConformanceReplayLlm(config: config, agentName: agent.name);
     }
 
-    final ReadonlyContext ctx = ReadonlyContext(context);
-    if (context.liveRequestQueue != null) {
-      return agent.canonicalLiveModelAsync(ctx);
-    }
-
-    return agent.canonicalModelAsync(ctx);
+    return resolveModelAsync(
+      agent,
+      context,
+      live: context.liveRequestQueue != null,
+      llmRequest: currentBoundLlmRequest(context),
+    );
   }
 
   BaseAgent _getAgentToRun(

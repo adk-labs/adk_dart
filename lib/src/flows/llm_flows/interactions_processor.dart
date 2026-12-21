@@ -11,6 +11,7 @@ import '../../events/event.dart';
 import '../../events/rewind_events.dart';
 import '../../models/google_llm.dart';
 import '../../models/llm_request.dart';
+import '_model_resolution.dart';
 import 'base_llm_flow.dart';
 
 /// Extracts previous interaction id for stateful interaction APIs.
@@ -26,7 +27,13 @@ class InteractionsRequestProcessor extends BaseLlmRequestProcessor {
     LlmRequest llmRequest,
   ) async* {
     final BaseAgent agent = invocationContext.agent;
-    final Object? model = agent is LlmAgent ? agent.canonicalModel : null;
+    final Object? model = agent is LlmAgent
+        ? await resolveModelAsync(
+            agent,
+            invocationContext,
+            llmRequest: llmRequest,
+          )
+        : null;
 
     // Only process if using Gemini with interactions API.
     if (model is! Gemini || !model.useInteractionsApi) {

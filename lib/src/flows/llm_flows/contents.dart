@@ -19,6 +19,7 @@ import '../../models/llm_request.dart';
 import '../../types/content.dart';
 import '../../utils/content_utils.dart';
 import '_fencing.dart';
+import '_model_resolution.dart';
 import 'base_llm_flow.dart';
 import 'functions.dart';
 
@@ -81,7 +82,11 @@ class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
     final List<Content> instructionContents = llmRequest.contents
         .map((Content content) => content.copyWith())
         .toList(growable: false);
-    final BaseLlm canonicalModel = agent.canonicalModel;
+    final BaseLlm canonicalModel = await resolveModelAsync(
+      agent,
+      invocationContext,
+      llmRequest: llmRequest,
+    );
     final bool preserveFunctionCallIds =
         canonicalModel is AnthropicLlm ||
         canonicalModel is LiteLlm ||

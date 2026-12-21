@@ -5,9 +5,11 @@ import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
 import '../../agents/run_config.dart';
 import '../../events/event.dart';
+import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
 import '../../utils/model_name_utils.dart';
 import '../../utils/output_schema_utils.dart';
+import '_model_resolution.dart';
 import 'base_llm_flow.dart';
 
 Object? _stripProactiveAudio(Object? proactivity) {
@@ -162,11 +164,6 @@ void _forwardLiveSamplingParam(
   }
 }
 
-String? _resolveLiveModelName(LlmAgent agent) {
-  final String name = agent.canonicalLiveModel.model;
-  return name.isNotEmpty ? name : null;
-}
-
 /// Populates baseline request fields from agent configuration.
 class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
@@ -178,7 +175,12 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
     LlmRequest llmRequest,
   ) async* {
     final LlmAgent agent = invocationContext.agent as LlmAgent;
-    llmRequest.model = agent.canonicalModel.model;
+    final BaseLlm resolvedModel = await resolveModelAsync(
+      agent,
+      invocationContext,
+      llmRequest: llmRequest,
+    );
+    llmRequest.model = resolvedModel.model;
 
     // Preserved across the agent-config overwrite below, then merged back.
     final HttpOptions? runConfigHttpOptions =
@@ -208,7 +210,8 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
 
     // Keep parity with Python behavior: set output schema directly when tools
     // are absent or when model supports native schema+tools together.
-    if (agent.mode != 'task' && canSetNativeOutputSchema(agent)) {
+    if (agent.mode != 'task' &&
+        canSetNativeOutputSchema(agent, model: resolvedModel)) {
       llmRequest.setOutputSchema(agent.outputSchema!);
     }
 
@@ -266,8 +269,18 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
       llmRequest.liveConnectConfig.explicitVadSignal =
           runConfig.explicitVadSignal;
 
-      final String? activeModelName =
-          _resolveLiveModelName(agent) ?? llmRequest.model;
+      String? activeModelName = llmRequest.model;
+      if (suppliesModel(agent, live: true)) {
+        final BaseLlm liveModel = await resolveModelAsync(
+          agent,
+          invocationContext,
+          live: true,
+          llmRequest: llmRequest,
+        );
+        if (liveModel.model.isNotEmpty) {
+          activeModelName = liveModel.model;
+        }
+      }
       final bool isGemini3x = isGemini3OrNewerLive(activeModelName);
       llmRequest.liveConnectConfig.enableAffectiveDialog = isGemini3x
           ? null

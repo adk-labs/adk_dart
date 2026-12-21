@@ -6,10 +6,12 @@ import 'dart:convert';
 import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
 import '../../events/event.dart';
+import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
 import '../../tools/set_model_response_tool.dart';
 import '../../types/content.dart';
 import '../../utils/output_schema_utils.dart';
+import '_model_resolution.dart';
 import 'base_llm_flow.dart';
 
 /// Handles output schema when the agent also has tools.
@@ -22,7 +24,15 @@ class OutputSchemaRequestProcessor extends BaseLlmRequestProcessor {
     final LlmAgent agent = invocationContext.agent as LlmAgent;
     if (agent.mode == 'task' ||
         agent.outputSchema == null ||
-        canSetNativeOutputSchema(agent)) {
+        !hasFunctionTools(agent)) {
+      return;
+    }
+    final BaseLlm resolvedModel = await resolveModelAsync(
+      agent,
+      invocationContext,
+      llmRequest: llmRequest,
+    );
+    if (canUseOutputSchemaWithTools(resolvedModel)) {
       return;
     }
 

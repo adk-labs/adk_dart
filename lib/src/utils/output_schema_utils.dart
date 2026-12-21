@@ -12,14 +12,14 @@ bool hasFunctionTools(LlmAgent agent) {
 }
 
 /// Single source of truth for whether output schema can be set natively on LlmRequest.
-bool canSetNativeOutputSchema(LlmAgent agent) {
+bool canSetNativeOutputSchema(LlmAgent agent, {BaseLlm? model}) {
   if (agent.outputSchema == null) {
     return false;
   }
   if (!hasFunctionTools(agent)) {
     return true;
   }
-  return canUseOutputSchemaWithTools(agent.canonicalModel);
+  return canUseOutputSchemaWithTools(model ?? agent.canonicalModel);
 }
 
 /// Whether [model] can use output schema together with tool calling.
