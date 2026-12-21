@@ -17,6 +17,7 @@ class _RecordingAnthropicTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) async {
     lastRequest = Map<String, Object?>.from(request);
     return <String, Object?>{
@@ -35,6 +36,7 @@ class _RecordingAnthropicTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) {
     throw UnimplementedError();
   }

@@ -211,6 +211,7 @@ class HttpOptions {
     this.retryOptions,
     Map<String, String>? headers,
     this.apiVersion,
+    this.timeout,
     Map<String, Object?>? extraBody,
   }) : headers = headers ?? <String, String>{},
        extraBody = extraBody == null ? null : Map<String, Object?>.from(extraBody);
@@ -224,6 +225,9 @@ class HttpOptions {
   /// Optional API version override.
   String? apiVersion;
 
+  /// Optional request timeout in milliseconds.
+  int? timeout;
+
   /// Optional extra JSON body fields for provider requests.
   Map<String, Object?>? extraBody;
 
@@ -232,6 +236,7 @@ class HttpOptions {
     Object? retryOptions = _sentinel,
     Map<String, String>? headers,
     Object? apiVersion = _sentinel,
+    Object? timeout = _sentinel,
     Object? extraBody = _sentinel,
   }) {
     return HttpOptions(
@@ -242,6 +247,7 @@ class HttpOptions {
       apiVersion: identical(apiVersion, _sentinel)
           ? this.apiVersion
           : apiVersion as String?,
+      timeout: identical(timeout, _sentinel) ? this.timeout : timeout as int?,
       extraBody: identical(extraBody, _sentinel)
           ? (this.extraBody == null
                 ? null

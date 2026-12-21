@@ -838,11 +838,89 @@ class InteractionsStreamState {
   /// Latest usage metadata reported by `step.delta` events.
   Map<String, Object?>? totalUsage;
 
+  /// Maps stored text/thought summary [Part] instances to their stream step index.
+  final Map<Part, int> textPartStepIndex = Map<Part, int>.identity();
+
   /// Whether a streamed function-call argument parse error occurred.
   bool hasParseError = false;
 
   /// Whether a streamed `interaction.status_update` already emitted an error.
   bool hasStatusError = false;
+}
+
+void _appendTextPart(
+  Part storedPart,
+  List<Part> targetParts,
+  InteractionsStreamState? streamState,
+  int? stepIndex,
+) {
+  targetParts.add(storedPart);
+  if (streamState != null && stepIndex != null) {
+    streamState.textPartStepIndex[storedPart] = stepIndex;
+  }
+}
+
+Part _mergeTextBlock(List<Part> block) {
+  if (block.length == 1) {
+    return block.first.copyWith();
+  }
+  final String mergedText = block.map((Part p) => p.text ?? '').join();
+  List<int>? signature;
+  for (final Part p in block) {
+    final List<int>? sig = p.thoughtSignature;
+    if (sig != null && sig.isNotEmpty) {
+      signature = List<int>.from(sig);
+      break;
+    }
+  }
+  return Part(
+    text: mergedText,
+    thought: block.first.thought,
+    thoughtSignature: signature,
+  );
+}
+
+List<Part> _coalesceTextParts(
+  List<Part> parts,
+  InteractionsStreamState? streamState,
+) {
+  if (streamState == null || streamState.textPartStepIndex.isEmpty) {
+    return parts.map((Part part) => part.copyWith()).toList(growable: false);
+  }
+  final List<Part> result = <Part>[];
+  final List<Part> block = <Part>[];
+  (int, bool)? blockKey;
+  bool blockHasSignature = false;
+
+  void flush() {
+    if (block.isNotEmpty) {
+      result.add(_mergeTextBlock(block));
+      block.clear();
+      blockKey = null;
+      blockHasSignature = false;
+    }
+  }
+
+  for (final Part part in parts) {
+    final int? stepIndex = streamState.textPartStepIndex[part];
+    final (int, bool)? key = stepIndex == null
+        ? null
+        : (stepIndex, part.thought);
+    final bool hasSignature = part.thoughtSignature != null;
+    if (block.isNotEmpty &&
+        (key != blockKey || (blockHasSignature && hasSignature))) {
+      flush();
+    }
+    if (key == null) {
+      result.add(part.copyWith());
+    } else {
+      block.add(part);
+      blockKey = key;
+      blockHasSignature = blockHasSignature || hasSignature;
+    }
+  }
+  flush();
+  return result;
 }
 
 Part? _resolveStreamingFunctionCallPart(
@@ -998,7 +1076,12 @@ LlmResponse? convertInteractionEventToLlmResponse(
         return null;
       }
       final Part part = Part.text(text);
-      targetParts.add(part.copyWith());
+      _appendTextPart(
+        part.copyWith(),
+        targetParts,
+        streamState,
+        _intValue(event['index']),
+      );
       return LlmResponse(
         modelVersion: fallbackModelVersion,
         content: Content(role: 'model', parts: <Part>[part]),
@@ -1016,7 +1099,12 @@ LlmResponse? convertInteractionEventToLlmResponse(
         return null;
       }
       final Part part = Part(text: text, thought: true);
-      targetParts.add(part.copyWith());
+      _appendTextPart(
+        part.copyWith(),
+        targetParts,
+        streamState,
+        _intValue(event['index']),
+      );
       return LlmResponse(
         modelVersion: fallbackModelVersion,
         content: Content(role: 'model', parts: <Part>[part]),
@@ -1158,7 +1246,12 @@ LlmResponse? convertInteractionEventToLlmResponse(
         return null;
       }
       final Part part = Part.text(text);
-      targetParts.add(part.copyWith());
+      _appendTextPart(
+        part.copyWith(),
+        targetParts,
+        streamState,
+        _intValue(event['index']),
+      );
       return LlmResponse(
         modelVersion: fallbackModelVersion,
         content: Content(role: 'model', parts: <Part>[part]),
@@ -1176,7 +1269,12 @@ LlmResponse? convertInteractionEventToLlmResponse(
         return null;
       }
       final Part part = Part(text: text, thought: true);
-      targetParts.add(part.copyWith());
+      _appendTextPart(
+        part.copyWith(),
+        targetParts,
+        streamState,
+        _intValue(event['index']),
+      );
       return LlmResponse(
         modelVersion: fallbackModelVersion,
         content: Content(role: 'model', parts: <Part>[part]),
@@ -1226,9 +1324,12 @@ LlmResponse? convertInteractionEventToLlmResponse(
     if (targetParts.isEmpty) {
       return null;
     }
-    final List<Part> flushedParts =
-        targetParts.map((Part part) => part.copyWith()).toList();
+    final List<Part> flushedParts = _coalesceTextParts(
+      targetParts,
+      streamState,
+    );
     targetParts.clear();
+    streamState?.textPartStepIndex.clear();
     return LlmResponse(
       modelVersion: fallbackModelVersion,
       content: Content(
@@ -1254,9 +1355,10 @@ LlmResponse? convertInteractionEventToLlmResponse(
     final String status = _stringValue(targetInteraction['status']) ?? '';
     final String? finishReason = _finishedTurnReason(status);
     if (finishReason != null && targetParts.isNotEmpty) {
-      final List<Part> copiedParts = targetParts
-          .map((Part part) => part.copyWith())
-          .toList(growable: false);
+      final List<Part> copiedParts = _coalesceTextParts(
+        targetParts,
+        streamState,
+      );
       final (String? errorCode, String? errorMessage) = _maxTokensError(
         finishReason,
         copiedParts,
@@ -1291,6 +1393,7 @@ LlmResponse? convertInteractionEventToLlmResponse(
         "'$status'.",
       );
       targetParts.clear();
+      streamState?.textPartStepIndex.clear();
     }
     final LlmResponse response = convertInteractionToLlmResponse(
       targetInteraction,
@@ -1311,9 +1414,7 @@ LlmResponse? convertInteractionEventToLlmResponse(
             ? null
             : Content(
                 role: 'model',
-                parts: targetParts
-                    .map((Part part) => part.copyWith())
-                    .toList(growable: false),
+                parts: _coalesceTextParts(targetParts, streamState),
               ),
         usageMetadata: _buildUsageMetadata(streamState?.totalUsage),
         partial: false,
@@ -1489,9 +1590,7 @@ Stream<LlmResponse> generateContentViaInteractions({
         modelVersion: model,
         content: Content(
           role: 'model',
-          parts: aggregatedParts
-              .map((Part part) => part.copyWith())
-              .toList(growable: false),
+          parts: _coalesceTextParts(aggregatedParts, streamState),
         ),
         usageMetadata: _buildUsageMetadata(streamState.totalUsage),
         partial: false,

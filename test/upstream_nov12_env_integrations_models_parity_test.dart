@@ -521,6 +521,7 @@ class _StubAnthropicTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) async {
     return nonStreamResponse ?? <String, Object?>{};
   }
@@ -532,6 +533,7 @@ class _StubAnthropicTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) async* {
     for (final Map<String, Object?> event in streamEvents) {
       yield event;

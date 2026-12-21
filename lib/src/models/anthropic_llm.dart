@@ -11,6 +11,7 @@ import '../agents/context_cache_config.dart';
 import '../features/_feature_registry.dart';
 import '../tools/base_tool.dart';
 import '../types/content.dart';
+import '../utils/google_client_headers.dart';
 import '../utils/schema_utils.dart';
 import '../utils/streaming_utils.dart';
 import '../utils/system_environment/system_environment.dart';
@@ -689,6 +690,7 @@ abstract class AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   });
 
   /// Executes a streaming messages request.
@@ -698,6 +700,7 @@ abstract class AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   });
 }
 
@@ -738,9 +741,10 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) async {
     final Uri uri = Uri.parse(_messagesEndpoint(baseUrl));
-    final http.Response response = await _httpClient.post(
+    Future<http.Response> sendFuture = _httpClient.post(
       uri,
       headers: _buildHeaders(
         apiKey: apiKey,
@@ -749,6 +753,10 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
       ),
       body: jsonEncode(request),
     );
+    if (timeout != null) {
+      sendFuture = sendFuture.timeout(timeout);
+    }
+    final http.Response response = await sendFuture;
     if (response.statusCode >= 400) {
       throw AnthropicApiException(
         response.statusCode,
@@ -766,6 +774,7 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
     required String baseUrl,
     required String apiVersion,
     required Map<String, String> headers,
+    Duration? timeout,
   }) async* {
     final http.Request httpRequest =
         http.Request('POST', Uri.parse(_messagesEndpoint(baseUrl)))
@@ -778,9 +787,17 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
           )
           ..body = jsonEncode(request);
 
-    final http.StreamedResponse response = await _httpClient.send(httpRequest);
+    Future<http.StreamedResponse> sendFuture = _httpClient.send(httpRequest);
+    if (timeout != null) {
+      sendFuture = sendFuture.timeout(timeout);
+    }
+    final http.StreamedResponse response = await sendFuture;
     if (response.statusCode >= 400) {
-      final String body = await _readStreamedBody(response);
+      Future<String> bodyFuture = _readStreamedBody(response);
+      if (timeout != null) {
+        bodyFuture = bodyFuture.timeout(timeout);
+      }
+      final String body = await bodyFuture;
       throw AnthropicApiException(
         response.statusCode,
         _extractErrorMessage(body),
@@ -794,9 +811,12 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
     bool emittedChunks = false;
     bool isFirstLine = true;
     final StringBuffer unexpectedPreview = StringBuffer();
-    final Stream<String> lines = response.stream
+    Stream<String> lines = response.stream
         .transform(utf8.decoder)
         .transform(const LineSplitter());
+    if (timeout != null) {
+      lines = lines.timeout(timeout);
+    }
 
     await for (final String rawLine in lines) {
       String line = rawLine;
@@ -870,14 +890,22 @@ class AnthropicRestHttpTransport implements AnthropicRestTransport {
     required String apiVersion,
     required Map<String, String> headers,
   }) {
-    return <String, String>{
+    final Map<String, String> merged = <String, String>{
       'content-type': 'application/json',
       'accept': 'application/json, text/event-stream',
       'anthropic-version': apiVersion,
       'x-api-key': apiKey,
       'user-agent': 'adk-dart/$adkVersion',
-      ...headers,
     };
+    for (final MapEntry<String, String> entry in headers.entries) {
+      final String lowerKey = entry.key.toLowerCase();
+      merged.removeWhere(
+        (String existingKey, String _) =>
+            existingKey.toLowerCase() == lowerKey,
+      );
+      merged[entry.key] = entry.value;
+    }
+    return merged;
   }
 
   String _messagesEndpoint(String baseUrl) {
@@ -1576,6 +1604,7 @@ class AnthropicLlm extends BaseLlm {
       return;
     }
 
+    final Duration? timeout = _resolveTimeout(prepared);
     if (stream) {
       final Stream<Map<String, Object?>> rawStream = streamInvoker != null
           ? streamInvoker!(request: anthropicRequest)
@@ -1585,6 +1614,7 @@ class AnthropicLlm extends BaseLlm {
               baseUrl: _resolveBaseUrl(),
               apiVersion: _resolveApiVersion(prepared),
               headers: _resolveHeaders(prepared),
+              timeout: timeout,
             );
       yield* _streamAnthropicResponses(
         rawStream,
@@ -1601,6 +1631,7 @@ class AnthropicLlm extends BaseLlm {
           baseUrl: _resolveBaseUrl(),
           apiVersion: _resolveApiVersion(prepared),
           headers: _resolveHeaders(prepared),
+          timeout: timeout,
         );
     LlmResponse resp = messageToLlmResponse(message);
     if (outputSchemaTool != null) {
@@ -1740,7 +1771,7 @@ class AnthropicLlm extends BaseLlm {
 
     _ensureMessagesEndWithUser(messages, transientIndices: transientIndices);
 
-    return <String, Object?>{
+    final Map<String, Object?> payload = <String, Object?>{
       'model': _resolveModelName(request.model),
       'max_tokens': request.config.maxOutputTokens ?? maxTokens,
       'thinking': ?thinking,
@@ -1760,6 +1791,28 @@ class AnthropicLlm extends BaseLlm {
       if (tools.isNotEmpty) 'tools': tools,
       'tool_choice': ?toolChoice,
     };
+    final Map<String, Object?>? extraBody = request.config.httpOptions?.extraBody;
+    if (extraBody != null && extraBody.isNotEmpty) {
+      payload.addAll(_deepCopyAnthropicJsonMap(extraBody));
+    }
+    return payload;
+  }
+
+  Map<String, Object?> _deepCopyAnthropicJsonMap(Map<Object?, Object?> map) {
+    return map.map(
+      (Object? key, Object? value) =>
+          MapEntry('$key', _deepCopyAnthropicJsonValue(value)),
+    );
+  }
+
+  Object? _deepCopyAnthropicJsonValue(Object? value) {
+    if (value is Map) {
+      return _deepCopyAnthropicJsonMap(value);
+    }
+    if (value is List) {
+      return value.map(_deepCopyAnthropicJsonValue).toList();
+    }
+    return value;
   }
 
   LlmRequest _cloneRequestPreservingFunctionCallIds(LlmRequest request) {
@@ -2260,6 +2313,14 @@ class AnthropicLlm extends BaseLlm {
         _defaultAnthropicVersion;
   }
 
+  Duration? _resolveTimeout(LlmRequest request) {
+    final int? timeoutMs = request.config.httpOptions?.timeout;
+    if (timeoutMs == null) {
+      return null;
+    }
+    return Duration(milliseconds: timeoutMs);
+  }
+
   Map<String, String> _resolveHeaders(LlmRequest request) {
     final Map<String, String> merged = <String, String>{...?defaultHeaders};
     final Map<String, String>? requestHeaders =
@@ -2273,6 +2334,9 @@ class AnthropicLlm extends BaseLlm {
         );
         merged[entry.key] = entry.value;
       }
+    }
+    if (isVertex) {
+      return mergeTrackingHeaders(merged, environment: environment);
     }
     return merged;
   }
