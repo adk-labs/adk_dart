@@ -6,6 +6,7 @@ import 'dart:convert';
 import '../models/llm_request.dart';
 import '../types/content.dart';
 import '_confirmation_utils.dart';
+import '_function_response_utils.dart';
 import 'base_tool.dart';
 import 'mcp_tool/mcp_session_manager.dart';
 import 'mcp_tool/mcp_toolset.dart';
@@ -121,7 +122,8 @@ before answering questions related to the resources.
       );
       for (final McpResourceContent content in contents) {
         final Part part = _mcpContentToPart(content, resourceName);
-        llmRequest.contents.add(
+        appendToolContent(
+          llmRequest,
           Content(
             role: 'user',
             parts: <Part>[Part.text('Resource $resourceName is:'), part],
@@ -132,16 +134,11 @@ before answering questions related to the resources.
   }
 
   List<String> _extractRequestedResourceNames(LlmRequest llmRequest) {
-    if (llmRequest.contents.isEmpty) {
-      return const <String>[];
-    }
-    final Content last = llmRequest.contents.last;
     final List<String> names = <String>[];
-    for (final Part part in last.parts) {
-      final FunctionResponse? response = part.functionResponse;
-      if (response == null || response.name != name) {
-        continue;
-      }
+    for (final FunctionResponse response in findFunctionResponses(
+      llmRequest,
+      name: name,
+    )) {
       final Object? raw = response.response['resource_names'];
       if (raw is List) {
         for (final Object? item in raw) {

@@ -323,6 +323,9 @@ class _NodeRunResult {
   final bool waiting;
 }
 
+bool _delegatesItemRetry(BaseNode node) =>
+    node is ParallelWorker || (node is Node && node.parallelWorker);
+
 Future<Object?> _runNodeWithRetry({
   required WorkflowContext context,
   required BaseNode node,
@@ -337,9 +340,11 @@ Future<Object?> _runNodeWithRetry({
           ? (node.agent as Workflow).retryConfig
           : null);
   _validateRetryExceptionFilters(retry);
-  final int maxAttempts = retry == null
-      ? 1
-      : (retry.maxAttempts < 1 ? 1 : retry.maxAttempts);
+  final bool delegatesItemRetry = _delegatesItemRetry(node);
+  final bool canRetryOuter = retry != null && !delegatesItemRetry;
+  final int maxAttempts = canRetryOuter
+      ? (retry.maxAttempts < 1 ? 1 : retry.maxAttempts)
+      : 1;
   final String key = stateKey ?? node.name;
   final NodeState state = context.nodeStates.putIfAbsent(key, NodeState.new);
   state.parentKey ??= parentKey;
@@ -371,9 +376,9 @@ Future<Object?> _runNodeWithRetry({
     state.attemptCount = attempt;
     context._failedInDynamicChild = false;
     context._failedInWorkflowChild = false;
-    final Map<String, int> countersAtStart = Map<String, int>.from(
-      context._childRunCounters,
-    );
+    final Map<String, int>? countersAtStart = canRetryOuter
+        ? Map<String, int>.from(context._childRunCounters)
+        : null;
     final Object? attemptInput = maxAttempts > 1
         ? _cloneNodeInputForAttempt(nodeInput)
         : nodeInput;
@@ -427,7 +432,7 @@ Future<Object?> _runNodeWithRetry({
       final bool failedInWorkflowChild = context._failedInWorkflowChild;
       lastError = error;
       if (attempt >= maxAttempts ||
-          (failedInChild && node is ParallelWorker) ||
+          delegatesItemRetry ||
           failedInWorkflowChild ||
           !_shouldRetryError(error, retry)) {
         _updateNodeStatus(context, state, NodeStatus.failed);

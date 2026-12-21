@@ -9,6 +9,7 @@ import 'package:archive/archive.dart';
 
 import '../models/llm_request.dart';
 import '../types/content.dart';
+import '_function_response_utils.dart';
 import 'base_tool.dart';
 import 'tool_context.dart';
 
@@ -185,18 +186,13 @@ web UI).''',
     if (llmRequest.contents.isEmpty) {
       return;
     }
-    final Content tail = llmRequest.contents.last;
-    if (tail.parts.isEmpty) {
-      return;
-    }
 
     final Set<String> availableNames = artifactNames.toSet();
     final Set<String> withheldNames = rawNames.difference(availableNames);
-    for (final Part part in tail.parts) {
-      final FunctionResponse? response = part.functionResponse;
-      if (response == null || response.name != name) {
-        continue;
-      }
+    for (final FunctionResponse response in findFunctionResponses(
+      llmRequest,
+      name: name,
+    )) {
 
       final Object? payloadNames = response.response.containsKey('artifact_names')
           ? response.response['artifact_names']
@@ -268,7 +264,8 @@ web UI).''',
         }
 
         if (processed != null) {
-          llmRequest.contents.add(
+          appendToolContent(
+            llmRequest,
             Content(
               role: 'user',
               parts: <Part>[

@@ -17,6 +17,7 @@ import '../skills/skill_runtime.dart';
 import '../telemetry/tracing.dart';
 import '../types/content.dart';
 import '../utils/instructions_utils.dart';
+import '_function_response_utils.dart';
 import 'base_tool.dart';
 import 'base_toolset.dart';
 import 'environment/base_environment.dart';
@@ -756,11 +757,10 @@ class LoadSkillResourceTool extends BaseTool {
       return;
     }
 
-    for (final Part part in llmRequest.contents.last.parts) {
-      final FunctionResponse? functionResponse = part.functionResponse;
-      if (functionResponse == null || functionResponse.name != name) {
-        continue;
-      }
+    for (final FunctionResponse functionResponse in findFunctionResponses(
+      llmRequest,
+      name: name,
+    )) {
       final Map<String, dynamic> response = functionResponse.response;
       final Object? status = response['status'];
       if (status != _binaryFileDetectedMsg &&
@@ -808,7 +808,8 @@ class LoadSkillResourceTool extends BaseTool {
         continue;
       }
 
-      llmRequest.contents.add(
+      appendToolContent(
+        llmRequest,
         Content(
           role: 'user',
           parts: <Part>[

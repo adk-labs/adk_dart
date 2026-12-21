@@ -327,7 +327,7 @@ List<Content> getCurrentTurnContents({
 }) {
   final List<Event> scopedEvents = _filterSingleTurnNodeEvents(
     currentBranch,
-    events,
+    getActiveEvents(events),
     isSingleTurn: isSingleTurn,
     nodePath: nodePath,
   );

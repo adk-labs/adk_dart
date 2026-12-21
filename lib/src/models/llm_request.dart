@@ -56,6 +56,16 @@ bool isTransientUserContent(LlmRequest llmRequest, Content content) =>
 Content? lastNonTransientContent(LlmRequest llmRequest) =>
     llmRequest.lastNonTransientContent;
 
+/// Returns whether a loader tool appended [content] to [llmRequest] for its
+/// own response.
+bool isToolAppendedContent(LlmRequest llmRequest, Content content) =>
+    llmRequest.isToolAppendedContent(content);
+
+/// Appends [content] to [llmRequest] and marks it as tool-appended so loader
+/// tools can look past it when locating their own function responses.
+void appendToolContent(LlmRequest llmRequest, Content content) =>
+    llmRequest.appendToolContent(content);
+
 /// Copies request-scoped mutable containers on [config] so per-request
 /// assembly or callbacks do not mutate the source configuration.
 GenerateContentConfig copyRequestScopedFields(GenerateContentConfig config) {
@@ -884,6 +894,7 @@ class LlmRequest {
     this.hasStaticInstruction = false,
     this.staticInstructionPrefixEndIndex,
     List<Content>? transientUserContents,
+    List<Content>? toolAppendedContents,
     Iterable<String>? fencedToolNames,
   }) : contents = contents ?? <Content>[],
        config = config ?? GenerateContentConfig(),
@@ -895,12 +906,16 @@ class LlmRequest {
        _transientUserContents = transientUserContents == null
            ? <Content>[]
            : List<Content>.from(transientUserContents),
+       _toolAppendedContents = toolAppendedContents == null
+           ? <Content>[]
+           : List<Content>.from(toolAppendedContents),
        _fencedToolNames = fencedToolNames == null
            ? <String>{}
            : Set<String>.from(fencedToolNames);
 
   final List<String> _dynamicInstructions;
   final List<Content> _transientUserContents;
+  final List<Content> _toolAppendedContents;
   final Set<String> _fencedToolNames;
   final StepModelCache _resolvedModels = StepModelCache();
 
@@ -952,6 +967,33 @@ class LlmRequest {
     _transientUserContents
       ..clear()
       ..addAll(transientContents);
+  }
+
+  /// Contents appended by loader tools (e.g. artifacts, MCP/skill resources).
+  List<Content> get toolAppendedContents =>
+      List<Content>.unmodifiable(_toolAppendedContents);
+
+  /// Returns whether a loader tool appended [content] to this request.
+  bool isToolAppendedContent(Content content) {
+    for (final Content added in _toolAppendedContents) {
+      if (identical(added, content)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Appends [content] to [contents] and records it as tool-appended.
+  void appendToolContent(Content content) {
+    contents.add(content);
+    _toolAppendedContents.add(content);
+  }
+
+  /// Replaces the tracked tool-appended content references.
+  void setToolAppendedContents(Iterable<Content> appendedContents) {
+    _toolAppendedContents
+      ..clear()
+      ..addAll(appendedContents);
   }
 
   /// Appends tool-contributed dynamic [instructions] to be finalized at the end
@@ -1212,11 +1254,15 @@ class LlmRequest {
   LlmRequest sanitizedForModelCall() {
     final List<Content> clonedContents = <Content>[];
     final List<Content> clonedTransient = <Content>[];
+    final List<Content> clonedToolAppended = <Content>[];
     for (final Content content in contents) {
       final Content copy = content.copyWith();
       clonedContents.add(copy);
       if (isTransientUserContent(content)) {
         clonedTransient.add(copy);
+      }
+      if (isToolAppendedContent(content)) {
+        clonedToolAppended.add(copy);
       }
     }
     final LlmRequest clone = LlmRequest(
@@ -1236,6 +1282,7 @@ class LlmRequest {
       hasStaticInstruction: hasStaticInstruction,
       staticInstructionPrefixEndIndex: staticInstructionPrefixEndIndex,
       transientUserContents: clonedTransient,
+      toolAppendedContents: clonedToolAppended,
       fencedToolNames: _fencedToolNames,
     );
 

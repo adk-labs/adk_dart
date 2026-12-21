@@ -30,6 +30,10 @@ abstract class BaseNode {
   final bool waitForOutput;
 
   /// Optional retry configuration.
+  ///
+  /// For parallel workers ([ParallelWorker] or [Node] subclasses with
+  /// `parallelWorker: true`), [retryConfig] applies per item and never retries
+  /// a failure of the worker as a whole (such as its [timeout]).
   RetryConfig? retryConfig;
 
   /// Optional per-attempt timeout.

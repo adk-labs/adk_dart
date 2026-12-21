@@ -70,6 +70,7 @@ class _RequestSnapshot {
   _RequestSnapshot({
     required this.contents,
     required this.transientContentIndices,
+    required this.toolAppendedContentIndices,
     required this.config,
     required this.liveConnectConfig,
     required this.dynamicInstructions,
@@ -80,6 +81,7 @@ class _RequestSnapshot {
 
   final List<Content> contents;
   final List<int> transientContentIndices;
+  final List<int> toolAppendedContentIndices;
   final GenerateContentConfig config;
   final LiveConnectConfig liveConnectConfig;
   final List<String> dynamicInstructions;
@@ -90,16 +92,21 @@ class _RequestSnapshot {
   factory _RequestSnapshot.of(LlmRequest request) {
     final List<Content> copiedContents = <Content>[];
     final List<int> transientIndices = <int>[];
+    final List<int> toolAppendedIndices = <int>[];
     for (int i = 0; i < request.contents.length; i += 1) {
       final Content content = request.contents[i];
       copiedContents.add(content.copyWith());
       if (isTransientUserContent(request, content)) {
         transientIndices.add(i);
       }
+      if (isToolAppendedContent(request, content)) {
+        toolAppendedIndices.add(i);
+      }
     }
     return _RequestSnapshot(
       contents: copiedContents,
       transientContentIndices: transientIndices,
+      toolAppendedContentIndices: toolAppendedIndices,
       config: request.config.copyWith(),
       liveConnectConfig: request.liveConnectConfig.copyWith(),
       dynamicInstructions: List<String>.from(request.dynamicInstructions),
@@ -118,8 +125,14 @@ class _RequestSnapshot {
         if (index >= 0 && index < restoredContents.length)
           restoredContents[index],
     ];
+    final List<Content> restoredToolAppended = <Content>[
+      for (final int index in toolAppendedContentIndices)
+        if (index >= 0 && index < restoredContents.length)
+          restoredContents[index],
+    ];
     request.contents = restoredContents;
     request.setTransientUserContents(restoredTransient);
+    request.setToolAppendedContents(restoredToolAppended);
     request.config = config.copyWith();
     request.liveConnectConfig = liveConnectConfig.copyWith();
     request

@@ -1765,11 +1765,15 @@ class AnthropicLlm extends BaseLlm {
   LlmRequest _cloneRequestPreservingFunctionCallIds(LlmRequest request) {
     final List<Content> clonedContents = <Content>[];
     final List<Content> clonedTransient = <Content>[];
+    final List<Content> clonedToolAppended = <Content>[];
     for (final Content content in request.contents) {
       final Content copy = content.copyWith();
       clonedContents.add(copy);
       if (isTransientUserContent(request, content)) {
         clonedTransient.add(copy);
+      }
+      if (isToolAppendedContent(request, content)) {
+        clonedToolAppended.add(copy);
       }
     }
     return LlmRequest(
@@ -1788,6 +1792,7 @@ class AnthropicLlm extends BaseLlm {
       hasStaticInstruction: request.hasStaticInstruction,
       staticInstructionPrefixEndIndex: request.staticInstructionPrefixEndIndex,
       transientUserContents: clonedTransient,
+      toolAppendedContents: clonedToolAppended,
       fencedToolNames: request.fencedToolNames,
     );
   }

@@ -1068,11 +1068,19 @@ class LlmAgent extends BaseAgent {
   }
 
   BaseAgent _getAgentToRun(String agentName) {
-    final BaseAgent? agentToRun = rootAgent.findAgent(agentName);
-    if (agentToRun == null) {
+    for (final BaseAgent target in getTransferTargets(this)) {
+      if (target.name == agentName) {
+        return target;
+      }
+    }
+
+    if (rootAgent.findAgent(agentName) == null) {
       throw StateError('Agent `$agentName` not found.');
     }
-    return agentToRun;
+
+    throw ArgumentError(
+      'Agent $name is not allowed to transfer to agent $agentName.',
+    );
   }
 
   void _maybeSaveOutputToState(Event event) {
