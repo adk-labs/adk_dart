@@ -107,6 +107,7 @@ export 'src/plugins/reflect_retry_model_plugin.dart';
 export 'src/plugins/reflect_retry_tool_plugin.dart';
 export 'src/plugins/save_files_as_artifacts_plugin.dart';
 export 'src/plugins/tool_call_integrity_plugin.dart';
+export 'src/plugins/tool_output_clipping_plugin.dart';
 
 export 'src/runners/runner.dart';
 
