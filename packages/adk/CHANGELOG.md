@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.22
+
+- Synced with `adk_dart: ^2026.12.22` and `adk_mcp: ^2026.12.22` (`adk-python` `cabb13699..ab5c9ec5f` / `v2.17.1`; `adk-web` `33b24b4`).
+- Updated CLI `convertContentToText` to omit model thought parts using `extractTextFromContent` (`34533f60c`).
+
 ## 2026.12.21
 
 - Synced with `adk_dart: ^2026.12.21` and `adk_mcp: ^2026.12.21` (`adk-python` `0a39bd4e6..cabb13699` / `v2.17.1`; `adk-web` `33b24b4`).

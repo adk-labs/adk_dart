@@ -1,3 +1,21 @@
+## 2026.12.22
+
+- **Upstream sync baseline (2026-12-22)**:
+  - Ported all 16 new code commits from upstream `adk-python` (`cabb13699..ab5c9ec5f`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Aligned `adk_mcp` dependency to `^2026.12.22` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.22`.
+- **Workflow, Agents, Flows & Loader Tools (`eda8f0733`, `46f96de27`, `369dfd3be`, `ab5c9ec5f` / `755d7e6a`)**:
+  - Hardened parallel worker retry handling, `transfer_to_agent` resume allowlist validation, loader tool response lookup (`_function_response_utils.dart`), and rewound turn anchoring across `workflow_execution_helpers.dart`, `workflow_nodes_and_edges.dart`, `llm_agent.dart`, `llm_request.dart`, `fallback_model.dart`, `anthropic_llm.dart`, `load_artifacts_tool.dart`, `load_mcp_resource_tool.dart`, `skill_toolset.dart`, and `contents.dart`.
+- **Anthropic `httpOptions` & Interactions Text Coalescing (`1f5b37060`, `3e0b74184` / `d61fff7d`)**:
+  - Added `timeout` (ms) to `HttpOptions` and forwarded `headers` (case-insensitive deduplication + Vertex tracking-header merge), `timeout`, and `extraBody` across `AnthropicLlm` and `AnthropicRestHttpTransport`.
+  - Coalesced streamed Interactions API `text`/`thought_summary` deltas per step index on finalization without mutating partial chunks or merging distinct thought signatures.
+- **`ToolOutputClippingPlugin` (`a51ab7d43` / `c8a38ed3`)**:
+  - Added web-safe `ToolOutputClippingPlugin` (exported from `adk_dart` and `adk_core`) with `head`, `tail`, and `headTail` strategies, compact JSON-escaping-aware bounds, UTF-16 surrogate-pair safety, media preservation and depth-1 hoisting, `ComputerUseTool` default skip, and optional `saveToArtifact` offload with `maxArtifactBytes` and automatic `load_artifacts` exclusion.
+- **Evaluation & CLI Eval Fixes (`31bbccc81..34533f60c` / `732007cf`)**:
+  - Fixed GCS eval set and result listings to match only direct files under a trailing-slash prefix (`59c2e4856`), ignored variation selectors / orphaned combining marks and tokenized CJK Extension B individually in `RougeEvaluator` (`e4b2ad8a4`, `fe4260f32`), and switched `passAtK` to integer subtraction before division (`4219cf346`).
+  - Moved `newRewindTombstone()` into `artifact_util.dart` (re-exported by `fsspec_artifact_service.dart`), copied session-scoped artifacts (with metadata and tombstones, skipping `user:`) into each fresh session on `numRuns > 1`, and sent a single `InferenceRequest` from `AgentEvaluator.generateInferences` (`5fb8895f1`).
+  - Added live `BaseLlm` instance support to `JudgeModelOptions.judgeModel`, `BaseCriterion` (with redaction on serialization), `getEvalMetricsFromConfig`, `_judge_model_utils.dart`, and all judge-based evaluators (`62f149ef2`).
+  - Preserved initial `userContent` when later user events contain only function responses (`31bbccc81`), added web-safe `generateResponsesFromSession` / `processQueryWithSession` with per-query queues (`03ea734a4`), and filtered thought parts out of `AgentEvaluator.formatDetailedResultRows` and CLI `convertContentToText` (`34533f60c`).
+
 ## 2026.12.21
 
 - **Upstream sync baseline (2026-12-21)**:
