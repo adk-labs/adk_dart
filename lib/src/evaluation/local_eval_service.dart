@@ -6,14 +6,17 @@ import 'dart:convert';
 
 import '../agents/base_agent.dart';
 import '../apps/app.dart';
+import '../artifacts/artifact_util.dart' show newRewindTombstone;
 import '../artifacts/base_artifact_service.dart';
 import '../artifacts/in_memory_artifact_service.dart';
+import '../errors/input_validation_error.dart';
 import '../errors/not_found_error.dart';
 import '../memory/base_memory_service.dart';
 import '../platform/uuid.dart';
 import '../sessions/base_session_service.dart';
 import '../sessions/in_memory_session_service.dart';
 import '../sessions/session.dart';
+import '../types/content.dart';
 import '../utils/client_labels_utils.dart';
 import '../workflow/workflow.dart';
 import 'base_eval_service.dart';
@@ -82,6 +85,60 @@ EvalCase _withoutPinnedSessionId(EvalCase evalCase) {
     creationTimestamp: evalCase.creationTimestamp,
     rubrics: evalCase.rubrics,
   );
+}
+
+Future<void> _copySessionArtifacts(
+  BaseArtifactService artifactService, {
+  required String appName,
+  required String userId,
+  required String fromSessionId,
+  required String toSessionId,
+}) async {
+  final List<String> filenames;
+  try {
+    filenames = await artifactService.listArtifactKeys(
+      appName: appName,
+      userId: userId,
+      sessionId: fromSessionId,
+    );
+  } on InputValidationError {
+    // A scope the artifact service rejects cannot hold artifacts to copy.
+    return;
+  }
+  for (final String filename in filenames) {
+    if (filename.startsWith('user:')) {
+      continue;
+    }
+    final List<ArtifactVersion> artifactVersions = await artifactService
+        .listArtifactVersions(
+          appName: appName,
+          userId: userId,
+          filename: filename,
+          sessionId: fromSessionId,
+        );
+    final List<ArtifactVersion> sortedVersions =
+        List<ArtifactVersion>.from(artifactVersions)
+          ..sort((ArtifactVersion a, ArtifactVersion b) {
+            return a.version.compareTo(b.version);
+          });
+    for (final ArtifactVersion artifactVersion in sortedVersions) {
+      final Part? artifact = await artifactService.loadArtifact(
+        appName: appName,
+        userId: userId,
+        filename: filename,
+        sessionId: fromSessionId,
+        version: artifactVersion.version,
+      );
+      await artifactService.saveArtifact(
+        appName: appName,
+        userId: userId,
+        filename: filename,
+        artifact: artifact ?? newRewindTombstone(),
+        sessionId: toSessionId,
+        customMetadata: artifactVersion.customMetadata,
+      );
+    }
+  }
 }
 
 EvalJsonMap _copyRubricMap(EvalJsonMap source) {
@@ -293,13 +350,25 @@ class LocalEvalService extends BaseEvalService {
                 .toList(growable: false);
     }
 
+    List<(EvalCase, String?)> casesToRun = resolvedEvalCases
+        .map<(EvalCase, String?)>((EvalCase c) => (c, null))
+        .toList(growable: false);
     if (numRuns > 1) {
-      resolvedEvalCases = resolvedEvalCases
-          .map(_withoutPinnedSessionId)
+      casesToRun = resolvedEvalCases
+          .map<(EvalCase, String?)>(
+            (EvalCase c) => (
+              _withoutPinnedSessionId(c),
+              c.sessionInput?.sessionId,
+            ),
+          )
           .toList(growable: false);
     }
 
-    Future<InferenceResult> runOne(EvalCase evalCase, int rep) async {
+    Future<InferenceResult> runOne(
+      EvalCase evalCase,
+      int rep,
+      String? artifactSourceSessionId,
+    ) async {
       final int? repetitionIndex = numRuns > 1 ? rep : null;
       final SessionInput? initialSession = evalCase.sessionInput;
       final String? pinnedSessionId = initialSession?.sessionId;
@@ -316,6 +385,28 @@ class LocalEvalService extends BaseEvalService {
           : _defaultAppName;
 
       try {
+        if (artifactSourceSessionId != null &&
+            artifactSourceSessionId.isNotEmpty &&
+            generatedSessionId != null &&
+            generatedSessionId.isNotEmpty) {
+          final String artifactAppName =
+              initialSession?.appName != null &&
+                  initialSession!.appName.isNotEmpty
+              ? initialSession.appName
+              : effectiveAppName;
+          final String artifactUserId =
+              initialSession?.userId != null &&
+                  initialSession!.userId.isNotEmpty
+              ? initialSession.userId
+              : request.userId;
+          await _copySessionArtifacts(
+            _artifactService,
+            appName: artifactAppName,
+            userId: artifactUserId,
+            fromSessionId: artifactSourceSessionId,
+            toSessionId: generatedSessionId,
+          );
+        }
         final List<Invocation> inferences = await _runWithEvalClientLabel(() {
           final UserSimulator? userSimulator =
               (evalCase.conversation != null ||
@@ -378,14 +469,17 @@ class LocalEvalService extends BaseEvalService {
       }
     }
 
-    final List<(EvalCase, int)> tasks = <(EvalCase, int)>[
-      for (final EvalCase evalCase in resolvedEvalCases)
-        for (int rep = 0; rep < numRuns; rep += 1) (evalCase, rep),
+    final List<(EvalCase, int, String?)> tasks = <(EvalCase, int, String?)>[
+      for (final (EvalCase evalCase, String? artifactSourceSessionId)
+          in casesToRun)
+        for (int rep = 0; rep < numRuns; rep += 1)
+          (evalCase, rep, artifactSourceSessionId),
     ];
 
     if (parallelism == 1 || tasks.length <= 1) {
-      for (final (EvalCase evalCase, int rep) in tasks) {
-        yield await runOne(evalCase, rep);
+      for (final (EvalCase evalCase, int rep, String? artifactSourceSessionId)
+          in tasks) {
+        yield await runOne(evalCase, rep, artifactSourceSessionId);
       }
       return;
     }
@@ -402,8 +496,13 @@ class LocalEvalService extends BaseEvalService {
           return;
         }
         nextIndex += 1;
-        final (EvalCase evalCase, int rep) = tasks[current];
-        results[current] = await runOne(evalCase, rep);
+        final (EvalCase evalCase, int rep, String? artifactSourceSessionId) =
+            tasks[current];
+        results[current] = await runOne(
+          evalCase,
+          rep,
+          artifactSourceSessionId,
+        );
       }
     }
 

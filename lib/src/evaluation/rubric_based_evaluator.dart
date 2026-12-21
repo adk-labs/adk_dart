@@ -4,6 +4,7 @@ library;
 import 'dart:developer' as developer;
 
 import '../models/llm_response.dart';
+import '_judge_model_utils.dart';
 import 'eval_case.dart';
 import 'eval_metrics.dart';
 import 'eval_rubrics.dart';
@@ -305,10 +306,14 @@ abstract class RubricBasedEvaluator extends LlmAsJudge<RubricsBasedCriterion> {
   List<Rubric>? _effectiveRubricsList;
 
   static RubricsBasedCriterion _parseRubricsBasedCriterion(BaseCriterion raw) {
-    if (raw is RubricsBasedCriterion) {
-      return raw;
-    }
-    return RubricsBasedCriterion.fromJson(raw.toJson());
+    return coerceCriterion<RubricsBasedCriterion>(
+      raw,
+      (Map<String, Object?> data, {JudgeModelOptions? judgeModelOptions}) =>
+          RubricsBasedCriterion.fromJson(<String, Object?>{
+            ...data,
+            'judge_model_options': ?judgeModelOptions,
+          }),
+    );
   }
 
   @override

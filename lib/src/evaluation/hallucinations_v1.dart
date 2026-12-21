@@ -8,6 +8,7 @@ import '../models/llm_request.dart';
 import '../models/llm_response.dart';
 import '../models/registry.dart';
 import '../types/content.dart';
+import '_judge_model_utils.dart';
 import '_retry_options_utils.dart';
 import 'app_details.dart';
 import 'conversation_scenarios.dart';
@@ -216,12 +217,20 @@ class HallucinationsV1Evaluator extends Evaluator {
       );
     }
 
-    _criterion = _evalMetric.criterion is HallucinationsCriterion
-        ? _evalMetric.criterion! as HallucinationsCriterion
-        : HallucinationsCriterion.fromJson(_evalMetric.criterion!.toJson());
+    _criterion = coerceCriterion<HallucinationsCriterion>(
+      _evalMetric.criterion!,
+      (Map<String, Object?> data, {JudgeModelOptions? judgeModelOptions}) =>
+          HallucinationsCriterion.fromJson(<String, Object?>{
+            ...data,
+            'judge_model_options': ?judgeModelOptions,
+          }),
+    );
 
     _judgeModelOptions = _criterion.judgeModelOptions;
-    _judgeModel = _llmFactory(_judgeModelOptions.judgeModel);
+    final Object judgeModel = _judgeModelOptions.judgeModel;
+    _judgeModel = judgeModel is BaseLlm
+        ? judgeModel
+        : _llmFactory(judgeModel as String);
   }
 
   final EvalMetricSpec _evalMetric;
@@ -476,7 +485,7 @@ class HallucinationsV1Evaluator extends Evaluator {
     );
 
     final LlmRequest llmRequest = LlmRequest(
-      model: _judgeModelOptions.judgeModel,
+      model: getJudgeModelName(_judgeModelOptions.judgeModel),
       contents: <Content>[Content.userText(prompt)],
       config: modelConfig,
     );

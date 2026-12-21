@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import '../models/llm_response.dart';
 import '../types/content.dart';
+import '_judge_model_utils.dart';
 import 'eval_case.dart';
 import 'eval_metrics.dart';
 import 'eval_result.dart';
@@ -210,10 +211,14 @@ class FinalResponseMatchV2Evaluator extends LlmAsJudge<LlmAsAJudgeCriterion> {
   final String _autoRaterPromptTemplate;
 
   static LlmAsAJudgeCriterion _parseLlmAsAJudgeCriterion(BaseCriterion raw) {
-    if (raw is LlmAsAJudgeCriterion) {
-      return raw;
-    }
-    return LlmAsAJudgeCriterion.fromJson(raw.toJson());
+    return coerceCriterion<LlmAsAJudgeCriterion>(
+      raw,
+      (Map<String, Object?> data, {JudgeModelOptions? judgeModelOptions}) =>
+          LlmAsAJudgeCriterion.fromJson(<String, Object?>{
+            ...data,
+            'judge_model_options': ?judgeModelOptions,
+          }),
+    );
   }
 
   @override

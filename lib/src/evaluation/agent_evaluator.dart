@@ -7,6 +7,8 @@ import 'dart:io';
 import '../agents/base_agent.dart';
 import '../apps/app.dart';
 import '../artifacts/base_artifact_service.dart';
+import '../types/content.dart';
+import '../utils/content_utils.dart';
 import 'base_eval_service.dart';
 import 'constants.dart';
 import 'eval_case.dart';
@@ -148,9 +150,9 @@ class AgentEvaluator {
     return getEvaluationCriteriaOrDefault(configPath);
   }
 
-  /// Runs [inferenceRequest] against [evalService] for [repeatNum] repetitions
-  /// and stamps each returned [InferenceResult] with its zero-based
-  /// `repetitionIndex`.
+  /// Runs [inferenceRequest] against [evalService] for [numRuns] (or
+  /// [repeatNum]) repetitions in a single request so the service handles
+  /// fresh sessions and parallelism across repeats.
   static Future<List<InferenceResult>> generateInferences({
     required BaseEvalService evalService,
     required InferenceRequest inferenceRequest,
@@ -158,25 +160,20 @@ class AgentEvaluator {
     int? repeatNum,
   }) async {
     final int effectiveNumRuns = numRuns ?? repeatNum ?? AgentEvaluator.numRuns;
+    final InferenceRequest effectiveRequest = InferenceRequest(
+      appName: inferenceRequest.appName,
+      evalSetId: inferenceRequest.evalSetId,
+      evalCases: inferenceRequest.evalCases,
+      evalCaseIds: inferenceRequest.evalCaseIds,
+      userId: inferenceRequest.userId,
+      inferenceConfig: inferenceRequest.inferenceConfig.copyWith(
+        numRuns: effectiveNumRuns,
+      ),
+    );
     final List<InferenceResult> inferenceResults = <InferenceResult>[];
-    for (int i = 0; i < effectiveNumRuns; i += 1) {
-      await for (final InferenceResult inference
-          in evalService.performInference(inferenceRequest)) {
-        inferenceResults.add(
-          InferenceResult(
-            appName: inference.appName,
-            evalCaseId: inference.evalCaseId,
-            evalSetId: inference.evalSetId,
-            userInput: inference.userInput,
-            inferences: inference.inferences,
-            responseText: inference.responseText,
-            sessionId: inference.sessionId,
-            status: inference.status,
-            errorMessage: inference.errorMessage,
-            repetitionIndex: i,
-          ),
-        );
-      }
+    await for (final InferenceResult inference
+        in evalService.performInference(effectiveRequest)) {
+      inferenceResults.add(inference);
     }
     return inferenceResults;
   }
@@ -667,13 +664,18 @@ class AgentEvaluator {
     if (content is String) {
       return content;
     }
+    if (content is Content) {
+      return extractTextFromContent(content, separator: '\n') ?? '';
+    }
     if (content is Map) {
       final Object? parts = content['parts'];
       if (parts is List) {
         return parts
             .whereType<Map>()
+            .where((Map p) => p['thought'] != true)
             .map((Map p) => p['text'])
             .whereType<String>()
+            .where((String t) => t.isNotEmpty)
             .join('\n');
       }
     }
@@ -683,6 +685,11 @@ class AgentEvaluator {
       if (parts is List) {
         final List<String> texts = <String>[];
         for (final Object? part in parts) {
+          try {
+            if ((part as dynamic).thought == true) {
+              continue;
+            }
+          } catch (_) {}
           try {
             final Object? text = (part as dynamic).text;
             if (text is String && text.isNotEmpty) {

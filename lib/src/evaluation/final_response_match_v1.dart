@@ -122,6 +122,7 @@ final RegExp _whitespacePattern = RegExp(r'\s+');
 
 bool _isCjk(int code) {
   return (code >= 0x4E00 && code <= 0x9FFF) || // CJK Unified Ideographs
+      (code >= 0x20000 && code <= 0x2A6DF) || // CJK Unified Ideographs Ext B
       (code >= 0x3040 && code <= 0x309F) || // Hiragana
       (code >= 0x30A0 && code <= 0x30FF) || // Katakana
       (code >= 0xAC00 && code <= 0xD7AF); // Hangul Syllables
@@ -134,9 +135,21 @@ bool _isNonSpacedScript(int code) {
       (code >= 0x1000 && code <= 0x109F); // Myanmar
 }
 
+bool _isVariationSelector(int code) {
+  return (code >= 0xFE00 && code <= 0xFE0F) || // Variation Selectors
+      (code >= 0xE0100 && code <= 0xE01EF); // Variation Selectors Supplement
+}
+
 bool _isCombiningMark(String char) => _combiningMarkPattern.hasMatch(char);
 
-bool _isWordChar(String char) => _wordCharPattern.hasMatch(char);
+bool _isWordChar(int code, String char) {
+  // Variation selectors are category Mn but only choose glyph presentation,
+  // so they must not form or extend tokens on their own.
+  if (_isVariationSelector(code)) {
+    return false;
+  }
+  return _wordCharPattern.hasMatch(char);
+}
 
 bool _isAscii(String value) {
   for (final int unit in value.codeUnits) {
@@ -155,33 +168,40 @@ class _UnicodeAwareTokenizer {
   List<String> tokenize(String text) {
     final String normalized = unorm.nfkc(text).toLowerCase();
     final StringBuffer buffer = StringBuffer();
-    bool prevWasNonSpaced = false;
+    int? lastRune;
     for (final int rune in normalized.runes) {
+      if (_isVariationSelector(rune)) {
+        continue;
+      }
       final String char = String.fromCharCode(rune);
-      if (!_isWordChar(char)) {
+      if (!_isWordChar(rune, char)) {
         buffer.write(' ');
-        prevWasNonSpaced = false;
+        lastRune = null;
+      } else if (_isCombiningMark(char)) {
+        // Combining mark (vowel/tone mark): attach directly to previous base
+        // character. Drop orphaned marks (e.g. enclosing marks after symbols)
+        // so distinct non-word symbols cannot match on a shared mark token.
+        if (lastRune != null) {
+          buffer.write(char);
+        }
       } else if (_isCjk(rune)) {
         buffer.write(' ');
         buffer.write(char);
         buffer.write(' ');
-        prevWasNonSpaced = false;
+        lastRune = null;
       } else if (_isNonSpacedScript(rune)) {
-        if (_isCombiningMark(char)) {
-          buffer.write(char);
-        } else {
-          buffer.write(' ');
-          buffer.write(char);
-        }
-        prevWasNonSpaced = true;
+        // Base consonant: prepend a space to start a new grapheme cluster.
+        buffer.write(' ');
+        buffer.write(char);
+        lastRune = rune;
       } else {
-        if (!_isCombiningMark(char) && prevWasNonSpaced) {
+        if (lastRune != null && _isNonSpacedScript(lastRune)) {
           // A cluster only gets a space before it, so a letter or digit of
           // another script would otherwise join the cluster it follows.
           buffer.write(' ');
         }
         buffer.write(char);
-        prevWasNonSpaced = false;
+        lastRune = rune;
       }
     }
 

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../artifacts/base_artifact_service.dart';
+export '../../artifacts/artifact_util.dart' show newRewindTombstone;
 import '../../errors/input_validation_error.dart';
 import '../../features/_feature_decorator.dart';
 import '../../features/_feature_registry.dart';
@@ -182,12 +183,6 @@ typedef FsspecUrlToFsResolver =
       String url, [
       Map<String, Object?>? storageOptions,
     ]);
-
-/// Returns the marker [Part] saved during a session rewind to mark an artifact
-/// as absent.
-Part newRewindTombstone() {
-  return Part.fromInlineData(mimeType: _defaultMimeType, data: const <int>[]);
-}
 
 bool _isRewindTombstone(Part artifact) {
   final InlineData? inline = artifact.inlineData;

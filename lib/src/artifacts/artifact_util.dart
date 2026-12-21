@@ -103,6 +103,15 @@ bool isArtifactRef(Part artifact) {
   return fileData != null && fileData.fileUri.startsWith('artifact://');
 }
 
+/// Returns the marker [Part] saved during a session rewind to mark an artifact
+/// as absent.
+Part newRewindTombstone() {
+  return Part.fromInlineData(
+    mimeType: 'application/octet-stream',
+    data: const <int>[],
+  );
+}
+
 /// Whether [artifact] is the tombstone part saved by session rewind.
 bool isRewindTombstone(Part artifact) {
   final InlineData? inlineData = artifact.inlineData;

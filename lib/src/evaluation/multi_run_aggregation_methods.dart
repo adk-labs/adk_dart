@@ -220,7 +220,8 @@ double? passAtK(List<RunResult> runs, int k) {
   if (decided < k) {
     return null;
   }
-  return 1.0 - _binomialCoeff(decided - passed, k) / _binomialCoeff(decided, k);
+  final int total = _binomialCoeff(decided, k);
+  return (total - _binomialCoeff(decided - passed, k)) / total;
 }
 
 /// Unbiased estimator of `pass^k`: probability that all [k] draws pass.

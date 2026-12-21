@@ -107,18 +107,22 @@ class GcsEvalSetsManager extends EvalSetsManager {
   @override
   Future<List<String>> listEvalSets(String appName) async {
     await _ensureBucketExists();
+    final String prefix = '${getEvalSetsDir(appName)}/';
     final List<String> blobNames = await _storageStore.listBlobNames(
       bucketName,
-      prefix: getEvalSetsDir(appName),
+      prefix: prefix,
     );
     final List<String> evalSets = <String>[];
     for (final String blobName in blobNames) {
-      if (!blobName.endsWith(_evalSetFileExtension)) {
+      if (!blobName.startsWith(prefix)) {
         continue;
       }
-      final String basename = blobName.split('/').last;
+      final String filename = blobName.substring(prefix.length);
+      if (filename.contains('/') || !filename.endsWith(_evalSetFileExtension)) {
+        continue;
+      }
       evalSets.add(
-        basename.substring(0, basename.length - _evalSetFileExtension.length),
+        filename.substring(0, filename.length - _evalSetFileExtension.length),
       );
     }
     evalSets.sort();

@@ -22,9 +22,12 @@ import '../plugins/base_plugin.dart';
 import '../runners/runner.dart';
 import '../sessions/base_session_service.dart';
 import '../sessions/in_memory_session_service.dart';
+import '../sessions/schemas/v1.dart' show decodeEventData;
+import '../sessions/session.dart';
 import '../tools/base_tool.dart';
 import '../tools/tool_context.dart';
 import '../types/content.dart';
+import '../utils/platform_io/file_io.dart';
 import 'app_details.dart';
 import 'common.dart';
 import 'eval_case.dart';
@@ -600,8 +603,12 @@ class EvaluationGenerator {
         final Event event = bucket[idx];
         final String currentAuthor = (event.author).toLowerCase();
         if (currentAuthor == userAuthor) {
-          userContent = _contentToEvalJson(event.content);
-          invocationTimestamp = event.timestamp;
+          if (userContent == null ||
+              (event.content != null &&
+                  !_hasOnlyFunctionResponses(event.content!))) {
+            userContent = _contentToEvalJson(event.content);
+            invocationTimestamp = event.timestamp;
+          }
           continue;
         }
         if (consumedUsageIndices.contains(idx)) {
@@ -934,6 +941,142 @@ class EvaluationGenerator {
       }
     } catch (_) {}
     return <String, Object?>{'value': '$metadata'};
+  }
+
+  /// Returns evaluation responses by combining session data loaded from
+  /// [sessionPath] with [evalDataset].
+  ///
+  /// Within each conversation, repeated queries match successive recorded
+  /// invocations with the same user text.
+  static List<List<Map<String, Object?>>> generateResponsesFromSession({
+    required String sessionPath,
+    required List<List<Map<String, Object?>>> evalDataset,
+  }) {
+    final String rawJson = readFileAsStringOrThrowSync(
+      sessionPath,
+      notFoundMessage: 'Session file not found',
+    );
+    final Object? decoded = jsonDecode(rawJson);
+    if (decoded is! Map) {
+      throw const FormatException('Session JSON must be an object.');
+    }
+    final Map<String, Object?> sessionMap = decoded.map<String, Object?>(
+      (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+    );
+    final Object? rawEvents = sessionMap['events'];
+    final List<Event> events = <Event>[];
+    if (rawEvents is List) {
+      for (final Object? rawEvent in rawEvents) {
+        if (rawEvent is Map) {
+          events.add(
+            decodeEventData(
+              rawEvent.map<String, Object?>(
+                (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+              ),
+            ),
+          );
+        }
+      }
+    }
+    final Session sessionData = Session(
+      id: (sessionMap['id'] ?? '').toString(),
+      appName: (sessionMap['app_name'] ?? sessionMap['appName'] ?? '').toString(),
+      userId: (sessionMap['user_id'] ?? sessionMap['userId'] ?? '').toString(),
+      state: sessionMap['state'] is Map
+          ? (sessionMap['state']! as Map).map<String, Object?>(
+              (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+            )
+          : <String, Object?>{},
+      events: events,
+    );
+
+    final List<List<Map<String, Object?>>> responses =
+        <List<Map<String, Object?>>>[];
+    for (final List<Map<String, Object?>> conversation in evalDataset) {
+      responses.add(
+        processQueryWithSession(
+          sessionData: sessionData,
+          data: conversation,
+        ),
+      );
+    }
+    return responses;
+  }
+
+  /// Processes evaluation [data] entries against recorded [sessionData] events
+  /// without invoking a runner.
+  ///
+  /// Repeated identical queries consume successive recorded invocations in
+  /// order, without mutating the caller's input maps.
+  static List<Map<String, Object?>> processQueryWithSession({
+    required Session sessionData,
+    required List<Map<String, Object?>> data,
+  }) {
+    final Map<String, List<Event>> eventsByInvocationId =
+        _collectEventsByInvocationId(getActiveEvents(sessionData.events));
+
+    // Queue each invocation once per distinct user query text, in order.
+    final Map<String, Queue<List<Event>>> invocationsByQuery =
+        <String, Queue<List<Event>>>{};
+    for (final List<Event> events in eventsByInvocationId.values) {
+      final Set<String> queries = <String>{};
+      for (final Event event in events) {
+        if (event.author.toLowerCase() == userAuthor &&
+            event.content != null &&
+            event.content!.parts.isNotEmpty) {
+          final String? text = event.content!.parts.first.text;
+          if (text != null) {
+            queries.add(text);
+          }
+        }
+      }
+      for (final String text in queries) {
+        invocationsByQuery
+            .putIfAbsent(text, () => Queue<List<Event>>())
+            .addLast(events);
+      }
+    }
+
+    final List<Map<String, Object?>> responses = data
+        .map<Map<String, Object?>>(Map<String, Object?>.from)
+        .toList();
+    for (final Map<String, Object?> evalEntry in responses) {
+      final Object? query = evalEntry['query'];
+      if (query is! String) {
+        throw ArgumentError('Each evaluation entry must contain a string query.');
+      }
+      final List<Map<String, Object?>> actualToolUses = <Map<String, Object?>>[];
+      String? response;
+
+      final Queue<List<Event>>? matches = invocationsByQuery[query];
+      if (matches != null && matches.isNotEmpty) {
+        for (final Event event in matches.removeFirst()) {
+          final Content? content = event.content;
+          if (content == null || content.parts.isEmpty) {
+            continue;
+          }
+          final Part firstPart = content.parts.first;
+          if (firstPart.functionCall != null) {
+            final FunctionCall call = firstPart.functionCall!;
+            actualToolUses.add(<String, Object?>{
+              'tool_name': call.name,
+              'tool_input': call.args,
+            });
+          } else if (event.author.toLowerCase() != userAuthor) {
+            response = firstPart.text;
+          }
+        }
+      }
+
+      evalEntry['actual_tool_use'] = actualToolUses;
+      evalEntry['response'] = response;
+    }
+    return responses;
+  }
+
+  static bool _hasOnlyFunctionResponses(Content content) {
+    return content.parts.isNotEmpty &&
+        content.parts.every((Part part) => part.functionResponse != null);
   }
 
   static Map<String, List<Event>> _collectEventsByInvocationId(

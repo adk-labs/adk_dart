@@ -14,6 +14,7 @@ import 'package:adk_dart/src/evaluation/eval_metrics.dart';
 import 'package:adk_dart/src/evaluation/eval_result.dart';
 import 'package:adk_dart/src/agents/llm_agent.dart';
 import 'package:adk_dart/src/types/content.dart';
+import 'package:adk_dart/src/utils/content_utils.dart';
 
 export 'package:adk_dart/src/evaluation/eval_case_result_multi_run_aggregator.dart'
     show
@@ -114,13 +115,7 @@ List<String> parseAndGetEvalsToRun({
 
 /// Converts [content] into a readable multi-line text form.
 String convertContentToText(Content? content) {
-  if (content == null) {
-    return '';
-  }
-  return content.parts
-      .where((Part part) => part.text != null && part.text!.trim().isNotEmpty)
-      .map((Part part) => part.text!.trim())
-      .join('\n');
+  return extractTextFromContent(content, separator: '\n') ?? '';
 }
 
 /// Converts tool [calls] into one line per function invocation.

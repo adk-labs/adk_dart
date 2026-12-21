@@ -6,6 +6,7 @@ import '../models/llm_request.dart';
 import '../models/llm_response.dart';
 import '../models/registry.dart';
 import '../types/content.dart';
+import '_judge_model_utils.dart';
 import '_retry_options_utils.dart';
 import 'conversation_scenarios.dart';
 import 'eval_case.dart';
@@ -85,7 +86,7 @@ abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
       _judgeModelOptions.judgeModelConfig,
     );
     final LlmRequest llmRequest = LlmRequest(
-      model: _judgeModelOptions.judgeModel,
+      model: getJudgeModelName(_judgeModelOptions.judgeModel),
       contents: <Content>[Content.userText(prompt)],
       config: config,
     );
@@ -105,7 +106,11 @@ abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
   }
 
   BaseLlm _setupAutoRater() {
-    return LLMRegistry.newLlm(_judgeModelOptions.judgeModel);
+    final Object judgeModel = _judgeModelOptions.judgeModel;
+    if (judgeModel is BaseLlm) {
+      return judgeModel;
+    }
+    return LLMRegistry.newLlm(judgeModel as String);
   }
 
   /// Formats the prompt sent to the auto-rater model.

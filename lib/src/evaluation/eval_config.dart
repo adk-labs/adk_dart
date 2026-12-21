@@ -832,6 +832,19 @@ List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
       return;
     }
 
+    if (criterionValue is BaseCriterion) {
+      results.add(
+        EvalMetricSpec(
+          metricName: metricName,
+          threshold: criterionValue.threshold,
+          criterion: criterionValue,
+          customFunctionPath: customFunctionPath,
+          configCustomFunctionPath: customFunctionPath,
+        ),
+      );
+      return;
+    }
+
     if (criterionValue is Map) {
       final BaseCriterion criterion = BaseCriterion.fromJson(criterionValue);
       results.add(

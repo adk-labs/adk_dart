@@ -1,6 +1,7 @@
 /// Metric specifications and canonical metric identifiers.
 library;
 
+import '../models/base_llm.dart';
 import '../tools/tool_args_matcher/tool_args_matcher.dart';
 import 'common.dart';
 import 'eval_case.dart';
@@ -150,12 +151,22 @@ enum PrebuiltMetrics {
 /// Options for judge-model-based metric evaluation.
 class JudgeModelOptions {
   /// Creates judge model options.
+  ///
+  /// [judgeModel] may be either a model name [String] or a pre-configured
+  /// [BaseLlm] instance.
   JudgeModelOptions({
     this.judgeModel = 'gemini-2.5-flash',
     this.judgeModelConfig,
     this.numSamples = 5,
     this.parallelismLimit = 1,
   }) {
+    if (judgeModel is! String && judgeModel is! BaseLlm) {
+      throw ArgumentError.value(
+        judgeModel,
+        'judgeModel',
+        'Expected a String model name or a BaseLlm instance.',
+      );
+    }
     if (numSamples < 1) {
       throw ArgumentError.value(
         numSamples,
@@ -172,8 +183,8 @@ class JudgeModelOptions {
     }
   }
 
-  /// Judge model identifier.
-  final String judgeModel;
+  /// Judge model identifier ([String]) or pre-configured [BaseLlm] instance.
+  final Object judgeModel;
 
   /// Optional model configuration payload.
   final Object? judgeModelConfig;
@@ -184,12 +195,19 @@ class JudgeModelOptions {
   /// Maximum number of parallel LLM evaluation calls to execute.
   final int parallelismLimit;
 
-  /// Creates options from JSON.
+  /// Creates options from JSON or a live map holding a [BaseLlm] instance.
   factory JudgeModelOptions.fromJson(Map<String, Object?> json) {
+    final Object rawModel =
+        json['judgeModel'] ?? json['judge_model'] ?? 'gemini-2.5-flash';
+    if (rawModel is! String && rawModel is! BaseLlm) {
+      throw ArgumentError.value(
+        rawModel,
+        'judgeModel',
+        'Expected a String model name or a BaseLlm instance.',
+      );
+    }
     return JudgeModelOptions(
-      judgeModel:
-          (json['judgeModel'] ?? json['judge_model'] ?? 'gemini-2.5-flash')
-              as String,
+      judgeModel: rawModel,
       judgeModelConfig: json['judgeModelConfig'] ?? json['judge_model_config'],
       numSamples: (json['numSamples'] ?? json['num_samples'] ?? 5) as int,
       parallelismLimit:
@@ -197,15 +215,48 @@ class JudgeModelOptions {
     );
   }
 
-  /// Converts these options to JSON.
+  /// Converts these options to JSON, serializing [BaseLlm] to its model name.
   Map<String, Object?> toJson() {
+    final Object serializedModel = judgeModel is BaseLlm
+        ? (judgeModel as BaseLlm).model
+        : judgeModel;
     return <String, Object?>{
-      'judge_model': judgeModel,
+      'judge_model': serializedModel,
       if (judgeModelConfig != null) 'judge_model_config': judgeModelConfig,
       'num_samples': numSamples,
       'parallelism_limit': parallelismLimit,
     };
   }
+}
+
+const List<String> _judgeModelOptionsKeys = <String>[
+  'judge_model_options',
+  'judgeModelOptions',
+];
+const List<String> _judgeModelKeys = <String>['judge_model', 'judgeModel'];
+
+bool _rawOptionsContainsBaseLlm(Object? value) {
+  if (value is! Map) {
+    return false;
+  }
+  for (final String key in _judgeModelKeys) {
+    if (value[key] is BaseLlm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Map<Object?, Object?> _redactRawOptionsMap(Map<Object?, Object?> value) {
+  final Map<Object?, Object?> out = <Object?, Object?>{};
+  value.forEach((Object? k, Object? v) {
+    if (_judgeModelKeys.contains(k) && v is BaseLlm) {
+      out[k] = v.model;
+    } else {
+      out[k] = v;
+    }
+  });
+  return out;
 }
 
 /// Base criterion definition for evaluation thresholds and metadata.
@@ -216,7 +267,20 @@ class BaseCriterion {
     Map<String, Object?>? extra,
     this.hasExplicitThreshold = true,
     this.includeIntermediateResponsesInFinal = false,
-  }) : extra = extra ?? <String, Object?>{};
+  }) : extra = extra ?? <String, Object?>{} {
+    // Upgrade raw judge_model_options maps carrying a live BaseLlm into
+    // JudgeModelOptions so serialization redacts client/auth state.
+    for (final String key in _judgeModelOptionsKeys) {
+      final Object? raw = this.extra[key];
+      if (raw is Map && _rawOptionsContainsBaseLlm(raw)) {
+        this.extra[key] = JudgeModelOptions.fromJson(
+          raw.map<String, Object?>(
+            (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+          ),
+        );
+      }
+    }
+  }
 
   /// Minimum passing score.
   final double threshold;
@@ -259,13 +323,36 @@ class BaseCriterion {
 
   /// Converts this criterion to JSON.
   Map<String, Object?> toJson() {
-    return <String, Object?>{
+    final Map<String, Object?> out = <String, Object?>{
       if (hasExplicitThreshold) 'threshold': threshold,
       if (includeIntermediateResponsesInFinal)
         'include_intermediate_responses_in_final': true,
-      ...extra,
     };
+    extra.forEach((String k, Object? v) {
+      if (_judgeModelOptionsKeys.contains(k)) {
+        if (v is JudgeModelOptions) {
+          out[k] = v.toJson();
+          return;
+        }
+        if (v is Map && _rawOptionsContainsBaseLlm(v)) {
+          out[k] = _redactRawOptionsMap(v);
+          return;
+        }
+      }
+      out[k] = v;
+    });
+    return out;
   }
+}
+
+JudgeModelOptions _parseJudgeModelOptionsField(Object? raw) {
+  if (raw == null) {
+    return JudgeModelOptions();
+  }
+  if (raw is JudgeModelOptions) {
+    return raw;
+  }
+  return JudgeModelOptions.fromJson(asEvalJson(raw));
 }
 
 /// Criterion scored by an LLM judge model.
@@ -286,14 +373,9 @@ class LlmAsAJudgeCriterion extends BaseCriterion {
     final Map<String, Object?> map = asEvalJson(value);
     return LlmAsAJudgeCriterion(
       threshold: base.threshold,
-      judgeModelOptions:
-          map['judgeModelOptions'] == null && map['judge_model_options'] == null
-          ? JudgeModelOptions()
-          : JudgeModelOptions.fromJson(
-              asEvalJson(
-                map['judgeModelOptions'] ?? map['judge_model_options'],
-              ),
-            ),
+      judgeModelOptions: _parseJudgeModelOptionsField(
+        map['judgeModelOptions'] ?? map['judge_model_options'],
+      ),
       extra: base.extra,
     );
   }
@@ -331,14 +413,9 @@ class RubricsBasedCriterion extends BaseCriterion {
     final Map<String, Object?> map = asEvalJson(value);
     return RubricsBasedCriterion(
       threshold: base.threshold,
-      judgeModelOptions:
-          map['judgeModelOptions'] == null && map['judge_model_options'] == null
-          ? JudgeModelOptions()
-          : JudgeModelOptions.fromJson(
-              asEvalJson(
-                map['judgeModelOptions'] ?? map['judge_model_options'],
-              ),
-            ),
+      judgeModelOptions: _parseJudgeModelOptionsField(
+        map['judgeModelOptions'] ?? map['judge_model_options'],
+      ),
       rubrics: asObjectList(map['rubrics']).map((Object? item) {
         return Rubric.fromJson(asEvalJson(item));
       }).toList(),
@@ -379,14 +456,9 @@ class HallucinationsCriterion extends BaseCriterion {
     final Map<String, Object?> map = asEvalJson(value);
     return HallucinationsCriterion(
       threshold: base.threshold,
-      judgeModelOptions:
-          map['judgeModelOptions'] == null && map['judge_model_options'] == null
-          ? JudgeModelOptions()
-          : JudgeModelOptions.fromJson(
-              asEvalJson(
-                map['judgeModelOptions'] ?? map['judge_model_options'],
-              ),
-            ),
+      judgeModelOptions: _parseJudgeModelOptionsField(
+        map['judgeModelOptions'] ?? map['judge_model_options'],
+      ),
       evaluateIntermediateNlResponses:
           (map['evaluateIntermediateNlResponses'] ??
                   map['evaluate_intermediate_nl_responses'] ??

@@ -6,6 +6,7 @@ import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
 import '../../models/registry.dart';
 import '../../types/content.dart';
+import '../_judge_model_utils.dart';
 import '../_retry_options_utils.dart';
 import '../conversation_scenarios.dart';
 import '../eval_case.dart';
@@ -30,14 +31,20 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
         '`$LlmBackedUserSimulatorCriterion`.',
       );
     }
-    _criterion = _evalMetric.criterion is LlmBackedUserSimulatorCriterion
-        ? _evalMetric.criterion! as LlmBackedUserSimulatorCriterion
-        : LlmBackedUserSimulatorCriterion.fromJson(
-            _evalMetric.criterion!.toJson(),
-          );
+    _criterion = coerceCriterion<LlmBackedUserSimulatorCriterion>(
+      _evalMetric.criterion!,
+      (Map<String, Object?> data, {JudgeModelOptions? judgeModelOptions}) =>
+          LlmBackedUserSimulatorCriterion.fromJson(<String, Object?>{
+            ...data,
+            'judge_model_options': ?judgeModelOptions,
+          }),
+    );
     _llmOptions = _criterion.judgeModelOptions;
     _stopSignal = _criterion.stopSignal;
-    _llm = _llmFactory(_llmOptions.judgeModel);
+    final Object judgeModel = _llmOptions.judgeModel;
+    _llm = judgeModel is BaseLlm
+        ? judgeModel
+        : _llmFactory(judgeModel as String);
   }
 
   final EvalMetricSpec _evalMetric;
@@ -139,7 +146,7 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
       _llmOptions.judgeModelConfig,
     );
     final LlmRequest llmRequest = LlmRequest(
-      model: _llmOptions.judgeModel,
+      model: getJudgeModelName(_llmOptions.judgeModel),
       contents: <Content>[Content.userText(autoRaterPrompt)],
       config: modelConfig,
     );
