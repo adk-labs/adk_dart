@@ -631,7 +631,7 @@ void main() {
       addTearDown(() => tempDir.delete(recursive: true));
 
       final SqliteSessionService service = SqliteSessionService(
-        'sqlite://${tempDir.path}/sessions.db',
+        '${tempDir.path}/sessions.db',
       );
       addTearDown(service.close);
 

@@ -20,6 +20,7 @@ pubspec_overrides.yaml
 /test/
 /test_app/
 /tool/
+/var/
 
 # Repository / CI / AI assistant metadata (keep AGENTS.md, CLAUDE.md, GEMINI.md for pub.dev AI discovery)
 /.agents/
