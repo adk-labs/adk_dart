@@ -1,10 +1,116 @@
 # ADK Python Daily Change Report
 
-- Date (UTC): 2026-12-20
+- Date (UTC): 2026-12-21
 - Source: `google/adk-python`
-- Latest SHA: `0a39bd4e642f0cb7ba9eca7706fb624653e002a5`
+- Latest SHA: `ab5c9ec5fd23e4a5abde3342d62b140a2d3cdf04`
 - Previous SHA: `0a39bd4e642f0cb7ba9eca7706fb624653e002a5`
 
-## Result
+## Summary
 
-No upstream changes since the last check.
+- New commits: 20
+
+## Commits
+
+- [ab5c9ec5](https://github.com/google/adk-python/commit/ab5c9ec5fd23e4a5abde3342d62b140a2d3cdf04) fix(flows): skip rewound user messages when picking the current turn (Sumedh Aerram, 2026-12-21)
+- [34533f60](https://github.com/google/adk-python/commit/34533f60c5b81bf1c85015544407762224c703b3) fix: leave model thoughts out of the eval result tables (Jayantilal Prajapat, 2026-12-21)
+- [03ea734a](https://github.com/google/adk-python/commit/03ea734a406cdd34b7ca076c435ef13c24cb0ea7) fix(eval): keep repeated queries separate during session replay (JasonH, 2026-12-21)
+- [62f149ef](https://github.com/google/adk-python/commit/62f149ef254bc6ca8de34a7fb063a5f1416f891a) feat(evaluation): accept BaseLlm instances in JudgeModelOptions.judge_model (Anchit Jatana, 2026-12-21)
+- [4219cf34](https://github.com/google/adk-python/commit/4219cf346c9e643bd0da2eb0870bf1dca87c6bae) fix: pass eval cases that meet the pass@k threshold exactly (WeiLiuu, 2026-12-21)
+- [5fb8895f](https://github.com/google/adk-python/commit/5fb8895f15fab2761c36cb3b9625683ab8bd036a) fix: give each AgentEvaluator run a fresh session when a case pins one (Chaitanya Deshpande, 2026-12-21)
+- [fe4260f3](https://github.com/google/adk-python/commit/fe4260f32713c4baed87ce274c2acd605b36c923) fix(eval): tokenize CJK Extension B ideographs individually (d1vyom, 2026-12-21)
+- [3e0b7418](https://github.com/google/adk-python/commit/3e0b74184f9de159b3af6ae5d4826f0f063c5d1e) fix: merge streamed text deltas per step in interactions final response (Lalit Kumar, 2026-12-21)
+- [369dfd3b](https://github.com/google/adk-python/commit/369dfd3be7a0bcbf4f1065329cf3244bcceebc5d) fix: look past appended contents for a tool's own function response (George Weale, 2026-12-21)
+- [1f5b3706](https://github.com/google/adk-python/commit/1f5b370605a8715267e4081bef278608bf3a7a55) fix: forward http_options headers, timeout and extra_body to Claude (Gaurav Poddar, 2026-12-21)
+- [e4b2ad8a](https://github.com/google/adk-python/commit/e4b2ad8a4d7298772a4ae1c9f118094233802a86) fix: ignore variation selectors in the ROUGE tokenizer (dhaiirryyaa, 2026-12-21)
+- [31bbccc8](https://github.com/google/adk-python/commit/31bbccc819d58ffb43cdbd1cda1a3acb0cc60889) fix: keep the user's message when a session has a tool confirmation (hastimal, 2026-12-21)
+- [59c2e485](https://github.com/google/adk-python/commit/59c2e4856bc0ece2dbd009ac2f62811d09582e3d) fix(evaluation): list only eval results in the GCS results manager (Sumedh Aerram, 2026-12-21)
+- [a51ab7d4](https://github.com/google/adk-python/commit/a51ab7d43417ada33ef58aebe3502932aa459c03) feat(plugins): add ToolOutputClippingPlugin to cap oversized tool outputs (Google Team Member, 2026-12-21)
+- [46f96de2](https://github.com/google/adk-python/commit/46f96de2737682a132b0e0ef29c855901eb69b80) fix: enforce transfer allowlist when resuming an LlmAgent transfer (George Weale, 2026-12-21)
+- [eda8f073](https://github.com/google/adk-python/commit/eda8f0733775818c4f92706fe90e7045ada8d490) fix(workflow): stop Node worker retries from rerunning completed items (Thomas Zettl, 2026-12-21)
+- [1066dab7](https://github.com/google/adk-python/commit/1066dab77f5ab124bd1f7b4bad0c9da894b228ec) docs(eval): describe the duration breakdown and update stale efficiency limitations (Ankit Kumar, 2026-12-21)
+- [cabb1369](https://github.com/google/adk-python/commit/cabb13699c4c83bdced476b2dcc622174eab9f9b) refactor: cache resolved agent models per LlmRequest step (Xuan Yang, 2026-12-20)
+- [14d5a38f](https://github.com/google/adk-python/commit/14d5a38f1c0ae8aaa60cd43f568ec2af254c610b) refactor: route every model read in the flows through one helper (Xuan Yang, 2026-12-20)
+- [03ffd069](https://github.com/google/adk-python/commit/03ffd0692b894ff9549712375136f9f482a0721c) fix(memory): keep rewound turns out when an older snapshot is added (suhasagg, 2026-12-20)
+
+## Changed Files
+
+- `M	.agents/skills/adk-architecture/references/architecture-node-runner.md`
+- `M	docs/guides/README.md`
+- `M	docs/guides/evaluation/efficiency_evaluators/index.md`
+- `M	docs/guides/evaluation/eval_config/index.md`
+- `M	docs/guides/models/llm_registry/index.md`
+- `A	docs/guides/plugins/tool_output_clipping_plugin/index.md`
+- `M	docs/guides/workflow/parallel_worker/index.md`
+- `M	src/google/adk/agents/llm_agent.py`
+- `M	src/google/adk/cli/cli_eval.py`
+- `A	src/google/adk/evaluation/_judge_model_utils.py`
+- `M	src/google/adk/evaluation/_multi_run_aggregation_methods.py`
+- `M	src/google/adk/evaluation/agent_evaluator.py`
+- `M	src/google/adk/evaluation/eval_metrics.py`
+- `M	src/google/adk/evaluation/evaluation_generator.py`
+- `M	src/google/adk/evaluation/final_response_match_v1.py`
+- `M	src/google/adk/evaluation/gcs_eval_set_results_manager.py`
+- `M	src/google/adk/evaluation/gcs_eval_sets_manager.py`
+- `M	src/google/adk/evaluation/hallucinations_v1.py`
+- `M	src/google/adk/evaluation/llm_as_judge.py`
+- `M	src/google/adk/evaluation/local_eval_service.py`
+- `M	src/google/adk/evaluation/simulation/per_turn_user_simulator_quality_v1.py`
+- `M	src/google/adk/flows/llm_flows/base_llm_flow.py`
+- `M	src/google/adk/flows/llm_flows/basic.py`
+- `M	src/google/adk/flows/llm_flows/context/_contents.py`
+- `M	src/google/adk/flows/llm_flows/context/_interactions.py`
+- `M	src/google/adk/flows/llm_flows/core/_model_call.py`
+- `M	src/google/adk/flows/llm_flows/core/_utils.py`
+- `M	src/google/adk/flows/llm_flows/extensions/_agent_transfer.py`
+- `M	src/google/adk/flows/llm_flows/prompt/_dynamic_instructions.py`
+- `M	src/google/adk/flows/llm_flows/prompt/_schema.py`
+- `M	src/google/adk/flows/llm_flows/tools/_agent_tools.py`
+- `M	src/google/adk/live/_live_llm_flow.py`
+- `M	src/google/adk/memory/in_memory_memory_service.py`
+- `M	src/google/adk/models/_fallback_model.py`
+- `A	src/google/adk/models/_transient_user_content.py`
+- `M	src/google/adk/models/anthropic_llm.py`
+- `M	src/google/adk/models/interactions_utils.py`
+- `M	src/google/adk/models/llm_request.py`
+- `M	src/google/adk/plugins/__init__.py`
+- `A	src/google/adk/plugins/_tool_output_clipping_plugin.py`
+- `A	src/google/adk/tools/_function_response_utils.py`
+- `M	src/google/adk/tools/load_artifacts_tool.py`
+- `M	src/google/adk/tools/load_mcp_resource_tool.py`
+- `M	src/google/adk/tools/skill_toolset.py`
+- `M	src/google/adk/workflow/_base_node.py`
+- `M	src/google/adk/workflow/_node_runner.py`
+- `M	src/google/adk/workflow/utils/_retry_utils.py`
+- `M	tests/unittests/agents/test_resumable_llm_agent.py`
+- `M	tests/unittests/cli/utils/test_cli_eval_pretty_print.py`
+- `M	tests/unittests/evaluation/simulation/test_per_turn_user_simulation_quality_v1.py`
+- `M	tests/unittests/evaluation/test_agent_evaluator.py`
+- `M	tests/unittests/evaluation/test_eval_case_result_multi_run_aggregator.py`
+- `M	tests/unittests/evaluation/test_eval_config.py`
+- `M	tests/unittests/evaluation/test_evaluation_generator.py`
+- `M	tests/unittests/evaluation/test_final_response_match_v1.py`
+- `M	tests/unittests/evaluation/test_gcs_eval_set_results_manager.py`
+- `M	tests/unittests/evaluation/test_gcs_eval_sets_manager.py`
+- `M	tests/unittests/evaluation/test_hallucinations_v1.py`
+- `A	tests/unittests/evaluation/test_judge_model_utils.py`
+- `M	tests/unittests/evaluation/test_llm_as_judge.py`
+- `M	tests/unittests/evaluation/test_local_eval_service.py`
+- `M	tests/unittests/evaluation/test_local_eval_set_results_manager.py`
+- `M	tests/unittests/evaluation/test_rubric_based_final_response_quality_v1.py`
+- `M	tests/unittests/flows/llm_flows/context/test_contents.py`
+- `M	tests/unittests/flows/llm_flows/context/test_interactions.py`
+- `M	tests/unittests/flows/llm_flows/core/test_model_call.py`
+- `M	tests/unittests/flows/llm_flows/test_base_llm_flow.py`
+- `M	tests/unittests/flows/llm_flows/test_basic_processor.py`
+- `M	tests/unittests/integrations/model_armor/test_model_armor_plugin.py`
+- `M	tests/unittests/memory/test_in_memory_memory_service.py`
+- `M	tests/unittests/models/test_anthropic_llm.py`
+- `M	tests/unittests/models/test_fallback_model.py`
+- `M	tests/unittests/models/test_interactions_utils.py`
+- `M	tests/unittests/models/test_llm_request.py`
+- `A	tests/unittests/plugins/test_tool_output_clipping_plugin.py`
+- `A	tests/unittests/tools/test_function_response_utils.py`
+- `M	tests/unittests/tools/test_load_artifacts_tool.py`
+- `M	tests/unittests/tools/test_load_mcp_resource_tool.py`
+- `M	tests/unittests/tools/test_skill_toolset.py`
+- `M	tests/unittests/workflow/test_node_runner_failure.py`

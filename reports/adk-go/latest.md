@@ -1,27 +1,203 @@
 # ADK Go Daily Change Report
 
-- Date (UTC): 2026-12-20
+- Date (UTC): 2026-12-21
 - Source: `google/adk-go`
-- Latest SHA: `e8f8103f314038ed88bb87865bf8625af1d6db3a`
-- Previous SHA: `9b486880e597b7146af0b04ff0a8015e21ab6871`
+- Latest SHA: `c5f7594dd9b67b33eb5a075f8627490440745bfb`
+- Previous SHA: `e8f8103f314038ed88bb87865bf8625af1d6db3a`
 
 ## Summary
 
-- New commits: 2
+- New commits: 37
 
 ## Commits
 
-- [e8f8103](https://github.com/google/adk-go/commit/e8f8103f314038ed88bb87865bf8625af1d6db3a) feat(exp): add multi-question routing to classifier.Node (#3021) (Rafal Glowinski, 2026-12-20)
-- [fe3cad2](https://github.com/google/adk-go/commit/fe3cad279e1495ff905bf59120f6c0c2fcf037e1) feat(exp): add RefusalAnswer to classifier (#3020) (Rafal Glowinski, 2026-12-20)
+- [c5f7594](https://github.com/google/adk-go/commit/c5f7594dd9b67b33eb5a075f8627490440745bfb) fix(llminternal): track live streaming tools by pointer identity and cancel outside lock (#3063) (Artsiom Shut, 2026-12-21)
+- [25a37df](https://github.com/google/adk-go/commit/25a37dfdcd7f48c3edc698f4092d19861641989f) refactor(llminternal): decompose Flow.RunLive into liveRun and liveConnLoop (#3062) (Artsiom Shut, 2026-12-21)
+- [14d7611](https://github.com/google/adk-go/commit/14d76115cf9e76e7cf14b2db8ee7a222cf9551e8) refactor(llminternal): extract handleLiveModelEvent and drop cleanup from flushLiveAudio (#3061) (Artsiom Shut, 2026-12-21)
+- [9480265](https://github.com/google/adk-go/commit/94802657a7266bbc7a4c32bf69669b9f2b8d2737) refactor(llminternal): extract buildLiveConnectConfig and resumptionConfig from Flow.RunLive (#3060) (Artsiom Shut, 2026-12-21)
+- [2a936ac](https://github.com/google/adk-go/commit/2a936ac5b5a6bc4344442d5f585fae2748c33ab5) refactor(llminternal): extract liveReconnector and decouple live_reconnect from liveSessionImpl (#3059) (Artsiom Shut, 2026-12-21)
+- [e506b68](https://github.com/google/adk-go/commit/e506b68956c1d08091a52ffdc3340137f283ae23) refactor(llminternal): extract toolStreams out of liveSessionImpl and base_flow.go (#3058) (Artsiom Shut, 2026-12-21)
+- [a9f010b](https://github.com/google/adk-go/commit/a9f010be09717d7f4ab44b2bd5bbd9fdf1ecdcc3) refactor(llminternal): move streaming-tool helpers into tool_streams.go (#3057) (Artsiom Shut, 2026-12-21)
+- [000a27b](https://github.com/google/adk-go/commit/000a27b9e2fc6ea1133ccca463c13cdb9fcecb9f) refactor(llminternal): move AudioCacheManager out of liveSessionImpl into Flow.RunLive (#3056) (Artsiom Shut, 2026-12-21)
+- [86631c3](https://github.com/google/adk-go/commit/86631c3736e954bb2a7f3d1959f3787b38584c38) fix(exampletool): write function responses in examples as JSON (#3071) (Tejaswi Naidu, 2026-12-21)
+- [7f6d912](https://github.com/google/adk-go/commit/7f6d9123115cdc786d63fc2a24462e4302b5bf36) fix(openaimodel): prevent same-name Responses calls from borrowing arguments (#2764) (ktsoator, 2026-12-21)
+- [dc176b2](https://github.com/google/adk-go/commit/dc176b23438673843217e15328076c75e9faab05) feat(exp/calltelemetry): trace agents' own calls (#3048) (wolo, 2026-12-21)
+- [bb3b094](https://github.com/google/adk-go/commit/bb3b094f184ffca847f4f826c9a24f147c45d43c) fix(remoteagent): keep a remote task that is waiting for authorization (#2374) (Howie Deng, 2026-12-21)
+- [b9506a9](https://github.com/google/adk-go/commit/b9506a92b4385fd66df7269ee00ced37f47c65da) feat(model,session)!: carry live session ID on live responses and events (#2848) (Sasha, 2026-12-21)
+- [2feab5d](https://github.com/google/adk-go/commit/2feab5d2fdc015e0661284ac195a74d2fd960e11) fix(loggingplugin): count tool-use and thought tokens in the console usage line (#3043) (Aditya Kumar, 2026-12-21)
+- [e516084](https://github.com/google/adk-go/commit/e516084119e5e8a4ded27588e5480b825755f528) fix(session/vertexai): preserve EventActions fields via raw_event (#2877) (Karthik Thota, 2026-12-21)
+- [b4169f7](https://github.com/google/adk-go/commit/b4169f74389c0555fcbe7d28145f46aaed438c8c) docs(examples): explain Responses console streaming defaults (#3030) (Zain Qureshi, 2026-12-21)
+- [0a63d27](https://github.com/google/adk-go/commit/0a63d27204a2861b169636847d9a22ed0201cc09) fix(adka2a): carry a file URI's video metadata over A2A (#3051) (Sandeep Vijayarao, 2026-12-21)
+- [e21bf03](https://github.com/google/adk-go/commit/e21bf03320cf80c61c6b7b68d5a7d858a3a0ef94) fix(agentanalytics): mark truncated evaluation traces as not ready (#3042) (Jabrail, 2026-12-21)
+- [d325887](https://github.com/google/adk-go/commit/d325887a016e0cc2270cc2b4700b21da1170a281) docs(agentanalytics): add v1 compatibility and data contract (#2755) (Haiyuan Cao, 2026-12-21)
+- [37bc23c](https://github.com/google/adk-go/commit/37bc23ccb206883a442a6050dea2044d1123b206) test(agentanalytics): pin EventsSchema columns and exported struct guards (#2779) (Haiyuan Cao, 2026-12-21)
+- [23da3e7](https://github.com/google/adk-go/commit/23da3e775f51a31243d7b8c3f4968e5965f8443a) fix(vertexairag): keep distinct memory events with the same timestamp (#3069) (ktsoator, 2026-12-21)
+- [d08c5e5](https://github.com/google/adk-go/commit/d08c5e585bc2aab08c41fd662ff6c2a93ea9a641) fix(backport): retire declined v1 queue entries (#2710) (wangshun, 2026-12-21)
+- [c5f2f7a](https://github.com/google/adk-go/commit/c5f2f7a464e1125bfab796d89b5595d36f7dbaac) fix(model/gemini): count non-text parts when estimating context cache prefix tokens (#2502) (mizu, 2026-12-21)
+- [a39e57a](https://github.com/google/adk-go/commit/a39e57a73462fe7e272dde9c8014f4727ec49809) feat(agentregistry): opt-in MCP tool name prefix (#3014) (Olivier Charrez, 2026-12-21)
+- [c59304a](https://github.com/google/adk-go/commit/c59304a2eee8a72296d304c45027853eb6006a4b) feat(telemetry): add experimental skill load metrics (#3008) (argaj, 2026-12-21)
+- [166ecb0](https://github.com/google/adk-go/commit/166ecb031b81cb485dfb990fdd92be0ff40ebefe) feat(telemetry): add skill span telemetry and semantic error types (#3006) (argaj, 2026-12-21)
+- [63a34bb](https://github.com/google/adk-go/commit/63a34bb93fb30b66c7c4c2712e6722373e0321ce) fix(workflow): recover a panic in a node wrapped by ParallelWorker (#2917) (Trainingcqy, 2026-12-21)
+- [54dc7cf](https://github.com/google/adk-go/commit/54dc7cf643585dc0bacf1b54d126552221ce13cc) fix(agentengine): return 400 Bad Request for unrecognized class_method and invalid input JSON (#3039) (Karthik Thota, 2026-12-21)
+- [ba9f661](https://github.com/google/adk-go/commit/ba9f661407a52a91c831e1668346c74bd3cbee6e) fix(apigee): guard nil request and avoid mutating req.Model in GenerateContent (#3038) (Karthik Thota, 2026-12-21)
+- [55ef6fa](https://github.com/google/adk-go/commit/55ef6fafa441d6929146a85d31ad5f1d48d88e5c) fix(memory/sqlitememory): keep marks in script runs (#2931) (Gangavarapu Vivek, 2026-12-21)
+- [677db8c](https://github.com/google/adk-go/commit/677db8c2d8b9dcb6b8e0a0dfaba73fb1a79d8c35) fix(session): assign current time on AppendEvent when timestamp is zero (#3037) (Karthik Thota, 2026-12-21)
+- [6edc5aa](https://github.com/google/adk-go/commit/6edc5aa22271141b359fdf0181c1e3acd7b8548d) test(agentanalytics): use fake time for GCS cooldown tests (#2776) (wangshun, 2026-12-21)
+- [42a8f64](https://github.com/google/adk-go/commit/42a8f642f50db28e33f0bdf5898bf0698182e44c) fix(workflow): correct FunctionNode input type errors and docs (#2746) (indurireddy-TF, 2026-12-21)
+- [6610fde](https://github.com/google/adk-go/commit/6610fdef7a8def5d7bfd8735c959c40862a16fd6) docs(telemetry): correct RootAgentName doc (#3052) (wolo, 2026-12-21)
+- [b63f707](https://github.com/google/adk-go/commit/b63f707ffe3caf895b2b38d43a746eaf70fc93be) test(exp): add adversarial tests for classifier and geminidecisions (#3025) (Rafal Glowinski, 2026-12-20)
+- [ffbca52](https://github.com/google/adk-go/commit/ffbca52a4ea8a816298dfce1f616da5c3f3aad1a) feat(exp): add Gemini Decisions classifier (#3022) (Rafal Glowinski, 2026-12-20)
+- [5aebf38](https://github.com/google/adk-go/commit/5aebf38e91ae62b065b4b88f2ceffa42b64ac24b) feat(telemetry): land experimental metrics stack on main (#3032) (wolo, 2026-12-20)
 
 ## Changed Files
 
+- `M	CONTRIBUTING.md`
+- `M	agent/remoteagent/v2/a2a_agent.go`
+- `M	agent/remoteagent/v2/a2a_agent_test.go`
+- `M	agentregistry/doc.go`
+- `M	agentregistry/factory.go`
+- `A	agentregistry/mcptoolset_prefix_test.go`
+- `A	changelog/changelog_latest.md`
+- `M	examples/openai/responses/README.md`
+- `A	exp/classifier/adversarial_test.go`
 - `M	exp/classifier/classifier.go`
-- `M	exp/classifier/classifier_test.go`
 - `M	exp/classifier/doc.go`
-- `M	exp/classifier/node.go`
-- `M	exp/classifier/node_test.go`
-- `M	internal/workflowroute/workflowroute.go`
-- `M	internal/workflowroute/workflowroute_test.go`
-- `M	workflow/validation.go`
-- `M	workflow/validation_test.go`
+- `A	exp/classifier/geminidecisions/adversarial_test.go`
+- `A	exp/classifier/geminidecisions/doc.go`
+- `A	exp/classifier/geminidecisions/errors.go`
+- `A	exp/classifier/geminidecisions/geminidecisions.go`
+- `A	exp/classifier/geminidecisions/geminidecisions_test.go`
+- `M	exp/doc.go`
+- `A	exp/traced/traced.go`
+- `A	exp/traced/traced_test.go`
+- `M	internal/backport_script_test.go`
+- `M	internal/compactioninternal/compactor.go`
+- `M	internal/compactioninternal/telemetry_test.go`
+- `M	internal/llminternal/base_flow.go`
+- `A	internal/llminternal/base_flow_live_ids_test.go`
+- `M	internal/llminternal/base_flow_live_test.go`
+- `M	internal/llminternal/base_flow_resumable_test.go`
+- `M	internal/llminternal/base_flow_telemetry_test.go`
+- `M	internal/llminternal/live_flow.go`
+- `M	internal/llminternal/live_reconnect.go`
+- `M	internal/llminternal/live_reconnect_test.go`
+- `M	internal/llminternal/live_session.go`
+- `M	internal/llminternal/streaming_tool_test.go`
+- `A	internal/llminternal/tool_streams.go`
+- `A	internal/llminternal/tool_streams_test.go`
+- `A	internal/telemetry/errortype/errortype.go`
+- `A	internal/telemetry/errortype/errortype_test.go`
+- `A	internal/telemetry/experimental/experimental.go`
+- `A	internal/telemetry/experimental/experimental_test.go`
+- `A	internal/telemetry/experimental_metrics_test.go`
+- `M	internal/telemetry/experimental_semconv.go`
+- `A	internal/telemetry/functionaltest/experimental_metrics_test.go`
+- `A	internal/telemetry/functionaltest/scenarios/testcasedata/compaction/compaction.go`
+- `M	internal/telemetry/functionaltest/scenarios/testcasedata/delegation/delegation.go`
+- `M	internal/telemetry/functionaltest/scenarios/testcasedata/dynamicworkflow/dynamicworkflow.go`
+- `A	internal/telemetry/functionaltest/scenarios/testcasedata/skillcall/skillcall.go`
+- `M	internal/telemetry/functionaltest/scenarios/testcasedata/testcasedata.go`
+- `M	internal/telemetry/functionaltest/scenarios/testcasedata/toolcall/toolcall.go`
+- `M	internal/telemetry/functionaltest/scenarios/testcaseimpl/common.go`
+- `A	internal/telemetry/functionaltest/scenarios/testcaseimpl/compaction.go`
+- `A	internal/telemetry/functionaltest/scenarios/testcaseimpl/skill.go`
+- `A	internal/telemetry/functionaltest/skill_telemetry_test.go`
+- `M	internal/telemetry/functionaltest/telemetry_schema_test.go`
+- `A	internal/telemetry/functionaltest/testdata/compaction/sliding-window-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/compaction/token-threshold-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/compaction/token-threshold-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/compaction/untriggered-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/compaction/workflow-sliding-window-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/delegation/experimental-no_content-otel_semconv_1_36.json`
+- `A	internal/telemetry/functionaltest/testdata/delegation/experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/dynamicworkflow/experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/experimental-no_content-otel_semconv_1_36.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/invalid-resource-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/invalid-resource-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/invalid-skill-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/invalid-skill-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/no_content-otel_semconv_1_36.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/resource-experimental-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/resource-no_content-otel_semconv_1_36.json`
+- `A	internal/telemetry/functionaltest/testdata/skill/resource-no_content-otel_semconv_1_44.json`
+- `A	internal/telemetry/functionaltest/testdata/toolcall/experimental-no_content-otel_semconv_1_36.json`
+- `A	internal/telemetry/functionaltest/testdata/toolcall/experimental-no_content-otel_semconv_1_44.json`
+- `M	internal/telemetry/instrumentation.go`
+- `M	internal/telemetry/logger.go`
+- `M	internal/telemetry/metrics/agent.go`
+- `M	internal/telemetry/metrics/agent_test.go`
+- `M	internal/telemetry/metrics/inference.go`
+- `M	internal/telemetry/metrics/metrics.go`
+- `M	internal/telemetry/metrics/metrics_test.go`
+- `M	internal/telemetry/node_tracing.go`
+- `A	internal/telemetry/skilltelemetry/skilltelemetry.go`
+- `A	internal/telemetry/skilltelemetry/skilltelemetry_test.go`
+- `M	internal/telemetry/telemetry.go`
+- `M	internal/telemetry/telemetry_test.go`
+- `A	internal/telemetry/telemetryenv/telemetryenv.go`
+- `M	internal/telemetry/telemetrytest/span_digest.go`
+- `M	internal/telemetry/tokenusage/tokenusage.go`
+- `M	internal/telemetry/tokenusage/tokenusage_test.go`
+- `A	internal/telemetry/toolscope/toolscope.go`
+- `A	internal/telemetry/toolscope/toolscope_test.go`
+- `A	internal/telemetry/workflowscope/workflowscope.go`
+- `A	internal/telemetry/workflowscope/workflowscope_test.go`
+- `M	memory/sqlitememory/search_test.go`
+- `M	memory/sqlitememory/text.go`
+- `M	memory/sqlitememory/text_test.go`
+- `M	memory/vertexairag/vertexairag.go`
+- `M	memory/vertexairag/vertexairag_test.go`
+- `M	model/apigee/apigee.go`
+- `M	model/apigee/apigee_test.go`
+- `M	model/gemini/context_cache.go`
+- `M	model/gemini/context_cache_test.go`
+- `M	model/llm.go`
+- `M	model/llm_test.go`
+- `M	model/openaimodel/internal/responses/model.go`
+- `M	model/openaimodel/internal/responses/model_test.go`
+- `M	model/openaimodel/internal/responses/stream.go`
+- `M	plugin/agentanalytics/api_surface_test.go`
+- `M	plugin/agentanalytics/bigquery_agent_analytics_plugin_test.go`
+- `M	plugin/agentanalytics/config.go`
+- `M	plugin/agentanalytics/doc.go`
+- `M	plugin/agentanalytics/gcs_offloader_test.go`
+- `M	plugin/agentanalytics/views.go`
+- `M	plugin/agentanalytics/views_test.go`
+- `M	plugin/loggingplugin/logging_plugin.go`
+- `M	plugin/loggingplugin/logging_plugin_test.go`
+- `M	scripts/backport.sh`
+- `M	server/adka2a/v2/parts.go`
+- `M	server/adka2a/v2/parts_test.go`
+- `M	server/adkrest/internal/models/event.go`
+- `M	server/adkrest/internal/models/event_test.go`
+- `M	server/agentengine/controllers/agent_engine.go`
+- `M	server/agentengine/controllers/agent_engine_test.go`
+- `M	server/agentengine/controllers/method/create_session.go`
+- `M	server/agentengine/controllers/method/delete_session.go`
+- `M	server/agentengine/controllers/method/get_session.go`
+- `M	server/agentengine/controllers/method/list_sessions.go`
+- `M	server/agentengine/controllers/method/stream_query.go`
+- `M	server/agentengine/controllers/method/streaming_agent_run_with_events.go`
+- `M	session/database/service.go`
+- `M	session/database/service_test.go`
+- `M	session/database/storage_session.go`
+- `M	session/event_json_test.go`
+- `M	session/inmemory.go`
+- `M	session/inmemory_test.go`
+- `M	session/vertexai/vertexai_client.go`
+- `A	session/vertexai/vertexai_client_test.go`
+- `M	session/vertexai/vertexai_test.go`
+- `M	telemetry/telemetry.go`
+- `M	tool/exampletool/tool.go`
+- `M	tool/exampletool/tool_test.go`
+- `A	tool/skilltoolset/internal/skilltool/errors.go`
+- `M	tool/skilltoolset/internal/skilltool/load_skill.go`
+- `M	tool/skilltoolset/internal/skilltool/load_skill_resource.go`
+- `M	workflow/function_node.go`
+- `M	workflow/function_node_test.go`
+- `M	workflow/parallel_worker.go`
+- `M	workflow/parallel_worker_test.go`
+- `M	workflow/tool_node.go`
+- `M	workflow/tool_node_test.go`
