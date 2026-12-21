@@ -31,6 +31,9 @@ class InMemoryMemoryService extends BaseMemoryService {
   _sessionEventsByUserKey = <(String, String), Map<String?, List<Event>>>{};
   final Map<(String, String), Set<String>> _deletedMemoryIdsByUserKey =
       <(String, String), Set<String>>{};
+  final Map<(String, String, String?), (Set<String>, Set<String>)>
+  _rewoundIdsBySessionKey =
+      <(String, String, String?), (Set<String>, Set<String>)>{};
 
   @override
   Future<void> addSessionToMemory(
@@ -48,6 +51,11 @@ class InMemoryMemoryService extends BaseMemoryService {
     final Set<String> sessionIds = <String>{
       for (final Event event in session.events) event.id,
     };
+    final (Set<String> rewoundIds, Set<String> rewoundInvocationIds) =
+        _rewoundIdsBySessionKey.putIfAbsent(
+          (session.appName, session.userId, session.id),
+          () => (<String>{}, <String>{}),
+        );
     final List<Event> existing = sessions[session.id] ?? const <Event>[];
     sessions[session.id] = _mergeEvents(
       <Event>[
@@ -56,6 +64,8 @@ class InMemoryMemoryService extends BaseMemoryService {
       ],
       session.events,
       deletedIds,
+      rewoundIds,
+      rewoundInvocationIds,
     );
   }
 
@@ -74,10 +84,17 @@ class InMemoryMemoryService extends BaseMemoryService {
         _deletedMemoryIdsByUserKey[key] ?? const <String>{};
     final Map<String?, List<Event>> sessions = _sessionEventsByUserKey[key] ??=
         <String?, List<Event>>{};
+    final (Set<String> rewoundIds, Set<String> rewoundInvocationIds) =
+        _rewoundIdsBySessionKey.putIfAbsent(
+          (appName, userId, normalizedSessionId),
+          () => (<String>{}, <String>{}),
+        );
     sessions[normalizedSessionId] = _mergeEvents(
       sessions[normalizedSessionId] ?? const <Event>[],
       events,
       deletedIds,
+      rewoundIds,
+      rewoundInvocationIds,
     );
   }
 
@@ -217,23 +234,46 @@ List<Event> _mergeEvents(
   List<Event> storedEvents,
   List<Event> events,
   Set<String> deletedIds,
+  Set<String> rewoundIds,
+  Set<String> rewoundInvocationIds,
 ) {
   // Stored events are already copies or anchors; identify them by reference.
   final Set<Event> storedRefs = Set<Event>.identity()..addAll(storedEvents);
+  final List<Event> allEvents = <Event>[...storedEvents, ...events];
+  final List<Event> activeEvents = getActiveEvents(allEvents);
+  final Set<String> activeIds = <String>{
+    for (final Event event in activeEvents) event.id,
+  };
+  final Set<String> activeInvocationIds = <String>{
+    for (final Event event in activeEvents) event.invocationId,
+  };
+  for (final Event event in allEvents) {
+    final String? target = event.actions.rewindBeforeInvocationId;
+    if (target != null && target.isNotEmpty) {
+      if (!activeInvocationIds.contains(target)) {
+        rewoundInvocationIds.add(target);
+      }
+    } else if (!activeIds.contains(event.id)) {
+      rewoundIds.add(event.id);
+      if (event.invocationId.isNotEmpty &&
+          !activeInvocationIds.contains(event.invocationId)) {
+        rewoundInvocationIds.add(event.invocationId);
+      }
+    }
+  }
   final List<Event> merged = <Event>[];
   final Set<String> payloadIds = <String>{};
   final Set<String> invocationIds = <String>{};
-  for (final Event event in getActiveEvents(<Event>[
-    ...storedEvents,
-    ...events,
-  ])) {
+  for (final Event event in activeEvents) {
     if (storedRefs.contains(event)) {
       merged.add(event);
       if (event.content != null) {
         payloadIds.add(event.id);
       }
       invocationIds.add(event.invocationId);
-    } else if (payloadIds.contains(event.id)) {
+    } else if (payloadIds.contains(event.id) ||
+        rewoundIds.contains(event.id) ||
+        rewoundInvocationIds.contains(event.invocationId)) {
       continue;
     } else if (event.content != null &&
         event.content!.parts.isNotEmpty &&
