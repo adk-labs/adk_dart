@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.21
+
+- Synced with `adk_dart: ^2026.12.21` and `adk_mcp: ^2026.12.21` (`adk-python` `0a39bd4e6..cabb13699` / `v2.17.1`; `adk-web` `33b24b4`).
+
 ## 2026.12.20
 
 - Synced with `adk_dart: ^2026.12.20` and `adk_mcp: ^2026.12.20` (`adkVersion` `'2.17.1'`).

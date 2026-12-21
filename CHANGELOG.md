@@ -1,3 +1,16 @@
+## 2026.12.21
+
+- **Upstream sync baseline (2026-12-21)**:
+  - Ported all 3 new upstream `adk-python` commits (`0a39bd4e6..cabb13699`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4` (no new upstream commits).
+  - Aligned `adk_mcp` dependency to `^2026.12.21` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.21`.
+- **Memory Rewind Hardening (`03ffd0692` / `ce843539`)**:
+  - Tracked rewound event IDs and invocation IDs per session in `InMemoryMemoryService` so older session snapshots added after a rewind cannot resurrect rewound events, unseen sibling events, or target-invocation anchors.
+- **Unified Flow Model Resolution & Per-Step Cache (`14d5a38f1`, `cabb13699` / `7a1c5485`)**:
+  - Added `StepModelCache` on `LlmRequest` (keyed by `live` mode and guarded by agent identity; reset on `sanitizedForModelCall()`) and `_model_resolution.dart` helpers (`suppliesModel`, `resolveModelAsync`, `hasConformanceReplayConfig`, zone-bound `currentBoundLlmRequest` / `runWithBoundLlmRequest`).
+  - Routed all LLM flow model reads (`basic.dart`, `output_schema_processor.dart`, `contents.dart`, `interactions_processor.dart`, `agent_transfer.dart`, `base_llm_flow.dart`, `runLive`, `finalizeDynamicInstructions`, `_processAgentTools`, and `_maybeAddGroundingMetadata`) through `resolveModelAsync(..., llmRequest: ...)` while preserving single-arg `_getLlm` override compatibility and conformance replay precedence.
+- **Packaging Cleanup (`5e5b044b`)**:
+  - Fixed `sqlite://` temp path in `unit4_state_session_memory_parity_test.dart` and added `/var/` to `.pubignore` so stray local temp directories are never created or uploaded.
+
 ## 2026.12.20
 
 - **Real MongoDB Driver Integration (`252a9bb4`)**:
