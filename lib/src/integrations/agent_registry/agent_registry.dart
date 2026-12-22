@@ -25,6 +25,15 @@ const String _agentRegistryBaseUrl =
 const String _gcpMcpServerDestinationIdKey = 'gcp.mcp.server.destination.id';
 const String _runtimeReferenceAttribute =
     'agentregistry.googleapis.com/system/RuntimeReference';
+// WIF (external_account), impersonated, and service-account credentials
+// require explicit scopes, otherwise token refresh fails with invalid_scope.
+const String _agentRegistryCloudPlatformScope =
+    'https://www.googleapis.com/auth/cloud-platform';
+
+/// Optional test override for default Google access token resolution used by
+/// [AgentRegistry].
+Future<String> Function({List<String> scopes})?
+agentRegistryDefaultGoogleAccessTokenResolverForTest;
 
 /// Details for a single connection interface on an Agent Registry [Endpoint].
 class Interface {
@@ -1405,6 +1414,11 @@ Future<AgentRegistryHttpResponse> _defaultAgentRegistryHttpPostProvider(
 }
 
 Future<Map<String, String>> _defaultAgentRegistryAuthHeadersProvider() async {
-  final String token = await resolveDefaultGoogleAccessToken();
+  final Future<String> Function({List<String> scopes}) resolver =
+      agentRegistryDefaultGoogleAccessTokenResolverForTest ??
+      resolveDefaultGoogleAccessToken;
+  final String token = await resolver(
+    scopes: const <String>[_agentRegistryCloudPlatformScope],
+  );
   return <String, String>{'Authorization': 'Bearer $token'};
 }

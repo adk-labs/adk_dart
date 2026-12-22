@@ -283,6 +283,9 @@ JudgeModelOptions _extractJudgeOptions(BaseCriterion criterion) {
   final Object? rawOptions =
       criterion.extra['judge_model_options'] ??
       criterion.extra['judgeModelOptions'];
+  if (rawOptions is JudgeModelOptions) {
+    return rawOptions;
+  }
   if (rawOptions is Map) {
     return JudgeModelOptions.fromJson(
       rawOptions.map(

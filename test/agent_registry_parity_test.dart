@@ -321,6 +321,33 @@ void main() {
         ),
       );
     });
+
+    test('default auth headers provider requests cloud-platform scope', () async {
+      // Ports adk-python 60566084d.
+      List<String>? capturedScopes;
+      agentRegistryDefaultGoogleAccessTokenResolverForTest =
+          ({List<String> scopes = const <String>[]}) async {
+            capturedScopes = List<String>.from(scopes);
+            return 'scoped-token';
+          };
+      addTearDown(
+        () => agentRegistryDefaultGoogleAccessTokenResolverForTest = null,
+      );
+
+      final AgentRegistry registry = AgentRegistry(
+        projectId: 'test-project',
+        location: 'global',
+        httpGetProvider: _unexpectedHttpGet,
+      );
+
+      final Map<String, String> headers = await registry.getAuthHeaders();
+      expect(capturedScopes, <String>[
+        'https://www.googleapis.com/auth/cloud-platform',
+      ]);
+      expect(headers, <String, String>{
+        'Authorization': 'Bearer scoped-token',
+      });
+    });
   });
 }
 

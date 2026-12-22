@@ -81,6 +81,42 @@ class _RecordingEvalService extends BaseEvalService {
   }
 }
 
+class _DirectBaseCriterionJudge extends LlmAsJudge<BaseCriterion> {
+  _DirectBaseCriterionJudge(EvalMetricSpec evalMetric)
+    : super(
+        evalMetric: evalMetric,
+        expectedInvocationsRequired: false,
+      );
+
+  @override
+  Type get criterionType => BaseCriterion;
+
+  @override
+  String formatAutoRaterPrompt(
+    Invocation actualInvocation,
+    Invocation? expectedInvocation,
+  ) => 'judge';
+
+  @override
+  AutoRaterScore convertAutoRaterResponseToScore(
+    LlmResponse autoRaterResponse,
+  ) => AutoRaterScore(score: 1.0);
+
+  @override
+  PerInvocationResult aggregatePerInvocationSamples(
+    List<PerInvocationResult> perInvocationSamples,
+  ) => perInvocationSamples.single;
+
+  @override
+  EvaluationResult aggregateInvocationResults(
+    List<PerInvocationResult> perInvocationResults,
+  ) => EvaluationResult(
+    overallScore: perInvocationResults.single.score,
+    overallEvalStatus: perInvocationResults.single.evalStatus,
+    perInvocationResults: perInvocationResults,
+  );
+}
+
 class _EchoAgent extends BaseAgent {
   _EchoAgent() : super(name: 'echo');
 
@@ -518,6 +554,49 @@ void main() {
             .judgeModel,
         same(llm),
       );
+
+      // Direct LlmAsJudge<BaseCriterion> subclass without parseCriterion
+      // preserves upgraded JudgeModelOptions carrying a live BaseLlm.
+      final _FakeJudgeLlm directLlm = _FakeJudgeLlm(
+        model: 'direct-gw-judge',
+        responseText: 'ok',
+      );
+      final _DirectBaseCriterionJudge directJudge = _DirectBaseCriterionJudge(
+        EvalMetricSpec(
+          metricName: 'direct_metric',
+          threshold: 0.5,
+          criterion: BaseCriterion(
+            threshold: 0.5,
+            extra: <String, Object?>{
+              'judge_model_options': <String, Object?>{
+                'judge_model': directLlm,
+                'num_samples': 1,
+              },
+            },
+          ),
+        ),
+      );
+      expect(directJudge.judgeModelOptions.judgeModel, same(directLlm));
+      final EvaluationResult directResult = await directJudge
+          .evaluateInvocations(
+            actualInvocations: <Invocation>[
+              Invocation(
+                userContent: <String, Object?>{
+                  'parts': <Object?>[
+                    <String, Object?>{'text': 'hi'},
+                  ],
+                },
+                finalResponse: <String, Object?>{
+                  'parts': <Object?>[
+                    <String, Object?>{'text': 'hello'},
+                  ],
+                },
+              ),
+            ],
+          );
+      expect(directLlm.callCount, 1);
+      expect(directLlm.lastRequestModel, 'direct-gw-judge');
+      expect(directResult.overallEvalStatus, EvalStatus.passed);
     });
   });
 
