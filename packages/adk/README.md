@@ -13,6 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.22+1 Patch**: Aligned with `adk_dart ^2026.12.22+1` (`bda511dc`: `AgentRegistry` `cloud-platform` scope & direct `LlmAsJudge<BaseCriterion>` live `BaseLlm` preservation).
 - **2026.12.22 Sync**: Aligned with `adk_dart ^2026.12.22` and `adk_mcp ^2026.12.22` (`adk-python` `v2.17.1` / `cabb13699..ab5c9ec5f`, `adk-web` `33b24b4`); includes `ToolOutputClippingPlugin`, Anthropic `httpOptions` & Interactions delta coalescing, live `BaseLlm` judge support, and thought-filtered CLI eval output.
 - **2026.12.21 Sync**: Aligned with `adk_dart ^2026.12.21` and `adk_mcp ^2026.12.21` (`adk-python` `v2.17.1` / `0a39bd4e6..cabb13699`, `adk-web` `33b24b4`); includes `InMemoryMemoryService` rewind snapshot hardening and unified `resolveModelAsync` with per-step `LlmRequest` caching.
 - **2026.12.20 Release**: Aligned with `adk_dart ^2026.12.20` and `adk_mcp ^2026.12.20`; registers `mongodb://` and `mongodb+srv://` (including multi-host replica sets) in CLI `ServiceRegistry` for `MongoDbSessionService` and `MongoDbMemoryService` backed by the real `mongo_dart` driver.
@@ -116,7 +117,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.22
+  adk: ^2026.12.22+1
 ```
 
 For local repository development:

@@ -1,3 +1,11 @@
+## 2026.12.22+1
+
+- **`AgentRegistry` `cloud-platform` Scope (`60566084d` / `bda511dc`)**:
+  - Updated `_defaultAgentRegistryAuthHeadersProvider` to pass `scopes: ['https://www.googleapis.com/auth/cloud-platform']` to default Google access-token resolution (matching upstream `adk-python` `60566084d`), and added `agentRegistryDefaultGoogleAccessTokenResolverForTest` with unit coverage.
+- **Direct `LlmAsJudge<BaseCriterion>` Live `BaseLlm` Support (`62f149ef2` / `bda511dc`)**:
+  - Updated `_extractJudgeOptions` in `llm_as_judge.dart` to return already-upgraded `JudgeModelOptions` instances directly from `criterion.extra['judge_model_options']` / `judgeModelOptions` so direct `LlmAsJudge<BaseCriterion>` subclasses without `parseCriterion` preserve live `BaseLlm` instances.
+- Aligned `adk_mcp` dependency to `^2026.12.22+1` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.22+1` (`adkVersion` remains `'2.17.1'`).
+
 ## 2026.12.22
 
 - **Upstream sync baseline (2026-12-22)**:

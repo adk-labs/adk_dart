@@ -17,6 +17,8 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.22+1 (Patch Release, `bda511dc`)**:
+  - Requested the `https://www.googleapis.com/auth/cloud-platform` scope in `AgentRegistry` default Google access-token resolution (`adk-python` `60566084d`) and preserved upgraded `JudgeModelOptions` carrying live `BaseLlm` instances in direct `LlmAsJudge<BaseCriterion>` subclasses (`62f149ef2`).
 - **2026.12.22 (`adk-python` `v2.17.1` Parity Sync, `cabb13699..ab5c9ec5f`)**:
   - Hardened parallel worker retries, transfer resume allowlist, loader response lookup, and rewound turn anchoring (`755d7e6a`); forwarded Claude `httpOptions` (`headers`, `timeout`, `extraBody`) and coalesced Interactions API text deltas per step (`d61fff7d`); added web-safe `ToolOutputClippingPlugin` (`c8a38ed3`); and ported 9 evaluation/CLI eval fixes including live `BaseLlm` judge models, pinned-session artifact copying, exact `passAtK`, CJK Ext B & variation-selector tokenization, session replay queueing, and thought filtering (`732007cf`).
 - **2026.12.21 (`adk-python` `v2.17.1` Parity Sync, `0a39bd4e6..cabb13699`)**:
@@ -95,7 +97,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.22`; exported ADK baseline is `2.17.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.22+1`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -287,9 +289,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.22
+  adk_dart: ^2026.12.22+1
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.22
+  # adk: ^2026.12.22+1
 ```
 
 If you prefer a shorter import path, use the facade package:
