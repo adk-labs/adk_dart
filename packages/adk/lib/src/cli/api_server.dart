@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -619,14 +620,35 @@ class CreateSessionRequest {
   }
 }
 
+/// Maximum number of event trace entries retained by [ApiServerSpanExporter].
+const int debugTraceEventLimit = 512;
+
+/// Maximum number of finished spans retained by [InMemoryExporter].
+const int debugSpanLimit = 4096;
+
+/// Maximum number of session trace index entries retained by [InMemoryExporter].
+const int debugSessionTraceLimit = 512;
+
+void _evictOldest<K, V>(Map<K, V> store, int maxSize) {
+  final int cap = maxSize < 0 ? 0 : maxSize;
+  while (store.length > cap) {
+    store.remove(store.keys.first);
+  }
+}
+
 /// Span exporter that stores LLM call trace attributes by event ID.
 class ApiServerSpanExporter {
   /// Creates an [ApiServerSpanExporter].
-  ApiServerSpanExporter([Map<String, Map<String, Object?>>? traceDict])
-    : traceDict = traceDict ?? <String, Map<String, Object?>>{};
+  ApiServerSpanExporter([
+    Map<String, Map<String, Object?>>? traceDict,
+    this.maxTraceEvents = debugTraceEventLimit,
+  ]) : traceDict = traceDict ?? <String, Map<String, Object?>>{};
 
   /// Map of `event_id` to exported span data.
   final Map<String, Map<String, Object?>> traceDict;
+
+  /// Maximum number of entries retained in [traceDict].
+  final int maxTraceEvents;
 
   /// Exports a list of span maps, retaining `call_llm`, `send_data`, and
   /// `execute_tool` spans that include `gcp.vertex.agent.event_id`.
@@ -654,6 +676,7 @@ class ApiServerSpanExporter {
         'end_time': span['end_time'],
         'attributes': attributes,
       };
+      _evictOldest(traceDict, maxTraceEvents);
     }
   }
 
@@ -666,24 +689,39 @@ class ApiServerSpanExporter {
 /// In-memory span exporter retaining session trace spans in memory.
 class InMemoryExporter {
   /// Creates an [InMemoryExporter].
-  InMemoryExporter([Map<String, Map<String, Object?>>? traceDict])
-    : traceDict = traceDict ?? <String, Map<String, Object?>>{};
+  InMemoryExporter([
+    Map<String, Map<String, Object?>>? traceDict,
+    this.maxSpans = debugSpanLimit,
+    this.maxSessionTraces = debugSessionTraceLimit,
+  ]) : traceDict = traceDict ?? <String, Map<String, Object?>>{};
 
   /// Shared trace dictionary.
   final Map<String, Map<String, Object?>> traceDict;
 
-  final List<Map<String, Object?>> _spans = <Map<String, Object?>>[];
+  /// Maximum number of spans retained in memory.
+  final int maxSpans;
+
+  /// Maximum number of session entries retained in the trace index.
+  final int maxSessionTraces;
+
+  final Queue<Map<String, Object?>> _spans = Queue<Map<String, Object?>>();
   final Map<String, Set<String>> _sessionToTraceIds = <String, Set<String>>{};
 
   /// Exports [spans] into memory and indexes trace IDs by session ID.
   void export(List<Map<String, Object?>> spans) {
+    final int spanCap = maxSpans < 0 ? 0 : maxSpans;
     for (final Map<String, Object?> span in spans) {
-      _spans.add(span);
+      _spans.addLast(span);
+      while (_spans.length > spanCap) {
+        _spans.removeFirst();
+      }
       final Map<String, Object?> attributes = span['attributes'] is Map
           ? Map<String, Object?>.from(span['attributes'] as Map)
           : <String, Object?>{};
       final String? sessionId =
-          attributes['gcp.vertex.agent.session_id'] as String?;
+          (attributes['gcp.vertex.agent.session_id'] ??
+                  attributes['gen_ai.conversation.id'])
+              as String?;
       final String? traceId = span['trace_id'] as String?;
       if (sessionId != null &&
           sessionId.isNotEmpty &&
@@ -692,6 +730,7 @@ class InMemoryExporter {
         _sessionToTraceIds
             .putIfAbsent(sessionId, () => <String>{})
             .add(traceId);
+        _evictOldest(_sessionToTraceIds, maxSessionTraces);
       }
     }
   }
@@ -702,7 +741,7 @@ class InMemoryExporter {
     if (traceIds == null || traceIds.isEmpty) {
       return const <Map<String, Object?>>[];
     }
-    return _spans
+    return List<Map<String, Object?>>.from(_spans)
         .where(
           (Map<String, Object?> s) => traceIds.contains('${s['trace_id']}'),
         )
