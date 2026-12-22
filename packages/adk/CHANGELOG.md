@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.23
+
+- Synced with `adk_dart: ^2026.12.23` and `adk_mcp: ^2026.12.23` (`adk-python` `60566084d..62c207772` / `v2.17.1`; `adk-web` `33b24b460`).
+- Bounded debug trace and span retention in `ApiServerSpanExporter` (`512` events) and `InMemoryExporter` (`4096` spans / `512` sessions, including `gen_ai.conversation.id`) (`0b7a796d2` / `61c9729f`).
+
 ## 2026.12.22+1
 
 - Synced with `adk_dart: ^2026.12.22+1` (`adk-python` `60566084d`, `62f149ef2` / `bda511dc`).

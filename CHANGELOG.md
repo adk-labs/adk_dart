@@ -1,3 +1,20 @@
+## 2026.12.23
+
+- **Upstream sync baseline (2026-12-23)**:
+  - Ported all 8 new upstream `adk-python` commits (`60566084d..62c207772`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b460`.
+  - Note: `c32b879dc` (deferring Python `FunctionNode`/`_ToolNode` imports in `build_node`) is Python-runtime-specific and N/A under Dart static compilation.
+  - Aligned `adk_mcp` dependency to `^2026.12.23` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.23`.
+- **Interactions Logging & Deferred Polling, `RemoteA2aAgent` Unwind Guard & Compaction Non-ASCII Parity (`31ddb1ec1`, `3063223d7`, `57f9620d1`, `b663337d5` / `97b6c0cd`)**:
+  - Added `buildInteractionsEventLog` logging status from nested `interaction` or top-level fields and error `code`/`message` from nested `error` or top-level fields, wired into `generateContentViaInteractions` streaming (`31ddb1ec1`).
+  - Stripped echoed `user_input`/`function_result` steps from polled deferred interactions (`_dropEchoedInputSteps`) before converting to `LlmResponse` without altering non-polled immediate responses (`3063223d7`).
+  - Guarded task-mode `RemoteA2aAgent.runAsyncImpl` (IO and stub) with `exitedNormally` and `on Object catch (_) { shouldReleaseTaskControl = false; rethrow; }` so cancellation or unwinding exceptions never emit `finish_task`/agent-state release events (`57f9620d1`).
+  - Documented native Unicode JSON sizing parity in `_countCharsInContent` (no `\uXXXX` inflation for CJK/Cyrillic/Greek tool I/O) with regression coverage (`b663337d5`).
+- **MCP Exported JSON Schema Nullable Conversion & Empty Basic Auth (`62c207772`, `03ff9b670` / `e267754a`)**:
+  - Updated `geminiToJsonSchema` and `adkToMcpToolType` to deep-copy schemas, strip root `nullable`, lowercase type names, and convert `nullable: true` fields into JSON Schema forms (`type: [..., 'null']`, `null` in `enum`, `anyOf` wrapping for `$ref`/applicators) via `lowercaseSchemaTypes` (`62c207772`).
+  - Verified and added regression tests confirming `McpTool` and `McpToolset` emit `Authorization: Basic ...` for empty-string usernames/passwords (overriding provider `Authorization` case-insensitively) while omitting the header when either value is `null` (`03ff9b670`).
+- **CLI API Server Bounded Debug Trace Retention (`0b7a796d2` / `61c9729f`)**:
+  - Capped `ApiServerSpanExporter.traceDict` (`debugTraceEventLimit = 512`) and `InMemoryExporter` spans (`debugSpanLimit = 4096`) and session trace index (`debugSessionTraceLimit = 512`, supporting `gen_ai.conversation.id`), evicting oldest entries first (`0b7a796d2`).
+
 ## 2026.12.22+1
 
 - **`AgentRegistry` `cloud-platform` Scope (`60566084d` / `bda511dc`)**:
