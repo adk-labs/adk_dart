@@ -2,7 +2,20 @@
 library;
 
 import '../../models/llm_request.dart';
+import '../../utils/schema_utils.dart';
 import '../base_tool.dart';
+
+Object? _plainCopy(Object? value) {
+  if (value is Map) {
+    return value.map<String, Object?>(
+      (Object? key, Object? item) => MapEntry<String, Object?>('$key', _plainCopy(item)),
+    );
+  }
+  if (value is List) {
+    return value.map<Object?>(_plainCopy).toList();
+  }
+  return value;
+}
 
 Object? _normalizeMcpInputSchema(Object? inputSchema) {
   if (inputSchema == null || (inputSchema is Map && inputSchema.isEmpty)) {
@@ -30,9 +43,16 @@ Object? _normalizeMcpInputSchema(Object? inputSchema) {
 /// The MCP tool descriptor map converted from ADK [tool].
 Map<String, Object?> adkToMcpToolType(BaseTool tool) {
   final FunctionDeclaration? declaration = tool.getDeclaration();
-  final Map<String, Object?> rawInputSchema = declaration == null
-      ? <String, Object?>{}
-      : geminiToJsonSchema(declaration.parameters);
+  final Map<String, Object?> rawInputSchema;
+  if (declaration == null) {
+    rawInputSchema = <String, Object?>{};
+  } else {
+    // MCP tool arguments are always an object, so a nullable root drops nullable.
+    final Map<String, dynamic> rootParams = Map<String, dynamic>.from(
+      declaration.parameters,
+    )..remove('nullable');
+    rawInputSchema = geminiToJsonSchema(rootParams);
+  }
   return <String, Object?>{
     'name': tool.name,
     'description': tool.description,
@@ -42,7 +62,10 @@ Map<String, Object?> adkToMcpToolType(BaseTool tool) {
 
 /// The JSON schema converted from Gemini schema format [geminiSchema].
 Map<String, Object?> geminiToJsonSchema(Map<String, dynamic> geminiSchema) {
-  return _convertSchemaNode(geminiSchema);
+  final Map<String, Object?> jsonSchema =
+      _plainCopy(_convertSchemaNode(geminiSchema)) as Map<String, Object?>;
+  lowercaseSchemaTypes(jsonSchema);
+  return jsonSchema;
 }
 
 Map<String, Object?> _convertSchemaNode(Map<String, dynamic> schema) {
