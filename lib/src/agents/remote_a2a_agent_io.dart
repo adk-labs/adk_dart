@@ -2068,6 +2068,7 @@ class RemoteA2aAgent extends BaseAgent {
   @override
   Stream<Event> runAsyncImpl(InvocationContext ctx) async* {
     bool shouldReleaseTaskControl = false;
+    bool exitedNormally = false;
     String? taskErrorMessage;
     A2aMessage? a2aRequest;
 
@@ -2082,6 +2083,7 @@ class RemoteA2aAgent extends BaseAgent {
           agentName: name,
           errorMessage: taskErrorMessage,
         );
+        exitedNormally = true;
         return;
       }
 
@@ -2102,6 +2104,7 @@ class RemoteA2aAgent extends BaseAgent {
             invocationId: ctx.invocationId,
             branch: ctx.branch,
           );
+          exitedNormally = true;
           return;
         }
 
@@ -2133,6 +2136,7 @@ class RemoteA2aAgent extends BaseAgent {
           taskErrorMessage = 'Request intercepted';
           shouldReleaseTaskControl = true;
           yield beforeRequestResult.event!;
+          exitedNormally = true;
           return;
         }
 
@@ -2256,6 +2260,7 @@ class RemoteA2aAgent extends BaseAgent {
             }
             yield event;
             shouldReleaseTaskControl = true;
+            exitedNormally = true;
             return;
           }
 
@@ -2282,6 +2287,7 @@ class RemoteA2aAgent extends BaseAgent {
             yield errorEvent;
             yield failureEvent;
             shouldReleaseTaskControl = true;
+            exitedNormally = true;
             return;
           }
         }
@@ -2323,8 +2329,14 @@ class RemoteA2aAgent extends BaseAgent {
           a2aRequest: a2aRequest,
         );
       }
+      exitedNormally = true;
+    } on Object catch (_) {
+      // Unwinding on close, cancellation, or an error must not yield release
+      // events or mark the agent ended.
+      shouldReleaseTaskControl = false;
+      rethrow;
     } finally {
-      if (mode == 'task' && shouldReleaseTaskControl) {
+      if (mode == 'task' && exitedNormally && shouldReleaseTaskControl) {
         if (taskErrorMessage != null) {
           yield _createFinishTaskEvent(
             ctx: ctx,

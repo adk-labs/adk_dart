@@ -1461,6 +1461,83 @@ LlmResponse? convertInteractionEventToLlmResponse(
   return null;
 }
 
+/// Formats a concise debug log line for a streamed Interactions SSE [event].
+///
+/// Lifecycle events (`interaction.completed`, `interaction.requires_action`,
+/// `interaction.status_update`) include their status from either the nested
+/// `interaction` object or the top level. Error events (`error`,
+/// `interaction.error`) include `code` and `message` from either the nested
+/// `error` object or the top level.
+String buildInteractionsEventLog(Map<String, Object?> event) {
+  final String eventType =
+      _stringValue(event['event_type']) ??
+      _stringValue(event['type']) ??
+      'unknown';
+  final List<String> details = <String>[];
+
+  if (eventType == 'content.delta' || eventType == 'step.delta') {
+    final Map<String, Object?> delta = _asMap(event['delta']);
+    final String deltaType = _stringValue(delta['type']) ?? 'unknown';
+    if (deltaType == 'text') {
+      final String rawText = _stringValue(delta['text']) ?? '';
+      final String preview = rawText.length > 60
+          ? '${rawText.substring(0, 60)}...'
+          : rawText;
+      details.add('text: "$preview"');
+    } else {
+      details.add('$deltaType: ...');
+    }
+  } else if (eventType == 'interaction.completed' ||
+      eventType == 'interaction.requires_action' ||
+      eventType == 'interaction.status_update') {
+    final Map<String, Object?> interaction = _asMap(event['interaction']);
+    final String status =
+        _stringValue(interaction['status']) ??
+        _stringValue(event['status']) ??
+        'unknown';
+    details.add('status: $status');
+  } else if (eventType == 'error' || eventType == 'interaction.error') {
+    final Map<String, Object?> error = _asMap(event['error']);
+    final String code =
+        _stringValue(error['code']) ??
+        _stringValue(event['code']) ??
+        'unknown';
+    final String message =
+        _stringValue(error['message']) ??
+        _stringValue(event['message']) ??
+        'unknown';
+    details.add('error: $code - $message');
+  }
+
+  return details.isEmpty
+      ? 'Interactions event [$eventType]'
+      : 'Interactions event [$eventType]: ${details.join(', ')}';
+}
+
+Map<String, Object?> _dropEchoedInputSteps(Map<String, Object?> interaction) {
+  final Object? rawSteps = interaction['steps'];
+  if (rawSteps is! List || rawSteps.isEmpty) {
+    return interaction;
+  }
+  int lastInput = -1;
+  for (int i = 0; i < rawSteps.length; i += 1) {
+    final Object? step = rawSteps[i];
+    if (step is Map) {
+      final String? stepType = _stringValue(step['type'])?.toLowerCase();
+      if (stepType == 'user_input' || stepType == 'function_result') {
+        lastInput = i;
+      }
+    }
+  }
+  if (lastInput < 0) {
+    return interaction;
+  }
+  return <String, Object?>{
+    ...interaction,
+    'steps': rawSteps.sublist(lastInput + 1),
+  };
+}
+
 /// Generates model responses through the Gemini interactions API pathway.
 ///
 /// When [invoker] is provided, this delegates to [invoker] instead of issuing
@@ -1564,6 +1641,10 @@ Stream<LlmResponse> generateContentViaInteractions({
           _stringValue(_asMap(event['interaction'])['environment_id']) ??
           _stringValue(_asMap(event['interaction'])['environmentId']);
 
+      developer.log(
+        buildInteractionsEventLog(event),
+        name: 'adk_dart.models.interactions_utils',
+      );
       final LlmResponse? response = convertInteractionEventToLlmResponse(
         event,
         aggregatedParts,
@@ -1616,9 +1697,11 @@ Stream<LlmResponse> generateContentViaInteractions({
       _stringValue(interaction['id']) ??
       _stringValue(interaction['interaction_id']) ??
       _stringValue(interaction['interactionId']);
+  bool polled = false;
   while (pendingStatuses.contains(status) &&
       interactionId != null &&
       interactionId.isNotEmpty) {
+    polled = true;
     await Future<void>.delayed(const Duration(seconds: 1));
     interaction = await restTransport.getInteraction(
       apiKey: apiKey,
@@ -1629,6 +1712,9 @@ Stream<LlmResponse> generateContentViaInteractions({
       retryOptions: retryOptions,
     );
     status = _stringValue(interaction['status']) ?? '';
+  }
+  if (polled) {
+    interaction = _dropEchoedInputSteps(interaction);
   }
   final LlmResponse response = convertInteractionToLlmResponse(
     interaction,

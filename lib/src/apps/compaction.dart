@@ -1145,6 +1145,11 @@ int? latestPromptTokenCount({
   );
 }
 
+/// Counts characters in [content] for prompt-size estimation.
+///
+/// Dart's [jsonEncode] emits non-ASCII Unicode characters natively (matching
+/// Python's `json.dumps(..., ensure_ascii=False)`), so CJK/Cyrillic/Greek tool
+/// args and responses are not inflated into 6-character `\uXXXX` escapes.
 int _countCharsInContent(Content? content) {
   if (content == null || content.parts.isEmpty) {
     return 0;
