@@ -684,6 +684,13 @@ class VertexAiSessionService extends BaseSessionService {
     'labels',
   };
 
+  /// Creates a new Vertex AI session.
+  ///
+  /// Session expiration can be configured via either [ttl] or [expireTime]
+  /// (mutually exclusive; also accepted in [config]):
+  /// - [ttl]: minimum duration is 24 hours (for example `ttl: '86400s'`).
+  /// - [expireTime]: ISO-8601 UTC timestamp string or [DateTime]
+  ///   (for example `'2027-10-01T00:00:00Z'`).
   @override
   Future<Session> createSession({
     required String appName,

@@ -1,6 +1,8 @@
 /// LLM-backed event summarizer implementation.
 library;
 
+import 'dart:developer' as developer;
+
 import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../flows/llm_flows/contents.dart';
@@ -9,6 +11,23 @@ import '../models/llm_request.dart';
 import '../models/llm_response.dart';
 import '../types/content.dart';
 import 'base_events_summarizer.dart';
+
+const Set<String?> _completeFinishReasons = <String?>{
+  null,
+  '',
+  'STOP',
+  'FINISH_REASON_UNSPECIFIED',
+};
+
+bool _hasSummaryText(Content content) {
+  for (final Part part in content.parts) {
+    final String? text = part.text;
+    if (text != null && text.trim().isNotEmpty && !part.thought) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// Summarizes event history into a compaction event using an LLM.
 class LlmEventSummarizer extends BaseEventsSummarizer {
@@ -113,6 +132,7 @@ class LlmEventSummarizer extends BaseEventsSummarizer {
     );
 
     Content? summaryContent;
+    String? summaryFinishReason;
     Object? usageMetadata;
     await for (final LlmResponse response in _llm.generateContent(
       llmRequest,
@@ -121,11 +141,35 @@ class LlmEventSummarizer extends BaseEventsSummarizer {
       usageMetadata ??= response.usageMetadata;
       if (response.content != null) {
         summaryContent = response.content!.copyWith();
+        summaryFinishReason = response.finishReason;
         break;
       }
     }
 
     if (summaryContent == null) {
+      return null;
+    }
+
+    final String? normalizedFinishReason = summaryFinishReason
+        ?.trim()
+        .toUpperCase();
+    if (!_completeFinishReasons.contains(normalizedFinishReason)) {
+      developer.log(
+        'Skipping compaction because summary generation ended with '
+        'finish_reason=$summaryFinishReason.',
+        name: 'adk_dart.apps.llm_event_summarizer',
+        level: 900,
+      );
+      return null;
+    }
+
+    if (!_hasSummaryText(summaryContent)) {
+      developer.log(
+        'Skipping compaction because summary generation produced no '
+        'non-thought text.',
+        name: 'adk_dart.apps.llm_event_summarizer',
+        level: 900,
+      );
       return null;
     }
 

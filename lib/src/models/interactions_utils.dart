@@ -1461,6 +1461,67 @@ LlmResponse? convertInteractionEventToLlmResponse(
   return null;
 }
 
+const int _maxLoggedTextChars = 300;
+
+String _truncateForLog(String text, {int limit = _maxLoggedTextChars}) {
+  if (text.length <= limit) {
+    return text;
+  }
+  return '${text.substring(0, limit)}...';
+}
+
+/// Formats a debug log block for a non-streaming Interactions API [interaction].
+///
+/// Supports both legacy `outputs` (`text`, `function_call`, etc.) and newer
+/// `steps` entries including `model_output` content lists. Text values longer
+/// than 300 characters are truncated with `...`.
+String buildInteractionsResponseLog(Map<String, Object?> interaction) {
+  final String id = _stringValue(interaction['id']) ?? 'unknown';
+  final String status = _stringValue(interaction['status']) ?? 'unknown';
+  final List<String> lines = <String>[
+    'Interactions Response [id: $id, status: $status]:',
+  ];
+  final List<Object?> rawOutputs = _asList(interaction['outputs']);
+  final List<Object?> outputs = rawOutputs.isNotEmpty
+      ? rawOutputs
+      : _asList(interaction['steps']);
+
+  for (final Object? rawOutput in outputs) {
+    if (rawOutput is! Map) {
+      continue;
+    }
+    final Map<String, Object?> output = _asMap(rawOutput);
+    final String outputType = _stringValue(output['type']) ?? 'unknown';
+    if (outputType == 'text') {
+      lines.add(
+        '  text: "${_truncateForLog(_stringValue(output['text']) ?? '')}"',
+      );
+    } else if (outputType == 'function_call') {
+      final String name = _stringValue(output['name']) ?? 'unknown';
+      final Object args = output['arguments'] ?? const <String, Object?>{};
+      lines.add('  function_call: $name($args)');
+    } else if (outputType == 'model_output') {
+      for (final Object? rawContent in _asList(output['content'])) {
+        if (rawContent is! Map) {
+          continue;
+        }
+        final Map<String, Object?> content = _asMap(rawContent);
+        final String contentType = _stringValue(content['type']) ?? 'unknown';
+        if (contentType == 'text') {
+          lines.add(
+            '  text: "${_truncateForLog(_stringValue(content['text']) ?? '')}"',
+          );
+        } else {
+          lines.add('  $contentType: ...');
+        }
+      }
+    } else {
+      lines.add('  $outputType: ...');
+    }
+  }
+  return lines.join('\n');
+}
+
 /// Formats a concise debug log line for a streamed Interactions SSE [event].
 ///
 /// Lifecycle events (`interaction.completed`, `interaction.requires_action`,
@@ -1716,6 +1777,10 @@ Stream<LlmResponse> generateContentViaInteractions({
   if (polled) {
     interaction = _dropEchoedInputSteps(interaction);
   }
+  developer.log(
+    buildInteractionsResponseLog(interaction),
+    name: 'adk_dart.models.interactions_utils',
+  );
   final LlmResponse response = convertInteractionToLlmResponse(
     interaction,
     fallbackModelVersion: model,
