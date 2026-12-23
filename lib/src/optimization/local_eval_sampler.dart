@@ -289,6 +289,7 @@ class LocalEvalSampler extends Sampler<UnstructuredSamplingResult> {
           repeatNum: 1,
           appName: _config.appName,
           userSimulatorProvider: userSimulatorProvider,
+          enableSseStreaming: _config.evalConfig.enableSseStreaming,
         );
 
     final Map<String, double> scores = <String, double>{};

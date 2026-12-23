@@ -15,7 +15,13 @@ class InferenceConfig {
     this.numRuns = 1,
     this.parallelism = 4,
     this.labels,
-  }) : assert(numRuns >= 1, 'Input should be greater than or equal to 1');
+    this.enableSseStreaming = false,
+  }) : assert(numRuns >= 1, 'Input should be greater than or equal to 1'),
+       assert(
+         !(useLive && enableSseStreaming),
+         'InferenceConfig cannot combine use_live=true with '
+         'enable_sse_streaming=true.',
+       );
 
   /// Whether to use bidirectional live streaming inference.
   final bool useLive;
@@ -32,6 +38,11 @@ class InferenceConfig {
   /// Optional key-value labels attached to the inference run.
   final Map<String, String>? labels;
 
+  /// Whether to stream non-live inference over SSE to measure turn TTFT.
+  ///
+  /// Cannot be combined with [useLive].
+  final bool enableSseStreaming;
+
   /// Creates a copy of this configuration with the given fields replaced.
   InferenceConfig copyWith({
     bool? useLive,
@@ -39,13 +50,24 @@ class InferenceConfig {
     int? numRuns,
     int? parallelism,
     Map<String, String>? labels,
+    bool? enableSseStreaming,
   }) {
+    final bool nextUseLive = useLive ?? this.useLive;
+    final bool nextEnableSseStreaming =
+        enableSseStreaming ?? this.enableSseStreaming;
+    if (nextUseLive && nextEnableSseStreaming) {
+      throw ArgumentError(
+        'InferenceConfig cannot combine use_live=true with '
+        'enable_sse_streaming=true.',
+      );
+    }
     return InferenceConfig(
-      useLive: useLive ?? this.useLive,
+      useLive: nextUseLive,
       liveTimeoutSeconds: liveTimeoutSeconds ?? this.liveTimeoutSeconds,
       numRuns: numRuns ?? this.numRuns,
       parallelism: parallelism ?? this.parallelism,
       labels: labels ?? this.labels,
+      enableSseStreaming: nextEnableSseStreaming,
     );
   }
 
@@ -54,8 +76,25 @@ class InferenceConfig {
     final Object? rawNumRuns = json['numRuns'] ?? json['num_runs'];
     final Object? rawParallelism = json['parallelism'];
     final Object? rawLabels = json['labels'];
+    final Object? rawEnableSseStreaming = json.containsKey('enableSseStreaming')
+        ? json['enableSseStreaming']
+        : json['enable_sse_streaming'];
+    if (rawEnableSseStreaming != null && rawEnableSseStreaming is! bool) {
+      throw ArgumentError(
+        'InferenceConfig.enable_sse_streaming must be a bool.',
+      );
+    }
+    final bool useLive =
+        ((json['useLive'] ?? json['use_live']) as bool?) ?? false;
+    final bool enableSseStreaming = (rawEnableSseStreaming as bool?) ?? false;
+    if (useLive && enableSseStreaming) {
+      throw ArgumentError(
+        'InferenceConfig cannot combine use_live=true with '
+        'enable_sse_streaming=true.',
+      );
+    }
     return InferenceConfig(
-      useLive: ((json['useLive'] ?? json['use_live']) as bool?) ?? false,
+      useLive: useLive,
       liveTimeoutSeconds:
           ((json['liveTimeoutSeconds'] ?? json['live_timeout_seconds'])
               as int?) ??
@@ -67,6 +106,7 @@ class InferenceConfig {
               (Object? k, Object? v) => MapEntry('$k', '$v'),
             )
           : null,
+      enableSseStreaming: enableSseStreaming,
     );
   }
 
@@ -78,6 +118,7 @@ class InferenceConfig {
       'num_runs': numRuns,
       'parallelism': parallelism,
       if (labels != null) 'labels': labels,
+      'enable_sse_streaming': enableSseStreaming,
     };
   }
 }

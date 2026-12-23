@@ -514,7 +514,7 @@ _aggregateMetricsForCase(
     final double? threshold = informational ? null : resolvedThreshold;
 
     bool higherIsBetter = true;
-    if (informational && defaultEfficiencyMetrics.contains(metricName)) {
+    if (informational && lowerIsBetterEfficiencyMetrics.contains(metricName)) {
       higherIsBetter = false;
     } else if (threshold != null && !isCriterionRule) {
       higherIsBetter = _higherIsBetter(perCaseResults, metricName, threshold);

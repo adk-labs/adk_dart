@@ -368,6 +368,7 @@ class AgentEvaluator {
         liveModelConfig: evalConfig?.liveModelConfig,
         userSimulatorConfig: evalConfig?.userSimulatorConfig,
         multiRunConfig: evalConfig?.multiRunConfig,
+        enableSseStreaming: evalConfig?.enableSseStreaming ?? false,
       );
     } else {
       effectiveConfig = evalConfig ?? getEvaluationCriteriaOrDefault(null);
@@ -438,6 +439,7 @@ class AgentEvaluator {
               useLive: liveModelConfig != null,
               liveTimeoutSeconds:
                   liveModelConfig?.timeoutSeconds ?? defaultLiveTimeoutSeconds,
+              enableSseStreaming: effectiveConfig.enableSseStreaming,
             ),
           ),
         )

@@ -286,3 +286,24 @@ class TokenUsageV1MetricInfoProvider extends MetricInfoProvider {
     );
   }
 }
+
+/// Metric metadata provider for `time_to_first_response_token_v1`.
+class TimeToFirstResponseTokenV1MetricInfoProvider extends MetricInfoProvider {
+  @override
+  MetricInfo getMetricInfo() {
+    return MetricInfo(
+      metricName: PrebuiltMetricNames.timeToFirstResponseTokenV1,
+      description:
+          'This metric reports the turn-level time to first response token '
+          '(TTFT): wall-clock seconds from the start of an invocation until '
+          'the first visible non-whitespace text token arrives, averaged '
+          'across the eval case. It is measured while the agent runs with '
+          '`enable_sse_streaming=true`; non-streaming runs, stored sessions, '
+          'and turns that emit no visible text report no value. It is an '
+          'informational efficiency metric: it reports the value for tracking '
+          'and does not pass or fail the eval case.',
+      metricValueInfo: MetricValueInfo(),
+      requiresThreshold: false,
+    );
+  }
+}

@@ -234,6 +234,11 @@ MetricEvaluatorRegistry getDefaultMetricEvaluatorRegistry() {
     evaluatorFactory: (EvalMetricSpec evalMetric) =>
         InvocationDurationV1Evaluator(evalMetric: evalMetric),
   );
+  registry.registerEvaluator(
+    metricInfo: TimeToFirstResponseTokenV1MetricInfoProvider().getMetricInfo(),
+    evaluatorFactory: (EvalMetricSpec evalMetric) =>
+        TimeToFirstResponseTokenV1Evaluator(evalMetric: evalMetric),
+  );
 
   return registry;
 }

@@ -277,18 +277,28 @@ double? getRunMetricScore(EvalCaseResult run, String metricName) {
   return null;
 }
 
+String _formatMetricScore(String metricName, double score) {
+  if (metricName == PrebuiltMetricNames.timeToFirstResponseTokenV1) {
+    return '${score.toStringAsFixed(2)}s';
+  }
+  return score.toStringAsFixed(2);
+}
+
 /// Formats one indented per-metric line with per-run scores (`runs: [...]`).
 String formatSummaryMetricLine(
   EvalMetricResultSpec metricResult,
   List<EvalCaseResult> runs,
 ) {
   final String scoreStr = metricResult.score != null
-      ? metricResult.score!.toStringAsFixed(2)
+      ? _formatMetricScore(metricResult.metricName, metricResult.score!)
       : 'n/a';
   final List<String> perRunScores = <String>[
     for (final EvalCaseResult run in runs)
       switch (getRunMetricScore(run, metricResult.metricName)) {
-        final double runScore => runScore.toStringAsFixed(2),
+        final double runScore => _formatMetricScore(
+            metricResult.metricName,
+            runScore,
+          ),
         null => '-',
       },
   ];

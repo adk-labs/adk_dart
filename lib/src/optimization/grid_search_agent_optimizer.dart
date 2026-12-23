@@ -25,6 +25,7 @@ const Set<String> _efficiencyMetrics = <String>{
   _tokenMetric,
   'tool_call_count_v1',
   'inference_call_count_v1',
+  'time_to_first_response_token_v1',
 };
 
 // Field names follow ADK's TokenUsageDetails: input_tokens includes

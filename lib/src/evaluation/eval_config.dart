@@ -636,12 +636,19 @@ class EvalConfig {
     this.liveModelConfig,
     this.multiRunConfig,
     this.parallelism,
+    this.enableSseStreaming = false,
   }) : criteria = criteria ?? <String, Object?>{} {
     if (parallelism != null && parallelism! < 1) {
       throw ArgumentError.value(
         parallelism,
         'parallelism',
         'Input should be greater than or equal to 1',
+      );
+    }
+    if (liveModelConfig != null && enableSseStreaming) {
+      throw ArgumentError(
+        'EvalConfig cannot combine live_model_config with '
+        'enable_sse_streaming=true.',
       );
     }
     _checkCrossRunMetricNames();
@@ -664,6 +671,12 @@ class EvalConfig {
 
   /// Optional cap on how many eval case runs execute concurrently during inference.
   final int? parallelism;
+
+  /// Whether to stream non-live inference over SSE and report
+  /// `time_to_first_response_token_v1`.
+  ///
+  /// Cannot be combined with [liveModelConfig].
+  final bool enableSseStreaming;
 
   void _checkCrossRunMetricNames() {
     final Map<String, Object>? byMetric =
@@ -690,6 +703,7 @@ class EvalConfig {
     LiveModelConfig? liveModelConfig,
     MultiRunConfig? multiRunConfig,
     int? parallelism,
+    bool? enableSseStreaming,
   }) {
     return EvalConfig(
       criteria: criteria ?? Map<String, Object?>.from(this.criteria),
@@ -698,6 +712,7 @@ class EvalConfig {
       liveModelConfig: liveModelConfig ?? this.liveModelConfig,
       multiRunConfig: multiRunConfig ?? this.multiRunConfig,
       parallelism: parallelism ?? this.parallelism,
+      enableSseStreaming: enableSseStreaming ?? this.enableSseStreaming,
     );
   }
 
@@ -726,6 +741,13 @@ class EvalConfig {
       }
       parallelism = rawParallelism;
     }
+    final Object? rawEnableSseStreaming =
+        json.containsKey('enableSseStreaming')
+        ? json['enableSseStreaming']
+        : json['enable_sse_streaming'];
+    if (rawEnableSseStreaming != null && rawEnableSseStreaming is! bool) {
+      throw ArgumentError('EvalConfig.enable_sse_streaming must be a bool.');
+    }
     return EvalConfig(
       criteria: rawCriteria,
       customMetrics: customMetrics,
@@ -747,6 +769,7 @@ class EvalConfig {
                 ? MultiRunConfig.fromJson(_castJsonMap(rawMultiRunConfig))
                 : null),
       parallelism: parallelism,
+      enableSseStreaming: (rawEnableSseStreaming as bool?) ?? false,
     );
   }
 
@@ -766,6 +789,7 @@ class EvalConfig {
       if (multiRunConfig != null)
         'multi_run_config': multiRunConfig!.toJson(),
       if (parallelism != null) 'parallelism': parallelism,
+      if (enableSseStreaming) 'enable_sse_streaming': enableSseStreaming,
     };
   }
 }
@@ -863,7 +887,15 @@ List<EvalMetricSpec> getEvalMetricsFromConfig(EvalConfig evalConfig) {
       'Unexpected criterion type `${criterionValue.runtimeType}` for metric `$metricName`.',
     );
   });
-  return appendDefaultEfficiencyMetrics(results);
+  final List<EvalMetricSpec> metrics = appendDefaultEfficiencyMetrics(results);
+  if (evalConfig.enableSseStreaming) {
+    const String ttftMetricName =
+        PrebuiltMetricNames.timeToFirstResponseTokenV1;
+    if (metrics.every((EvalMetricSpec m) => m.metricName != ttftMetricName)) {
+      metrics.add(EvalMetricSpec(metricName: ttftMetricName));
+    }
+  }
+  return metrics;
 }
 
 Map<String, Object?> _castJsonMap(Object? value) {

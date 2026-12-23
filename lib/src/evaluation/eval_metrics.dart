@@ -75,6 +75,10 @@ class PrebuiltMetricNames {
 
   /// Token usage efficiency metric version 1.
   static const String tokenUsageV1 = 'token_usage_v1';
+
+  /// Time to first visible response token efficiency metric version 1.
+  static const String timeToFirstResponseTokenV1 =
+      'time_to_first_response_token_v1';
 }
 
 /// Enum wrapper for built-in metric identifiers.
@@ -139,7 +143,10 @@ enum PrebuiltMetrics {
   invocationDurationV1(PrebuiltMetricNames.invocationDurationV1),
 
   /// Token usage efficiency metric version 1.
-  tokenUsageV1(PrebuiltMetricNames.tokenUsageV1);
+  tokenUsageV1(PrebuiltMetricNames.tokenUsageV1),
+
+  /// Time to first visible response token efficiency metric version 1.
+  timeToFirstResponseTokenV1(PrebuiltMetricNames.timeToFirstResponseTokenV1);
 
   /// Creates a built-in metric enum value.
   const PrebuiltMetrics(this.value);

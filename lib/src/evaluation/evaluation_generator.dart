@@ -35,6 +35,7 @@ import 'eval_set.dart';
 import 'simulation/user_simulator.dart';
 import 'simulation/user_simulator_provider.dart';
 import '_retry_options_utils.dart';
+import '_sse_streaming_utils.dart';
 import 'request_intercepter_plugin.dart';
 
 /// Author value used for synthetic user events.
@@ -92,7 +93,9 @@ class EvaluationGenerator {
     String userId = 'test_user_id',
     UserSimulatorProvider? userSimulatorProvider,
     int? parallelism,
+    bool enableSseStreaming = false,
   }) async {
+    validateEnableSseStreaming(enableSseStreaming);
     if (repeatNum < 1) {
       throw ArgumentError.value(
         repeatNum,
@@ -130,6 +133,7 @@ class EvaluationGenerator {
               userSimulator: userSimulator,
               appName: caseAppName,
               userId: caseUserId,
+              enableSseStreaming: enableSseStreaming,
             ),
           );
         }
@@ -163,6 +167,7 @@ class EvaluationGenerator {
               userSimulator: userSimulator,
               appName: caseAppName,
               userId: caseUserId,
+              enableSseStreaming: enableSseStreaming,
             );
           }),
         );
@@ -204,6 +209,7 @@ class EvaluationGenerator {
     required UserSimulator? userSimulator,
     required String appName,
     required String userId,
+    bool enableSseStreaming = false,
   }) async {
     return generateInferencesFromRootAgent(
       rootAgent: rootAgent,
@@ -212,6 +218,7 @@ class EvaluationGenerator {
       initialSession: evalCase.sessionInput,
       appName: appName,
       userId: userId,
+      enableSseStreaming: enableSseStreaming,
     );
   }
 
@@ -229,7 +236,9 @@ class EvaluationGenerator {
     App? app,
     String? appName,
     String? userId,
+    bool enableSseStreaming = false,
   }) async {
+    validateEnableSseStreaming(enableSseStreaming);
     final (String resolvedAppName, String resolvedUserId) =
         initialSession != null
         ? getEvalSessionAppNameAndUserId(initialSession)
@@ -298,18 +307,31 @@ class EvaluationGenerator {
 
       final List<Event> allEvents = <Event>[];
       final Map<String, double> durationsByInvocationId = <String, double>{};
+      final Map<String, double> ttftByInvocationId = <String, double>{};
 
       Future<void> runSingleTurn(Content userContent) async {
         final Stopwatch turnWatch = Stopwatch()..start();
         String? turnInvocationId;
+        double? firstTokenElapsedSec;
         await for (final Event event
             in _generateInferencesForSingleUserInvocation(
               runner: runner,
               userId: resolvedUserId,
               sessionId: effectiveSessionId,
               userContent: userContent,
+              enableSseStreaming: enableSseStreaming,
             )) {
           turnInvocationId ??= event.invocationId;
+          if (enableSseStreaming) {
+            if (firstTokenElapsedSec == null && _hasVisibleText(event)) {
+              firstTokenElapsedSec = _round3(
+                turnWatch.elapsedMicroseconds / 1e6,
+              );
+            }
+            if (event.partial == true) {
+              continue;
+            }
+          }
           allEvents.add(event);
         }
         turnWatch.stop();
@@ -317,6 +339,9 @@ class EvaluationGenerator {
           durationsByInvocationId[turnInvocationId] = _round3(
             turnWatch.elapsedMicroseconds / 1e6,
           );
+          if (firstTokenElapsedSec != null) {
+            ttftByInvocationId[turnInvocationId] = firstTokenElapsedSec;
+          }
         }
       }
 
@@ -346,6 +371,7 @@ class EvaluationGenerator {
         durationsPerInvocation: durationsByInvocationId,
         modelDurationsPerInvocation: timingPlugin.modelDurationsSeconds(),
         toolDurationsPerInvocation: timingPlugin.toolDurationsSeconds(),
+        timeToFirstResponseTokenPerInvocation: ttftByInvocationId,
       );
     } finally {
       await runner.close();
@@ -523,12 +549,17 @@ class EvaluationGenerator {
     required String userId,
     required String sessionId,
     required Content userContent,
+    bool enableSseStreaming = false,
   }) async* {
+    validateEnableSseStreaming(enableSseStreaming);
     String? invocationId;
     await for (final Event event in runner.runAsync(
       userId: userId,
       sessionId: sessionId,
       newMessage: userContent,
+      runConfig: enableSseStreaming
+          ? RunConfig(streamingMode: StreamingMode.sse)
+          : null,
     )) {
       if (invocationId == null) {
         invocationId = event.invocationId;
@@ -578,6 +609,7 @@ class EvaluationGenerator {
     Map<String, double>? durationsPerInvocation,
     Map<String, double>? modelDurationsPerInvocation,
     Map<String, double>? toolDurationsPerInvocation,
+    Map<String, double>? timeToFirstResponseTokenPerInvocation,
   }) {
     final Map<String, List<Event>> eventsByInvocationId =
         _collectEventsByInvocationId(getActiveEvents(events));
@@ -710,6 +742,8 @@ class EvaluationGenerator {
         duration: durationsPerInvocation?[invocationId],
         modelDuration: modelDurationsPerInvocation?[invocationId],
         toolDuration: toolDurationsPerInvocation?[invocationId],
+        timeToFirstResponseToken:
+            timeToFirstResponseTokenPerInvocation?[invocationId],
         appDetails: appDetailsPerInvocation?[invocationId],
       )..inferenceCallCount = _countStreamedInferenceCalls(
           bucket,
@@ -1077,6 +1111,26 @@ class EvaluationGenerator {
   static bool _hasOnlyFunctionResponses(Content content) {
     return content.parts.isNotEmpty &&
         content.parts.every((Part part) => part.functionResponse != null);
+  }
+
+  static bool _hasVisibleText(Event event) {
+    if (event.author.toLowerCase() == userAuthor) {
+      return false;
+    }
+    final Content? content = event.content;
+    if (content == null || content.parts.isEmpty) {
+      return false;
+    }
+    final String? role = content.role;
+    if (role != null &&
+        role.toLowerCase() == userAuthor &&
+        event.actions.skipSummarization != true) {
+      return false;
+    }
+    return content.parts.any(
+      (Part part) =>
+          part.text != null && part.text!.trim().isNotEmpty && !part.thought,
+    );
   }
 
   static Map<String, List<Event>> _collectEventsByInvocationId(

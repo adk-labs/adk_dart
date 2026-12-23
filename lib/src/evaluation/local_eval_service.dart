@@ -19,6 +19,7 @@ import '../sessions/session.dart';
 import '../types/content.dart';
 import '../utils/client_labels_utils.dart';
 import '../workflow/workflow.dart';
+import '_sse_streaming_utils.dart';
 import 'base_eval_service.dart';
 import 'conversation_scenarios.dart';
 import 'efficiency_evaluators.dart';
@@ -264,6 +265,7 @@ List<Invocation> _prepareActualInvocationsWithRubrics({
         duration: actual.duration,
         modelDuration: actual.modelDuration,
         toolDuration: actual.toolDuration,
+        timeToFirstResponseToken: actual.timeToFirstResponseToken,
         appDetails: actual.appDetails,
       )..inferenceCallCount = actual.inferenceCallCount,
     );
@@ -324,6 +326,13 @@ class LocalEvalService extends BaseEvalService {
         '`parallelism` must be at least 1, got $parallelism.',
       );
     }
+    final bool enableSseStreaming = request.inferenceConfig.enableSseStreaming;
+    if (request.inferenceConfig.useLive && enableSseStreaming) {
+      throw ArgumentError(
+        'Cannot combine use_live=true with enable_sse_streaming=true.',
+      );
+    }
+    validateEnableSseStreaming(enableSseStreaming);
 
     List<EvalCase> resolvedEvalCases = request.evalCases;
     if (resolvedEvalCases.isEmpty &&
@@ -441,6 +450,7 @@ class LocalEvalService extends BaseEvalService {
             app: _app,
             appName: effectiveAppName,
             userId: request.userId,
+            enableSseStreaming: enableSseStreaming,
           );
         });
         final String response = _finalAgentTextFromInvocations(inferences);

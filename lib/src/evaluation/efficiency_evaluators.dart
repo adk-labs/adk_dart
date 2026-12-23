@@ -31,6 +31,13 @@ const List<String> defaultEfficiencyMetrics = <String>[
   PrebuiltMetricNames.invocationDurationV1,
 ];
 
+/// All informational efficiency metrics where lower values are better,
+/// including opt-in metrics such as `time_to_first_response_token_v1`.
+const List<String> lowerIsBetterEfficiencyMetrics = <String>[
+  ...defaultEfficiencyMetrics,
+  PrebuiltMetricNames.timeToFirstResponseTokenV1,
+];
+
 class _PerInvocationEfficiencyDetails {
   TokenUsageDetails? tokenUsageDetails;
   DurationDetails? durationDetails;
@@ -62,6 +69,7 @@ class TimedInvocation extends Invocation {
     super.duration,
     super.modelDuration,
     super.toolDuration,
+    super.timeToFirstResponseToken,
   });
 }
 
@@ -72,6 +80,7 @@ extension EfficiencyInvocationTimingX on Invocation {
     double? duration,
     double? modelDuration,
     double? toolDuration,
+    double? timeToFirstResponseToken,
   }) {
     return TimedInvocation(
       invocationId: invocationId,
@@ -84,6 +93,8 @@ extension EfficiencyInvocationTimingX on Invocation {
       duration: duration ?? this.duration,
       modelDuration: modelDuration ?? this.modelDuration,
       toolDuration: toolDuration ?? this.toolDuration,
+      timeToFirstResponseToken:
+          timeToFirstResponseToken ?? this.timeToFirstResponseToken,
     )..inferenceCallCount = inferenceCallCount;
   }
 }
@@ -368,6 +379,13 @@ void _rejectThreshold(EvalMetricSpec? evalMetric) {
   if (evalMetric.threshold == null && evalMetric.criterion == null) {
     return;
   }
+  if (evalMetric.metricName == PrebuiltMetricNames.timeToFirstResponseTokenV1) {
+    throw ArgumentError(
+      '`${evalMetric.metricName}` does not support a threshold: it reports '
+      'a value and never passes or fails. Remove it from `criteria` '
+      'entirely; set `enable_sse_streaming=true` in `EvalConfig` to report it.',
+    );
+  }
   throw ArgumentError(
     '`${evalMetric.metricName}` does not support a threshold: it reports a '
     'value and never passes or fails. Remove it from `criteria` entirely; '
@@ -385,8 +403,9 @@ double _round3(double value) {
 
 EvaluationResult _evaluateEfficiencyMetric(
   List<Invocation> actualInvocations,
-  double? Function(Invocation invocation) computeValueFn,
-) {
+  double? Function(Invocation invocation) computeValueFn, {
+  int? roundDigits,
+}) {
   final List<PerInvocationResult> perInvocationResults =
       <PerInvocationResult>[];
   final List<double> values = <double>[];
@@ -408,10 +427,14 @@ EvaluationResult _evaluateEfficiencyMetric(
     return EvaluationResult(overallEvalStatus: EvalStatus.informational);
   }
 
-  final double? overallScore = values.isEmpty
+  double? overallScore = values.isEmpty
       ? null
       : values.fold<double>(0.0, (double acc, double v) => acc + v) /
             values.length;
+  if (overallScore != null && roundDigits != null) {
+    final double scale = math.pow(10, roundDigits).toDouble();
+    overallScore = (overallScore * scale).round() / scale;
+  }
   return EvaluationResult(
     overallScore: overallScore,
     overallEvalStatus: EvalStatus.informational,
@@ -694,5 +717,33 @@ class TokenUsageV1Evaluator extends Evaluator {
       overallEvalStatus: EvalStatus.informational,
       perInvocationResults: perInvocationResults,
     )..overallTokenUsageDetails = overallDetails;
+  }
+}
+
+/// Reports time to first visible response text token per invocation, in seconds.
+///
+/// Informational only: returns `null` (n/a) when the invocation did not stream
+/// over SSE or emitted no visible non-thought text.
+class TimeToFirstResponseTokenV1Evaluator extends Evaluator {
+  /// Creates a [TimeToFirstResponseTokenV1Evaluator], rejecting any configured threshold.
+  TimeToFirstResponseTokenV1Evaluator({EvalMetricSpec? evalMetric}) {
+    _rejectThreshold(evalMetric);
+  }
+
+  double? _computeValue(Invocation invocation) {
+    return invocation.timeToFirstResponseToken;
+  }
+
+  @override
+  EvaluationResult evaluateInvocations({
+    required List<Invocation> actualInvocations,
+    List<Invocation>? expectedInvocations,
+    ConversationScenario? conversationScenario,
+  }) {
+    return _evaluateEfficiencyMetric(
+      actualInvocations,
+      _computeValue,
+      roundDigits: 3,
+    );
   }
 }

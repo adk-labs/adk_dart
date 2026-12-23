@@ -213,8 +213,19 @@ class Invocation {
     this.duration,
     this.modelDuration,
     this.toolDuration,
+    this.timeToFirstResponseToken,
     this.appDetails,
-  }) : rubrics = rubrics ?? <EvalJsonMap>[];
+  }) : rubrics = rubrics ?? <EvalJsonMap>[] {
+    if (timeToFirstResponseToken != null &&
+        (!timeToFirstResponseToken!.isFinite ||
+            timeToFirstResponseToken! < 0.0)) {
+      throw ArgumentError.value(
+        timeToFirstResponseToken,
+        'timeToFirstResponseToken',
+        'Must be finite and >= 0.0.',
+      );
+    }
+  }
 
   /// Invocation identifier.
   final String invocationId;
@@ -249,6 +260,12 @@ class Invocation {
 
   /// Seconds spent inside tools excluding model calls, or `null` if unsplit.
   final double? toolDuration;
+
+  /// Wall-clock seconds from turn start to the first visible response text token.
+  ///
+  /// Measured only when inference ran with `enableSseStreaming: true`. Omitted
+  /// from JSON when `null` for wire compatibility.
+  final double? timeToFirstResponseToken;
 
   /// Optional app details metadata.
   final AppDetails? appDetails;
@@ -290,6 +307,10 @@ class Invocation {
       toolDuration: asNullableDouble(
         json['toolDuration'] ?? json['tool_duration'],
       ),
+      timeToFirstResponseToken: asNullableDouble(
+        json['timeToFirstResponseToken'] ??
+            json['time_to_first_response_token'],
+      ),
       appDetails: json['appDetails'] == null && json['app_details'] == null
           ? null
           : AppDetails.fromJson(
@@ -317,6 +338,8 @@ class Invocation {
       if (duration != null) 'duration': duration,
       if (modelDuration != null) 'model_duration': modelDuration,
       if (toolDuration != null) 'tool_duration': toolDuration,
+      if (timeToFirstResponseToken != null)
+        'time_to_first_response_token': timeToFirstResponseToken,
       if (appDetails != null) 'app_details': appDetails!.toJson(),
     };
   }

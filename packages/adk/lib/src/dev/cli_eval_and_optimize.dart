@@ -1193,6 +1193,7 @@ Future<List<EvalCaseResult>> _evaluateEvalSet({
             useLive: resolvedEvalConfig.liveModelConfig != null,
             numRuns: numRuns,
             parallelism: effectiveParallelism,
+            enableSseStreaming: resolvedEvalConfig.enableSseStreaming,
           ),
         ),
       )
