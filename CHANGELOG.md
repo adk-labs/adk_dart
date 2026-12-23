@@ -1,3 +1,19 @@
+## 2026.12.23+1
+
+- **Upstream sync baseline (2026-12-23 patch 1)**:
+  - Ported all 4 new upstream `adk-python` commits (`62c207772..636c3bc77`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b460`.
+  - Aligned `adk_mcp` dependency to `^2026.12.23+1` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.23+1`.
+- **Summarizer Incomplete Guard, Interactions `model_output` Log & Vertex Session TTL Docs (`636c3bc77`, `f5bc04b6c`, `08a2a4af9` / `eff3c7c5`)**:
+  - Updated `LlmEventSummarizer.maybeSummarizeEvents` to reject incomplete `finishReason` values (allowing only `null`, `''`, `'STOP'`, `'FINISH_REASON_UNSPECIFIED'`, case-insensitive) and thought-only/blank/empty summary content so compaction keeps existing history (`636c3bc77`).
+  - Added `buildInteractionsResponseLog` (supporting `outputs` and `steps` including `model_output` text truncation at 300 chars and non-text items) and logged it on non-streaming `generateContentViaInteractions` calls (`f5bc04b6c`).
+  - Documented the 24-hour minimum `ttl` (`'86400s'`), ISO-8601 UTC `expireTime` (`'2027-10-01T00:00:00Z'`), and mutual exclusivity on `VertexAiSessionService.createSession` (`08a2a4af9`).
+- **Opt-In SSE Streaming Evaluation & `time_to_first_response_token_v1` Metric (`b970fc970` / `bf636c72`)**:
+  - Added `lib/src/evaluation/_sse_streaming_utils.dart` (`validateEnableSseStreaming`) enforcing `FeatureName.progressiveSseStreaming`.
+  - Added `PrebuiltMetricNames.timeToFirstResponseTokenV1` / `PrebuiltMetrics.timeToFirstResponseTokenV1`, `lowerIsBetterEfficiencyMetrics`, `TimeToFirstResponseTokenV1Evaluator`, and `TimeToFirstResponseTokenV1MetricInfoProvider`, registered in `defaultMetricEvaluatorRegistry` with `requiresThreshold: false`.
+  - Added strict-bool `enableSseStreaming` (mutually exclusive with live mode) to `EvalConfig` and `InferenceConfig`, auto-appending `time_to_first_response_token_v1` in `getEvalMetricsFromConfig` when `enableSseStreaming: true`.
+  - Added validated `Invocation.timeToFirstResponseToken` (omitted from JSON when `null`), measured TTFT on the first visible non-thought text event under `RunConfig(streamingMode: StreamingMode.sse)` while dropping partial events from trajectory history, and forwarded TTFT through `LocalEvalService`, `AgentEvaluator`, `LocalEvalSampler`, `TimedInvocation`, and CLI eval (`formatSummaryMetricLine` renders seconds as `0.42s`).
+  - Excluded `time_to_first_response_token_v1` from `GridSearchAgentOptimizer` quality metrics and marked it `lower is better` in `EvalCaseResultMultiRunAggregator`.
+
 ## 2026.12.23
 
 - **Upstream sync baseline (2026-12-23)**:

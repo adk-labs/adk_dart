@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.23+1
+
+- Synced with `adk_dart: ^2026.12.23+1` and `adk_mcp: ^2026.12.23+1` (`adk-python` `62c207772..636c3bc77` / `v2.17.1`; `adk-web` `33b24b460`).
+- Formatted `time_to_first_response_token_v1` in seconds in `formatSummaryMetricLine` and forwarded `enableSseStreaming` from `EvalConfig` to `InferenceConfig` in CLI eval (`b970fc970` / `bf636c72`).
+
 ## 2026.12.23
 
 - Synced with `adk_dart: ^2026.12.23` and `adk_mcp: ^2026.12.23` (`adk-python` `60566084d..62c207772` / `v2.17.1`; `adk-web` `33b24b460`).
