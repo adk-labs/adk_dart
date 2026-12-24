@@ -87,13 +87,13 @@ ENV PATH="/home/myuser/.local/bin:\$PATH"
 
 # Install ADK - Start
 {install_adk}
-# Install ADK - End{install_agent_deps_pre}
+# Install ADK - End
+
+{extra_packages_setup}{install_agent_deps_pre}
 
 # Copy agent - Start
 COPY --chown=myuser:myuser "agents/{app_name}/" "/app/agents/{app_name}/"
 # Copy agent - End{install_agent_deps_post}
-
-{extra_packages_setup}
 {reinstall_extra_packages}
 # Remove dev_server.py to ensure production-safe endpoints only (disabling dev endpoints in production)
 RUN python -c "import os, glob, google.adk.cli as cli; d = os.path.dirname(cli.__file__); [os.remove(f) for f in glob.glob(os.path.join(d, 'dev_server*'))]; [os.remove(f) for f in glob.glob(os.path.join(d, '__pycache__', 'dev_server*'))]" || true
