@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 /// Default Python version used in generated ADK container `Dockerfile`s.
 const String defaultPythonVersion = '3.11';
@@ -86,15 +87,13 @@ ENV PATH="/home/myuser/.local/bin:\$PATH"
 
 # Install ADK - Start
 {install_adk}
-# Install ADK - End
+# Install ADK - End{install_agent_deps_pre}
 
 # Copy agent - Start
 COPY --chown=myuser:myuser "agents/{app_name}/" "/app/agents/{app_name}/"
-# Copy agent - End
+# Copy agent - End{install_agent_deps_post}
 
 {extra_packages_setup}
-
-{install_agent_deps}
 {reinstall_extra_packages}
 # Remove dev_server.py to ensure production-safe endpoints only (disabling dev endpoints in production)
 RUN python -c "import os, glob, google.adk.cli as cli; d = os.path.dirname(cli.__file__); [os.remove(f) for f in glob.glob(os.path.join(d, 'dev_server*'))]; [os.remove(f) for f in glob.glob(os.path.join(d, '__pycache__', 'dev_server*'))]" || true
@@ -172,6 +171,108 @@ String renderStartCommand(
   return 'CMD ${jsonEncode(<String>['python', '-c', code, ...startCommandArgs])}';
 }
 
+const List<String> _archiveExtensions = <String>[
+  '.whl',
+  '.zip',
+  '.tar',
+  '.tar.gz',
+  '.tgz',
+  '.tar.bz2',
+  '.tbz',
+  '.tar.xz',
+  '.txz',
+  '.tlz',
+  '.tar.lz',
+  '.tar.lzma',
+];
+final RegExp _commentPattern = RegExp(r'(^|\s+)#.*$');
+final RegExp _normalRequirementPattern = RegExp(
+  r'^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,\s-]+\])?(?:(?:===|==|~=|!=|<=|>=|<|>)[^;\s]+(?:\s*,\s*(?:===|==|~=|!=|<=|>=|<|>)[^;\s]+)*)?(?:\s*;.*)?$',
+);
+
+/// Returns `true` when [requirementsContent] may reference local paths,
+/// archives, pip options, or direct URLs that require copying source first.
+bool hasLocalPathDependency(String requirementsContent) {
+  for (final String rawLine in const LineSplitter().convert(
+    requirementsContent,
+  )) {
+    if (rawLine.endsWith(r'\')) {
+      return true;
+    }
+    final String line = rawLine.replaceAll(_commentPattern, '').trim();
+    if (line.isEmpty) {
+      continue;
+    }
+    if (line.startsWith('-') ||
+        line.contains('@') ||
+        line.contains('://') ||
+        line.startsWith('.') ||
+        line.startsWith('/')) {
+      return true;
+    }
+    final String namePart = line
+        .split(RegExp(r'[\s\[=<>!~;]'))
+        .first
+        .toLowerCase();
+    if (_archiveExtensions.any(namePart.endsWith)) {
+      return true;
+    }
+    if (!_normalRequirementPattern.hasMatch(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Inspects a `requirements.txt` path and reports `(hasRequirements, hasLocalDeps)`.
+({bool hasRequirements, bool hasLocalDeps}) inspectRequirements(
+  String requirementsTxtPath,
+) {
+  final File file = File(requirementsTxtPath);
+  if (!file.existsSync()) {
+    return (hasRequirements: false, hasLocalDeps: false);
+  }
+  try {
+    return (
+      hasRequirements: true,
+      hasLocalDeps: hasLocalPathDependency(file.readAsStringSync()),
+    );
+  } on Object {
+    return (hasRequirements: true, hasLocalDeps: true);
+  }
+}
+
+/// Returns `(pre, post)` Dockerfile blocks for installing agent dependencies.
+///
+/// When [hasRequirements] is `true` and [hasLocalDeps] is `false`,
+/// `requirements.txt` is copied and installed in `pre` (before copying agent
+/// source) to preserve Docker layer caching.
+({String pre, String post}) agentDepsInstallLayers(
+  String appName, {
+  required bool hasRequirements,
+  bool hasLocalDeps = false,
+}) {
+  final String validatedApp = validateAppName(appName);
+  if (!hasRequirements) {
+    return (
+      pre: '\n\n# Install Agent Deps - Start\n# No requirements.txt found.\n# Install Agent Deps - End',
+      post: '',
+    );
+  }
+  final String dest = '/app/agents/$validatedApp/requirements.txt';
+  final String runInstall =
+      'RUN ${toExecForm(<String>['pip', 'install', '-r', dest])}';
+  final String layer = hasLocalDeps
+      ? runInstall
+      : 'COPY --chown=myuser:myuser "agents/$validatedApp/requirements.txt" "$dest"\n$runInstall';
+  final String block =
+      '\n\n# Install Agent Deps - Start\n$layer\n# Install Agent Deps - End';
+  if (hasLocalDeps) {
+    return (pre: '', post: block);
+  }
+  return (pre: block, post: '');
+}
+
 /// Renders the Dockerfile snippet for installing agent `requirements.txt` if
 /// [hasRequirementsTxt] is `true`.
 String renderInstallAgentDeps(
@@ -194,6 +295,9 @@ String renderDockerfile({
   String adkVersion = '1.0.0',
   String gcpEnvVars = '',
   bool hasRequirementsTxt = false,
+  bool hasLocalDeps = false,
+  String installAgentDepsPre = '',
+  String installAgentDepsPost = '',
   String extraPackagesSetup = '',
   String reinstallExtraPackages = '',
   bool validateAgentImport = false,
@@ -209,10 +313,17 @@ String renderDockerfile({
   if (port < 1 || port > 65535) {
     throw ArgumentError.value(port, 'port', 'Port must be between 1 and 65535.');
   }
-  final String installDeps = renderInstallAgentDeps(
-    safeAppName,
-    hasRequirementsTxt: hasRequirementsTxt,
-  );
+  String resolvedPre = installAgentDepsPre;
+  String resolvedPost = installAgentDepsPost;
+  if (resolvedPre.isEmpty && resolvedPost.isEmpty) {
+    final ({String pre, String post}) layers = agentDepsInstallLayers(
+      safeAppName,
+      hasRequirements: hasRequirementsTxt,
+      hasLocalDeps: hasLocalDeps,
+    );
+    resolvedPre = layers.pre;
+    resolvedPost = layers.post;
+  }
   final String cmdInstruction = renderStartCommand(
     safeAppName,
     cmdArgs,
@@ -234,8 +345,9 @@ String renderDockerfile({
       .replaceAll('{python_version}', safePythonVersion)
       .replaceAll('{gcp_env_vars}', gcpEnvVars.trim())
       .replaceAll('{install_adk}', installAdk)
+      .replaceAll('{install_agent_deps_pre}', resolvedPre)
       .replaceAll('{app_name}', safeAppName)
-      .replaceAll('{install_agent_deps}', installDeps)
+      .replaceAll('{install_agent_deps_post}', resolvedPost)
       .replaceAll('{extra_packages_setup}', extraPackagesSetup.trim())
       .replaceAll('{reinstall_extra_packages}', reinstallExtraPackages.trim())
       .replaceAll('{port}', '$port')

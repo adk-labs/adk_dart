@@ -208,9 +208,14 @@ class DockerDeployer extends Deployer {
     destAgentDir.createSync(recursive: true);
     _copyDirectorySync(srcDir, destAgentDir);
 
-    final bool hasRequirementsTxt = File(
-      '${destAgentDir.path}${sep}requirements.txt',
-    ).existsSync();
+    final ({bool hasRequirements, bool hasLocalDeps}) reqInfo =
+        inspectRequirements('${destAgentDir.path}${sep}requirements.txt');
+    final bool hasRequirementsTxt = reqInfo.hasRequirements;
+    final ({String pre, String post}) depLayers = agentDepsInstallLayers(
+      effectiveAppName,
+      hasRequirements: reqInfo.hasRequirements,
+      hasLocalDeps: reqInfo.hasLocalDeps,
+    );
 
     String extraPackagesSetup = '';
     String reinstallExtraPackages = '';
@@ -270,6 +275,9 @@ class DockerDeployer extends Deployer {
       adkVersion: adkVersion ?? adkPackageVersion,
       gcpEnvVars: gcpEnvVars,
       hasRequirementsTxt: hasRequirementsTxt,
+      hasLocalDeps: reqInfo.hasLocalDeps,
+      installAgentDepsPre: depLayers.pre,
+      installAgentDepsPost: depLayers.post,
       extraPackagesSetup: extraPackagesSetup,
       reinstallExtraPackages: reinstallExtraPackages,
       validateAgentImport: validateAgentImport,

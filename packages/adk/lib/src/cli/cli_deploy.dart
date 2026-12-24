@@ -2916,13 +2916,23 @@ Future<Directory> stageAgentEngineFiles(
       '--trigger_oidc_service_accounts=${command.triggerOidcServiceAccounts}',
     '/app/agents',
   ];
+  final ({bool hasRequirements, bool hasLocalDeps}) reqInfo =
+      inspectRequirements(requirementsFile.path);
+  final ({String pre, String post}) depLayers = agentDepsInstallLayers(
+    resolvedAppName,
+    hasRequirements: reqInfo.hasRequirements,
+    hasLocalDeps: reqInfo.hasLocalDeps,
+  );
   final String dockerfileContent = renderDockerfile(
     appName: resolvedAppName,
     port: 8080,
     cmdArgs: cmdArgs,
     pythonVersion: command.pythonVersion ?? defaultPythonVersion,
     adkVersion: effectiveAdkVersion,
-    hasRequirementsTxt: true,
+    hasRequirementsTxt: reqInfo.hasRequirements,
+    hasLocalDeps: reqInfo.hasLocalDeps,
+    installAgentDepsPre: depLayers.pre,
+    installAgentDepsPost: depLayers.post,
     validateAgentImport: command.validateAgentImport,
     traceToCloud: command.traceToCloud,
     otelToCloud: command.otelToCloud,
