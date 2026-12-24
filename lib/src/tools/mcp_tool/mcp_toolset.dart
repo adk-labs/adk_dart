@@ -1,6 +1,7 @@
 /// Toolset that materializes tools from MCP server connections.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import '../../utils/system_environment/system_environment.dart';
 
@@ -18,6 +19,10 @@ import 'session_context.dart';
 /// Header-builder callback applied to MCP tool calls in this toolset.
 typedef McpHeaderProvider =
     Map<String, String> Function(ReadonlyContext readonlyContext);
+
+/// Synchronous or asynchronous header-builder callback applied to MCP tool calls.
+typedef McpAsyncHeaderProvider =
+    FutureOr<Map<String, String>> Function(ReadonlyContext readonlyContext);
 
 /// Toolset that exposes tools and resources from one MCP connection.
 ///
@@ -52,6 +57,7 @@ class McpToolset extends BaseToolset {
     AuthConfig? authConfig,
     String? credentialKey,
     this.headerProvider,
+    this.asyncHeaderProvider,
     this.samplingCallback,
     this.elicitationCallback,
     McpMessageHandler? messageHandler,
@@ -83,6 +89,11 @@ class McpToolset extends BaseToolset {
 
   /// Optional callback for injecting request headers dynamically.
   final McpHeaderProvider? headerProvider;
+
+  /// Optional synchronous or asynchronous callback for injecting request headers.
+  ///
+  /// When provided, takes precedence over [headerProvider].
+  final McpAsyncHeaderProvider? asyncHeaderProvider;
 
   /// Optional callback used to answer MCP `sampling/createMessage` requests.
   final McpSamplingCallback? samplingCallback;
@@ -172,29 +183,22 @@ class McpToolset extends BaseToolset {
   }
 
   /// Returns filtered MCP tools discovered from cache or remote server.
+  ///
+  /// Retries idempotent remote tool listing once when a `TimeoutException` or
+  /// server-terminated session error occurs (discarding dead sessions first).
   @override
   Future<List<BaseTool>> getTools({ReadonlyContext? readonlyContext}) async {
     final McpSessionManager manager = McpSessionManager.instance;
-    final Map<String, String>? headers = _buildHeaders(readonlyContext);
+    final Map<String, String>? headers = await _buildHeadersAsync(
+      readonlyContext,
+    );
 
     List<BaseTool> tools = manager.getTools(connectionParams);
     if (tools.isEmpty) {
-      final List<Map<String, Object?>> descriptors;
-      try {
-        descriptors = await _executeWithSession(
-          () => manager.listRemoteToolDescriptors(
-            connectionParams: connectionParams,
-            forceRefresh: true,
-            headers: headers,
-          ),
-          headers: headers,
-        );
-      } catch (error) {
-        if (isSessionTerminatedError(error)) {
-          await manager.discardSession(connectionParams, headers: headers);
-        }
-        rethrow;
-      }
+      final List<Map<String, Object?>> descriptors = await _listDescriptorsWithRetry(
+        manager: manager,
+        headers: headers,
+      );
 
       tools = descriptors
           .map((Map<String, Object?> descriptor) {
@@ -232,6 +236,7 @@ class McpToolset extends BaseToolset {
               credentialKey: authConfig?.credentialKey,
               requireConfirmation: requireConfirmation,
               headerProvider: headerProvider,
+              asyncHeaderProvider: asyncHeaderProvider,
               propagateGroundingMetadata: propagateGroundingMetadata,
               includeOutputSchema: includeOutputSchema,
             );
@@ -256,7 +261,9 @@ class McpToolset extends BaseToolset {
 
   /// Lists available MCP resource names.
   Future<List<String>> listResources({ReadonlyContext? readonlyContext}) async {
-    final Map<String, String>? headers = _buildHeaders(readonlyContext);
+    final Map<String, String>? headers = await _buildHeadersAsync(
+      readonlyContext,
+    );
     return _executeWithSession(
       () => McpSessionManager.instance.listResourcesAsync(
         connectionParams,
@@ -271,7 +278,9 @@ class McpToolset extends BaseToolset {
     String resourceName, {
     ReadonlyContext? readonlyContext,
   }) async {
-    final Map<String, String>? headers = _buildHeaders(readonlyContext);
+    final Map<String, String>? headers = await _buildHeadersAsync(
+      readonlyContext,
+    );
     return _executeWithSession(
       () => McpSessionManager.instance.readResourceAsync(
         connectionParams: connectionParams,
@@ -290,22 +299,70 @@ class McpToolset extends BaseToolset {
     return McpSessionManager.instance.closeConnection(connectionParams);
   }
 
-  Map<String, String>? _buildHeaders(ReadonlyContext? readonlyContext) {
+  Future<List<Map<String, Object?>>> _listDescriptorsWithRetry({
+    required McpSessionManager manager,
+    required Map<String, String>? headers,
+  }) {
+    return retryIdempotentMcpCall(
+      () => _executeWithSession(
+        () => manager.listRemoteToolDescriptors(
+          connectionParams: connectionParams,
+          forceRefresh: true,
+          headers: headers,
+        ),
+        headers: headers,
+      ),
+      onSessionTerminated: () =>
+          manager.discardSession(connectionParams, headers: headers),
+    );
+  }
+
+  Future<Map<String, String>?> _buildHeadersAsync(
+    ReadonlyContext? readonlyContext,
+  ) async {
     final AuthCredential? credential = authConfig == null
         ? null
         : readonlyContext?.getCredential(authConfig!.credentialKey) ??
               authConfig!.exchangedAuthCredential;
     final Map<String, String> authHeaders = _headersFromCredential(credential);
-    final Map<String, String>? providerHeaders =
-        readonlyContext != null && headerProvider != null
-        ? headerProvider!(readonlyContext)
-        : null;
+    final Map<String, String>? providerHeaders = readonlyContext == null
+        ? null
+        : (asyncHeaderProvider != null
+              ? await asyncHeaderProvider!(readonlyContext)
+              : headerProvider?.call(readonlyContext));
     final Map<String, String> headers = mergeMcpAuthAndProviderHeaders(
       authHeaders: authHeaders,
       providerHeaders: providerHeaders,
     );
     return headers.isEmpty ? null : headers;
   }
+}
+
+/// Runs an idempotent MCP [action], retrying once on [TimeoutException] or
+/// server-terminated session errors.
+///
+/// Invokes [onSessionTerminated] before rethrowing or retrying when a
+/// terminated session error is observed.
+Future<T> retryIdempotentMcpCall<T>(
+  Future<T> Function() action, {
+  Future<void> Function()? onSessionTerminated,
+}) async {
+  for (int attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await action();
+    } catch (error) {
+      final bool sessionTerminated = isSessionTerminatedError(error);
+      if (sessionTerminated && onSessionTerminated != null) {
+        await onSessionTerminated();
+      }
+      final bool shouldRetry =
+          attempt == 0 && (sessionTerminated || error is TimeoutException);
+      if (!shouldRetry) {
+        rethrow;
+      }
+    }
+  }
+  throw StateError('Unreachable retry loop exit.');
 }
 
 Map<String, String> _headersFromCredential(AuthCredential? credential) {

@@ -171,7 +171,6 @@ class ApiRegistry {
           );
           final RegisteredMcpServer? server = _serverFromPayload(
             payload: payload,
-            authHeaders: authHeaders,
           );
           if (server != null) {
             loaded[server.name] = server;
@@ -189,6 +188,11 @@ class ApiRegistry {
   }
 
   /// Returns an [McpToolset] bound to [mcpServerName].
+  ///
+  /// For `googleapis.com` endpoints, authentication headers are resolved lazily
+  /// per request via [McpToolset.asyncHeaderProvider] rather than baked into
+  /// static connection headers. Caller-supplied [headerProvider] headers
+  /// override auth headers case-insensitively.
   McpToolset getToolset(
     String mcpServerName, {
     Object? toolFilter,
@@ -199,6 +203,12 @@ class ApiRegistry {
       throw ArgumentError('MCP server `$mcpServerName` not found.');
     }
 
+    final bool attachGoogleAuth =
+        server.connectionParams is StreamableHTTPConnectionParams &&
+        isGoogleApisUrl(
+          (server.connectionParams as StreamableHTTPConnectionParams).url,
+        );
+
     return McpToolset(
       connectionParams: server.connectionParams,
       toolFilter: toolFilter is ToolPredicate || toolFilter is List<String>
@@ -206,12 +216,33 @@ class ApiRegistry {
           : null,
       toolNamePrefix: toolNamePrefix,
       headerProvider: headerProvider,
+      asyncHeaderProvider: attachGoogleAuth ? _getCombinedHeaders : null,
     );
+  }
+
+  Future<Map<String, String>> _getCombinedHeaders(
+    ReadonlyContext context,
+  ) async {
+    final Map<String, String> headers = Map<String, String>.from(
+      await _authHeadersProvider(),
+    );
+    if (headerProvider != null) {
+      final Map<String, String> customHeaders = headerProvider!(context);
+      if (customHeaders.isNotEmpty) {
+        final Set<String> customNames = customHeaders.keys
+            .map((String k) => k.toLowerCase())
+            .toSet();
+        headers.removeWhere(
+          (String k, String _) => customNames.contains(k.toLowerCase()),
+        );
+        headers.addAll(customHeaders);
+      }
+    }
+    return headers;
   }
 
   static RegisteredMcpServer? _serverFromPayload({
     required Map<String, Object?> payload,
-    required Map<String, String> authHeaders,
   }) {
     final Object? nameValue = payload['name'];
     if (nameValue is! String || nameValue.isEmpty) {
@@ -235,9 +266,7 @@ class ApiRegistry {
       name: nameValue,
       connectionParams: StreamableHTTPConnectionParams(
         url: resolvedUrl,
-        headers: isGoogleApisUrl(resolvedUrl)
-            ? authHeaders
-            : const <String, String>{},
+        headers: const <String, String>{},
       ),
       payload: payload,
     );

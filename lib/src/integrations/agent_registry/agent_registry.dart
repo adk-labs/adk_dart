@@ -286,7 +286,7 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
     required super.connectionParams,
     super.toolNamePrefix,
     super.headerProvider,
-    this.asyncHeaderProvider,
+    super.asyncHeaderProvider,
     this.authScheme,
     this.authCredential,
     this.continueUri,
@@ -307,9 +307,6 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
 
   /// Stable MCP server identifier from Agent Registry.
   final String? mcpServerId;
-
-  /// Optional synchronous or asynchronous header provider.
-  final AgentRegistryMcpHeaderProvider? asyncHeaderProvider;
 
   /// Resolved or caller-provided auth scheme.
   final Object? authScheme;

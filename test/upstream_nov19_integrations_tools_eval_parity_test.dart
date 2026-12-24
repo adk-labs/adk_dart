@@ -702,19 +702,37 @@ void main() {
         },
       );
 
-      final StreamableHTTPConnectionParams googleParams =
-          registry.getToolset('google_srv').connectionParams
-              as StreamableHTTPConnectionParams;
-      final StreamableHTTPConnectionParams spoofedParams =
-          registry.getToolset('spoofed_srv').connectionParams
-              as StreamableHTTPConnectionParams;
-      final StreamableHTTPConnectionParams thirdPartyParams =
-          registry.getToolset('third_party').connectionParams
-              as StreamableHTTPConnectionParams;
+      final McpToolset googleToolset = registry.getToolset('google_srv');
+      final McpToolset spoofedToolset = registry.getToolset('spoofed_srv');
+      final McpToolset thirdPartyToolset = registry.getToolset('third_party');
 
-      expect(googleParams.headers['Authorization'], 'Bearer secret');
+      final StreamableHTTPConnectionParams googleParams =
+          googleToolset.connectionParams as StreamableHTTPConnectionParams;
+      final StreamableHTTPConnectionParams spoofedParams =
+          spoofedToolset.connectionParams as StreamableHTTPConnectionParams;
+      final StreamableHTTPConnectionParams thirdPartyParams =
+          thirdPartyToolset.connectionParams as StreamableHTTPConnectionParams;
+
+      // Auth headers are attached dynamically via asyncHeaderProvider, never
+      // baked into static StreamableHTTPConnectionParams.headers.
+      expect(googleParams.headers.containsKey('Authorization'), isFalse);
       expect(spoofedParams.headers.containsKey('Authorization'), isFalse);
       expect(thirdPartyParams.headers.containsKey('Authorization'), isFalse);
+
+      final ReadonlyContext ctx = ReadonlyContext(
+        InvocationContext(
+          invocationId: 'inv-api-reg',
+          agent: LlmAgent(name: 'a', model: 'm'),
+          session: Session(id: 's1', appName: 'app', userId: 'u1'),
+          sessionService: InMemorySessionService(),
+        ),
+      );
+      expect(
+        (await googleToolset.asyncHeaderProvider!(ctx))['Authorization'],
+        'Bearer secret',
+      );
+      expect(spoofedToolset.asyncHeaderProvider, isNull);
+      expect(thirdPartyToolset.asyncHeaderProvider, isNull);
     });
 
     test('AgentRegistry rejects userinfo/backslash/bare googleapis URLs for Google auth', () async {

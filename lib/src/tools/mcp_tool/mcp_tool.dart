@@ -1,6 +1,7 @@
 /// MCP tool wrappers and normalized descriptor models.
 library;
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:developer' as developer;
@@ -23,6 +24,10 @@ import 'mcp_session_manager.dart';
 /// Header-builder callback used before making MCP tool HTTP calls.
 typedef McpToolHeaderProvider =
     Map<String, String> Function(ReadonlyContext readonlyContext);
+
+/// Synchronous or asynchronous header-builder callback used before MCP tool calls.
+typedef McpToolAsyncHeaderProvider =
+    FutureOr<Map<String, String>> Function(ReadonlyContext readonlyContext);
 
 /// Extracts the display title from an MCP tool descriptor or [McpBaseTool].
 ///
@@ -176,6 +181,7 @@ class McpTool extends BaseAuthenticatedTool {
     String? credentialKey,
     Object requireConfirmation = false,
     this.headerProvider,
+    this.asyncHeaderProvider,
     this.propagateGroundingMetadata = false,
     bool? includeOutputSchema,
   }) : _mcpTool = mcpTool,
@@ -210,6 +216,11 @@ class McpTool extends BaseAuthenticatedTool {
 
   /// Optional provider for dynamic per-request headers.
   final McpToolHeaderProvider? headerProvider;
+
+  /// Optional synchronous or asynchronous provider for dynamic per-request headers.
+  ///
+  /// When provided, takes precedence over [headerProvider].
+  final McpToolAsyncHeaderProvider? asyncHeaderProvider;
 
   /// Whether to copy `meta.adk_grounding_metadata` from the MCP result into `temp:_adk_grounding_metadata`.
   @override
@@ -401,9 +412,12 @@ class McpTool extends BaseAuthenticatedTool {
     }
 
     final Map<String, String> authHeaders = _headersFromCredential(credential);
-    final Map<String, String>? providerHeaders = headerProvider?.call(
-      ReadonlyContext(toolContext.invocationContext),
+    final ReadonlyContext readonlyContext = ReadonlyContext(
+      toolContext.invocationContext,
     );
+    final Map<String, String>? providerHeaders = asyncHeaderProvider != null
+        ? await asyncHeaderProvider!(readonlyContext)
+        : headerProvider?.call(readonlyContext);
     final Map<String, String> headers = mergeMcpAuthAndProviderHeaders(
       authHeaders: authHeaders,
       providerHeaders: providerHeaders,
