@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.24
+
+- Synced with `adk_dart: ^2026.12.24` and `adk_mcp: ^2026.12.24` (`adk-python` `636c3bc77..229e79b64` / `v2.17.1`; `adk-web` `33b24b4`).
+- Updated deploy Dockerfile templates, `cli_deploy.dart`, and `_docker_deployer.dart` to copy and install `requirements.txt` before copying agent source when no local path/archive/option dependencies are present (`cf1c01c6f` / `d7b6b382`).
+
 ## 2026.12.23+1
 
 - Synced with `adk_dart: ^2026.12.23+1` and `adk_mcp: ^2026.12.23+1` (`adk-python` `62c207772..636c3bc77` / `v2.17.1`; `adk-web` `33b24b460`).

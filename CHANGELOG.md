@@ -1,3 +1,20 @@
+## 2026.12.24
+
+- **Upstream sync baseline (2026-12-24)**:
+  - Ported all applicable commits from upstream `adk-python` (`636c3bc77..229e79b64`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Notes: `d0a859b57` and `08f5e50e1` are sample README-only commits; `671d97114` (`functools.partial` keyword introspection in Python `inspect.signature`) is Python-runtime-specific and N/A in Dart (closures hide captured parameters).
+  - Aligned `adk_mcp` dependency to `^2026.12.24` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.24`.
+- **Debug Log Guards, `DiscoveryEngineSearchTool` Extractive Answers & ISO 8601 Tool Args (`229e79b64`, `0d7728420`, `3cd1696fe`, `3a4b783ab` / `72485bfe`)**:
+  - Wrapped `buildA2aRequestLog` / `buildA2aResponseLog` (`remote_a2a_agent_io.dart`, `remote_a2a_agent_stub.dart`) and `buildInteractionsEventLog` / `buildInteractionsResponseLog` (`interactions_utils.dart`) inside `assert(...)` closures so release/AOT builds skip formatting work when assertions are disabled (`229e79b64`, `0d7728420`).
+  - Updated `DiscoveryEngineSearchTool` `DOCUMENTS` mode parsing to extract `content` text from `extractiveAnswers` map entries and skip missing/empty entries (`3cd1696fe`).
+  - Reflected `DateTime` (`format: 'date-time'`) and `Duration` (`format: 'duration'`) in `_function_reflection_vm.dart` / `_function_reflection_types.dart` and parsed ISO 8601 string arguments in `FunctionTool._preprocessArgs`, warning and passing invalid strings through unchanged while leaving lists untouched (`3a4b783ab`).
+- **`ApiRegistry` Lazy Dynamic Auth & Idempotent MCP Listing Retry (`d6d9008a7`, `178714e7b` / `7300060b`)**:
+  - Added optional `asyncHeaderProvider` (`McpAsyncHeaderProvider` / `McpToolAsyncHeaderProvider`) to `McpToolset` and `McpTool`, reusing `super.asyncHeaderProvider` in `AgentRegistrySingleMcpToolset`.
+  - Stopped baking static auth tokens into `StreamableHTTPConnectionParams.headers` in `ApiRegistry._serverFromPayload`; resolved auth headers lazily per request via `_getCombinedHeaders` on `googleapis.com` endpoints with case-insensitive caller override (`d6d9008a7`).
+  - Added `retryIdempotentMcpCall` and wired single retry on `TimeoutException` or server-terminated session errors (discarding the dead session first) in `McpToolset.getTools()` (`178714e7b`).
+- **Deploy Dockerfile Layer Caching (`cf1c01c6f` / `d7b6b382`)**:
+  - Added `hasLocalPathDependency`, `inspectRequirements`, and `agentDepsInstallLayers` in `packages/adk/lib/src/cli/deployers/_dockerfile_template.dart`, and updated `cli_deploy.dart` and `_docker_deployer.dart` to copy/install `requirements.txt` before agent source when no local path/archive/option dependencies are present (`cf1c01c6f`).
+
 ## 2026.12.23+1
 
 - **Upstream sync baseline (2026-12-23 patch 1)**:
