@@ -51,6 +51,7 @@ class ReflectedFunctionSignature {
     required this.declaration,
     required this.enumValueLookup,
     required this.itemEnumValueLookup,
+    this.isoDateTimeTypes = const <String, String>{},
   });
 
   /// Non-anonymous function name if available.
@@ -67,4 +68,7 @@ class ReflectedFunctionSignature {
 
   /// Map of parameter name to element Dart [Enum] values for array coercion.
   final Map<String, List<Enum>> itemEnumValueLookup;
+
+  /// Map of parameter name to ISO 8601 temporal format (`'date-time'` or `'duration'`).
+  final Map<String, String> isoDateTimeTypes;
 }

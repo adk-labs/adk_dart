@@ -2116,10 +2116,14 @@ class RemoteA2aAgent extends BaseAgent {
         );
       }
 
-      developer.log(
-        buildA2aRequestLog(a2aRequest),
-        name: 'adk_dart.remote_a2a_agent',
-      );
+      final A2aMessage requestForLog = a2aRequest;
+      assert(() {
+        developer.log(
+          buildA2aRequestLog(requestForLog),
+          name: 'adk_dart.remote_a2a_agent',
+        );
+        return true;
+      }());
 
       try {
         final A2aBeforeRequestResult beforeRequestResult =
@@ -2154,10 +2158,13 @@ class RemoteA2aAgent extends BaseAgent {
           requestMetadata: parameters.requestMetadata,
           context: parameters.clientCallContext,
         )) {
-          developer.log(
-            buildA2aResponseLog(_responseForLog(a2aResponse)),
-            name: 'adk_dart.remote_a2a_agent',
-          );
+          assert(() {
+            developer.log(
+              buildA2aResponseLog(_responseForLog(a2aResponse)),
+              name: 'adk_dart.remote_a2a_agent',
+            );
+            return true;
+          }());
 
           A2aTask? task;
           if (a2aResponse is A2aClientEvent) {

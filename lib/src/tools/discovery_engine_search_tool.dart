@@ -619,10 +619,21 @@ class DiscoveryEngineSearchTool extends FunctionTool {
         } else {
           final Object? answersRaw = derived['extractiveAnswers'];
           if (answersRaw is List) {
-            content = answersRaw
-                .where((Object? answer) => answer != null)
-                .map((Object? answer) => '$answer')
-                .join('\n');
+            final List<String> answerTexts = <String>[];
+            for (final Object? answer in answersRaw) {
+              if (answer == null) {
+                continue;
+              }
+              if (answer is Map) {
+                final Object? answerContent = answer['content'];
+                if (answerContent != null && '$answerContent'.isNotEmpty) {
+                  answerTexts.add('$answerContent');
+                }
+              } else {
+                answerTexts.add('$answer');
+              }
+            }
+            content = answerTexts.join('\n');
           }
         }
       }

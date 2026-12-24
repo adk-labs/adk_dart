@@ -1702,10 +1702,13 @@ Stream<LlmResponse> generateContentViaInteractions({
           _stringValue(_asMap(event['interaction'])['environment_id']) ??
           _stringValue(_asMap(event['interaction'])['environmentId']);
 
-      developer.log(
-        buildInteractionsEventLog(event),
-        name: 'adk_dart.models.interactions_utils',
-      );
+      assert(() {
+        developer.log(
+          buildInteractionsEventLog(event),
+          name: 'adk_dart.models.interactions_utils',
+        );
+        return true;
+      }());
       final LlmResponse? response = convertInteractionEventToLlmResponse(
         event,
         aggregatedParts,
@@ -1777,10 +1780,13 @@ Stream<LlmResponse> generateContentViaInteractions({
   if (polled) {
     interaction = _dropEchoedInputSteps(interaction);
   }
-  developer.log(
-    buildInteractionsResponseLog(interaction),
-    name: 'adk_dart.models.interactions_utils',
-  );
+  assert(() {
+    developer.log(
+      buildInteractionsResponseLog(interaction),
+      name: 'adk_dart.models.interactions_utils',
+    );
+    return true;
+  }());
   final LlmResponse response = convertInteractionToLlmResponse(
     interaction,
     fallbackModelVersion: model,

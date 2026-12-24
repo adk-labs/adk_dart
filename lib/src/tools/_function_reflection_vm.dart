@@ -131,6 +131,7 @@ ReflectedFunctionSignature? reflectFunctionSignature({
     final Map<String, List<Enum>> enumValueLookup = <String, List<Enum>>{};
     final Map<String, List<Enum>> itemEnumValueLookup =
         <String, List<Enum>>{};
+    final Map<String, String> isoDateTimeTypes = <String, String>{};
 
     for (final ({ParameterMirror mirror, String name, int index}) entry
         in userParamMirrors) {
@@ -181,6 +182,10 @@ ReflectedFunctionSignature? reflectFunctionSignature({
       if (typeInfo.itemEnumValues != null) {
         itemEnumValueLookup[paramName] = typeInfo.itemEnumValues!;
       }
+      final Object? format = typeInfo.schema['format'];
+      if (format == 'date-time' || format == 'duration') {
+        isoDateTimeTypes[paramName] = format as String;
+      }
 
       allParams[entry.index] = ReflectedParameter(
         name: paramName,
@@ -217,6 +222,7 @@ ReflectedFunctionSignature? reflectFunctionSignature({
       ),
       enumValueLookup: enumValueLookup,
       itemEnumValueLookup: itemEnumValueLookup,
+      isoDateTimeTypes: isoDateTimeTypes,
     );
   } on Object {
     return null;
@@ -277,6 +283,18 @@ _typeMirrorToSchema(TypeMirror type) {
     case 'bool':
       return (
         schema: <String, dynamic>{'type': 'boolean'},
+        enumValues: null,
+        itemEnumValues: null,
+      );
+    case 'DateTime':
+      return (
+        schema: <String, dynamic>{'type': 'string', 'format': 'date-time'},
+        enumValues: null,
+        itemEnumValues: null,
+      );
+    case 'Duration':
+      return (
+        schema: <String, dynamic>{'type': 'string', 'format': 'duration'},
         enumValues: null,
         itemEnumValues: null,
       );

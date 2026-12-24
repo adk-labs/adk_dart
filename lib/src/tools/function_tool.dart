@@ -247,6 +247,24 @@ class FunctionTool extends BaseTool {
         continue;
       }
 
+      final String? isoFormat = reflected?.isoDateTimeTypes[paramName];
+      if (isoFormat != null) {
+        if (value is String) {
+          final Object? parsed = _parseIso8601Argument(value, isoFormat);
+          if (parsed != null) {
+            converted[paramName] = parsed;
+          } else {
+            developer.log(
+              "Failed to convert argument '$paramName' to $isoFormat: "
+              "'$value'; passing it through unchanged.",
+              name: 'google-adk',
+              level: 900,
+            );
+          }
+        }
+        continue;
+      }
+
       if (type == 'integer' && value is num) {
         if (value % 1 == 0) {
           converted[paramName] = value.toInt();
@@ -327,6 +345,20 @@ class FunctionTool extends BaseTool {
       }
     }
     return converted;
+  }
+
+  Object? _parseIso8601Argument(String raw, String format) {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    if (format == 'date-time') {
+      return DateTime.tryParse(trimmed);
+    }
+    if (format == 'duration') {
+      return _parseIso8601Duration(trimmed);
+    }
+    return null;
   }
 
   Object? _coerceEnumValue(
@@ -772,4 +804,42 @@ class InvocationPlan {
 
   /// Named arguments supplied to [Function.apply].
   final Map<Symbol, Object?> named;
+}
+
+final RegExp _iso8601DurationPattern = RegExp(
+  r'^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$',
+);
+
+Duration? _parseIso8601Duration(String input) {
+  final Match? match = _iso8601DurationPattern.firstMatch(input);
+  if (match == null) {
+    return null;
+  }
+  final String? weeksStr = match.group(2);
+  final String? daysStr = match.group(3);
+  final String? hoursStr = match.group(4);
+  final String? minutesStr = match.group(5);
+  final String? secondsStr = match.group(6);
+  if (weeksStr == null &&
+      daysStr == null &&
+      hoursStr == null &&
+      minutesStr == null &&
+      secondsStr == null) {
+    return null;
+  }
+  if (input.endsWith('T')) {
+    return null;
+  }
+  final int sign = match.group(1) == '-' ? -1 : 1;
+  final int weeks = weeksStr == null ? 0 : int.parse(weeksStr);
+  final int days = daysStr == null ? 0 : int.parse(daysStr);
+  final int hours = hoursStr == null ? 0 : int.parse(hoursStr);
+  final int minutes = minutesStr == null ? 0 : int.parse(minutesStr);
+  final double seconds = secondsStr == null ? 0.0 : double.parse(secondsStr);
+  final int totalMicroseconds =
+      ((weeks * 7 + days) * Duration.microsecondsPerDay) +
+      (hours * Duration.microsecondsPerHour) +
+      (minutes * Duration.microsecondsPerMinute) +
+      (seconds * Duration.microsecondsPerSecond).round();
+  return Duration(microseconds: sign * totalMicroseconds);
 }
