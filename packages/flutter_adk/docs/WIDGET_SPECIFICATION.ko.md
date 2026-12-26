@@ -64,6 +64,37 @@
 3. **반응형 스트리밍 연동**: ADK 코어 런타임의 `Stream<Event>`와 `AdkChatController`를 통한 실시간 동기화.
 4. **WASM 100% 호환**: UI 레이어에서 순수 Dart와 Flutter Web-safe API만 사용하여 브라우저 WASM 컴파일 완벽 지원.
 
+```mermaid
+flowchart TD
+    subgraph Core["ADK 코어 런타임 (Web-Safe)"]
+        BaseAgent["BaseAgent / LlmAgent"]
+        Runner["Runner"]
+        EventStream["Stream of Event"]
+    end
+
+    subgraph Controllers["컨트롤러 계층 (7종)"]
+        AdkChatController["AdkChatController"]
+        AdkAgentManagerController["AdkAgentManagerController"]
+        AdkAgentLoggerController["AdkAgentLoggerController"]
+    end
+
+    subgraph Theming["테마 및 스타일"]
+        AdkTheme["AdkTheme"]
+        AdkChatThemeData["AdkChatThemeData"]
+    end
+
+    subgraph Widgets["위젯 계층 (43+)"]
+        Views["스캐폴드: AdkChatView, AdkDevStudioView, AdkSplitPaneView"]
+        HITL["HITL: AdkInterruptCard, AdkConfirmationBanner"]
+        Voice["음성/라이브: AdkCascadeLiveBar, AdkAudioWaveVisualizer"]
+        Workflow["워크플로우: AdkWorkflowGraphView, AdkClassifierCard, AdkEscalationCard"]
+    end
+
+    Core --> Controllers
+    Controllers --> Widgets
+    Theming --> Widgets
+```
+
 ---
 
 ## 2. 통합 뷰 및 스캐폴드 위젯

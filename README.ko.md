@@ -85,34 +85,25 @@ ADK Dart는 Dart 네이티브 정적 타입 시스템, 비동기 스트림(`Stre
 
 ## 생태계 아키텍처 및 패키지 선택 가이드
 
-```
-+-------------------------------------------------------------------------------+
-|                                    adk                                        |
-|              (공식 CLI 툴체인 실행 바이너리 & 최상위 통합 엔트리포인트)               |
-+-------------------------------------------------------------------------------+
-       |                                                    |
-       v (의존)                                              v (의존)
-+------------------------------------+   +------------------------------------+
-|             adk_dart               |   |            flutter_adk             |
-|   (에이전트 코어 런타임 및 SDK 엔진)  |   |  (Flutter 멀티플랫폼 & Web Safe API)|
-+------------------------------------+   +------------------------------------+
-       |                                                    |
-       +--------------------+-------------------------------+
-                            |
-             +--------------+--------------+
-             |                             |
-             v                             v
-+--------------------------+  +--------------------------+
-|         adk_mcp          |  |       adk_litertlm       |
-| (Model Context Protocol) |  | (온디바이스 LiteRT/Gemini) |
-+--------------------------+  +--------------------------+
+```mermaid
+flowchart TD
+    adk["adk\n공식 CLI 툴체인 및 통합 VM 엔트리포인트"]
+    flutter_adk["flutter_adk\nFlutter 멀티플랫폼 및 Web/WASM UI Kit"]
+    adk_litertlm["adk_litertlm\n온디바이스 LiteRT-LM / Gemini Nano"]
+    adk_dart["adk_dart\n에이전트 코어 런타임 및 SDK 엔진"]
+    adk_mcp["adk_mcp\nModel Context Protocol 전송 계층"]
+
+    adk --> adk_dart
+    flutter_adk -->|"adk_core (Web-safe)"| adk_dart
+    adk_litertlm --> adk_dart
+    adk_dart --> adk_mcp
 ```
 
 | 개발 환경 및 목적 | 권장 패키지 | 역할 및 핵심 가치 |
 | :--- | :--- | :--- |
 | 터미널에서 CLI 도구 실행 (`adk create`, `adk run`, `adk web`) 또는 백엔드 에이전트 개발 | [`adk`](https://pub.dev/packages/adk) | 공식 CLI 실행 바이너리 및 Dart VM 최상위 통합 엔트리포인트 |
 | 코어 SDK 프리미티브 기반 백엔드/클라우드/서버 에이전트 개발 | [`adk_dart`](https://pub.dev/packages/adk_dart) | 에이전트, 러너, 워크플로우 2.0 엔진을 제공하는 SDK 핵심 라이브러리 |
-| Flutter 클라이언트 앱 개발 (모바일, 데스크톱, Web, WASM) | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 40+ Turnkey 위젯, 6종 리액티브 컨트롤러, `AdkTheme` & `AdkCardStyle`, WASM 및 SSE 스트리밍 지원 UI Kit |
+| Flutter 클라이언트 앱 개발 (모바일, 데스크톱, Web, WASM) | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 43+ Turnkey 위젯, 7종 리액티브 컨트롤러, `AdkTheme` & `AdkCardStyle`, WASM 및 SSE 스트리밍 지원 UI Kit |
 | MCP(Model Context Protocol) 클라이언트/서버 연동 | [`adk_mcp`](https://pub.dev/packages/adk_mcp) | 독립형 표준 MCP 프로토콜 전송/세션 패키지 |
 | 온디바이스 엣지 디바이스 Gemini Nano / LiteRT 가속 | [`adk_litertlm`](https://pub.dev/packages/adk_litertlm) | 온디바이스 경량 LLM 런타임 통합 패키지 |
 

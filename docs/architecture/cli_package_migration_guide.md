@@ -6,16 +6,20 @@
 
 ## 1. 아키텍처 목표 (Target Architecture)
 
-```
-[ adk_dart ] (Core SDK Library)
-  │  - Agent, Runner, Workflow 2.0, LLM Providers, Tools, Sessions
-  │  - 외부 CLI/웹서버 의존성 제거로 SDK 경량화
-  │
-  └───► [ packages/adk ] (CLI Toolchain & Unified Entrypoint)
-          │  - depends on: adk_dart, shelf, args, etc.
-          │  - bin/adk.dart (CLI Executable)
-          │  - lib/src/cli/ (adk create, run, web, deploy, eval)
-          │  - lib/src/browser/ (Angular/Web UI 번들)
+```mermaid
+flowchart LR
+    subgraph Core["adk_dart (Core SDK Library)"]
+        CoreAPI["Agent, Runner, Workflow 2.0,\nLLM Providers, Tools, Sessions"]
+        LiteSDK["외부 CLI / 웹서버 의존성 제거로\nSDK 경량화 유지"]
+    end
+
+    subgraph CLI["packages/adk (CLI Toolchain & Unified Entrypoint)"]
+        Bin["bin/adk.dart (CLI Executable)"]
+        CliSrc["lib/src/cli/ & lib/src/dev/\n(create, run, web, deploy, eval)"]
+        Browser["lib/src/cli/browser/\n(adk-web 정적 UI 번들)"]
+    end
+
+    CLI -->|"depends on"| Core
 ```
 
 ---

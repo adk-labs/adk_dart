@@ -41,6 +41,20 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## Ecosystem Packages & Roles
 
+```mermaid
+flowchart LR
+    Bin["adk CLI Executable\n(bin/adk.dart)"]
+    WebUI["adk-web Static Bundle\n(lib/src/cli/browser/)"]
+    AdkPkg["adk\n(CLI & Unified Facade)"]
+    Core["adk_dart\n(Core Runtime SDK)"]
+    Mcp["adk_mcp\n(MCP Transport)"]
+
+    Bin --> AdkPkg
+    WebUI --> AdkPkg
+    AdkPkg --> Core
+    Core --> Mcp
+```
+
 - **`adk`** (this package): CLI toolchain executable and top-level unified entrypoint for Dart VM and server environments.
 - **`adk_dart`**: Core SDK runtime library providing the fundamental agent primitives, engine, and multi-agent coordination.
 - **`flutter_adk`**: Flutter-specific multi-platform plugin providing platform channels, Web-safe runtime surfaces, and UI components.

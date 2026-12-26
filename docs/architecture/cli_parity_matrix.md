@@ -14,31 +14,57 @@
   - HITL (Human-in-the-Loop) Input / Confirmation Pause (`2` — `adk run`)
   - Usage / Argument Error (`64`)
 
+```mermaid
+flowchart LR
+    CLI["adk CLI Ecosystem\n(14/14 Families + Dart Extensions)"]
+
+    subgraph RunGroup["Project & Run"]
+        Create["adk create"]
+        Run["adk run [query]"]
+        Web["adk web"]
+        ApiServer["adk api_server"]
+    end
+
+    subgraph EvalGroup["Evaluation & Quality"]
+        Eval["adk eval"]
+        EvalSet["adk eval_set"]
+        Optimize["adk optimize"]
+        Conformance["adk conformance"]
+        TestCmd["adk test"]
+    end
+
+    subgraph OpsGroup["Deployment & Ops"]
+        Deploy["adk deploy\n(cloud_run / docker / agent_engine / gke)"]
+        Card["adk generate_agent_card"]
+        Migrate["adk migrate session"]
+        Telemetry["adk telemetry"]
+        Doctor["adk doctor / diag"]
+    end
+
+    CLI --> RunGroup
+    CLI --> EvalGroup
+    CLI --> OpsGroup
 ```
-+---------------------------------------------------------------------------------------------------+
-|                                         ADK CLI Ecosystem                                         |
-+---------------------------------------------------------------------------------------------------+
-|  Command                              | Python Baseline (Click) | Dart Implementation   | Status  |
-|---------------------------------------|-------------------------|-----------------------|---------|
-| adk create                            | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk run [query]                       | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk web                               | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk api_server                        | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk deploy cloud_run                  | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk deploy docker                     | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk deploy agent_engine               | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk deploy gke                        | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk eval                              | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk eval_set (create/add/generate)    | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk optimize                          | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk conformance (record/test)         | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk migrate session                   | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk telemetry (enable/disable/status) | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk test [folder]                     | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk --version / -V / -v / version     | ✅ Supported            | ✅ Full Parity        | 100%    |
-| adk doctor / diag                     | ❌ N/A                  | 🚀 Dart Extension     | Enhanced|
-+---------------------------------------------------------------------------------------------------+
-```
+
+| Command | Python Baseline (Click) | Dart Implementation | Status |
+| :--- | :--- | :--- | :--- |
+| `adk create` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk run [query]` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk web` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk api_server` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk deploy cloud_run` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk deploy docker` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk deploy agent_engine` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk deploy gke` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk eval` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk eval_set (create/add/generate)` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk optimize` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk conformance (record/test)` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk migrate session` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk telemetry (enable/disable/status)` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk test [folder]` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk --version / -V / -v / version` | ✅ Supported | ✅ Full Parity | 100% |
+| `adk doctor / diag` | ❌ N/A | 🚀 Dart Extension | Enhanced |
 
 ---
 

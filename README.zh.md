@@ -85,11 +85,25 @@ ADK Dart 旨在表现与 `adk-python` 一致的行为，同时遵循 Dart 原生
 
 ## 我该选用哪个 Package？
 
+```mermaid
+flowchart TD
+    adk["adk\nCLI 工具链与统一 VM 入口"]
+    flutter_adk["flutter_adk\nFlutter 多平台与 Web/WASM UI Kit"]
+    adk_litertlm["adk_litertlm\n端侧 LiteRT-LM / Gemini Nano"]
+    adk_dart["adk_dart\n核心运行时与多智能体 SDK"]
+    adk_mcp["adk_mcp\nModel Context Protocol 传输层"]
+
+    adk --> adk_dart
+    flutter_adk -->|"adk_core (Web-safe)"| adk_dart
+    adk_litertlm --> adk_dart
+    adk_dart --> adk_mcp
+```
+
 | 开发场景 | 推荐 Package | 选用原因 |
 | --- | --- | --- |
 | 在 Dart VM/CLI 环境下构建 Agent（服务器、命令行工具、测试、完整 API） | [`adk_dart`](https://pub.dev/packages/adk_dart) | 提供 ADK Dart 全部运行时 API 接口层的基石包 |
 | 在 Dart VM/CLI 环境下但希望使用更短的 import 路径 | [`adk`](https://pub.dev/packages/adk) | 重新导出 `adk_dart` 的门面包（`package:adk/adk.dart`） |
-| 开发 Flutter 跨平台应用（Android/iOS/Web/WASM/Linux/macOS/Windows） | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 包含 20+ 开箱即用组件、6 种控制器、`AdkTheme`、WASM/SSE 全面支持的 UI Kit |
+| 开发 Flutter 跨平台应用（Android/iOS/Web/WASM/Linux/macOS/Windows） | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 包含 43+ 开箱即用组件、7 种控制器、`AdkTheme`、WASM/SSE 全面支持的 UI Kit |
 | MCP(Model Context Protocol) 客户端/服务端集成 | [`adk_mcp`](https://pub.dev/packages/adk_mcp) | 独立标准 MCP 协议传输与会话包 |
 | 端侧 Edge AI 硬件加速 (Gemini Nano / LiteRT) | [`adk_litertlm`](https://pub.dev/packages/adk_litertlm) | 端侧轻量 LLM 运行时加速包 |
 

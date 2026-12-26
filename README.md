@@ -131,34 +131,25 @@ Status legend:
 
 ## Ecosystem Architecture & Package Guide
 
-```
-+-------------------------------------------------------------------------------+
-|                                    adk                                        |
-|             (CLI Executable Toolchain & Unified Top-Level Entrypoint)         |
-+-------------------------------------------------------------------------------+
-       |                                                    |
-       v (depends on)                                       v (depends on)
-+------------------------------------+   +------------------------------------+
-|             adk_dart               |   |            flutter_adk             |
-|   (Core Runtime & Multi-Agent SDK) |   |  (Flutter Multiplatform & Web Safe)|
-+------------------------------------+   +------------------------------------+
-       |                                                    |
-       +--------------------+-------------------------------+
-                            |
-             +--------------+--------------+
-             |                             |
-             v                             v
-+--------------------------+  +--------------------------+
-|         adk_mcp          |  |       adk_litertlm       |
-| (Model Context Protocol) |  | (On-Device LiteRT/Gemini)|
-+--------------------------+  +--------------------------+
+```mermaid
+flowchart TD
+    adk["adk\nCLI Toolchain & Unified VM Entrypoint"]
+    flutter_adk["flutter_adk\nFlutter Multi-Platform & Web/WASM UI Kit"]
+    adk_litertlm["adk_litertlm\nOn-Device LiteRT-LM / Gemini Nano"]
+    adk_dart["adk_dart\nCore Runtime & Multi-Agent SDK"]
+    adk_mcp["adk_mcp\nModel Context Protocol Transport"]
+
+    adk --> adk_dart
+    flutter_adk -->|"adk_core (Web-safe)"| adk_dart
+    adk_litertlm --> adk_dart
+    adk_dart --> adk_mcp
 ```
 
 | If you are... | Use this package | Role & Key Value |
 | :--- | :--- | :--- |
 | Running CLI commands in terminal (`adk create`, `adk run`, `adk web`) or building server agents | [`adk`](https://pub.dev/packages/adk) | Official CLI toolchain executable and unified entrypoint for Dart VM. |
 | Building Dart backend, cloud, or VM agents with core SDK primitives | [`adk_dart`](https://pub.dev/packages/adk_dart) | Core SDK runtime library providing the fundamental agent, runner, and workflow engine. |
-| Building a Flutter client app (Mobile, Desktop, Web, WASM) | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | Full UI Kit with 40+ turnkey widgets, 6 reactive controllers, `AdkTheme` & `AdkCardStyle`, and WASM support. |
+| Building a Flutter client app (Mobile, Desktop, Web, WASM) | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | Full UI Kit with 43+ turnkey widgets, 7 reactive controllers, `AdkTheme` & `AdkCardStyle`, and WASM support. |
 | Integrating Model Context Protocol (MCP) clients / servers | [`adk_mcp`](https://pub.dev/packages/adk_mcp) | Standalone MCP client/server protocol transport package. |
 | Running on-device LLM acceleration on edge devices | [`adk_litertlm`](https://pub.dev/packages/adk_litertlm) | On-device LiteRT / Gemini Nano accelerator integration. |
 

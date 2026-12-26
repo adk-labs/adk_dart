@@ -17,6 +17,18 @@ Flutter facade package and turnkey UI Kit for the ADK Dart core runtime.
   - Tools: `FunctionTool`, `AgentTool`, `McpToolset` (Streamable HTTP), `SkillToolset`
   - Retrieval: `UrlContextTool`, `VertexAiSearchTool`, `VertexRagRetrievalTool`
 
+```mermaid
+flowchart LR
+    Core["adk_core (Web-safe)\nAgent, Runner, Workflow, Tools"]
+    Ctrl["7 Reactive Controllers\nChat, Workflow, Session, Voice,\nSmartForm, Logger, Manager"]
+    Theme["AdkTheme &\nAdkCardStyle"]
+    UI["43+ Material 3 Widgets\nAdkChatView, AdkDevStudioView,\nSpecialized Tool & Eval Cards"]
+
+    Core --> Ctrl
+    Ctrl --> UI
+    Theme --> UI
+```
+
 ---
 
 ## Installation

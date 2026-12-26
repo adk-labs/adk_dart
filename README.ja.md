@@ -76,11 +76,25 @@ ADK Dartは、Dartの静的型システム、非同期ストリーム（`Stream<
 
 ## どのパッケージを使うべきか？
 
+```mermaid
+flowchart TD
+    adk["adk\nCLIツールチェーン & 統合VMエントリーポイント"]
+    flutter_adk["flutter_adk\nFlutter マルチプラットフォーム & Web/WASM UI Kit"]
+    adk_litertlm["adk_litertlm\nオンデバイス LiteRT-LM / Gemini Nano"]
+    adk_dart["adk_dart\nコアランタイム & マルチエージェント SDK"]
+    adk_mcp["adk_mcp\nModel Context Protocol トランスポート"]
+
+    adk --> adk_dart
+    flutter_adk -->|"adk_core (Web-safe)"| adk_dart
+    adk_litertlm --> adk_dart
+    adk_dart --> adk_mcp
+```
+
 | 開発環境 | 推奨パッケージ | 理由 |
 | --- | --- | --- |
 | Dart VM/CLI環境（サーバー、ツール、テスト、フルAPI） | [`adk_dart`](https://pub.dev/packages/adk_dart) | フルランタイムAPIインターフェースを提供するプライマリパッケージ |
 | Dart VM/CLI環境で短いimportパスを好む場合 | [`adk`](https://pub.dev/packages/adk) | `adk_dart`を再エクスポートするファサードパッケージ（`package:adk/adk.dart`） |
-| Flutterアプリ開発（Android/iOS/Web/WASM/Linux/macOS/Windows） | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 20+ ウィジェット、6種コントローラ、`AdkTheme`、WASM/SSE完全対応のUI Kit |
+| Flutterアプリ開発（Android/iOS/Web/WASM/Linux/macOS/Windows） | [`flutter_adk`](https://pub.dev/packages/flutter_adk) | 43+ ウィジェット、7種コントローラ、`AdkTheme`、WASM/SSE完全対応のUI Kit |
 | MCP(Model Context Protocol) クライアント/サーバー統合 | [`adk_mcp`](https://pub.dev/packages/adk_mcp) | 独立型標準MCPプロトコルトランスポートパッケージ |
 | オンデバイスエッジAI (Gemini Nano / LiteRT) | [`adk_litertlm`](https://pub.dev/packages/adk_litertlm) | オンデバイスLLMアクセラレータ統合パッケージ |
 
