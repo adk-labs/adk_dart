@@ -1,5 +1,4 @@
 import 'package:adk_dart/adk_dart.dart';
-import 'package:adk_dart/src/features/_feature_registry.dart';
 import 'package:test/test.dart';
 
 enum _Priority { low, high }
