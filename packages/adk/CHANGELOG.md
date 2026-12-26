@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.26
+
+- Synced with `adk_dart: ^2026.12.26` and `adk_mcp: ^2026.12.26` (`adk-python` `229e79b64` / `v2.17.1`; `adk-web` `33b24b4`).
+- Allowed optional whitespace around PEP 440 version comparison operators in `_dockerfile_template.dart`'s `_normalRequirementPattern` so requirements like `requests == 2.31.0` preserve Docker layer caching (`99cad0fc`).
+
 ## 2026.12.24
 
 - Synced with `adk_dart: ^2026.12.24` and `adk_mcp: ^2026.12.24` (`adk-python` `636c3bc77..229e79b64` / `v2.17.1`; `adk-web` `33b24b4`).

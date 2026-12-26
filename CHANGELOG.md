@@ -1,3 +1,16 @@
+## 2026.12.26
+
+- **Upstream sync & parity audit fixes (2026-12-26)**:
+  - Verified upstream `adk-python` (`229e79b64`; `adkVersion` remains `'2.17.1'`) and `adk-web` (`33b24b4`) are already up to date with no new commits since `2026.12.24`.
+  - Aligned `adk_mcp` dependency to `^2026.12.26` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.26`.
+- **`FunctionTool` Arg Validation, `DiscoveryEngineSearchTool` Snake-Case Fallbacks & Dockerfile Regex (`99cad0fc`)**:
+  - Updated `FunctionTool._validateArgsAgainstDeclaration` so preprocessed `DateTime` (`format: 'date-time'`), `Duration` (`format: 'duration'`), `Enum`, and `Set<Enum>` arguments pass `FUNCTION_TOOL_ARG_VALIDATION`, and preserved typed `Set<Enum>` instances in `_preprocessArgs` when no element changes.
+  - Added snake_case fallbacks (`struct_data`, `derived_struct_data`, `extractive_answers`) in `DiscoveryEngineSearchTool` document parsing.
+  - Allowed optional whitespace around PEP 440 version comparison operators in `_dockerfile_template.dart`'s `_normalRequirementPattern` so requirements like `requests == 2.31.0` preserve Docker layer caching.
+- **`ApiRegistry` Async `headerProvider` & Broader Idempotent MCP Retry (`756776f6`)**:
+  - Added `ApiRegistryHeaderProvider` (`FutureOr<Map<String, String>> Function(ReadonlyContext)`) and wired both sync and async providers through `McpToolset.asyncHeaderProvider` for both `googleapis.com` (merged case-insensitively with Google auth headers) and non-Google servers (`d6d9008a7`).
+  - Moved `retryIdempotentMcpCall` into `mcp_session_manager.dart` (re-exported from `mcp_toolset.dart`), broadened it to retry transient `Exception` subclasses once while leaving non-session-terminated `Error` subclasses unretried, and applied it to `McpSessionManager.callTool`'s idempotent `_ensureInitialized` call without retrying non-404 `tools/call` failures (`178714e7b`).
+
 ## 2026.12.24
 
 - **Upstream sync baseline (2026-12-24)**:

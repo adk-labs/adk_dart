@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.12.26
+
+- Release version sync for `2026.12.26` (`adk-python` `229e79b64` / `v2.17.1`).
+
 ## 2026.12.24
 
 - Release version sync for `2026.12.24` (`adk-python` `636c3bc77..229e79b64` / `v2.17.1`).
