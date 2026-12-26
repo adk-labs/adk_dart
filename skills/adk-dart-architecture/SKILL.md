@@ -15,9 +15,32 @@ description: >-
 
 # ADK Dart Architecture & Internals
 
-Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
+Checked against `adk_dart` `2026.12.26` (`adk-python` `2.17.1` / `229e79b64` & `adk-web` `33b24b4` baseline).
 
 ## 1. Execution Model Overview
+
+```mermaid
+flowchart TD
+    Runner["Runner / InMemoryRunner"]
+    Plugins["PluginManager\n(Before/After Hooks, Clipping, Integrity)"]
+    Ctx["InvocationContext & Session/Artifact/Memory Services"]
+    Flow["LlmFlow Pipeline\n(Request & Response Processors)"]
+    Agents["BaseAgent / LlmAgent / RemoteA2aAgent"]
+    Wf["Workflow (ADK 2.0 DAG)\nBaseNode, FunctionNode, AgentNode, JoinNode"]
+    Models["BaseLlm Providers & CascadeLive\n(Gemini, Anthropic, LiteLLM, Gemma, Apigee, LiteRT-LM)"]
+    Tools["BaseTool / FunctionTool / McpToolset /\nOpenAPIToolset / SkillToolset / ToolSearchToolset"]
+    Events["Stream of Event (Cold Stream)"]
+
+    Runner --> Plugins
+    Runner --> Ctx
+    Runner --> Agents
+    Runner --> Wf
+    Agents --> Flow
+    Flow --> Models
+    Flow --> Tools
+    Agents --> Events
+    Wf --> Events
+```
 
 1. **Unified Graph & Agent Hierarchy**:
    - `BaseNode` is the foundational execution unit in ADK 2.0 workflows.
@@ -46,6 +69,7 @@ Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
 | `lib/integrations.dart` | Dart VM | Selective barrel for cloud/third-party integrations (BigQuery, Bigtable, Spanner, Pub/Sub, Slack, Secret Manager, Sandboxes). |
 | `lib/a2a.dart` | Dart VM | Selective barrel for Agent-to-Agent (A2A) protocol, executor, converters, and agent card builder. |
 | `lib/telemetry.dart` | Dart VM | Selective barrel for OpenTelemetry tracing, `SqliteSpanExporter`, and `BigQueryAgentAnalyticsPlugin`. |
+| `lib/live.dart` | All Platforms (Web-safe) | Selective barrel for cascaded live/voice streaming (`CascadeLive`, `GeminiSTT`, `GeminiTTS`, `LiveIngress`, `LiveEgress`, `LiveRequestQueue`). |
 
 ---
 
@@ -68,7 +92,7 @@ Large subsystems are split into focused `part` files while keeping a single libr
   - `lite_llm_tool_call_parser.dart` (Streaming delta assembly, tool call extraction, usage parsing)
 - **CLI & Dev Web Server (`packages/adk/lib/src/dev/`)**:
   - `cli.dart` + `cli_run_and_web.dart` + `cli_eval_and_optimize.dart` + `cli_conformance_and_migrate.dart`
-  - `web_server.dart` + `web_server_session_and_run_routes.dart` + `web_server_eval_and_a2a_routes.dart` + `web_server_assets_and_helpers.dart`
+  - `web_server.dart` + `web_server_session_and_run_routes.dart` + `web_server_eval_and_a2a_routes.dart` + `web_server_builder_and_tests_routes.dart` + `web_server_assets_and_helpers.dart`
 
 ---
 
@@ -80,10 +104,13 @@ Large subsystems are split into focused `part` files while keeping a single libr
 | `Workflow`, `BaseNode`, `JoinNode`, `WorkflowTool`, `NodeTool`, `ReplayManager` | `lib/src/workflow/` |
 | `Runner`, `InMemoryRunner` | `lib/src/runners/` |
 | `Event`, `EventActions`, `NodePathBuilder`, `applyRewinds` | `lib/src/events/` |
-| `BaseLlm`, `LlmRequest`, `LlmResponse`, `Gemini`, `AnthropicLlm`, `LiteLlm`, `toGenerateContentBody` | `lib/src/models/` |
-| `BaseTool`, `FunctionTool`, `AgentTool`, `McpToolset`, `OpenAPIToolset`, `SkillToolset`, `ToolSearchToolset` | `lib/src/tools/`, `lib/src/skills/` |
-| `Session`, `State`, `InMemorySessionService`, `SqliteSessionService`, `DatabaseSessionService` | `lib/src/sessions/` |
-| `AgentEvaluator`, `MultiRunCaseResult`, `pass@k` / `pass^k`, `EvalCaseResultMultiRunAggregator` | `lib/src/evaluation/` |
+| `BaseLlm`, `LlmRequest`, `LlmResponse`, `Gemini`, `AnthropicLlm`, `LiteLlm`, `toGenerateContentBody`, `resolveModelAsync` | `lib/src/models/` |
+| `CascadeLive`, `GeminiSTT`, `GeminiTTS`, `LiveIngress`, `LiveEgress`, `visual_frames` | `lib/src/live/` |
+| `BaseTool`, `FunctionTool`, `AgentTool`, `McpToolset`, `OpenAPIToolset`, `SkillToolset`, `ToolSearchToolset`, `ApiRegistry` | `lib/src/tools/`, `lib/src/skills/` |
+| `AgentRegistry`, `ApiRegistry`, `FsspecArtifactService`, `GroundingPlugin`, `MongoDbToolset`, sandboxes (`AgentEngineEnvironment`, `DaytonaEnvironment`, `E2BEnvironment`, `OpenSandboxEnvironment`), classifiers (`GeminiDecisionsClassifier`, `OpenAIDecisionsClassifier`, `TypesafeClassifier`) | `lib/src/integrations/` |
+| `ToolOutputClippingPlugin`, `ToolCallIntegrityPlugin`, `ReflectAndRetryModelPlugin`, `ReflectAndRetryToolPlugin`, `BigQueryAgentAnalyticsPlugin` | `lib/src/plugins/` |
+| `Session`, `State`, `InMemorySessionService`, `SqliteSessionService`, `DatabaseSessionService`, `MongoDbSessionService` (`mongo_dart`), `RedisSessionService`, `FirestoreSessionService`, `BufferedSessionService`, `VertexAiSessionService` | `lib/src/sessions/`, `lib/src/integrations/` |
+| `AgentEvaluator`, `MultiRunCaseResult`, `pass@k` / `pass^k`, `TimeToFirstResponseTokenV1Evaluator`, `EvalCaseResultMultiRunAggregator` | `lib/src/evaluation/` |
 | `adk` CLI 1:1 Python parity modules (`cli_create`, `cli_deploy`, `cli_eval`, `adk_web_server`) | `packages/adk/lib/src/cli/`, `packages/adk/lib/src/dev/` |
 | Flutter M3 Widgets, Controllers, `AdkTheme`, `AdkFormatters`, `AdkEventStreamUtils` | `packages/flutter_adk/lib/src/` |
 
@@ -95,4 +122,4 @@ When porting commits from `adk-python` (`src/google/adk/`) or `adk-web`:
 1. Preserve wire-format JSON keys (`snake_case` or `camelCase` exactly as expected by Gemini REST, A2A, and `adk-web` endpoints).
 2. Translate Python keyword-arg conveniences into idiomatic Dart named parameters (e.g., `Event(...)` convenience named parameters, `LlmRequest.toGenerateContentBody()`).
 3. If a new symbol is Web-safe (no `dart:io` / `dart:ffi` / `dart:mirrors`), export it in **both** `lib/adk_dart.dart`, `lib/adk_core.dart`, and the appropriate domain barrel (`lib/<domain>.dart`).
-4. Add unit tests covering the ported behavior and verify `test/architecture_modularization_test.dart` passes.
+4. Add unit tests covering the ported behavior and verify `./tool/check_adk_core_web_compile.sh`, `test/architecture_modularization_test.dart`, and `test/repo_agent_skills_test.dart` pass.

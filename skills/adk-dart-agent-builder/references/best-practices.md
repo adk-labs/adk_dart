@@ -14,6 +14,9 @@
 ## 4. Always Drain or Cancel `runner.runAsync` and Close the Runner
 - `runner.runAsync(...)` is a cold `Stream<Event>`. Use `await for (final Event event in runner.runAsync(...))` so the invocation completes.
 - Always call `await runner.close()` when shutting down to dispose active MCP sessions and plugin queues.
+- Verify Web-safe changes with `./tool/check_adk_core_web_compile.sh`.
+- When `FeatureName.functionToolArgValidation` is enabled, `FunctionTool` validates preprocessed `DateTime`, `Duration`, `Enum`, and `Set<Enum>` values against the reflected declaration; invalid types return an error payload instead of throwing.
+- `LlmEventSummarizer` rejects incomplete `finishReason` values and thought-only/blank summaries so compaction never corrupts conversation history.
 
 ## 5. Unit Testing Agents Deterministically with a Fake `BaseLlm`
 Never require live API keys for unit tests. Subclass `BaseLlm` to return deterministic `LlmResponse` streams:

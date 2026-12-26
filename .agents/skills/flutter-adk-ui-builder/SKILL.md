@@ -19,9 +19,9 @@ description: >-
 
 # Flutter ADK UI Builder (`flutter_adk`)
 
-Checked against `flutter_adk` `2026.12.3` (100% Flutter Web / `dart2wasm` compatible).
+Checked against `flutter_adk` `2026.12.26` (`package:material_ui ^1.12.0`, 100% Flutter Web / `dart2wasm` compatible).
 
-Single import for both the Web-safe ADK runtime (`adk_core`) and all 43+ Material 3 UI components:
+Single import for both the Web-safe ADK runtime (`adk_core`) and all 43+ Material 3 UI components (works with both `package:material_ui/material_ui.dart` and `package:flutter/material.dart`):
 
 ```dart
 import 'package:flutter_adk/flutter_adk.dart';
@@ -104,8 +104,19 @@ When `useSpecializedToolCards: true` is enabled on `AdkChatView` (or when render
   - `AdkContextWindowMeter`: Progress bar (`usedTokens / maxContextTokens`) with compaction threshold marker.
   - `AdkCompactionSummaryCard`: Collapsible timeline card for `EventActions.compaction`.
   - `AdkReflectRetryBanner`: Self-healing retry status banner (`Attempt N/M`) for `ReflectAndRetryToolPlugin`.
+- **Voice & Live Streaming Widgets**:
+  - `AdkCascadeLiveBar`, `AdkLiveBargeInIndicator`: Live voice session status bar and animated barge-in interruption badge (`adk_cascade_live_bar.dart`).
+  - `AdkAudioWaveVisualizer` and voice controls (`adk_voice_widgets.dart`).
+- **Workflow, Routing & Escalation Widgets**:
+  - `AdkWorkflowGraphView`, `AdkWorkflowProgressIndicator`: DAG node status visualization and linear progress indicator.
+  - `AdkClassifierCard`: Displays `ClassifierNode` selected route, confidence, and probability distribution.
+  - `AdkModelConsultBadge`, `AdkEscalationCard`: Highlights advisor model consultations (`ModelConsultTool` / `ForceEscalationPlugin`).
+- **Agent, Context & Inspection Widgets**:
+  - `AdkAgentHierarchyBadge`, `AdkAgentPersonaSelector`: Agent tree context badge and persona switcher.
+  - `AdkCodeExecutionCard`, `AdkGroundingSourcesBar`, `AdkStructuredDataView`: Code execution output, grounding citation chips, and structured JSON/table viewers.
+  - `AdkSessionDrawer`, `AdkToolInspectorView`, `AdkAgentLoggerView`: Session history drawer, tool schema inspector, and live telemetry logger views.
 - **Evaluation & HITL Widgets**:
-  - `AdkMultiRunEvalCard`: Displays `MultiRunCaseResult` pass rate, average score, std dev, **`pass@k` / `pass^k` chips**, and **`[INFO]` informational metric badges** (`AdkMultiRunEvalCard.fromCoreResults(...)`).
+  - `AdkMultiRunEvalCard`: Displays `MultiRunCaseResult` pass rate, average score, std dev, **`pass@k` / `pass^k` chips**, and **`[INFO]` informational efficiency metric badges** such as `time_to_first_response_token_v1` (`AdkMultiRunEvalCard.fromCoreResults(...)`).
   - `AdkConfirmationBanner`, `AdkInterruptBanner`, `AdkInterruptCard`: Human-in-the-loop approval and input cards.
   - `AdkArtifactViewer`: Renders text, markdown, JSON, HTML, CSV, and image artifacts (with UTF-8 `data:` URL decoding and URL-encoded download paths).
 

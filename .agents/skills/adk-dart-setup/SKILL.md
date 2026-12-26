@@ -15,7 +15,7 @@ description: >-
 
 # ADK Dart & Flutter Setup
 
-Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
+Checked against `adk_dart` `2026.12.26` (`adk-python` `2.17.1` / `229e79b64` & `adk-web` `33b24b4` baseline).
 
 ## 1. Choosing the Right Package & Import
 
@@ -23,7 +23,7 @@ Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
 | --- | --- | --- |
 | Dart VM / Server / CLI app (full runtime + CLI binary) | `adk` | `import 'package:adk/adk.dart';` |
 | Dart VM / Server app (core runtime SDK) | `adk_dart` | `import 'package:adk_dart/adk_dart.dart';` |
-| Selective domain imports (faster IDE completion, minimal namespace) | `adk_dart` | `import 'package:adk_dart/agents.dart';` (or `workflow.dart`, `evaluation.dart`, `tools.dart`, `models.dart`, `sessions.dart`, `integrations.dart`, `a2a.dart`, `telemetry.dart`) |
+| Selective domain imports (faster IDE completion, minimal namespace) | `adk_dart` | `import 'package:adk_dart/agents.dart';` (10 barrels: `agents.dart`, `workflow.dart`, `evaluation.dart`, `tools.dart`, `models.dart`, `sessions.dart`, `integrations.dart`, `a2a.dart`, `telemetry.dart`, `live.dart`) |
 | Cross-platform / Web-safe Dart runtime only (no Flutter UI) | `adk_dart` | `import 'package:adk_dart/adk_core.dart';` |
 | Flutter app (iOS, Android, Web/WASM, macOS, Windows, Linux) + Turnkey UI Kit | `flutter_adk` | `import 'package:flutter_adk/flutter_adk.dart';` |
 | Standalone MCP client/server protocol primitives | `adk_mcp` | `import 'package:adk_mcp/adk_mcp.dart';` |
@@ -87,16 +87,18 @@ dart pub global activate adk
 | --- | --- | --- |
 | `adk create` | `adk create my_agent --type CODE` | Scaffolds a new agent project (`CODE`, `CONFIG`, `BASIC`, `WORKFLOW`). |
 | `adk run` | `adk run . -m "Hello"` | Runs an agent interactively or executes a single query (`--jsonl`, `--save_session`, `--resume`, `--replay`, `--state`). |
-| `adk web` | `adk web --port 8000 .` | Starts the local ADK Dev Web Server + interactive Web UI (`http://127.0.0.1:8000`). |
-| `adk api_server` | `adk api_server --port 8000 --a2a .` | Starts the headless REST/SSE/A2A API server (`--with_ui`, `--trigger_sources pubsub,eventarc`). |
-| `adk eval` | `adk eval . eval_set.json --num_runs 3` | Evaluates an agent against eval sets (supports multi-run `pass@k` and `pass^k`). |
+| `adk web` | `adk web --port 8000 .` | Starts the local ADK Dev Web Server + interactive Web UI (`http://127.0.0.1:8000`). Supports `ADK_API_TOKEN` Bearer auth and `mongodb://` / `mongodb+srv://` `ServiceRegistry` URIs. |
+| `adk api_server` | `adk api_server --port 8000 --a2a .` | Starts the headless REST/SSE/A2A API server (`--with_ui`, `--trigger_sources pubsub,eventarc`, `ADK_API_TOKEN` Bearer auth, `mongodb://` / `mongodb+srv://`). |
+| `adk eval` | `adk eval . eval_set.json --num_runs 3` | Evaluates an agent against eval sets (multi-run `pass@k` / `pass^k` and opt-in `--enable_sse_streaming` for `time_to_first_response_token_v1`). |
 | `adk eval_set` | `adk eval_set create . my_set` | Creates or populates evaluation sets (`create`, `add_eval_case`, `generate_eval_cases`). |
 | `adk optimize` | `adk optimize . --eval_set_file eval.json` | Optimizes root agent instructions against a local evaluation set. |
 | `adk generate_agent_card` | `adk generate_agent_card . -o agent.json` | Generates an A2A `AgentCard` JSON file from an agent definition. |
-| `adk deploy` | `adk deploy cloud_run . --project my-proj` | Deploys an agent to `cloud_run`, `docker`, `agent_engine`, or `gke`. |
+| `adk deploy` | `adk deploy cloud_run . --project my-proj` | Deploys to `cloud_run`, `docker`, `agent_engine` (preserves `--api_key` and `--otel_to_cloud` `env_vars`), or `gke`. Deploy Dockerfiles cache `requirements.txt` before source when no local deps exist. |
 | `adk conformance` | `adk conformance test .` | Runs ADK conformance recording or verification suites (`record`, `test`). |
-| `adk migrate session` | `adk migrate session --source_uri ...` | Migrates sessions between storage backends. |
-| `adk doctor` | `adk doctor` | Prints SDK, OS, and environment diagnostics. |
+| `adk migrate session` | `adk migrate session --source_uri ...` | Migrates sessions between storage backends (including `--allow-unsafe-unpickling` opt-in). |
+| `adk telemetry` | `adk telemetry status` | Manages CLI telemetry settings (`enable`, `disable`, `status`). |
+| `adk test` | `adk test . --rebuild` | Runs agent test suites discovered in the project directory. |
+| `adk doctor` / `adk diag` | `adk doctor` | Prints SDK, OS, and environment diagnostics. |
 
 > **Note on Dynamic Agent Loading in Dart**: When `adk web` or `adk run` points at a Dart agent directory containing `agent.dart` (defining `rootAgent`), the CLI spawns a Dart VM subprocess host to bridge HTTP/SSE/eval requests dynamically since Dart does not have Python's `importlib.import_module` in precompiled binaries.
 
@@ -109,6 +111,7 @@ When working inside the `adk_dart` monorepo, always verify static analysis and t
 ```bash
 # 1. Core SDK (adk_dart)
 dart analyze lib test
+./tool/check_adk_core_web_compile.sh
 dart test
 
 # 2. CLI & Dev Web Server (packages/adk)

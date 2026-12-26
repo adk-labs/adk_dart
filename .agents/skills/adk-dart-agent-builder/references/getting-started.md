@@ -90,7 +90,7 @@ final Agent geminiAgent = Agent(
   model: Gemini(model: 'gemini-4-carbon'),
 );
 
-// 2. Anthropic Claude
+// 2. Anthropic Claude (supports httpOptions: headers, timeout, extraBody)
 final Agent claudeAgent = Agent(
   name: 'claude_agent',
   model: AnthropicLlm(model: 'claude-3-7-sonnet-latest'),
@@ -124,3 +124,27 @@ final Agent apigeeAgent = Agent(
 //   model: 'gemma-4-e2b',
 // );
 ```
+
+### Model Metadata & Resolution Helpers
+- Flow model lookups route through `resolveModelAsync` with a per-step `LlmRequest` `StepModelCache`.
+- Gemini supports `ToolDeclaration.fileSearch`, `LlmToolConfig.includeServerSideToolInvocations`, and `urlContextMetadata` propagated across `LlmResponse`, `Event`, and session persistence.
+
+---
+
+## 4. Live Bidirectional & Voice Streaming (`package:adk_dart/live.dart`)
+
+The Web-safe `package:adk_dart/live.dart` barrel adds cascaded live audio pipelines (`STT -> LLM -> TTS`) on top of any text `BaseLlm`:
+
+```dart
+import 'package:adk_dart/live.dart';
+
+// Requires FeatureName.cascadeLive to be enabled.
+final CascadeLive voiceModel = CascadeLive(
+  model: 'gemini-2.5-flash',
+  stt: GeminiSTT(),
+  tts: GeminiTTS(),
+);
+```
+
+- Use `LiveRequestQueue` for sending audio, image/video frames, or text turns during bidirectional sessions.
+- `LiveIngress` (`GeminiSTT`) and `LiveEgress` (`GeminiTTS`) can be swapped with custom stream transforms.

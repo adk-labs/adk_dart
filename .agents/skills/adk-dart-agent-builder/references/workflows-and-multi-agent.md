@@ -2,7 +2,16 @@
 
 ## 1. ADK 2.0 Graph Workflows (`Workflow`, `BaseNode`, `JoinNode`)
 
-`Workflow` orchestrates `FunctionNode`s, `AgentNode`s (or `LlmAgent`s wrapped in a workflow), sub-workflows, conditional branches, parallel fan-out/fan-in (`JoinNode`), and human-in-the-loop pauses (`RequestInput`):
+`Workflow` orchestrates `FunctionNode`s, `AgentNode`s (or `LlmAgent`s wrapped in a workflow), `ClassifierNode`s, sub-workflows, conditional branches, parallel fan-out/fan-in (`JoinNode`), and human-in-the-loop pauses (`RequestInput`):
+
+```mermaid
+flowchart LR
+    Start(("START")) --> FetchA["fetch_a"]
+    Start --> FetchB["fetch_b"]
+    FetchA --> Join["join_ab (JoinNode)"]
+    FetchB --> Join
+    Join --> Combine["combine"]
+```
 
 ```dart
 import 'package:adk_dart/adk_dart.dart';
@@ -81,7 +90,10 @@ Future<void> main() async {
 - **Human-in-the-Loop (`RequestInput`)**: Place `RequestInput(name: 'ask_approval', message: 'Approve deployment?')` in the graph (or run it dynamically via `await ctx.runNode(RequestInput(name: 'ask', message: 'Approve?'))` inside a node with `rerunOnResume: true`) to pause the workflow and resume on the next run.
 - **Workflow or Node as a Tool (`WorkflowTool` & `NodeTool`)**:
   - Wrap a multi-node `Workflow` in `WorkflowTool(workflow: myWorkflow)` so an `LlmAgent` can call the entire workflow as a tool.
-  - Wrap a single `BaseNode` (`FunctionNode`, `AgentNode`) in `NodeTool(node: myNode)`.
+  - Wrap a single `BaseNode` (`FunctionNode`, `AgentNode`, `ClassifierNode`) in `NodeTool(node: myNode)`.
+- **Guards & Resume Semantics**:
+  - START-edge routing guards and strict node input-schema validation prevent malformed graph transitions.
+  - String `result` payloads are preserved as JSON text across workflow resume checkpoints.
 
 ---
 
@@ -163,3 +175,4 @@ final Agent coordinator = Agent(
     agentCard: 'https://example.com/.well-known/agent.json',
   );
   ```
+  Transferred task-mode `RemoteA2aAgent` instances default `rerunOnResume: true`, validate URIs with `FileUriPolicy`, and guard task release (`finish_task`) against emitting events when unwinding due to cancellation or exceptions.

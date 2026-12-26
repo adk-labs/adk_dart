@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:adk_dart/adk_dart.dart';
+import 'package:adk_dart/live.dart' as live;
 import 'package:test/test.dart';
 
 void main() {
@@ -131,6 +132,91 @@ void main() {
         ),
       );
       expect(multiRunResults, isEmpty);
+    });
+
+    test('verifies skill mirror directories match .agents/skills byte-for-byte', () {
+      const Map<String, String> mirrorPaths = <String, String>{
+        'adk-dart-setup': 'skills/adk-dart-setup',
+        'adk-dart-agent-builder': 'skills/adk-dart-agent-builder',
+        'adk-dart-architecture': 'skills/adk-dart-architecture',
+        'adk-dart-debug': 'skills/adk-dart-debug',
+        'flutter-adk-ui-builder': 'packages/flutter_adk/skills/flutter-adk-ui-builder',
+      };
+
+      for (final MapEntry<String, String> entry in mirrorPaths.entries) {
+        final Directory sourceDir = Directory('.agents/skills/${entry.key}');
+        final Directory mirrorDir = Directory(entry.value);
+        expect(sourceDir.existsSync(), isTrue);
+        expect(
+          mirrorDir.existsSync(),
+          isTrue,
+          reason: 'Missing mirror directory ${entry.value}',
+        );
+
+        final Map<String, List<int>> sourceFiles = <String, List<int>>{};
+        for (final FileSystemEntity entity in sourceDir.listSync(recursive: true)) {
+          if (entity is File && !entity.path.endsWith('.DS_Store')) {
+            final String rel = entity.path.substring(sourceDir.path.length + 1);
+            sourceFiles[rel] = entity.readAsBytesSync();
+          }
+        }
+        final Map<String, List<int>> mirrorFiles = <String, List<int>>{};
+        for (final FileSystemEntity entity in mirrorDir.listSync(recursive: true)) {
+          if (entity is File && !entity.path.endsWith('.DS_Store')) {
+            final String rel = entity.path.substring(mirrorDir.path.length + 1);
+            mirrorFiles[rel] = entity.readAsBytesSync();
+          }
+        }
+
+        expect(
+          mirrorFiles.keys.toSet(),
+          sourceFiles.keys.toSet(),
+          reason: 'File set mismatch between .agents/skills/${entry.key} and ${entry.value}',
+        );
+        for (final String rel in sourceFiles.keys) {
+          expect(
+            mirrorFiles[rel],
+            sourceFiles[rel],
+            reason: 'Content drift in ${entry.value}/$rel vs .agents/skills/${entry.key}/$rel',
+          );
+        }
+      }
+    });
+
+    test('verifies 2026.12.26 updated API signatures documented in skills', () {
+      final ToolOutputClippingPlugin clippingPlugin = ToolOutputClippingPlugin();
+      expect(clippingPlugin.name, 'tool_output_clipping_plugin');
+
+      final ToolCallIntegrityPlugin integrityPlugin = ToolCallIntegrityPlugin(
+        'test-secret-key',
+      );
+      expect(integrityPlugin.name, 'tool_call_integrity');
+
+      final TimeToFirstResponseTokenV1Evaluator ttftEvaluator =
+          TimeToFirstResponseTokenV1Evaluator();
+      expect(ttftEvaluator, isNotNull);
+
+      final EvalConfig sseEvalConfig = EvalConfig(enableSseStreaming: true);
+      expect(sseEvalConfig.enableSseStreaming, isTrue);
+      expect(
+        PrebuiltMetricNames.timeToFirstResponseTokenV1,
+        'time_to_first_response_token_v1',
+      );
+
+      final ApiRegistry registry = ApiRegistry(
+        apiRegistryProjectId: 'p',
+        headerProvider: (ReadonlyContext _) async => <String, String>{},
+      );
+      expect(registry.apiRegistryProjectId, 'p');
+
+      withTemporaryFeatureOverride(FeatureName.cascadeLive, true, () {
+        final live.CascadeLive cascade = live.CascadeLive(
+          model: 'gemini-2.5-flash',
+          stt: live.GeminiSTT(),
+          tts: live.GeminiTTS(),
+        );
+        expect(cascade.model, 'gemini-2.5-flash');
+      });
     });
   });
 }

@@ -13,11 +13,11 @@ description: >-
 
 # ADK Dart Debugging & Failure Modes
 
-Checked against `adk_dart` `2026.12.3` (`adk-python` `2.15.1` baseline).
+Checked against `adk_dart` `2026.12.26` (`adk-python` `2.17.1` / `229e79b64` baseline).
 
-## 1. Enable Structured Debug Logging (`DebugLoggingPlugin`)
+## 1. Enable Structured Debug Logging (`DebugLoggingPlugin`) & Guards
 
-Attach `DebugLoggingPlugin` (or `LoggingPlugin`) to `Runner` / `InMemoryRunner` to inspect exact `LlmRequest` payloads, system instructions, tool declarations, and `LlmResponse` parts:
+Attach `DebugLoggingPlugin` (or `LoggingPlugin`) to `Runner` / `InMemoryRunner` to inspect exact `LlmRequest` payloads, system instructions, tool declarations, and `LlmResponse` parts. You can also attach `ToolOutputClippingPlugin` (to prevent oversized tool outputs from blowing up context) or `ToolCallIntegrityPlugin` (to verify HMAC-signed tool calls across restored histories):
 
 ```dart
 import 'package:adk_dart/adk_dart.dart';
@@ -117,3 +117,8 @@ curl -s http://127.0.0.1:8000/debug/trace/<EVENT_ID>
 | **Sub-agent or `mode: 'task'` worker cannot see parent conversation** | Task agents (`mode: 'task'`, `mode: 'single_turn'`) and `AgentTool` invocations run in an isolated `isolationScope` / `branch`. | Pass required context explicitly through the task/tool arguments or store shared values in `session.state` and reference `{key}` in the sub-agent's `instruction`. |
 | **Agent run stops before producing text (`isFinalResponse() == true` with a `FunctionCall`)** | The run paused on a confirmation-gated tool (`adk_request_confirmation`), auth request (`adk_request_credential`), long-running tool (`longRunningToolIds`), or workflow `RequestInput`. | Check `event.longRunningToolIds` and `event.getFunctionCalls()`. Resume by calling `runner.runAsync(...)` with the corresponding `FunctionResponse` (or user input for `RequestInput`). |
 | **`UnsupportedError` on Flutter Web / `dart2wasm`** | Imported `package:adk_dart/adk_dart.dart` or used `FunctionTool` (which relies on `dart:mirrors`) in a Web build. | Import `package:adk_dart/adk_core.dart` (or `package:flutter_adk/flutter_adk.dart`) and subclass `BaseTool` with an explicit `getDeclaration()`. |
+| **`VertexAiSessionService.createSession` rejects `ttl` or `expireTime`** | `ttl` is below the 24-hour minimum (`'86400s'`), or both `ttl` and `expireTime` were supplied together. | Pass either `ttl` (`>= '86400s'`) or an ISO-8601 UTC `expireTime`, never both. |
+| **SSE streaming evaluation throws on `enableSseStreaming: true`** | `FeatureName.progressiveSseStreaming` is not enabled, or `enableSseStreaming: true` was combined with `useLive: true`. | Enable `FeatureName.progressiveSseStreaming` and keep `useLive: false` when evaluating with `enableSseStreaming: true`. |
+| **`ApiRegistry` `googleapis.com` toolset omits `Authorization` header** | `toolset.getTools()` was called without a `ReadonlyContext`. `ApiRegistry` now attaches Google auth lazily per request via `asyncHeaderProvider` rather than baking static tokens into connection headers. | Pass a `ReadonlyContext` into `getTools(readonlyContext: ctx)` when invoking `ApiRegistry`-backed `googleapis.com` MCP toolsets directly. |
+| **`McpToolset.fromConfig` throws `ArgumentError` for stdio server** | Config-driven stdio MCP servers are disabled by default for security. | Set environment variable `ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS=true` only for trusted configs. |
+| **`/debug/trace` misses older events on long-running `adk web` / `api_server`** | Debug trace/span retention is bounded (`512` events in `ApiServerSpanExporter`, `4096` spans / `512` sessions in `InMemoryExporter`). | Export traces to `SqliteSpanExporter` or Cloud/BigQuery telemetry when long-term trace retention is required. |

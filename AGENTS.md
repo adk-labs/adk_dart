@@ -2,13 +2,13 @@
 
 ## Project Overview
 
-The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-source, code-first Dart and Flutter framework for building, evaluating, and deploying AI agents, multi-agent hierarchies, ADK 2.0 graph workflows, and turnkey Flutter AI interfaces. It tracks [adk-python](https://github.com/google/adk-python) (`v2.14.0` baseline) and `adk-web` as the upstream sources of truth for runtime behavior.
+The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-source, code-first Dart and Flutter framework for building, evaluating, and deploying AI agents, multi-agent hierarchies, ADK 2.0 graph workflows, and turnkey Flutter AI interfaces. It tracks [adk-python](https://github.com/google/adk-python) (`v2.17.1` / `229e79b64`) and `adk-web` (`33b24b4`) as the upstream sources of truth for runtime behavior (`2026.12.26` baseline).
 
 ### Monorepo Packages
 
 | Package | Path | Import Entrypoint | Target Environment & Role |
 | --- | --- | --- | --- |
-| **`adk_dart`** | `.` (root) | `package:adk_dart/adk_dart.dart` (VM) / `package:adk_dart/adk_core.dart` (Web-safe) | Core runtime SDK: agents, workflows, LLM flows, tools, sessions, evaluation, A2A, telemetry. Also ships 9 domain barrels (`agents.dart`, `workflow.dart`, `evaluation.dart`, `tools.dart`, `models.dart`, `sessions.dart`, `integrations.dart`, `a2a.dart`, `telemetry.dart`). |
+| **`adk_dart`** | `.` (root) | `package:adk_dart/adk_dart.dart` (VM) / `package:adk_dart/adk_core.dart` (Web-safe) | Core runtime SDK: agents, workflows, LLM flows, live streaming, tools, sessions, evaluation, A2A, telemetry. Also ships 10 domain barrels (`agents.dart`, `workflow.dart`, `evaluation.dart`, `tools.dart`, `models.dart`, `sessions.dart`, `integrations.dart`, `a2a.dart`, `telemetry.dart`, `live.dart`). |
 | **`adk`** | `packages/adk` | `package:adk/adk.dart` | Official `adk` CLI executable (`create`, `run`, `web`, `api_server`, `eval`, `eval_set`, `optimize`, `generate_agent_card`, `deploy`, `conformance`, `migrate`, `telemetry`, `test`, `doctor`) and short-name VM facade. |
 | **`flutter_adk`** | `packages/flutter_adk` | `package:flutter_adk/flutter_adk.dart` | Flutter multi-platform & Web/WASM-safe UI Kit: 43+ Material 3 widgets (`AdkChatView`, `AdkDevStudioView`, specialized tool/eval/usage cards), 7 reactive controllers, `AdkTheme`, and `AdkStorageSessionService`. |
 | **`adk_mcp`** | `packages/adk_mcp` | `package:adk_mcp/adk_mcp.dart` | Standalone Model Context Protocol (MCP) client/transport primitives (Streamable HTTP & Stdio). |
@@ -18,7 +18,7 @@ The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-s
 
 ## Skills for AI Coding Agents
 
-Skills for building with or contributing to ADK Dart & Flutter are shipped in standard Dart Package Skills directories (`skills/` in `adk_dart` and `packages/flutter_adk/skills/` for pub.dev consumers) and also mirrored in `.agents/skills/` (and `.claude/skills/`) for repo development:
+Skills for building with or contributing to ADK Dart & Flutter are shipped in standard Dart Package Skills directories (`skills/` in `adk_dart` and `packages/flutter_adk/skills/` for pub.dev consumers) and also mirrored in `.agents/skills/` (and `.claude/skills/`) for repo development. Keep `skills/` and `packages/flutter_adk/skills/` byte-identical to `.agents/skills/` (verified by `test/repo_agent_skills_test.dart`):
 
 | Skill | Path | When to Use |
 | --- | --- | --- |
@@ -48,4 +48,4 @@ Keep these rules in mind when writing or modifying ADK Dart code:
    - For Flutter AOT / Web compatibility, prefer passing explicit `name`, `description`, and `parametersSchema` (or a `Map<String, dynamic>`-accepting function / `BaseTool` subclass) when targeting `adk_core` / `flutter_adk`.
 5. **Documentation & Analysis**:
    - Follow Effective Dart documentation guidelines (`///` doc comments, third-person verbs or noun phrases, `[Symbol]` references).
-   - Always verify zero issues across packages (`dart analyze lib test` and `flutter analyze lib test`).
+   - Always verify zero issues across packages (`dart analyze lib test` and `flutter analyze lib test`) and Web compile smoke (`./tool/check_adk_core_web_compile.sh`).

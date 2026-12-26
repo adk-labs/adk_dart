@@ -30,6 +30,7 @@ final FunctionTool weatherTool = FunctionTool(
 ```
 
 - **`ToolContext` Injection**: A parameter named `toolContext` (or typed `ToolContext`) is automatically injected by the runtime and excluded from the LLM schema.
+- **ISO 8601 Temporal Parsing**: `DateTime` (`format: 'date-time'`) and `Duration` (`format: 'duration'`) parameters are reflected automatically on Dart VM and parsed from ISO 8601 strings in `preprocessArgs`. Invalid strings warn and pass through unchanged. When `FeatureName.functionToolArgValidation` is enabled, preprocessed `DateTime`, `Duration`, `Enum`, and `Set<Enum>` values pass validation cleanly.
 - **Tool Display Names**: MCP tools with `title` (or custom tools populating `customMetadata`) expose display titles in `event.customMetadata['adk:tool_display_names']` (`toolDisplayNamesMetadataKey`).
 - **Return Values**: Return JSON-serializable values (`Map<String, Object?>`, `List`, `String`, `num`, `bool`, `null`).
 
@@ -135,6 +136,12 @@ final McpToolset stdioMcp = McpToolset(
 
 Always call `await runner.close()` (or `await remoteMcp.close()`) when finished to cleanly close MCP sessions.
 
+### Key `McpToolset` Options & Resilience
+- **`asyncHeaderProvider` (`McpAsyncHeaderProvider`)**: Supports sync or async per-request headers (`FutureOr<Map<String, String>> Function(ReadonlyContext)`), taking precedence over `headerProvider`.
+- **Idempotent Retry (`retryIdempotentMcpCall`)**: Retries once on transient `Exception`s (including `TimeoutException` / `SocketException` / `HttpException`) and HTTP 404 server-terminated session errors for `McpToolset.getTools()` and `McpSessionManager.callTool`'s `_ensureInitialized`. Non-session-terminated `Error` subclasses and non-404 `tools/call` failures are never retried.
+- **Resources & Metadata**: Set `useMcpResources: true` to expose `load_mcp_resource`, `propagateGroundingMetadata: true` to copy grounding metadata into `temp:_adk_grounding_metadata`, and `includeOutputSchema` to control `outputSchema` declarations.
+- **Config Stdio Guard**: `McpToolset.fromConfig` disables stdio MCP servers by default unless `ADK_ALLOW_CONFIG_STDIO_MCP_SERVERS=true` is set.
+
 ---
 
 ## 6. `OpenAPIToolset`, `SkillToolset`, `ToolSearchToolset`, `ModelConsultTool`, and Built-in Gemini Tools
@@ -161,5 +168,13 @@ Always call `await runner.close()` (or `await remoteMcp.close()`) when finished 
     config: const ToolSearchConfig(maxResults: 5),
   );
   ```
-- **`ModelConsultTool` & `ForceEscalationPlugin`**: Lets an agent consult a stronger advisor model (`consult_model`) mid-turn, optionally enforced by `ForceEscalationPlugin(forceFirstConsult: true, forceOnRepeat: 3, requireConsultBefore: <String>{'deploy'})`.
+- **`ModelConsultTool` & `ForceEscalationPlugin`**: Lets an agent consult a stronger advisor model (`consult_model`) mid-turn with configurable `thinkingLevel` (`low`, `medium`, `high`, `xhigh`), optionally enforced by `ForceEscalationPlugin(forceFirstConsult: true, forceOnRepeat: 3, requireConsultBefore: <String>{'deploy'})`.
+- **Registry-Backed MCP Toolsets (`AgentRegistry` & `ApiRegistry`)**:
+  - Prefer `AgentRegistry` (`/v1`, `getMcpToolset`) for discovering MCP endpoints.
+  - Deprecated `ApiRegistry` accepts sync or async `headerProvider` (`ApiRegistryHeaderProvider`), resolves Google auth headers lazily per request via `McpToolset.asyncHeaderProvider` on `googleapis.com` endpoints (overridden case-insensitively by caller headers), and omits Google auth on non-Google hosts.
+- **Cloud, Data, Sandbox & Classifier Integrations**:
+  - `DiscoveryEngineSearchTool` (`DOCUMENTS` mode extracts `content` from `extractiveAnswers` / `extractive_answers`).
+  - `BigQueryToolset` (`askDataInsights` with `searchScope`), `SpannerToolset` (`vectorStoreSimilaritySearch`), `GcpSkillRegistry` (with `.adk_skill_hash` lazy refresh in `SkillToolset`).
+  - `EnvironmentToolset` sandboxes: `AgentEngineEnvironment`, `DaytonaEnvironment`, `E2BEnvironment`, `OpenSandboxEnvironment`.
+  - Classifiers: `GeminiDecisionsClassifier` (default `gemini-decision-2`), `OpenAIDecisionsClassifier`, `TypesafeClassifier`.
 - **Built-in Gemini Tools**: `GoogleSearchTool(bypassMultiToolsLimit: true)`, `UrlContextTool()`, `VertexAiSearchTool(...)`, `VertexRagRetrievalTool(...)`, and `BuiltInCodeExecutor()`.

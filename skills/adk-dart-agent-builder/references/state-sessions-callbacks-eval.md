@@ -17,10 +17,11 @@ Read and write state through `ToolContext` / `CallbackContext` (`context.state['
 
 ### Session Services
 - **`InMemorySessionService()`**: Default zero-config in-memory store (Web-safe).
-- **`SqliteSessionService('sessions.db', cascadeDelete: true)`**: Local SQLite persistence via FFI (VM-only; positional `dbPath`).
+- **`SqliteSessionService('sessions.db', cascadeDelete: true)`**: Local SQLite persistence via FFI (VM-only; positional `dbPath`, monotonic `update_time` and snapshot read transactions).
 - **`DatabaseSessionService('postgresql://user:pass@localhost:5432/adk')`**: PostgreSQL / MySQL / SQLite persistence (VM-only; positional `dbUrl`).
-- **`MongoDbSessionService(dbUrl: 'mongodb://localhost:27017', databaseName: 'adk_sessions')`**: MongoDB session persistence.
-- **`VertexAiSessionService(...)`**: Managed Google Cloud Vertex AI session persistence.
+- **`MongoDbSessionService(dbUrl: 'mongodb://localhost:27017', databaseName: 'adk_sessions')`**: Backed by a real lazy `mongo_dart` (`^0.10.10`) wire-protocol driver supporting `mongodb://`, `mongodb+srv://`, multi-host replica sets, TTL indexes, and SCRAM-SHA-256 auth (Web-safe conditional stub).
+- **`RedisSessionService(...)`**, **`FirestoreSessionService(...)`**, and **`BufferedSessionService(...)`**: Additional distributed/write-buffered session services.
+- **`VertexAiSessionService(...)`**: Managed Google Cloud Vertex AI session persistence (`createSession` requires `ttl` >= `'86400s'` (24h minimum), mutually exclusive with ISO-8601 UTC `expireTime`).
 - **`AdkStorageSessionService.custom(...)`** (`package:flutter_adk`): 2-line adapter for `SharedPreferences`, `FlutterSecureStorage`, or Hive on Flutter.
 
 ### `App`, Event Compaction & Resumability
@@ -40,9 +41,14 @@ final App app = App(
 );
 ```
 
+### Opt-in SSE Streaming Evaluation & Thought Filtering
+- Set `enableSseStreaming: true` on `EvalConfig` or `InferenceConfig` (requires `FeatureName.progressiveSseStreaming`; mutually exclusive with `useLive: true`) to automatically append and measure the informational lower-is-better **`time_to_first_response_token_v1`** metric (`TimeToFirstResponseTokenV1Evaluator`, formatted as `0.42s` in CLI eval, excluded from `GridSearchAgentOptimizer`).
+- `JudgeModelOptions` preserves live `BaseLlm` instances in direct `LlmAsJudge<BaseCriterion>` subclasses.
+- Evaluators exclude model thought parts via `getTextFromContent`, and `summarizeCrossRunCriteria` reports per-criterion multi-run means in config order.
+
 ### Artifact & Memory Services
-- **Artifacts**: `InMemoryArtifactService()`, `FileArtifactService(rootDir: ...)` (preserves exact line endings), `GcsArtifactService(bucketName: ...)`. Save/load inside tools or callbacks via `await context.saveArtifact(filename, part)` and `await context.loadArtifact(filename)`.
-- **Memory**: `InMemoryMemoryService()`, `SqliteMemoryService(...)` (with Latin & CJK bigram indexing), `MongoDbMemoryService(...)`, `VertexAiMemoryBankService(...)`, `VertexAiRagMemoryService(...)`.
+- **Artifacts**: `InMemoryArtifactService()`, `FileArtifactService(rootDir: ...)` (preserves exact line endings and validates Windows reserved names), `GcsArtifactService(bucketName: ...)` (includes pure-Dart V4 Signed URL via `generateGcsV4SignedUrl`), and `FsspecArtifactService(...)` (GCS / S3 / local with `customMetadata`). Save/load inside tools or callbacks via `await context.saveArtifact(filename, part)` and `await context.loadArtifact(filename)`.
+- **Memory**: `InMemoryMemoryService()` (guards against re-ingesting rewound events from older snapshots), `SqliteMemoryService(...)` (with Latin & CJK bigram indexing), `MongoDbMemoryService(...)` (real `mongo_dart` driver), `VertexAiMemoryBankService(...)`, `VertexAiRagMemoryService(...)`.
 
 ---
 
@@ -56,8 +62,12 @@ final App app = App(
 Returning a non-null `Content` (from agent callbacks), `LlmResponse` (from model callbacks), or `Map<String, dynamic>` (from tool callbacks) short-circuits the underlying execution and uses that return value instead. Returning `null` proceeds normally.
 
 ### Built-in Plugins (`Runner(plugins: [...])`)
+- **`ToolOutputClippingPlugin(...)`**: Web-safe plugin that clips oversized tool outputs (`headTail` strategy, optional artifact offload) before sending them back to the model.
+- **`ToolCallIntegrityPlugin(secretKey)`**: HMAC-signs and verifies tool calls to detect tampering across restored session histories.
+- **`GroundingPlugin(...)`**: Discovery Engine fact-checking / grounding integration.
+- **`MultimodalToolResultsPlugin()`**, **`ContextFilterPlugin(...)`**, **`GlobalInstructionPlugin(...)`**, **`AutoTracingPlugin()`**: Additional lifecycle and telemetry plugins.
 - **`ReflectAndRetryToolPlugin(maxRetries: 3)`**: Intercepts tool execution errors and prompts the model to self-correct arguments.
-- **`ReflectAndRetryModelPlugin(maxRetries: 2)`**: Recovers from `MALFORMED_FUNCTION_CALL` and reserved tool call errors.
+- **`ReflectAndRetryModelPlugin(maxRetries: 2)`**: Recovers from `MALFORMED_FUNCTION_CALL` and reserved tool call errors (skips streamed partial responses).
 - **`SaveFilesAsArtifactsPlugin()`**: Automatically persists uploaded/generated files as session artifacts.
 - **`LoggingPlugin()` / `DebugLoggingPlugin()`**: Logs lifecycle events and model/tool payloads.
 - **`BigQueryAgentAnalyticsPlugin(...)`**: Streams structured invocation, tool, and workflow node observation telemetry to BigQuery.
@@ -94,3 +104,8 @@ final List<MultiRunCaseResult> multiRunResults =
   ),
 );
 ```
+
+### Opt-in SSE Streaming Evaluation & Thought Filtering
+- Set `enableSseStreaming: true` on `EvalConfig` or `InferenceConfig` (requires `FeatureName.progressiveSseStreaming`; mutually exclusive with `useLive: true`) to automatically append and measure the informational lower-is-better **`time_to_first_response_token_v1`** metric (`TimeToFirstResponseTokenV1Evaluator`, formatted as `0.42s` in CLI eval, excluded from `GridSearchAgentOptimizer`).
+- `JudgeModelOptions` preserves live `BaseLlm` instances in direct `LlmAsJudge<BaseCriterion>` subclasses.
+- Evaluators exclude model thought parts via `getTextFromContent`, and `summarizeCrossRunCriteria` reports per-criterion multi-run means in config order.
