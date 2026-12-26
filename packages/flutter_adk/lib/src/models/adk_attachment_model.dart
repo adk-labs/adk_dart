@@ -6,18 +6,27 @@ import 'package:flutter/foundation.dart';
 
 /// Represents a media or document attachment in [AdkChatMessage].
 @immutable
-class AdkAttachment {
+class const AdkAttachment({
+  /// File name with extension (e.g. `diagram.png`, `contract.pdf`).
+  required final String name,
+
+  /// MIME type (e.g. `image/png`, `image/jpeg`, `application/pdf`, `audio/mp3`).
+  required final String mimeType,
+
+  /// Raw byte payload for in-memory uploads.
+  final Uint8List? bytes,
+
+  /// Remote URL or cloud storage URI.
+  final String? uri,
+
+  /// Size of the file in bytes if known.
+  final int? sizeBytes,
+}) {
   /// Creates an [AdkAttachment].
-  const AdkAttachment({
-    required this.name,
-    required this.mimeType,
-    this.bytes,
-    this.uri,
-    this.sizeBytes,
-  });
+  this;
 
   /// Creates an image attachment from in-memory byte buffer.
-  factory AdkAttachment.imageBytes({
+  factory imageBytes({
     required String name,
     required Uint8List bytes,
     String mimeType = 'image/png',
@@ -31,7 +40,7 @@ class AdkAttachment {
   }
 
   /// Creates a generic file attachment (PDF, audio, document) from bytes.
-  factory AdkAttachment.fileBytes({
+  factory fileBytes({
     required String name,
     required Uint8List bytes,
     required String mimeType,
@@ -45,7 +54,7 @@ class AdkAttachment {
   }
 
   /// Creates a remote or storage URI file attachment.
-  factory AdkAttachment.uri({
+  factory uri({
     required String name,
     required String uri,
     required String mimeType,
@@ -58,21 +67,6 @@ class AdkAttachment {
       sizeBytes: sizeBytes,
     );
   }
-
-  /// File name with extension (e.g. `diagram.png`, `contract.pdf`).
-  final String name;
-
-  /// MIME type (e.g. `image/png`, `image/jpeg`, `application/pdf`, `audio/mp3`).
-  final String mimeType;
-
-  /// Raw byte payload for in-memory uploads.
-  final Uint8List? bytes;
-
-  /// Remote URL or cloud storage URI.
-  final String? uri;
-
-  /// Size of the file in bytes if known.
-  final int? sizeBytes;
 
   /// Whether this attachment is an image.
   bool get isImage => mimeType.startsWith('image/');

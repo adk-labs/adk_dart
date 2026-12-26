@@ -1,36 +1,28 @@
 /// Metadata model representing a chat or multi-agent conversation session.
-class AdkSessionInfo {
-  /// Creates an [AdkSessionInfo].
-  const AdkSessionInfo({
-    required this.id,
-    required this.title,
-    this.createdAt,
-    this.updatedAt,
-    this.lastMessagePreview,
-    this.messageCount = 0,
-    this.metadata = const <String, dynamic>{},
-  });
-
+class const AdkSessionInfo({
   /// Unique session identifier.
-  final String id;
+  required final String id,
 
   /// Human-readable title of the session.
-  final String title;
+  required final String title,
 
   /// Timestamp when the session was created.
-  final DateTime? createdAt;
+  final DateTime? createdAt,
 
   /// Timestamp of the latest message or update in this session.
-  final DateTime? updatedAt;
+  final DateTime? updatedAt,
 
   /// Snippet of the last exchange for list previews.
-  final String? lastMessagePreview;
+  final String? lastMessagePreview,
 
   /// Total number of messages stored in this session.
-  final int messageCount;
+  final int messageCount = 0,
 
   /// Custom metadata attributes.
-  final Map<String, dynamic> metadata;
+  final Map<String, dynamic> metadata = const <String, dynamic>{},
+}) {
+  /// Creates an [AdkSessionInfo].
+  this;
 
   /// Copies this [AdkSessionInfo] with updated values.
   AdkSessionInfo copyWith({

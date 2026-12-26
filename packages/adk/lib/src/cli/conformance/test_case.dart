@@ -7,61 +7,54 @@ import 'package:adk_dart/src/agents/run_config.dart' show StreamingMode;
 import 'package:adk_dart/src/utils/yaml_utils.dart';
 
 /// One conversational turn in a lightweight conformance test.
-class ConformanceTurn {
-  /// Creates a conformance turn.
-  ConformanceTurn({
-    required this.userText,
-    required this.expectedReplyContains,
-  });
-
+class ConformanceTurn({
   /// User message sent to the agent.
-  final String userText;
+  required final String userText,
 
   /// Substring that should appear in the agent reply.
-  final String expectedReplyContains;
+  required final String expectedReplyContains,
+}) {
+  /// Creates a conformance turn.
+  this;
 }
 
 /// Named conformance test case with ordered turns.
-class ConformanceTestCase {
-  /// Creates a conformance test case.
-  ConformanceTestCase({required this.name, required this.turns});
-
+class ConformanceTestCase({
   /// Human-readable test name.
-  final String name;
+  required final String name,
 
   /// Ordered turns to replay.
-  final List<ConformanceTurn> turns;
+  required final List<ConformanceTurn> turns,
+}) {
+  /// Creates a conformance test case.
+  this;
 }
 
 /// Result for one replayed turn.
-class ConformanceTurnResult {
-  /// Creates a turn result.
-  ConformanceTurnResult({
-    required this.turn,
-    required this.reply,
-    required this.passed,
-  });
-
+class ConformanceTurnResult({
   /// Original turn definition.
-  final ConformanceTurn turn;
+  required final ConformanceTurn turn,
 
   /// Actual agent reply.
-  final String reply;
+  required final String reply,
 
   /// Whether this turn met expectations.
-  final bool passed;
+  required final bool passed,
+}) {
+  /// Creates a turn result.
+  this;
 }
 
 /// Aggregate result for one lightweight conformance test case.
-class ConformanceTestResult {
-  /// Creates a conformance test result.
-  ConformanceTestResult({required this.testCase, required this.turnResults});
-
+class ConformanceTestResult({
   /// Source test case metadata.
-  final ConformanceTestCase testCase;
+  required final ConformanceTestCase testCase,
 
   /// Per-turn replay results.
-  final List<ConformanceTurnResult> turnResults;
+  required final List<ConformanceTurnResult> turnResults,
+}) {
+  /// Creates a conformance test result.
+  this;
 
   /// Whether every turn in this test case passed.
   bool get passed =>
@@ -69,118 +62,96 @@ class ConformanceTestResult {
 }
 
 /// Normalized user message payload in conformance specs.
-class UserMessage {
-  /// Creates a conformance user message descriptor.
-  UserMessage({this.text, this.content, this.stateDelta});
-
+class UserMessage({
   /// Plain-text user message.
-  final String? text;
+  final String? text,
 
   /// Structured content payload.
-  final Object? content;
+  final Object? content,
 
   /// Optional state delta to inject before sending.
-  final Map<String, Object?>? stateDelta;
+  final Map<String, Object?>? stateDelta,
+}) {
+  /// Creates a conformance user message descriptor.
+  this;
 }
 
 /// Parsed conformance test specification (`spec.yaml`).
-class TestSpec {
-  /// Creates a conformance test specification.
-  TestSpec({
-    required this.description,
-    required this.agent,
-    required this.initialState,
-    required this.userMessages,
-  });
-
+class TestSpec({
   /// Human-readable test description.
-  final String description;
+  required final String description,
 
   /// Target agent name.
-  final String agent;
+  required final String agent,
 
   /// Initial state for the test session.
-  final Map<String, Object?> initialState;
+  required final Map<String, Object?> initialState,
 
   /// Ordered user messages for the test.
-  final List<UserMessage> userMessages;
+  required final List<UserMessage> userMessages,
+}) {
+  /// Creates a conformance test specification.
+  this;
 }
 
 /// Concrete conformance test case loaded from disk.
-class TestCase {
-  /// Creates a concrete conformance test case.
-  TestCase({
-    required this.category,
-    required this.name,
-    required this.dir,
-    required this.spec,
-  });
-
+class TestCase({
   /// Category/group name.
-  final String category;
+  required final String category,
 
   /// Case name.
-  final String name;
+  required final String name,
 
   /// Case directory location.
-  final Directory dir;
+  required final Directory dir,
 
   /// Parsed test specification.
-  final TestSpec spec;
+  required final TestSpec spec,
+}) {
+  /// Creates a concrete conformance test case.
+  this;
 }
 
 /// Result of running a single conformance case.
-class ConformanceCaseResult {
-  /// Creates a conformance case result.
-  ConformanceCaseResult({
-    required this.category,
-    required this.name,
-    required this.success,
-    this.errorMessage,
-    this.description,
-  });
-
+class ConformanceCaseResult({
   /// Category/group name.
-  final String category;
+  required final String category,
 
   /// Case name.
-  final String name;
+  required final String name,
 
   /// Whether the case passed.
-  final bool success;
+  required final bool success,
 
   /// Optional failure message.
-  final String? errorMessage;
+  final String? errorMessage,
 
   /// Optional human-readable description.
-  final String? description;
+  final String? description,
+}) {
+  /// Creates a conformance case result.
+  this;
 }
 
 /// Aggregated summary for a conformance test run.
-class ConformanceTestSummary {
-  /// Creates a conformance run summary.
-  ConformanceTestSummary({
-    required this.totalTests,
-    required this.passedTests,
-    required this.failedTests,
-    required this.results,
-    required this.streamingMode,
-  });
-
+class ConformanceTestSummary({
   /// Total executed cases.
-  final int totalTests;
+  required final int totalTests,
 
   /// Number of passed cases.
-  final int passedTests;
+  required final int passedTests,
 
   /// Number of failed cases.
-  final int failedTests;
+  required final int failedTests,
 
   /// Per-case execution results.
-  final List<ConformanceCaseResult> results;
+  required final List<ConformanceCaseResult> results,
 
   /// Streaming mode used for this run.
-  final StreamingMode streamingMode;
+  required final StreamingMode streamingMode,
+}) {
+  /// Creates a conformance run summary.
+  this;
 
   /// Success rate in percentage.
   double get successRate {

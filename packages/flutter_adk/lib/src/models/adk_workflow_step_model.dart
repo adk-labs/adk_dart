@@ -17,46 +17,36 @@ enum AdkStepStatus {
 }
 
 /// A structured model representing a single step in a multi-agent workflow.
-class AdkWorkflowStep {
-  /// Creates an [AdkWorkflowStep].
-  const AdkWorkflowStep({
-    required this.id,
-    required this.label,
-    this.description = '',
-    this.status = .pending,
-    this.output,
-    this.errorMessage,
-    this.startTime,
-    this.endTime,
-    this.metadata = const <String, dynamic>{},
-  });
-
+class const AdkWorkflowStep({
   /// Unique identifier of the step or node.
-  final String id;
+  required final String id,
 
   /// Human-readable label displayed in the timeline.
-  final String label;
+  required final String label,
 
   /// Detailed description of the step's goal.
-  final String description;
+  final String description = '',
 
   /// Current execution status.
-  final AdkStepStatus status;
+  final AdkStepStatus status = .pending,
 
   /// Output data or artifact produced by this step.
-  final dynamic output;
+  final dynamic output,
 
   /// Error message if [status] is [AdkStepStatus.failed].
-  final String? errorMessage;
+  final String? errorMessage,
 
   /// Timestamp when step execution began.
-  final DateTime? startTime;
+  final DateTime? startTime,
 
   /// Timestamp when step execution concluded.
-  final DateTime? endTime;
+  final DateTime? endTime,
 
   /// Custom metadata tags associated with this step.
-  final Map<String, dynamic> metadata;
+  final Map<String, dynamic> metadata = const <String, dynamic>{},
+}) {
+  /// Creates an [AdkWorkflowStep].
+  this;
 
   /// Total execution duration in milliseconds.
   int? get durationMs {
