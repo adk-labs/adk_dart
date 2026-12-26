@@ -1,3 +1,16 @@
+## Unreleased
+
+- **Minimum Dart SDK Requirement (`9a29b94f`)**:
+  - Raised `environment.sdk` to `^3.13.0` across all 5 monorepo packages (`adk_dart`, `adk_mcp`, `adk`, `adk_litertlm`, `flutter_adk`) and `examples/` to enable Dart 3.13 private named initializing formals and primary constructors.
+- **Dart 3.13 Modernization & Pattern Matching (`72085cd2`, `093a7269`, `3fe8801e`)**:
+  - Adopted Dart 3.13 private named initializing formals across 125 files (`prefer_initializing_formals`).
+  - Migrated core error, A2A message, UI widget, and tool config classes (`lib/src/errors/`, `A2AMessage`, `UiWidget`, `BaseToolConfig`, `ToolArgsConfig`, `ToolConfig`) to Dart 3.13 primary constructors.
+  - Refactored segment parsing, Firestore collection-group filtering, JSON schema type checks, optimizer token lookup, and MCP transport dispatch to idiomatic Dart 3 pattern matching and `switch` expressions.
+- **Documentation, Agent Skills & Shift-Left Quality Gates (`13245913`, `9ac70004`, `a11f7493`, `9fbdf25a`)**:
+  - Converted ASCII architecture/CLI diagrams across `README*.md` and `docs/` to Mermaid and added missing diagrams to localized docs.
+  - Modernized all 5 AI coding agent skills (`.agents/skills/`, `skills/`, `packages/flutter_adk/skills/`) and `AGENTS.md` to `2026.12.26` (`adk-python` `2.17.1` / `adk-web` `33b24b4`) with automated mirror drift and API signature tests.
+  - Modernized `tool/check_package_sync.dart` and `tool/sync_facade_versions.dart` for all 5 packages + both `version.dart` files, added `tool/check_docs_and_mermaid.dart` and `tool/shift_left_check.sh`, and expanded `.github/workflows/package-sync.yml` into 3 parallel Shift-Left jobs (`fast-gates`, `dart-packages`, `flutter-adk-check`).
+
 ## 2026.12.26
 
 - **Upstream sync & parity audit fixes (2026-12-26)**:

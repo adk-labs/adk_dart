@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Raised minimum Dart SDK constraint to `^3.13.0` (`9a29b94f`).
+- Migrated `StreamableHTTPConnectionParams`, `McpResourceContent`, and `McpServerMessage` to Dart 3.13 primary constructors (`3fe8801e`).
+
 ## 2026.12.26
 
 - Release version sync for `2026.12.26` (`adk-python` `229e79b64` / `v2.17.1`).

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Raised minimum Dart SDK constraint to `^3.13.0` (`9a29b94f`) and adopted Dart 3.13 private named initializing formals (`093a7269`).
+- Fixed stale `adkPackageVersion` in `packages/adk/lib/src/version.dart` (`2026.12.9` -> `2026.12.26`, `a11f7493`).
+- Refactored Dev Web Server HTTP route dispatch (`web_server.dart`, `web_server_eval_and_a2a_routes.dart`) to Dart 3 list/record pattern matching and `switch` expressions (`7483b0e4`).
+- Migrated conformance data models (`lib/src/cli/conformance/test_case.dart`) to Dart 3.13 primary constructors (`9f39fbbc`).
+
 ## 2026.12.26
 
 - Synced with `adk_dart: ^2026.12.26` and `adk_mcp: ^2026.12.26` (`adk-python` `229e79b64` / `v2.17.1`; `adk-web` `33b24b4`).

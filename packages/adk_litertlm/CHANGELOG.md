@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Raised minimum Dart SDK constraint to `^3.13.0` (`9a29b94f`).
+- Migrated `DartLiteRtLmConversationClient` to a Dart 3.13 primary constructor (`3fe8801e`).
+
 ## 2026.12.26
 
 - Updated `adk_dart` dependency to `^2026.12.26` (`adk-python` `229e79b64` / `v2.17.1`).
