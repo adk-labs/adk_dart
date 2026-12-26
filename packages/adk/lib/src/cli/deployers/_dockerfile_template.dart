@@ -187,7 +187,7 @@ const List<String> _archiveExtensions = <String>[
 ];
 final RegExp _commentPattern = RegExp(r'(^|\s+)#.*$');
 final RegExp _normalRequirementPattern = RegExp(
-  r'^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,\s-]+\])?(?:(?:===|==|~=|!=|<=|>=|<|>)[^;\s]+(?:\s*,\s*(?:===|==|~=|!=|<=|>=|<|>)[^;\s]+)*)?(?:\s*;.*)?$',
+  r'^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9._,\s-]+\])?(?:\s*(?:===|==|~=|!=|<=|>=|<|>)\s*[^;\s,]+(?:\s*,\s*(?:===|==|~=|!=|<=|>=|<|>)\s*[^;\s,]+)*)?(?:\s*;.*)?$',
 );
 
 /// Returns `true` when [requirementsContent] may reference local paths,

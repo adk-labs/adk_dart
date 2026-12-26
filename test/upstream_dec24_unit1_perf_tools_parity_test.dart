@@ -1,5 +1,8 @@
 import 'package:adk_dart/adk_dart.dart';
+import 'package:adk_dart/src/features/_feature_registry.dart';
 import 'package:test/test.dart';
+
+enum _Priority { low, high }
 
 void main() {
   group('DiscoveryEngineSearchTool extractiveAnswers (adk-python 3cd1696fe)', () {
@@ -56,6 +59,54 @@ void main() {
         first['content'],
         'Paris is the capital of France.\nPlain fallback answer',
       );
+    });
+
+    test('extracts snake_case derived_struct_data extractive_answers', () async {
+      final DiscoveryEngineSearchTool tool = DiscoveryEngineSearchTool(
+        dataStoreId: 'projects/p1/locations/global/collections/default_collection/dataStores/ds1',
+        searchResultMode: SearchResultMode.documents,
+        accessTokenProvider: () async => 'fake-token',
+        httpRequestProvider: (DiscoveryEngineSearchHttpRequest request) async {
+          return DiscoveryEngineSearchHttpResponse(
+            statusCode: 200,
+            headers: const <String, String>{},
+            bodyBytes: '''
+{
+  "results": [
+    {
+      "document": {
+        "derived_struct_data": {
+          "title": "Doc Snake",
+          "link": "https://example.com/snake",
+          "extractive_answers": [
+            {"content": "Tokyo is the capital of Japan."}
+          ]
+        }
+      }
+    }
+  ]
+}
+'''
+                .codeUnits,
+          );
+        },
+      );
+
+      final Map<String, Object?> result = await tool.run(
+        args: const <String, dynamic>{'query': 'capital of Japan'},
+        toolContext: ToolContext(
+          InvocationContext(
+            invocationId: 'inv-snake',
+            agent: LlmAgent(name: 'a', model: 'm'),
+            session: Session(id: 's1', appName: 'app', userId: 'u1'),
+            sessionService: InMemorySessionService(),
+          ),
+        ),
+      ) as Map<String, Object?>;
+
+      final List<Object?> results = result['results']! as List<Object?>;
+      final Map<String, Object?> first = results.first! as Map<String, Object?>;
+      expect(first['content'], 'Tokyo is the capital of Japan.');
     });
   });
 
@@ -179,5 +230,69 @@ void main() {
         '2026-12-24T00:00:00Z',
       );
     });
+
+    test(
+      'run() passes preprocessed DateTime, Duration, Enum, and Set<Enum> with FUNCTION_TOOL_ARG_VALIDATION enabled',
+      () async {
+        Map<String, dynamic> invoke({
+          required DateTime startAt,
+          required Duration delay,
+          required _Priority priority,
+          Set<_Priority>? tags,
+        }) => <String, dynamic>{
+          'startAt': startAt,
+          'delay': delay,
+          'priority': priority,
+          'tags': tags,
+        };
+
+        final FunctionTool tool = FunctionTool(
+          func: invoke,
+          name: 'invoke',
+          description: 'Runs with temporal and enum args.',
+        );
+
+        final ToolContext toolContext = ToolContext(
+          InvocationContext(
+            invocationId: 'inv-arg-val',
+            agent: LlmAgent(name: 'a', model: 'm'),
+            session: Session(id: 's1', appName: 'app', userId: 'u1'),
+            sessionService: InMemorySessionService(),
+          ),
+        );
+
+        await withTemporaryFeatureOverrideAsync(
+          FeatureName.functionToolArgValidation,
+          true,
+          () async {
+            final Map<String, dynamic> ok =
+                await tool.run(
+                  args: <String, dynamic>{
+                    'startAt': '2026-12-26T10:00:00Z',
+                    'delay': 'PT2H15M',
+                    'priority': 'high',
+                    'tags': <_Priority>{_Priority.low},
+                  },
+                  toolContext: toolContext,
+                ) as Map<String, dynamic>;
+            expect(ok['startAt'], DateTime.utc(2026, 12, 26, 10));
+            expect(ok['delay'], const Duration(hours: 2, minutes: 15));
+            expect(ok['priority'], _Priority.high);
+            expect(ok['tags'], <_Priority>{_Priority.low});
+
+            final Map<String, Object?> invalid =
+                await tool.run(
+                  args: <String, dynamic>{
+                    'startAt': 12345,
+                    'delay': 'PT2H15M',
+                    'priority': 'high',
+                  },
+                  toolContext: toolContext,
+                ) as Map<String, Object?>;
+            expect(invalid['error'], contains("Invalid argument 'startAt'"));
+          },
+        );
+      },
+    );
   });
 }

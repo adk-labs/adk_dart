@@ -10,6 +10,13 @@ void main() {
         hasLocalPathDependency('requests>=2.31\ngoogle-genai[all]==1.0.0 # comment\n'),
         isFalse,
       );
+      expect(
+        hasLocalPathDependency(
+          'requests == 2.31.0\nhttpx >= 0.27, < 1.0\npkg[extra] == 1.0 ; python_version >= "3.10"\n',
+        ),
+        isFalse,
+      );
+      expect(hasLocalPathDependency('foo bar\n'), isTrue);
       expect(hasLocalPathDependency('./local_pkg\n'), isTrue);
       expect(hasLocalPathDependency('-e ./editable\n'), isTrue);
       expect(hasLocalPathDependency('mypkg @ file:///tmp/mypkg.whl\n'), isTrue);

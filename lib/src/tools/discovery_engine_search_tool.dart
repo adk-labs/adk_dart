@@ -577,7 +577,8 @@ class DiscoveryEngineSearchTool extends FunctionTool {
     String uriValue = '';
     String content = '';
 
-    final Object? structDataRaw = document['structData'];
+    final Object? structDataRaw =
+        document['structData'] ?? document['struct_data'];
     if (structDataRaw is Map) {
       final Map<String, Object?> structData = structDataRaw.map(
         (Object? key, Object? value) => MapEntry('$key', value),
@@ -591,7 +592,8 @@ class DiscoveryEngineSearchTool extends FunctionTool {
       uriValue = rawUri.isNotEmpty ? rawUri : link;
       content = jsonEncode(contentData, toEncodable: _jsonEncodableDefault);
     } else {
-      final Object? derivedRaw = document['derivedStructData'];
+      final Object? derivedRaw =
+          document['derivedStructData'] ?? document['derived_struct_data'];
       if (derivedRaw is Map) {
         final Map<String, Object?> derived = derivedRaw.map(
           (Object? key, Object? value) => MapEntry('$key', value),
@@ -617,7 +619,8 @@ class DiscoveryEngineSearchTool extends FunctionTool {
         if (snippets.isNotEmpty) {
           content = snippets.join('\n');
         } else {
-          final Object? answersRaw = derived['extractiveAnswers'];
+          final Object? answersRaw =
+              derived['extractiveAnswers'] ?? derived['extractive_answers'];
           if (answersRaw is List) {
             final List<String> answerTexts = <String>[];
             for (final Object? answer in answersRaw) {

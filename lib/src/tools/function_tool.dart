@@ -286,12 +286,16 @@ class FunctionTool extends BaseTool {
         if (rawItemEnum is List && value is Iterable) {
           final List<Object?> coercedItems = <Object?>[];
           final List<Object?> invalidItems = <Object?>[];
+          bool changed = false;
           for (final Object? item in value) {
             final ({Object? value, bool matched}) result = _tryCoerceEnumItem(
               item,
               rawItemEnum,
             );
             coercedItems.add(result.value);
+            if (!identical(item, result.value)) {
+              changed = true;
+            }
             if (!result.matched) {
               invalidItems.add(item);
             }
@@ -305,7 +309,7 @@ class FunctionTool extends BaseTool {
             );
           }
           if (value is Set) {
-            converted[paramName] = coercedItems.toSet();
+            converted[paramName] = changed ? coercedItems.toSet() : value;
           } else {
             converted[paramName] = coercedItems;
           }
@@ -746,6 +750,7 @@ class FunctionTool extends BaseTool {
     if (rawProps is! Map) {
       return null;
     }
+    final ReflectedFunctionSignature? reflected = _ensureReflectedSignature();
     for (final MapEntry<String, dynamic> entry in args.entries) {
       final Object? propSchema = rawProps[entry.key];
       if (propSchema is! Map) {
@@ -757,7 +762,18 @@ class FunctionTool extends BaseTool {
         continue;
       }
       if (expectedType == 'string' && value is! String) {
-        return "Invalid argument '${entry.key}': expected string, got ${value.runtimeType}.";
+        final Object? format =
+            propSchema['format'] ?? reflected?.isoDateTimeTypes[entry.key];
+        final bool isDateTime = value is DateTime && format == 'date-time';
+        final bool isDuration = value is Duration && format == 'duration';
+        final bool isEnum =
+            value is Enum &&
+            (propSchema['enum'] != null ||
+                propSchema['enumValues'] != null ||
+                (reflected?.enumValueLookup.containsKey(entry.key) ?? false));
+        if (!isDateTime && !isDuration && !isEnum) {
+          return "Invalid argument '${entry.key}': expected string, got ${value.runtimeType}.";
+        }
       }
       if (expectedType == 'integer' && value is! int) {
         return "Invalid argument '${entry.key}': expected integer, got ${value.runtimeType}.";
@@ -769,7 +785,15 @@ class FunctionTool extends BaseTool {
         return "Invalid argument '${entry.key}': expected boolean, got ${value.runtimeType}.";
       }
       if (expectedType == 'array' && value is! List) {
-        return "Invalid argument '${entry.key}': expected array, got ${value.runtimeType}.";
+        final Object? items = propSchema['items'];
+        final bool isEnumSet =
+            value is Set &&
+            ((reflected?.itemEnumValueLookup.containsKey(entry.key) ?? false) ||
+                (items is Map &&
+                    (items['enumValues'] != null || items['enum'] != null)));
+        if (!isEnumSet) {
+          return "Invalid argument '${entry.key}': expected array, got ${value.runtimeType}.";
+        }
       }
       if (expectedType == 'object' && value is! Map) {
         return "Invalid argument '${entry.key}': expected object, got ${value.runtimeType}.";
