@@ -17,56 +17,49 @@ const int _httpStatusNotFound = 404;
 ///   headers: {'Authorization': 'Bearer token'},
 /// );
 /// ```
-class StreamableHTTPConnectionParams {
-  /// Creates connection options for a Streamable HTTP endpoint.
-  StreamableHTTPConnectionParams({
-    required this.url,
-    Map<String, String>? headers,
-  }) : headers = headers ?? <String, String>{};
-
+class StreamableHTTPConnectionParams({
   /// The MCP server endpoint URL.
-  final String url;
+  required final String url,
+  Map<String, String>? headers,
+}) {
+  /// Creates connection options for a Streamable HTTP endpoint.
+  this;
 
   /// Additional HTTP headers sent with every request.
-  final Map<String, String> headers;
+  final Map<String, String> headers = headers ?? <String, String>{};
 }
 
 /// Content returned by [`resources/read`](https://modelcontextprotocol.io/specification/2025-11-05/server/resources#reading-resources).
-class McpResourceContent {
-  /// Creates a parsed resource content item.
-  McpResourceContent({this.text, this.blob, this.mimeType});
-
+class McpResourceContent({
   /// The UTF-8 text payload, when the resource is text-based.
-  final String? text;
+  final String? text,
 
   /// The base64-encoded payload, when the resource is binary.
-  final String? blob;
+  final String? blob,
 
   /// The MIME type associated with [text] or [blob].
-  final String? mimeType;
+  final String? mimeType,
+}) {
+  /// Creates a parsed resource content item.
+  this;
 }
 
 /// A server-originated MCP message delivered by this client.
-class McpServerMessage {
-  /// Creates a server message wrapper.
-  McpServerMessage({
-    required this.url,
-    required this.method,
-    required this.params,
-    this.id,
-  });
-
+class McpServerMessage({
   /// The remote endpoint URL that produced this message.
-  final String url;
+  required final String url,
 
   /// The JSON-RPC method name.
-  final String method;
+  required final String method,
 
   /// The method parameter object.
-  final Map<String, Object?> params;
+  required final Map<String, Object?> params,
 
   /// The JSON-RPC id when this is a request; `null` for notifications.
-  final Object? id;
+  final Object? id,
+}) {
+  /// Creates a server message wrapper.
+  this;
 
   /// Whether this message is a JSON-RPC notification.
   bool get isNotification => id == null;

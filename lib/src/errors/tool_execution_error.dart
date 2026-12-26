@@ -2,7 +2,10 @@
 library;
 
 /// Semantic tool error types aligned with OpenTelemetry error attributes.
-enum ToolErrorType {
+enum const ToolErrorType(
+  /// Serialized OpenTelemetry-compatible error type value.
+  final String value,
+) {
   /// Invalid tool arguments or malformed request payload.
   badRequest('BAD_REQUEST'),
 
@@ -29,25 +32,20 @@ enum ToolErrorType {
 
   /// Upstream gateway timed out waiting for a response.
   gatewayTimeout('GATEWAY_TIMEOUT');
-
-  /// Creates a semantic tool error type with its OpenTelemetry [value].
-  const ToolErrorType(this.value);
-
-  /// Serialized OpenTelemetry-compatible error type value.
-  final String value;
 }
 
 /// Exception raised when a tool fails with a semantic error classification.
-class ToolExecutionError implements Exception {
-  /// Creates a tool execution error.
-  ToolExecutionError(this.message, {ToolErrorType? type, String? errorType})
-    : errorType = errorType ?? type?.value;
-
+class ToolExecutionError(
   /// Human-readable error message.
-  final String message;
+  final String message, {
+  ToolErrorType? type,
+  String? errorType,
+}) implements Exception {
+  /// Creates a tool execution error.
+  this;
 
   /// Optional OpenTelemetry-compatible error type.
-  final String? errorType;
+  final String? errorType = errorType ?? type?.value;
 
   @override
   String toString() => message;

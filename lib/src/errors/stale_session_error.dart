@@ -2,11 +2,11 @@
 library;
 
 /// Exception indicating an optimistic concurrency conflict during session update.
-class StaleSessionError extends StateError implements Exception {
+class StaleSessionError([
+  super.message = 'Session has been updated by another process.',
+]) extends StateError implements Exception {
   /// Creates a stale-session error with optional [message].
-  StaleSessionError([
-    super.message = 'Session has been updated by another process.',
-  ]);
+  this;
 
   @override
   String toString() => 'StaleSessionError: $message';

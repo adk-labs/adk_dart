@@ -4,9 +4,10 @@ library;
 import 'not_found_error.dart';
 
 /// Exception indicating missing session resource.
-class SessionNotFoundError extends NotFoundError {
+class SessionNotFoundError([super.message = 'Session not found.'])
+    extends NotFoundError {
   /// Creates a session-not-found error with optional [message].
-  SessionNotFoundError([super.message = 'Session not found.']);
+  this;
 
   @override
   String toString() => 'SessionNotFoundError: $message';

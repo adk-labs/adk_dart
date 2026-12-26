@@ -6,23 +6,22 @@ library;
 /// [cause] holds the error of the last attempt, such as `StaleSessionError`
 /// when the session object was behind storage. Read the session again before
 /// appending to it.
-class SessionPersistenceError implements Exception {
-  /// Creates a session persistence error with [message], optional [cause], and
-  /// optional diagnostic [notes].
-  SessionPersistenceError(
-    this.message, {
-    this.cause,
-    List<String>? notes,
-  }) : notes = List<String>.unmodifiable(notes ?? const <String>[]);
-
+class SessionPersistenceError(
   /// Human-readable error message.
-  final String message;
+  final String message, {
 
   /// Underlying error from the last persistence attempt, if any.
-  final Object? cause;
+  final Object? cause,
+  List<String>? notes,
+}) implements Exception {
+  /// Creates a session persistence error with [message], optional [cause], and
+  /// optional diagnostic [notes].
+  this;
 
   /// Additional notes describing other failed sessions when flushing all.
-  final List<String> notes;
+  final List<String> notes = List<String>.unmodifiable(
+    notes ?? const <String>[],
+  );
 
   @override
   String toString() {

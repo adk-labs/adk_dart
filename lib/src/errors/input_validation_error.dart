@@ -2,12 +2,12 @@
 library;
 
 /// Exception indicating invalid user or API input.
-class InputValidationError implements Exception {
-  /// Creates an input-validation error with optional [message].
-  InputValidationError([this.message = 'Invalid input.']);
-
+class InputValidationError([
   /// Human-readable error message.
-  final String message;
+  final String message = 'Invalid input.',
+]) implements Exception {
+  /// Creates an input-validation error with optional [message].
+  this;
 
   @override
   String toString() => 'InputValidationError: $message';

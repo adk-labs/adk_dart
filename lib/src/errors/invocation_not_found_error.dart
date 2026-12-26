@@ -4,13 +4,13 @@ library;
 import 'not_found_error.dart';
 
 /// Exception indicating an invocation ID was not found in a session.
-class InvocationNotFoundError extends NotFoundError implements ArgumentError {
+class InvocationNotFoundError([
+  super.message = 'Invocation ID not found.',
+  this.invalidValue,
+  this.name,
+]) extends NotFoundError implements ArgumentError {
   /// Creates an invocation-not-found error with optional [message].
-  InvocationNotFoundError([
-    super.message = 'Invocation ID not found.',
-    this.invalidValue,
-    this.name,
-  ]);
+  this;
 
   @override
   final Object? invalidValue;

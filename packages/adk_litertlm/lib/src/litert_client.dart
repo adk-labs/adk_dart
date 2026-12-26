@@ -29,12 +29,12 @@ abstract interface class LiteRtLmEngineClient {
 }
 
 /// Default [LiteRtLmConversationClient] backed by `litertlm_dart`'s [litert.Conversation].
-class DartLiteRtLmConversationClient implements LiteRtLmConversationClient {
-  /// Creates a conversation client wrapping [conversation].
-  DartLiteRtLmConversationClient(this.conversation);
-
+class DartLiteRtLmConversationClient(
   /// The underlying `litertlm_dart` conversation.
-  final litert.Conversation conversation;
+  final litert.Conversation conversation,
+) implements LiteRtLmConversationClient {
+  /// Creates a conversation client wrapping [conversation].
+  this;
 
   @override
   Future<litert.Message> sendMessage(litert.Message message) =>

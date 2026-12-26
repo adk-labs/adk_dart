@@ -1,21 +1,19 @@
 /// Base config container for tool implementations.
-class BaseToolConfig {
+class BaseToolConfig({Map<String, Object?>? extras}) {
   /// Creates a base tool config.
-  BaseToolConfig({Map<String, Object?>? extras})
-    : extras = extras ?? <String, Object?>{};
+  this;
 
   /// Extra implementation-specific configuration fields.
-  final Map<String, Object?> extras;
+  final Map<String, Object?> extras = extras ?? <String, Object?>{};
 }
 
 /// Typed wrapper for tool argument configuration.
-class ToolArgsConfig {
+class ToolArgsConfig({Map<String, Object?>? values}) {
   /// Creates tool argument config values.
-  ToolArgsConfig({Map<String, Object?>? values})
-    : values = values ?? <String, Object?>{};
+  this;
 
   /// Raw argument values keyed by name.
-  final Map<String, Object?> values;
+  final Map<String, Object?> values = values ?? <String, Object?>{};
 
   /// Returns one argument value by [key].
   Object? operator [](String key) => values[key];
@@ -25,18 +23,18 @@ class ToolArgsConfig {
 }
 
 /// Serialized tool declaration with optional argument config.
-class ToolConfig {
-  /// Creates a tool config payload.
-  ToolConfig({required this.name, this.args});
-
+class ToolConfig({
   /// Tool name.
-  final String name;
+  required final String name,
 
   /// Optional argument configuration.
-  final ToolArgsConfig? args;
+  final ToolArgsConfig? args,
+}) {
+  /// Creates a tool config payload.
+  this;
 
   /// Decodes a tool config from JSON.
-  factory ToolConfig.fromJson(Map<String, Object?> json) {
+  factory fromJson(Map<String, Object?> json) {
     return ToolConfig(
       name: (json['name'] ?? '') as String,
       args: json['args'] is Map

@@ -2,22 +2,19 @@
 library;
 
 /// Provider-specific UI widget payload.
-class UiWidget {
-  /// Creates a UI widget descriptor.
-  UiWidget({
-    required this.id,
-    required this.provider,
-    Map<String, Object?>? payload,
-  }) : payload = payload ?? <String, Object?>{};
-
+class UiWidget({
   /// Unique widget identifier.
-  final String id;
+  required final String id,
 
   /// Rendering provider identifier, for example `mcp`.
-  final String provider;
+  required final String provider,
+  Map<String, Object?>? payload,
+}) {
+  /// Creates a UI widget descriptor.
+  this;
 
   /// Provider-specific rendering payload.
-  final Map<String, Object?> payload;
+  final Map<String, Object?> payload = payload ?? <String, Object?>{};
 
   /// Returns a copied widget with optional overrides.
   UiWidget copyWith({
@@ -42,7 +39,7 @@ class UiWidget {
   }
 
   /// Deserializes a widget from JSON.
-  factory UiWidget.fromJson(Map<String, Object?> json) {
+  factory fromJson(Map<String, Object?> json) {
     final Object? payloadValue = json['payload'];
     return UiWidget(
       id: '${json['id'] ?? ''}',

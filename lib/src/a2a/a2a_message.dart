@@ -4,24 +4,20 @@ library;
 import '../platform/time.dart';
 
 /// A routed message exchanged between two local agents.
-class A2AMessage {
-  /// Creates an A2A message.
-  A2AMessage({
-    required this.fromAgent,
-    required this.toAgent,
-    required this.content,
-    DateTime? timestamp,
-  }) : timestamp = timestamp ?? getUtcNow();
-
+class A2AMessage({
   /// Sender agent name.
-  final String fromAgent;
+  required final String fromAgent,
 
   /// Recipient agent name.
-  final String toAgent;
+  required final String toAgent,
 
   /// Message text payload.
-  final String content;
+  required final String content,
+  DateTime? timestamp,
+}) {
+  /// Creates an A2A message.
+  this;
 
   /// Message creation timestamp in UTC.
-  final DateTime timestamp;
+  final DateTime timestamp = timestamp ?? getUtcNow();
 }

@@ -2,12 +2,12 @@
 library;
 
 /// Exception indicating missing resources.
-class NotFoundError implements Exception {
-  /// Creates a not-found error with optional [message].
-  NotFoundError([this.message = 'The requested resource was not found.']);
-
+class NotFoundError([
   /// Human-readable error message.
-  final String message;
+  final String message = 'The requested resource was not found.',
+]) implements Exception {
+  /// Creates a not-found error with optional [message].
+  this;
 
   @override
   String toString() => 'NotFoundError: $message';
