@@ -2070,63 +2070,41 @@ Future<void> _handleRequest(
       .map(_decodePathSegment)
       .toList();
 
-  if (segments.length == 4 &&
-      segments[0] == 'api' &&
-      segments[1] == 'sessions' &&
-      segments[3] == 'messages' &&
-      request.method == 'POST') {
-    await _handleLegacyPostMessage(request, context, sessionId: segments[2]);
-    return;
-  }
-
-  if (segments.length == 4 &&
-      segments[0] == 'api' &&
-      segments[1] == 'sessions' &&
-      segments[3] == 'events' &&
-      request.method == 'GET') {
-    await _handleLegacyGetEvents(request, context, sessionId: segments[2]);
-    return;
-  }
-
-  if (context.enableWebUi &&
-      segments.length == 3 &&
-      segments[0] == 'dev' &&
-      segments[1] == 'build_graph' &&
-      request.method == 'GET') {
-    await _handleGetAppGraph(request, context, appName: segments[2]);
-    return;
-  }
-
-  if (context.enableWebUi &&
-      segments.length == 3 &&
-      segments[0] == 'dev' &&
-      segments[1] == 'build_graph_image' &&
-      request.method == 'GET') {
-    await _handleGetAppGraphImage(request, context, appName: segments[2]);
-    return;
-  }
-
-  if (segments.length == 5 &&
-      segments[0] == 'dev' &&
-      segments[1] == 'apps' &&
-      segments[3] == 'deploy') {
-    final bool handled = await dev_deploy.handleDevDeployRoute(
-      request: request,
-      routedPath: routedPath,
-      agentsRoot: context.agentsDir,
-      enableWebUi: context.enableWebUi,
-      isLocalClient: _isLocalDevDeployClient(request, context),
-      agentLookup: (String appName) {
-        try {
-          return context.getRootAgent(appName);
-        } catch (_) {
-          return null;
-        }
-      },
-    );
-    if (handled) {
+  switch ((request.method, segments)) {
+    case ('POST', ['api', 'sessions', final sessionId, 'messages']):
+      await _handleLegacyPostMessage(request, context, sessionId: sessionId);
       return;
-    }
+    case ('GET', ['api', 'sessions', final sessionId, 'events']):
+      await _handleLegacyGetEvents(request, context, sessionId: sessionId);
+      return;
+    case ('GET', ['dev', 'build_graph', final appName])
+        when context.enableWebUi:
+      await _handleGetAppGraph(request, context, appName: appName);
+      return;
+    case ('GET', ['dev', 'build_graph_image', final appName])
+        when context.enableWebUi:
+      await _handleGetAppGraphImage(request, context, appName: appName);
+      return;
+    case (_, ['dev', 'apps', _, 'deploy', _]):
+      final bool handled = await dev_deploy.handleDevDeployRoute(
+        request: request,
+        routedPath: routedPath,
+        agentsRoot: context.agentsDir,
+        enableWebUi: context.enableWebUi,
+        isLocalClient: _isLocalDevDeployClient(request, context),
+        agentLookup: (String appName) {
+          try {
+            return context.getRootAgent(appName);
+          } catch (_) {
+            return null;
+          }
+        },
+      );
+      if (handled) {
+        return;
+      }
+    default:
+      break;
   }
 
   if (await _handlePythonStyleRoutes(request, context, segments)) {
@@ -2146,237 +2124,196 @@ Future<bool> _handlePythonStyleRoutes(
   _AdkDevWebContext context,
   List<String> rawSegments,
 ) async {
-  if (rawSegments.isNotEmpty &&
-      rawSegments[0] == 'dev' &&
-      !_safeHttpMethods.contains(request.method.toUpperCase()) &&
-      _requestHasForeignBrowserOrigin(request, context)) {
+  if (rawSegments case ['dev', ...]
+      when !_safeHttpMethods.contains(request.method.toUpperCase()) &&
+          _requestHasForeignBrowserOrigin(request, context)) {
     throw const SpecialAgentAccessDeniedException(
       "This endpoint writes agent files or starts runs, so it accepts "
       "browser requests only from this server's own origin or an origin "
       "listed literally in allow_origins.",
     );
   }
-  final List<String> segments =
-      (context.enableWebUi &&
-          rawSegments.length >= 3 &&
-          rawSegments[0] == 'dev' &&
-          rawSegments[1] == 'apps')
-      ? rawSegments.sublist(1)
-      : rawSegments;
-  if (segments.length < 2 || segments[0] != 'apps') {
-    return false;
-  }
-
-  final String appName = segments[1];
-  if (segments.length == 4 &&
-      segments[2] == 'trigger' &&
-      request.method == 'POST') {
-    final String triggerSource = segments[3].toLowerCase();
-    final TriggerRouter? triggerRouter = context.triggerRouter;
-    if (triggerRouter == null) {
-      return false;
+  final List<String> segments = switch (rawSegments) {
+    ['dev', 'apps', ...final rest]
+        when context.enableWebUi && rest.isNotEmpty =>
+      <String>['apps', ...rest],
+    _ => rawSegments,
+  };
+  if (segments case ['apps', final appName, ...final appTail]) {
+    switch ((request.method, appTail)) {
+      case ('POST', ['trigger', final rawTriggerSource]):
+        final String triggerSource = rawTriggerSource.toLowerCase();
+        final TriggerRouter? triggerRouter = context.triggerRouter;
+        if (triggerRouter == null) {
+          return false;
+        }
+        if (!triggerRouter.isSourceEnabled(triggerSource)) {
+          await _writeError(
+            request,
+            context,
+            statusCode: HttpStatus.notFound,
+            message: 'Unknown trigger source: $triggerSource',
+          );
+          return true;
+        }
+        await _handleTriggerRoute(
+          request,
+          context,
+          triggerRouter: triggerRouter,
+          appName: appName,
+          triggerSource: triggerSource,
+        );
+        return true;
+      case ('GET', ['app-info']):
+        await _handleGetAppInfo(request, context, appName: appName);
+        return true;
+      case ('GET', ['screencast']):
+        await _handleScreencast(request, context, appName: appName);
+        return true;
+      case ('GET', ['graph' || 'build_graph']) when context.enableWebUi:
+        await _handleGetAppGraph(
+          request,
+          context,
+          appName: appName,
+          isDevGraphRoute: rawSegments.first == 'dev' && appTail.first == 'graph',
+        );
+        return true;
+      case ('GET', ['build_graph_image']) when context.enableWebUi:
+        await _handleGetAppGraphImage(request, context, appName: appName);
+        return true;
+      case ('GET', ['debug', 'trace', final eventId])
+          when context.enableWebUi && eventId != 'session':
+        await _handleGetTraceDict(request, context, eventId: eventId);
+        return true;
+      case ('GET', ['debug', 'trace', 'session', final sessionId])
+          when context.enableWebUi:
+        await _handleGetSessionTrace(request, context, sessionId: sessionId);
+        return true;
+      default:
+        break;
     }
-    if (!triggerRouter.isSourceEnabled(triggerSource)) {
-      await _writeError(
-        request,
-        context,
-        statusCode: HttpStatus.notFound,
-        message: 'Unknown trigger source: $triggerSource',
-      );
+
+    if (context.enableWebUi &&
+        await _handleEvalRoutes(request, context, segments, appName: appName)) {
       return true;
     }
-    await _handleTriggerRoute(
-      request,
-      context,
-      triggerRouter: triggerRouter,
-      appName: appName,
-      triggerSource: triggerSource,
-    );
-    return true;
-  }
-  if (segments.length == 3 &&
-      segments[2] == 'app-info' &&
-      request.method == 'GET') {
-    await _handleGetAppInfo(request, context, appName: appName);
-    return true;
-  }
-  if (segments.length == 3 &&
-      segments[2] == 'screencast' &&
-      request.method == 'GET') {
-    await _handleScreencast(request, context, appName: appName);
-    return true;
-  }
-  if (context.enableWebUi &&
-      segments.length == 3 &&
-      (segments[2] == 'graph' || segments[2] == 'build_graph') &&
-      request.method == 'GET') {
-    await _handleGetAppGraph(
-      request,
-      context,
-      appName: appName,
-      isDevGraphRoute: rawSegments.first == 'dev' && segments[2] == 'graph',
-    );
-    return true;
-  }
-  if (context.enableWebUi &&
-      segments.length == 3 &&
-      segments[2] == 'build_graph_image' &&
-      request.method == 'GET') {
-    await _handleGetAppGraphImage(request, context, appName: appName);
-    return true;
-  }
-  if (context.enableWebUi &&
-      segments.length == 5 &&
-      segments[2] == 'debug' &&
-      segments[3] == 'trace' &&
-      segments[4] != 'session' &&
-      request.method == 'GET') {
-    await _handleGetTraceDict(request, context, eventId: segments[4]);
-    return true;
-  }
-  if (context.enableWebUi &&
-      segments.length == 6 &&
-      segments[2] == 'debug' &&
-      segments[3] == 'trace' &&
-      segments[4] == 'session' &&
-      request.method == 'GET') {
-    await _handleGetSessionTrace(request, context, sessionId: segments[5]);
-    return true;
-  }
-  if (context.enableWebUi &&
-      await _handleEvalRoutes(request, context, segments, appName: appName)) {
-    return true;
-  }
 
-  if (segments.length < 5 || segments[2] != 'users') {
-    return false;
-  }
+    if (appTail case ['users', final rawUserId, ...final userTail]
+        when userTail.isNotEmpty) {
+      final String userId = _validatePathIdentifier(rawUserId, 'user_id');
 
-  final String userId = _validatePathIdentifier(segments[3], 'user_id');
+      if (userTail case ['memory'] when request.method == 'PATCH') {
+        await _handlePatchMemory(
+          request,
+          context,
+          appName: appName,
+          userId: userId,
+        );
+        return true;
+      }
 
-  if (segments[4] == 'memory' &&
-      segments.length == 5 &&
-      request.method == 'PATCH') {
-    await _handlePatchMemory(
-      request,
-      context,
-      appName: appName,
-      userId: userId,
-    );
-    return true;
-  }
+      if (userTail case ['sessions', ...final sessionTail]) {
+        if (sessionTail.isEmpty) {
+          switch (request.method) {
+            case 'GET':
+              await _handleListSessions(
+                request,
+                context,
+                appName: appName,
+                userId: userId,
+              );
+              return true;
+            case 'POST':
+              await _handleCreateSession(
+                request,
+                context,
+                appName: appName,
+                userId: userId,
+              );
+              return true;
+            default:
+              return false;
+          }
+        }
 
-  if (segments[4] != 'sessions') {
-    return false;
-  }
-
-  if (segments.length == 5) {
-    if (request.method == 'GET') {
-      await _handleListSessions(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-      );
-      return true;
+        final [rawSessionId, ...rest] = sessionTail;
+        final String sessionId = _validatePathIdentifier(
+          rawSessionId,
+          'session_id',
+        );
+        switch ((request.method, rest)) {
+          case ('GET', []):
+            await _handleGetSession(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case ('DELETE', []):
+            await _handleDeleteSession(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case ('POST', []):
+            await _handleCreateSessionWithId(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case ('PATCH', []):
+            await _handleUpdateSession(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case ('POST', ['rewind']):
+            await _handleRewindSession(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case (_, ['artifacts', ...]):
+            await _handleArtifactsRoute(
+              request,
+              context,
+              segments,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+            );
+            return true;
+          case ('GET', ['events', final eventId, 'graph'])
+              when context.enableWebUi:
+            await _handleGetEventGraph(
+              request,
+              context,
+              appName: appName,
+              userId: userId,
+              sessionId: sessionId,
+              eventId: eventId,
+              isDevGraphRoute: rawSegments.first == 'dev',
+            );
+            return true;
+          default:
+            return false;
+        }
+      }
     }
-    if (request.method == 'POST') {
-      await _handleCreateSession(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-      );
-      return true;
-    }
-    return false;
-  }
-
-  final String sessionId = _validatePathIdentifier(segments[5], 'session_id');
-  if (segments.length == 6) {
-    if (request.method == 'GET') {
-      await _handleGetSession(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-      );
-      return true;
-    }
-    if (request.method == 'DELETE') {
-      await _handleDeleteSession(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-      );
-      return true;
-    }
-    if (request.method == 'POST') {
-      await _handleCreateSessionWithId(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-      );
-      return true;
-    }
-    if (request.method == 'PATCH') {
-      await _handleUpdateSession(
-        request,
-        context,
-        appName: appName,
-        userId: userId,
-        sessionId: sessionId,
-      );
-      return true;
-    }
-    return false;
-  }
-
-  if (segments.length == 7 &&
-      segments[6] == 'rewind' &&
-      request.method == 'POST') {
-    await _handleRewindSession(
-      request,
-      context,
-      appName: appName,
-      userId: userId,
-      sessionId: sessionId,
-    );
-    return true;
-  }
-
-  if (segments.length >= 7 && segments[6] == 'artifacts') {
-    await _handleArtifactsRoute(
-      request,
-      context,
-      segments,
-      appName: appName,
-      userId: userId,
-      sessionId: sessionId,
-    );
-    return true;
-  }
-
-  if (context.enableWebUi &&
-      segments.length == 9 &&
-      segments[6] == 'events' &&
-      segments[8] == 'graph' &&
-      request.method == 'GET') {
-    await _handleGetEventGraph(
-      request,
-      context,
-      appName: appName,
-      userId: userId,
-      sessionId: sessionId,
-      eventId: segments[7],
-      isDevGraphRoute: rawSegments.first == 'dev',
-    );
-    return true;
   }
 
   return false;

@@ -2247,28 +2247,17 @@ Map<String, Object?> _a2aTaskStatusToJson(A2aTaskStatus status) {
   };
 }
 
-String _a2aTaskStateToWire(A2aTaskState state) {
-  switch (state) {
-    case A2aTaskState.submitted:
-      return 'submitted';
-    case A2aTaskState.working:
-      return 'working';
-    case A2aTaskState.inputRequired:
-      return 'input_required';
-    case A2aTaskState.authRequired:
-      return 'auth_required';
-    case A2aTaskState.failed:
-      return 'failed';
-    case A2aTaskState.completed:
-      return 'completed';
-    case A2aTaskState.canceled:
-      return 'canceled';
-    case A2aTaskState.rejected:
-      return 'rejected';
-    case A2aTaskState.unknown:
-      return 'unknown';
-  }
-}
+String _a2aTaskStateToWire(A2aTaskState state) => switch (state) {
+  A2aTaskState.submitted => 'submitted',
+  A2aTaskState.working => 'working',
+  A2aTaskState.inputRequired => 'input_required',
+  A2aTaskState.authRequired => 'auth_required',
+  A2aTaskState.failed => 'failed',
+  A2aTaskState.completed => 'completed',
+  A2aTaskState.canceled => 'canceled',
+  A2aTaskState.rejected => 'rejected',
+  A2aTaskState.unknown => 'unknown',
+};
 
 Map<String, Object?> _a2aArtifactToJson(A2aArtifact artifact) {
   return <String, Object?>{
