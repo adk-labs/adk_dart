@@ -6,20 +6,95 @@ on:
     branches:
       - main
 
+concurrency:
+  group: package-sync-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  sync-check:
+  fast-gates:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
-      - name: Get dependencies
+        with:
+          sdk: stable
+      - name: Configure local monorepo overrides
+        run: |
+          cat <<'EOF' > pubspec_overrides.yaml
+          dependency_overrides:
+            adk_mcp:
+              path: packages/adk_mcp
+            adk_litertlm:
+              path: packages/adk_litertlm
+          EOF
+          for pkg in adk adk_litertlm flutter_adk; do
+            cat <<'EOF' > "packages/${pkg}/pubspec_overrides.yaml"
+          dependency_overrides:
+            adk_dart:
+              path: ../..
+            adk_mcp:
+              path: ../adk_mcp
+          EOF
+          done
+      - name: Get root dependencies
         run: dart pub get
-      - name: Run tests
-        run: dart test
+      - name: Check package sync & skill mirrors
+        run: dart run tool/check_package_sync.dart
+      - name: Check docs, Mermaid & skill links
+        run: dart run tool/check_docs_and_mermaid.dart
       - name: Check adk_core web compile smoke
         run: ./tool/check_adk_core_web_compile.sh
-      - name: Check facade sync
-        run: dart run tool/check_package_sync.dart
+      - name: Run fast shift-left tests
+        run: dart test test/repo_agent_skills_test.dart test/tool_shift_left_checks_test.dart
+
+  dart-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Configure local monorepo overrides
+        run: |
+          cat <<'EOF' > pubspec_overrides.yaml
+          dependency_overrides:
+            adk_mcp:
+              path: packages/adk_mcp
+            adk_litertlm:
+              path: packages/adk_litertlm
+          EOF
+          for pkg in adk adk_litertlm; do
+            cat <<'EOF' > "packages/${pkg}/pubspec_overrides.yaml"
+          dependency_overrides:
+            adk_dart:
+              path: ../..
+            adk_mcp:
+              path: ../adk_mcp
+          EOF
+          done
+      - name: Verify adk_mcp
+        working-directory: packages/adk_mcp
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+      - name: Verify adk_litertlm
+        working-directory: packages/adk_litertlm
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+      - name: Verify adk_dart (root)
+        run: |
+          dart pub get
+          dart analyze lib test
+          dart test
+      - name: Verify adk (CLI)
+        working-directory: packages/adk
+        run: |
+          dart pub get
+          dart analyze
+          dart test
 
   flutter-adk-check:
     runs-on: ubuntu-latest
@@ -28,6 +103,15 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+      - name: Configure local monorepo overrides for flutter_adk
+        run: |
+          cat <<'EOF' > packages/flutter_adk/pubspec_overrides.yaml
+          dependency_overrides:
+            adk_dart:
+              path: ../..
+            adk_mcp:
+              path: ../adk_mcp
+          EOF
       - name: Get flutter_adk dependencies
         working-directory: packages/flutter_adk
         run: flutter pub get

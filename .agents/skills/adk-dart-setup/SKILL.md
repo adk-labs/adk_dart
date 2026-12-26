@@ -106,7 +106,21 @@ dart pub global activate adk
 
 ## 4. Contributor Build, Analyze & Test Commands
 
-When working inside the `adk_dart` monorepo, always verify static analysis and tests across affected packages:
+Run the unified Shift-Left quality gate from the repository root:
+
+```bash
+# Fast inner-loop / pre-commit gate (sync, docs/Mermaid, web compile, skill/tool tests, 5-package analyze)
+./tool/shift_left_check.sh --fast
+
+# Full pre-push / release gate (adds full test suites across all 5 packages)
+./tool/shift_left_check.sh --full
+
+# Standalone validators
+dart run tool/check_package_sync.dart
+dart run tool/check_docs_and_mermaid.dart
+```
+
+Or verify individual packages directly:
 
 ```bash
 # 1. Core SDK (adk_dart)

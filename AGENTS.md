@@ -46,6 +46,7 @@ Keep these rules in mind when writing or modifying ADK Dart code:
 4. **Function Tools on AOT & Web**:
    - On Dart VM JIT, `FunctionTool(func: myFunction)` can introspect parameter metadata via `dart:mirrors`.
    - For Flutter AOT / Web compatibility, prefer passing explicit `name`, `description`, and `parametersSchema` (or a `Map<String, dynamic>`-accepting function / `BaseTool` subclass) when targeting `adk_core` / `flutter_adk`.
-5. **Documentation & Analysis**:
+5. **Documentation, Shift-Left Checks & Analysis**:
    - Follow Effective Dart documentation guidelines (`///` doc comments, third-person verbs or noun phrases, `[Symbol]` references).
-   - Always verify zero issues across packages (`dart analyze lib test` and `flutter analyze lib test`) and Web compile smoke (`./tool/check_adk_core_web_compile.sh`).
+   - Run `./tool/shift_left_check.sh --fast` during development/pre-commit (runs `dart run tool/check_package_sync.dart`, `dart run tool/check_docs_and_mermaid.dart`, `./tool/check_adk_core_web_compile.sh`, fast skill/tool tests, and 5-package static analysis).
+   - Run `./tool/shift_left_check.sh --full` before release/pre-push to execute full test suites across all 5 packages.
