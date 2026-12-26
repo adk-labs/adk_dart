@@ -12,7 +12,7 @@ topics:
   - multi-agent
 
 environment:
-  sdk: ^3.11.0
+  sdk: ^3.13.0
 
 dev_dependencies:
   lints: ^6.1.0

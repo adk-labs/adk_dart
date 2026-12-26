@@ -12,7 +12,7 @@ topics:
   - multi-agent
 
 environment:
-  sdk: ^3.11.0
+  sdk: ^3.13.0
 
 dependencies:
   adk_dart: ^2026.12.26
