@@ -16,6 +16,8 @@ import 'mcp_session_manager.dart';
 import 'mcp_tool.dart';
 import 'session_context.dart';
 
+export 'mcp_session_manager.dart' show retryIdempotentMcpCall;
+
 /// Header-builder callback applied to MCP tool calls in this toolset.
 typedef McpHeaderProvider =
     Map<String, String> Function(ReadonlyContext readonlyContext);
@@ -184,8 +186,8 @@ class McpToolset extends BaseToolset {
 
   /// Returns filtered MCP tools discovered from cache or remote server.
   ///
-  /// Retries idempotent remote tool listing once when a `TimeoutException` or
-  /// server-terminated session error occurs (discarding dead sessions first).
+  /// Retries idempotent remote tool listing once when a transient [Exception]
+  /// or server-terminated session error occurs (discarding dead sessions first).
   @override
   Future<List<BaseTool>> getTools({ReadonlyContext? readonlyContext}) async {
     final McpSessionManager manager = McpSessionManager.instance;
@@ -336,33 +338,6 @@ class McpToolset extends BaseToolset {
     );
     return headers.isEmpty ? null : headers;
   }
-}
-
-/// Runs an idempotent MCP [action], retrying once on [TimeoutException] or
-/// server-terminated session errors.
-///
-/// Invokes [onSessionTerminated] before rethrowing or retrying when a
-/// terminated session error is observed.
-Future<T> retryIdempotentMcpCall<T>(
-  Future<T> Function() action, {
-  Future<void> Function()? onSessionTerminated,
-}) async {
-  for (int attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      return await action();
-    } catch (error) {
-      final bool sessionTerminated = isSessionTerminatedError(error);
-      if (sessionTerminated && onSessionTerminated != null) {
-        await onSessionTerminated();
-      }
-      final bool shouldRetry =
-          attempt == 0 && (sessionTerminated || error is TimeoutException);
-      if (!shouldRetry) {
-        rethrow;
-      }
-    }
-  }
-  throw StateError('Unreachable retry loop exit.');
 }
 
 Map<String, String> _headersFromCredential(AuthCredential? credential) {

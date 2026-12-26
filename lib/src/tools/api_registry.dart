@@ -1,6 +1,7 @@
 /// API Registry-backed MCP tool discovery and loading helpers.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,6 +42,10 @@ typedef ApiRegistryHttpGetProvider =
 
 /// Function that resolves auth headers for API Registry and MCP calls.
 typedef ApiRegistryAuthHeadersProvider = Future<Map<String, String>> Function();
+
+/// Synchronous or asynchronous header provider used by [ApiRegistry].
+typedef ApiRegistryHeaderProvider =
+    FutureOr<Map<String, String>> Function(ReadonlyContext context);
 
 /// Registered MCP server connection details.
 class RegisteredMcpServer {
@@ -88,7 +93,7 @@ class ApiRegistry {
   final String location;
 
   /// Optional header provider used when connecting to MCP servers.
-  final Map<String, String> Function(ReadonlyContext)? headerProvider;
+  final ApiRegistryHeaderProvider? headerProvider;
   final ApiRegistryAuthHeadersProvider _authHeadersProvider;
   final Map<String, RegisteredMcpServer> _mcpServers =
       <String, RegisteredMcpServer>{};
@@ -97,7 +102,7 @@ class ApiRegistry {
   static Future<ApiRegistry> create({
     required String apiRegistryProjectId,
     String location = 'global',
-    Map<String, String> Function(ReadonlyContext)? headerProvider,
+    ApiRegistryHeaderProvider? headerProvider,
     ApiRegistryHttpGetProvider? httpGetProvider,
     ApiRegistryAuthHeadersProvider? authHeadersProvider,
   }) async {
@@ -215,8 +220,9 @@ class ApiRegistry {
           ? toolFilter
           : null,
       toolNamePrefix: toolNamePrefix,
-      headerProvider: headerProvider,
-      asyncHeaderProvider: attachGoogleAuth ? _getCombinedHeaders : null,
+      asyncHeaderProvider: attachGoogleAuth
+          ? _getCombinedHeaders
+          : headerProvider,
     );
   }
 
@@ -227,7 +233,7 @@ class ApiRegistry {
       await _authHeadersProvider(),
     );
     if (headerProvider != null) {
-      final Map<String, String> customHeaders = headerProvider!(context);
+      final Map<String, String> customHeaders = await headerProvider!(context);
       if (customHeaders.isNotEmpty) {
         final Set<String> customNames = customHeaders.keys
             .map((String k) => k.toLowerCase())
