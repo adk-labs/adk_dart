@@ -861,43 +861,41 @@ class McpSessionManager {
     McpConnectionParams connectionParams, {
     Map<String, String>? headers,
   }) async {
-    if (connectionParams is StreamableHTTPConnectionParams) {
-      if (!_remoteClient.isRemoteCapable(connectionParams)) {
-        return;
-      }
-      await _remoteClient.ensureInitialized(
-        connectionParams,
-        headers: mergeHeaders(connectionParams, additionalHeaders: headers),
-        clientCapabilitiesOverride: _clientCapabilitiesFor(connectionParams),
-      );
-      return;
+    switch (connectionParams) {
+      case StreamableHTTPConnectionParams():
+        if (!_remoteClient.isRemoteCapable(connectionParams)) {
+          return;
+        }
+        await _remoteClient.ensureInitialized(
+          connectionParams,
+          headers: mergeHeaders(connectionParams, additionalHeaders: headers),
+          clientCapabilitiesOverride: _clientCapabilitiesFor(connectionParams),
+        );
+      case StdioConnectionParams():
+        await _stdioClient.ensureInitialized(
+          connectionParams,
+          clientCapabilitiesOverride: _clientCapabilitiesFor(connectionParams),
+        );
+      default:
+        throw ArgumentError(
+          'Unsupported MCP connection params type: ${connectionParams.runtimeType}. '
+          'Expected StreamableHTTPConnectionParams or StdioConnectionParams.',
+        );
     }
-    if (connectionParams is StdioConnectionParams) {
-      await _stdioClient.ensureInitialized(
-        connectionParams,
-        clientCapabilitiesOverride: _clientCapabilitiesFor(connectionParams),
-      );
-      return;
-    }
-    throw ArgumentError(
-      'Unsupported MCP connection params type: ${connectionParams.runtimeType}. '
-      'Expected StreamableHTTPConnectionParams or StdioConnectionParams.',
-    );
   }
 
-  bool _hasCapability(McpConnectionParams connectionParams, String name) {
-    if (connectionParams is StreamableHTTPConnectionParams) {
-      return _remoteClient.hasNegotiatedCapability(connectionParams, name);
-    }
-    if (connectionParams is StdioConnectionParams) {
-      final Object? raw = _stdioClient.negotiatedCapabilities[name];
-      if (raw is bool) {
-        return raw;
-      }
-      return raw is Map;
-    }
-    return false;
-  }
+  bool _hasCapability(McpConnectionParams connectionParams, String name) =>
+      switch (connectionParams) {
+        StreamableHTTPConnectionParams() =>
+          _remoteClient.hasNegotiatedCapability(connectionParams, name),
+        StdioConnectionParams() => switch (_stdioClient
+            .negotiatedCapabilities[name]) {
+          final bool raw => raw,
+          Map() => true,
+          _ => false,
+        },
+        _ => false,
+      };
 
   Future<List<Map<String, Object?>>> _collectPaginatedMaps({
     required McpConnectionParams connectionParams,
@@ -906,56 +904,48 @@ class McpSessionManager {
     Map<String, String>? headers,
     Set<int> suppressJsonRpcErrorCodes = const <int>{},
     bool suppressErrors = false,
-  }) async {
-    if (connectionParams is StreamableHTTPConnectionParams) {
-      return _remoteClient.collectPaginatedMaps(
-        connectionParams: connectionParams,
-        method: method,
-        resultArrayField: resultArrayField,
-        headers: mergeHeaders(connectionParams, additionalHeaders: headers),
-        suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
-        suppressErrors: suppressErrors,
-      );
-    }
-    if (connectionParams is StdioConnectionParams) {
-      return _stdioClient.collectPaginatedMaps(
-        connectionParams: connectionParams,
-        method: method,
-        resultArrayField: resultArrayField,
-        suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
-        suppressErrors: suppressErrors,
-      );
-    }
-    throw ArgumentError(
+  }) async => switch (connectionParams) {
+    StreamableHTTPConnectionParams() => _remoteClient.collectPaginatedMaps(
+      connectionParams: connectionParams,
+      method: method,
+      resultArrayField: resultArrayField,
+      headers: mergeHeaders(connectionParams, additionalHeaders: headers),
+      suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
+      suppressErrors: suppressErrors,
+    ),
+    StdioConnectionParams() => _stdioClient.collectPaginatedMaps(
+      connectionParams: connectionParams,
+      method: method,
+      resultArrayField: resultArrayField,
+      suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
+      suppressErrors: suppressErrors,
+    ),
+    _ => throw ArgumentError(
       'Unsupported MCP connection params type: ${connectionParams.runtimeType}.',
-    );
-  }
+    ),
+  };
 
   Future<Object?> _call({
     required McpConnectionParams connectionParams,
     required String method,
     required Map<String, Object?> params,
     Map<String, String>? headers,
-  }) {
-    if (connectionParams is StreamableHTTPConnectionParams) {
-      return _remoteClient.call(
-        connectionParams: connectionParams,
-        method: method,
-        params: params,
-        headers: mergeHeaders(connectionParams, additionalHeaders: headers),
-      );
-    }
-    if (connectionParams is StdioConnectionParams) {
-      return _stdioClient.call(
-        connectionParams: connectionParams,
-        method: method,
-        params: params,
-      );
-    }
-    throw ArgumentError(
+  }) => switch (connectionParams) {
+    StreamableHTTPConnectionParams() => _remoteClient.call(
+      connectionParams: connectionParams,
+      method: method,
+      params: params,
+      headers: mergeHeaders(connectionParams, additionalHeaders: headers),
+    ),
+    StdioConnectionParams() => _stdioClient.call(
+      connectionParams: connectionParams,
+      method: method,
+      params: params,
+    ),
+    _ => throw ArgumentError(
       'Unsupported MCP connection params type: ${connectionParams.runtimeType}.',
-    );
-  }
+    ),
+  };
 
   Future<Object?> _tryCall({
     required McpConnectionParams connectionParams,
@@ -964,30 +954,26 @@ class McpSessionManager {
     Map<String, String>? headers,
     Set<int> suppressJsonRpcErrorCodes = const <int>{},
     bool suppressErrors = false,
-  }) {
-    if (connectionParams is StreamableHTTPConnectionParams) {
-      return _remoteClient.tryCall(
-        connectionParams: connectionParams,
-        method: method,
-        params: params,
-        headers: mergeHeaders(connectionParams, additionalHeaders: headers),
-        suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
-        suppressErrors: suppressErrors,
-      );
-    }
-    if (connectionParams is StdioConnectionParams) {
-      return _stdioClient.tryCall(
-        connectionParams: connectionParams,
-        method: method,
-        params: params,
-        suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
-        suppressErrors: suppressErrors,
-      );
-    }
-    throw ArgumentError(
+  }) => switch (connectionParams) {
+    StreamableHTTPConnectionParams() => _remoteClient.tryCall(
+      connectionParams: connectionParams,
+      method: method,
+      params: params,
+      headers: mergeHeaders(connectionParams, additionalHeaders: headers),
+      suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
+      suppressErrors: suppressErrors,
+    ),
+    StdioConnectionParams() => _stdioClient.tryCall(
+      connectionParams: connectionParams,
+      method: method,
+      params: params,
+      suppressJsonRpcErrorCodes: suppressJsonRpcErrorCodes,
+      suppressErrors: suppressErrors,
+    ),
+    _ => throw ArgumentError(
       'Unsupported MCP connection params type: ${connectionParams.runtimeType}.',
-    );
-  }
+    ),
+  };
 
   /// Clears all cached sessions, tools, resources, and descriptors.
   void clear() {

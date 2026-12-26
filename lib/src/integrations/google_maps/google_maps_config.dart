@@ -282,11 +282,9 @@ String? _extractSecretManagerLocation(String resourceName) {
       .split('/')
       .where((String s) => s.isNotEmpty)
       .toList(growable: false);
-  if (segments.length >= 4 &&
-      segments[0] == 'projects' &&
-      segments[2] == 'locations' &&
-      segments[3].isNotEmpty) {
-    return segments[3];
+  if (segments case ['projects', _, 'locations', final location, ...]
+      when location.isNotEmpty) {
+    return location;
   }
   return null;
 }

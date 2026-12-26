@@ -65,22 +65,14 @@ class _TokenCounts {
   final double? cachedTokens;
   final double? reasoningTokens;
 
-  double? operator [](String field) {
-    switch (field) {
-      case 'total_tokens':
-        return totalTokens;
-      case 'input_tokens':
-        return inputTokens;
-      case 'output_tokens':
-        return outputTokens;
-      case 'cached_tokens':
-        return cachedTokens;
-      case 'reasoning_tokens':
-        return reasoningTokens;
-      default:
-        return null;
-    }
-  }
+  double? operator [](String field) => switch (field) {
+    'total_tokens' => totalTokens,
+    'input_tokens' => inputTokens,
+    'output_tokens' => outputTokens,
+    'cached_tokens' => cachedTokens,
+    'reasoning_tokens' => reasoningTokens,
+    _ => null,
+  };
 
   Map<String, double> toMap() {
     return <String, double>{

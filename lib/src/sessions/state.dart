@@ -599,26 +599,17 @@ bool _matchesDartType(Object? value, Type expected) {
   return value.runtimeType == expected;
 }
 
-bool _matchesJsonSchemaType(Object? value, String expectedType) {
-  switch (expectedType) {
-    case 'string':
-      return value is String;
-    case 'integer':
-      return value is int;
-    case 'number':
-      return value is num;
-    case 'boolean':
-      return value is bool;
-    case 'array':
-      return value is List;
-    case 'object':
-      return value is Map;
-    case 'null':
-      return value == null;
-    default:
-      return true;
-  }
-}
+bool _matchesJsonSchemaType(Object? value, String expectedType) =>
+    switch (expectedType) {
+      'string' => value is String,
+      'integer' => value is int,
+      'number' => value is num,
+      'boolean' => value is bool,
+      'array' => value is List,
+      'object' => value is Map,
+      'null' => value == null,
+      _ => true,
+    };
 
 bool _equalsItsJsonForm(Object? value) {
   try {

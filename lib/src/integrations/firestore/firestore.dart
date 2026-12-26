@@ -1033,22 +1033,15 @@ class InMemoryFirestoreDatabaseClient extends FirestoreDatabaseClient {
 
     final List<FirestoreDocumentSnapshot> matches =
         <FirestoreDocumentSnapshot>[];
-    for (final MapEntry<String, Map<String, Object?>> entry
-        in _documents.entries) {
-      final List<String> segments = entry.key.split('/');
-      if (segments.length < 2) {
-        continue;
-      }
-      final String parentCollection = segments[segments.length - 2];
-      if (parentCollection != trimmedId) {
-        continue;
-      }
-      final Map<String, Object?> data = entry.value;
-      final bool passesFilters = filters.every(
-        (FirestoreFieldFilter filter) => filter.matches(data),
-      );
-      if (passesFilters) {
-        matches.add(FirestoreDocumentSnapshot(path: entry.key, data: data));
+    for (final MapEntry(:key, :value) in _documents.entries) {
+      if (key.split('/') case [..., final parentCollection, _]
+          when parentCollection == trimmedId) {
+        final bool passesFilters = filters.every(
+          (FirestoreFieldFilter filter) => filter.matches(value),
+        );
+        if (passesFilters) {
+          matches.add(FirestoreDocumentSnapshot(path: key, data: value));
+        }
       }
     }
     return matches;

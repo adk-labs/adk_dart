@@ -614,31 +614,34 @@ String _buildSourceDisplayName({
 }
 
 _SourceDisplayName? _parseSourceDisplayName(String displayName) {
-  final List<String> segments = displayName.split('.');
-  if (segments.isNotEmpty && segments.first == _memoryDisplayNamePrefix) {
-    if (segments.length != 4) {
-      return null;
-    }
-    try {
-      return _SourceDisplayName(
-        appName: _decodeDisplayNameSegment(segments[1]),
-        userId: _decodeDisplayNameSegment(segments[2]),
-        sessionId: _decodeDisplayNameSegment(segments[3]),
-      );
-    } on FormatException {
-      return null;
-    }
-  }
+  return switch (displayName.split('.')) {
+    [final prefix, final app, final user, final session]
+        when prefix == _memoryDisplayNamePrefix =>
+      _tryDecodeSourceDisplayName(app, user, session),
+    [final prefix, ...] when prefix == _memoryDisplayNamePrefix => null,
+    [final app, final user, final session] => _SourceDisplayName(
+      appName: app,
+      userId: user,
+      sessionId: session,
+    ),
+    _ => null,
+  };
+}
 
-  // Backward compatibility for documents created before names were encoded.
-  if (segments.length == 3) {
+_SourceDisplayName? _tryDecodeSourceDisplayName(
+  String app,
+  String user,
+  String session,
+) {
+  try {
     return _SourceDisplayName(
-      appName: segments[0],
-      userId: segments[1],
-      sessionId: segments[2],
+      appName: _decodeDisplayNameSegment(app),
+      userId: _decodeDisplayNameSegment(user),
+      sessionId: _decodeDisplayNameSegment(session),
     );
+  } on FormatException {
+    return null;
   }
-  return null;
 }
 
 String _encodeDisplayNameSegment(String value) {
