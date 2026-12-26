@@ -347,14 +347,8 @@ class InMemoryLiveKitLocalParticipant implements LiveKitLocalParticipant {
   /// Creates an [InMemoryLiveKitLocalParticipant].
   InMemoryLiveKitLocalParticipant({
     this.identity = 'adk-agent',
-    Future<String> Function({
-      required String destinationIdentity,
-      required String method,
-      required String payload,
-      double? responseTimeout,
-    })?
-    rpcHandler,
-  }) : _rpcHandler = rpcHandler;
+    this._rpcHandler,
+  });
 
   @override
   final String identity;

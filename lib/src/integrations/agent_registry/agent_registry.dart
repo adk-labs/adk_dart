@@ -290,10 +290,9 @@ class AgentRegistrySingleMcpToolset extends McpToolset {
     this.authScheme,
     this.authCredential,
     this.continueUri,
-    AgentRegistry? bindingRegistry,
+    this._bindingRegistry,
     AuthConfig? authConfig,
-  }) : _bindingRegistry = bindingRegistry,
-       super(
+  }) : super(
          authConfig:
              authConfig ??
              _buildAuthConfig(
@@ -465,12 +464,11 @@ class AgentRegistry {
     this.credentials,
     AgentRegistryHttpGetProvider? httpGetProvider,
     AgentRegistryHttpPostProvider? httpPostProvider,
-    AgentRegistryAuthHeadersProvider? authHeadersProvider,
+    this._authHeadersProvider,
   }) : _httpGetProvider =
            httpGetProvider ?? _defaultAgentRegistryHttpGetProvider,
        _httpPostProvider =
-           httpPostProvider ?? _defaultAgentRegistryHttpPostProvider,
-       _authHeadersProvider = authHeadersProvider {
+           httpPostProvider ?? _defaultAgentRegistryHttpPostProvider {
     if (projectId.trim().isEmpty || location.trim().isEmpty) {
       throw ArgumentError('projectId and location must be provided');
     }

@@ -14,7 +14,7 @@ import '../tool_context.dart';
 
 /// Tool that invokes an Application Integration connector operation.
 class IntegrationConnectorTool extends BaseTool {
-  /// Creates a connector tool wrapper around [restApiTool].
+  /// Creates a connector tool wrapper around [_restApiTool].
   IntegrationConnectorTool({
     required super.name,
     required super.description,
@@ -24,12 +24,11 @@ class IntegrationConnectorTool extends BaseTool {
     this.entity,
     this.operation,
     this.action,
-    required RestApiTool restApiTool,
+    required this._restApiTool,
     Object? authScheme,
     Object? authCredential,
     this.credentialKey,
-  }) : _restApiTool = restApiTool,
-       authScheme = authScheme is String
+  }) : authScheme = authScheme is String
            ? jsonToAuthScheme(authScheme)
            : authScheme,
        authCredential = authCredential is String

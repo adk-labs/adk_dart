@@ -12,8 +12,8 @@ class MultiTurnTaskSuccessV1Evaluator extends Evaluator {
   /// Creates a multi-turn task success evaluator.
   MultiTurnTaskSuccessV1Evaluator({
     required this.evalMetric,
-    VertexAiEvalInvoker? evalInvoker,
-  }) : _evalInvoker = evalInvoker;
+    this._evalInvoker,
+  });
 
   /// Metric configuration driving this evaluator.
   final EvalMetricSpec evalMetric;

@@ -17,10 +17,9 @@ class SpannerAdminToolset extends BaseToolset {
   /// Creates a Spanner admin toolset.
   SpannerAdminToolset({
     super.toolFilter,
-    SpannerCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     SpannerToolSettings? spannerToolSettings,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = spannerToolSettings ?? SpannerToolSettings(),
+  }) : _toolSettings = spannerToolSettings ?? SpannerToolSettings(),
        super(toolNamePrefix: defaultSpannerToolNamePrefix);
 
   final SpannerCredentialsConfig? _credentialsConfig;

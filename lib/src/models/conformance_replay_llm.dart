@@ -325,12 +325,11 @@ ConformanceJson prepareConformanceLlmRequestForComparison(
 
 /// Model adapter that replays recorded responses instead of calling a backend.
 class ConformanceReplayLlm extends BaseLlm {
-  /// Creates a replay model from serialized [config] and [agentName].
+  /// Creates a replay model from serialized [_config] and [agentName].
   ConformanceReplayLlm({
-    required ConformanceJson config,
+    required this._config,
     required this.agentName,
-  }) : _config = config,
-       super(model: 'adk-conformance-replay');
+  }) : super(model: 'adk-conformance-replay');
 
   final ConformanceJson _config;
 

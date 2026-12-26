@@ -87,8 +87,8 @@ class _StubRunner extends InMemoryRunner {
   _StubRunner({
     required super.agent,
     required super.appName,
-    required Stream<Event> Function({AdkAbortSignal? abortSignal}) eventFactory,
-  }) : _eventFactory = eventFactory;
+    required this._eventFactory,
+  });
 
   final Stream<Event> Function({AdkAbortSignal? abortSignal}) _eventFactory;
 

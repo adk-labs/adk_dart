@@ -591,14 +591,13 @@ Future<({List<Uint8List> selected, int total})> _readLineRange(
 
 /// Experimental toolset for command execution and file I/O.
 class EnvironmentToolset extends BaseToolset {
-  /// Creates an environment toolset backed by [environment].
+  /// Creates an environment toolset backed by [_environment].
   EnvironmentToolset({
-    required BaseEnvironment environment,
-    int? maxOutputChars,
+    required this._environment,
+    this._maxOutputChars,
     super.toolFilter,
     super.toolNamePrefix,
-  }) : _maxOutputChars = maxOutputChars,
-       _environment = environment;
+  });
 
   /// Environment used to execute commands and perform file I/O.
   final BaseEnvironment _environment;
@@ -652,9 +651,8 @@ class EnvironmentToolset extends BaseToolset {
 /// Tool that runs shell commands in an environment.
 class ExecuteTool extends BaseTool {
   /// Creates an execute tool backed by [environment].
-  ExecuteTool(BaseEnvironment environment, {int? maxOutputChars})
+  ExecuteTool(BaseEnvironment environment, {this._maxOutputChars})
     : _environment = environment,
-      _maxOutputChars = maxOutputChars,
       super(
         name: 'Execute',
         description:
@@ -745,9 +743,8 @@ class ExecuteTool extends BaseTool {
 /// Tool that reads file contents from an environment with line numbers.
 class ReadFileTool extends BaseTool {
   /// Creates a read-file tool backed by [environment].
-  ReadFileTool(BaseEnvironment environment, {int? maxOutputChars})
+  ReadFileTool(BaseEnvironment environment, {this._maxOutputChars})
     : _environment = environment,
-      _maxOutputChars = maxOutputChars,
       super(
         name: 'ReadFile',
         description:

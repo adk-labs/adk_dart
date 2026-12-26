@@ -28,15 +28,12 @@ class OpenAPIToolset extends BaseToolset {
     String? credentialKey,
     super.toolFilter,
     super.toolNamePrefix,
-    Object? sslVerify,
-    HeaderProvider? headerProvider,
-    RestApiRequestExecutor? requestExecutor,
+    this._sslVerify,
+    this._headerProvider,
+    this._requestExecutor,
     this.preservePropertyNames = false,
     this.allowPrivateNetworkAccess = false,
-  }) : _headerProvider = headerProvider,
-       _sslVerify = sslVerify,
-       _requestExecutor = requestExecutor,
-       _authConfig = authScheme == null
+  }) : _authConfig = authScheme == null
            ? null
            : AuthConfig(
                authScheme: _serializeAuthScheme(authScheme),

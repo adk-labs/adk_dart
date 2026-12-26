@@ -80,12 +80,10 @@ class DebugLoggingPlugin extends BasePlugin {
   DebugLoggingPlugin({
     super.name = 'debug_logging_plugin',
     String outputPath = 'adk_debug.yaml',
-    bool includeSessionState = true,
-    bool includeSystemInstruction = true,
+    this._includeSessionState = true,
+    this._includeSystemInstruction = true,
     this.toolResultClassifier,
-  }) : _outputFile = File(outputPath),
-       _includeSessionState = includeSessionState,
-       _includeSystemInstruction = includeSystemInstruction;
+  }) : _outputFile = File(outputPath);
 
   final File _outputFile;
   final bool _includeSessionState;

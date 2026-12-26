@@ -227,9 +227,8 @@ class LlmAudioUserSimulator extends UserSimulator<LlmAudioUserSimulatorConfig> {
     ConversationScenario? conversationScenario,
     UserSimulator? textSimulator,
     BaseLlm Function(String model)? llmFactory,
-    BaseLlm? audioLlm,
-  }) : _audioLlm = audioLlm,
-       _textSimulator =
+    this._audioLlm,
+  }) : _textSimulator =
            textSimulator ??
            _buildDefaultTextSimulator(
              config: config,

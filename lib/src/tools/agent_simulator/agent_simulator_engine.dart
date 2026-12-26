@@ -122,11 +122,10 @@ class AgentSimulatorEngine {
   /// Creates an agent simulator engine with optional test seams.
   AgentSimulatorEngine(
     simulator_config.AgentSimulatorConfig config, {
-    ToolConnectionAnalyzer? analyzer,
+    this._analyzer,
     SimulatorStrategyFactory? strategyFactory,
     math.Random? randomGenerator,
   }) : _config = config,
-       _analyzer = analyzer,
        _strategyFactory = strategyFactory ?? _createMockStrategy,
        _randomGenerator = randomGenerator ?? math.Random(),
        _environmentData = config.environmentData {

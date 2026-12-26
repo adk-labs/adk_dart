@@ -78,8 +78,7 @@ class A2aPushDeliveryEntry {
 
 /// SQLite-backed queue for retrying A2A push notifications.
 class A2aPushDeliveryQueue {
-  A2aPushDeliveryQueue._({required sqlite.Database database})
-    : _database = database {
+  A2aPushDeliveryQueue._({required this._database}) {
     _ensureSchema();
   }
 

@@ -145,11 +145,10 @@ class ToolAuthHandler {
     this.authCredential, {
     BaseAuthCredentialExchanger? credentialExchanger,
     this.credentialStore,
-    String? credentialKey,
+    this._credentialKey,
     OAuth2CredentialRefresher? oauth2CredentialRefresher,
     OAuth2CredentialExchanger? oauth2CredentialExchanger,
-  }) : _credentialKey = credentialKey,
-       credentialExchanger =
+  }) : credentialExchanger =
            credentialExchanger ?? AutoAuthCredentialExchanger(),
        _oauth2CredentialRefresher =
            oauth2CredentialRefresher ?? OAuth2CredentialRefresher(),

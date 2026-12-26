@@ -43,8 +43,8 @@ class _NoWorkingDirEnvironment extends BaseEnvironment {
 class _FakeEnvironment extends BaseEnvironment {
   _FakeEnvironment({
     this.stdout = '',
-    Directory? workingDir,
-  }) : _workingDir = workingDir;
+    this._workingDir,
+  });
 
   final String stdout;
   Directory? _workingDir;

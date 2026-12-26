@@ -260,17 +260,13 @@ abstract class GeminiLiveSession {
 class GeminiLlmConnection extends BaseLlmConnection {
   /// Creates a Gemini LLM connection.
   GeminiLlmConnection({
-    required BaseLlm model,
+    required this._model,
     LlmRequest? initialRequest,
-    GeminiLiveSession? liveSession,
-    GoogleLLMVariant apiBackend = GoogleLLMVariant.vertexAi,
-    String? modelVersion,
-  }) : _model = model,
-       _initialRequest =
-           initialRequest?.sanitizedForModelCall() ?? LlmRequest(),
-       _liveSession = liveSession,
-       _apiBackend = apiBackend,
-       _modelVersion = modelVersion;
+    this._liveSession,
+    this._apiBackend = GoogleLLMVariant.vertexAi,
+    this._modelVersion,
+  }) : _initialRequest =
+           initialRequest?.sanitizedForModelCall() ?? LlmRequest();
 
   final BaseLlm _model;
   final LlmRequest _initialRequest;

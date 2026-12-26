@@ -101,13 +101,13 @@ class GcsArtifactService extends BaseArtifactService {
     GcsArtifactMode mode = GcsArtifactMode.live,
     GcsArtifactHttpRequestProvider? httpRequestProvider,
     GcsArtifactAuthHeadersProvider? authHeadersProvider,
-    GcsSignedUrlGenerator? signedUrlGenerator,
+    this._signedUrlGenerator,
     Uri? apiBaseUri,
     Uri? uploadApiBaseUri,
-    String? serviceAccountJson,
-    String? serviceAccountEmail,
+    this._serviceAccountJson,
+    this._serviceAccountEmail,
     Uri? iamCredentialsBaseUri,
-    DateTime Function()? clock,
+    this._clock,
   }) : bucketName = _normalizeBucketName(bucketName),
        _mode = mode,
        _httpRequestProvider = mode == GcsArtifactMode.live
@@ -116,15 +116,11 @@ class GcsArtifactService extends BaseArtifactService {
        _authHeadersProvider = mode == GcsArtifactMode.live
            ? (authHeadersProvider ?? _defaultGcsArtifactAuthHeadersProvider)
            : authHeadersProvider,
-       _signedUrlGenerator = signedUrlGenerator,
        _apiBaseUri = apiBaseUri ?? Uri.parse(_defaultApiBaseUri),
        _uploadApiBaseUri =
            uploadApiBaseUri ?? Uri.parse(_defaultUploadApiBaseUri),
-       _serviceAccountJson = serviceAccountJson,
-       _serviceAccountEmail = serviceAccountEmail,
        _iamCredentialsBaseUri =
-           iamCredentialsBaseUri ?? Uri.parse(_defaultIamCredentialsBaseUri),
-       _clock = clock;
+           iamCredentialsBaseUri ?? Uri.parse(_defaultIamCredentialsBaseUri);
 
   /// Creates an in-memory test-mode GCS artifact service.
   factory GcsArtifactService.inMemory(

@@ -219,7 +219,7 @@ class InMemorySdkConversation extends SdkConversation {
     List<AntigravityStep>? initialHistory,
     this.lastTurnUsage,
     Map<String, List<AntigravityStep>>? subagentSteps,
-    Stream<AntigravityStep> Function(String prompt)? onSendStream,
+    this._onSendStream,
   }) : _history = List<AntigravityStep>.from(
          initialHistory ?? const <AntigravityStep>[],
        ),
@@ -228,8 +228,7 @@ class InMemorySdkConversation extends SdkConversation {
            for (final MapEntry<String, List<AntigravityStep>> e
                in subagentSteps.entries)
              e.key: List<AntigravityStep>.from(e.value),
-       },
-       _onSendStream = onSendStream;
+       };
 
   @override
   final String? conversationId;
@@ -358,9 +357,8 @@ class AntigravityAgent extends BaseAgent {
     super.afterAgentCallback,
     AgentConfig? config,
     this.mode,
-    SdkAgentFactory? sdkAgentFactory,
-  }) : config = config ?? LocalAgentConfig(),
-       _sdkAgentFactory = sdkAgentFactory {
+    this._sdkAgentFactory,
+  }) : config = config ?? LocalAgentConfig() {
     _validateConfiguration();
   }
 

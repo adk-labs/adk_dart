@@ -655,8 +655,8 @@ class GridSearchAgentOptimizer
   /// Creates a [GridSearchAgentOptimizer] for [_config].
   GridSearchAgentOptimizer(
     this._config, {
-    GridSearchWarningEmitter? onWarning,
-  }) : _onWarning = onWarning {
+    this._onWarning,
+  }) {
     experimental(FeatureName.gridSearchAgentOptimizer).checkEnabled();
   }
 

@@ -193,12 +193,11 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
     this.project,
     this.location,
     this.apiKey,
-    String apiVersion = 'v1beta1',
+    this._apiVersion = 'v1beta1',
     http.Client? httpClient,
     VertexAiSessionAccessTokenProvider? accessTokenProvider,
     VertexAiSessionUriBuilder? uriBuilder,
-  }) : _apiVersion = apiVersion,
-       _ownsHttpClient = httpClient == null,
+  }) : _ownsHttpClient = httpClient == null,
        _httpClient = httpClient ?? http.Client(),
        _accessTokenProvider =
            accessTokenProvider ?? _defaultVertexAiAccessTokenProvider,
@@ -595,11 +594,10 @@ class VertexAiSessionService extends BaseSessionService {
   VertexAiSessionService({
     String? project,
     String? location,
-    String? agentEngineId,
+    this._agentEngineId,
     String? expressModeApiKey,
     VertexAiSessionApiClientFactory? clientFactory,
-  }) : _agentEngineId = agentEngineId,
-       _clientFactory = clientFactory ?? _defaultSessionApiClientFactory {
+  }) : _clientFactory = clientFactory ?? _defaultSessionApiClientFactory {
     final String? resolvedExpressModeApiKey = getExpressModeApiKey(
       project: project,
       location: location,

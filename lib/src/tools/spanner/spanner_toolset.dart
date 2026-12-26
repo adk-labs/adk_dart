@@ -21,10 +21,9 @@ class SpannerToolset extends BaseToolset {
   /// Creates a Spanner toolset with optional credentials and feature settings.
   SpannerToolset({
     super.toolFilter,
-    SpannerCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     SpannerToolSettings? spannerToolSettings,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = spannerToolSettings ?? SpannerToolSettings(),
+  }) : _toolSettings = spannerToolSettings ?? SpannerToolSettings(),
        super(toolNamePrefix: defaultSpannerToolNamePrefix);
 
   final SpannerCredentialsConfig? _credentialsConfig;

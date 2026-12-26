@@ -46,10 +46,9 @@ class RequestDrivenMetricReader implements MetricReader {
     double? exportTimeoutMillis,
     double? floorMillis,
     double Function()? now,
-    Future<void> Function(Object exporter)? onCollect,
+    this._onCollect,
     Map<String, String>? environment,
   }) : _now = now ?? _defaultNowSeconds,
-       _onCollect = onCollect,
        _periodS =
            (exportIntervalMillis ??
                _readEnvDouble(

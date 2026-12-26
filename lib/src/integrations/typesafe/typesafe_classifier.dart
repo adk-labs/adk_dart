@@ -328,14 +328,13 @@ class TypesafeClassifier extends BaseClassifier {
     this.timeout = defaultTimeoutSeconds,
     int? maxAttempts,
     int? maxRetries,
-    TypesafeHttpTransport? httpTransport,
+    this._httpTransport,
     Map<String, String>? environment,
   }) : _explicitApiKey = apiKey,
        _environment = environment,
        baseUrl = _resolveBaseUrl(baseUrl, environment),
        maxAttempts = maxAttempts ?? (maxRetries != null ? maxRetries + 1 : defaultMaxAttempts),
-       maxRetries = maxRetries ?? (maxAttempts != null ? maxAttempts - 1 : defaultMaxRetries),
-       _httpTransport = httpTransport {
+       maxRetries = maxRetries ?? (maxAttempts != null ? maxAttempts - 1 : defaultMaxRetries) {
     if (timeout <= 0 || timeout.isNaN) {
       throw ArgumentError.value(
         timeout,

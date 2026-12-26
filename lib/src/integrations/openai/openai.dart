@@ -676,10 +676,9 @@ class OpenAILlm extends BaseLlm {
     Map<String, String>? headers,
     Map<String, String>? environment,
     this.client,
-    ApigeeCompletionsClient? completionsClient,
+    this._completionsClient,
   }) : headers = headers ?? const <String, String>{},
-       environment = environment ?? _safeEnvironment,
-       _completionsClient = completionsClient;
+       environment = environment ?? _safeEnvironment;
 
   /// Maximum number of tokens to generate.
   final int maxTokens;

@@ -24,8 +24,8 @@ class GoogleCloudSpeechRestRecognizer {
     this.encoding = 'LINEAR16',
     this.sampleRateHertz = 16000,
     this.endpoint = 'https://speech.googleapis.com/v1/speech:recognize',
-    http.Client? httpClient,
-  }) : _httpClient = httpClient;
+    this._httpClient,
+  });
 
   /// Optional Google API key appended as `?key=...`.
   final String? apiKey;

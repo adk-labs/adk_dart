@@ -137,10 +137,9 @@ class ScenarioGenerator {
     String? projectId,
     String? location,
     Map<String, String>? environment,
-    ScenarioGenerationInvoker? scenarioGenerationInvoker,
-    AsyncScenarioGenerationInvoker? asyncScenarioGenerationInvoker,
-  }) : _scenarioGenerationInvoker = scenarioGenerationInvoker,
-       _asyncScenarioGenerationInvoker = asyncScenarioGenerationInvoker {
+    this._scenarioGenerationInvoker,
+    this._asyncScenarioGenerationInvoker,
+  }) {
     final Map<String, String> env = environment ?? Platform.environment;
     final String? resolvedProjectId = projectId ?? env['GOOGLE_CLOUD_PROJECT'];
     final String? resolvedLocation = location ?? env['GOOGLE_CLOUD_LOCATION'];

@@ -364,12 +364,10 @@ class GEPAEvaluationBatch {
 class AgentGEPAAdapter {
   /// Creates an ADK GEPA adapter.
   AgentGEPAAdapter({
-    required Agent initialAgent,
-    required Sampler<UnstructuredSamplingResult> sampler,
-    required BaseLlm proposerLlm,
-  }) : _initialAgent = initialAgent,
-       _sampler = sampler,
-       _proposerLlm = proposerLlm;
+    required this._initialAgent,
+    required this._sampler,
+    required this._proposerLlm,
+  });
 
   final Agent _initialAgent;
   final Sampler<UnstructuredSamplingResult> _sampler;
@@ -706,8 +704,8 @@ class GEPARootAgentOptimizer
   /// Creates a GEPA root agent and skill instructions optimizer.
   GEPARootAgentOptimizer(
     this._config, {
-    GepaOptimizeRunner? gepaOptimizeRunner,
-  }) : _gepaOptimizeRunner = gepaOptimizeRunner {
+    this._gepaOptimizeRunner,
+  }) {
     experimental(FeatureName.gepaOptimizer).checkEnabled();
   }
 

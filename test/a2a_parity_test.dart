@@ -19,16 +19,8 @@ class _RecordingRunner extends InMemoryRunner {
   _RecordingRunner({
     required super.agent,
     required super.appName,
-    required Stream<Event> Function({
-      required String userId,
-      required String sessionId,
-      String? invocationId,
-      Content? newMessage,
-      Map<String, Object?>? stateDelta,
-      RunConfig? runConfig,
-    })
-    eventFactory,
-  }) : _eventFactory = eventFactory;
+    required this._eventFactory,
+  });
 
   final Stream<Event> Function({
     required String userId,

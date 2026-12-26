@@ -259,9 +259,8 @@ class AutoTracingPlugin extends BasePlugin {
     this.traceModels = true,
     this.traceTools = true,
     this.recordMetrics = true,
-    adk_metrics.AdkMetricsRecorder? metricsRecorder,
-  }) : _tracer = tracer ?? adk_tracing.tracer,
-       _metricsRecorder = metricsRecorder;
+    this._metricsRecorder,
+  }) : _tracer = tracer ?? adk_tracing.tracer;
 
   final adk_tracing.AdkTracer _tracer;
 
@@ -929,12 +928,12 @@ class CloseableSyncIterable<T> extends IterableBase<T> {
   CloseableSyncIterable({
     required this.spanName,
     required this.source,
-    required adk_tracing.AdkTracer tracer,
+    required this._tracer,
     required this.capturePayloads,
     required this.maxReprLen,
     this.attributes,
     this.onClose,
-  }) : _tracer = tracer;
+  });
 
   /// Span name recorded for each iteration.
   final String spanName;
@@ -990,12 +989,12 @@ class CloseableSyncIterator<T> implements Iterator<T> {
   CloseableSyncIterator({
     required this.spanName,
     required this.source,
-    required adk_tracing.AdkTracer tracer,
+    required this._tracer,
     required this.capturePayloads,
     required this.maxReprLen,
     this.attributes,
     this.onClose,
-  }) : _tracer = tracer;
+  });
 
   /// Span name recorded for this iteration.
   final String spanName;

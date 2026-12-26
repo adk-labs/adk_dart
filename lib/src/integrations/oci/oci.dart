@@ -589,10 +589,9 @@ class OCIGenAILlm extends BaseLlm {
     this.authFileLocation = '~/.oci/config',
     this.maxTokens = 2048,
     this.reasoningEffort,
-    OciGenAiClient? client,
+    this._client,
     Map<String, String>? environment,
-  }) : _client = client,
-       _environment = environment ?? Platform.environment;
+  }) : _environment = environment ?? Platform.environment;
 
   /// Optional dedicated cluster endpoint OCID.
   ///

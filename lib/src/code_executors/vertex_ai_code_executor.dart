@@ -62,14 +62,14 @@ class VertexAiCodeExecutor extends BaseCodeExecutor {
   /// Creates a Vertex AI code executor.
   VertexAiCodeExecutor({
     this.resourceName,
-    VertexCodeInterpreterClient? client,
+    this._client,
     super.optimizeDataFile = false,
     super.stateful = false,
     super.errorRetryAttempts = 2,
     super.codeBlockDelimiters,
     super.executionResultDelimiters,
     super.timeoutSeconds,
-  }) : _client = client;
+  });
 
   /// Optional Vertex resource name.
   final String? resourceName;

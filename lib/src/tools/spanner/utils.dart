@@ -290,9 +290,8 @@ class SpannerVectorStore {
     required SpannerToolSettings settings,
     Object? credentials,
     SpannerClient? spannerClient,
-    Object? genAiClient,
+    this._genAiClient,
   }) : _settings = settings,
-       _genAiClient = genAiClient,
        _spannerClient =
            spannerClient ??
            getSpannerClient(

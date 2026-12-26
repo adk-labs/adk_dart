@@ -367,9 +367,8 @@ class _ActiveTaskRegistry {
 /// Executes A2A requests by delegating to an ADK [Runner].
 class A2aAgentExecutor {
   /// Creates an A2A executor.
-  A2aAgentExecutor({required Object runner, A2aAgentExecutorConfig? config})
-    : _runner = runner,
-      _config = config ?? A2aAgentExecutorConfig();
+  A2aAgentExecutor({required this._runner, A2aAgentExecutorConfig? config})
+    : _config = config ?? A2aAgentExecutorConfig();
 
   Object _runner;
   final A2aAgentExecutorConfig _config;

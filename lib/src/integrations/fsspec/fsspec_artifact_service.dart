@@ -1579,8 +1579,8 @@ class FsspecArtifactService extends BaseArtifactService {
     FilesystemProtocol? fs,
     Map<String, Object?>? storageOptions,
     FsspecUrlToFsResolver? urlToFsResolver,
-    double Function()? clock,
-  }) : _clock = clock {
+    this._clock,
+  }) {
     experimental(FeatureName.fsspecArtifactService).checkEnabled();
 
     if (baseUrl.isEmpty) {

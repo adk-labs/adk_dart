@@ -75,12 +75,11 @@ class HttpGkeApiClient implements GkeApiClient {
     required String apiServer,
     this.bearerToken,
     this.bearerTokenProvider,
-    http.Client? httpClient,
+    this._httpClient,
     this.pollInterval = const Duration(seconds: 2),
   }) : apiServer = apiServer.endsWith('/')
            ? apiServer.substring(0, apiServer.length - 1)
-           : apiServer,
-       _httpClient = httpClient;
+           : apiServer;
 
   /// Creates an [HttpGkeApiClient] from in-cluster Kubernetes environment
   /// variables (`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`), or
@@ -364,9 +363,8 @@ class GkeCodeExecutor extends BaseCodeExecutor {
     this.sandboxTemplate = 'python-sandbox-template',
     this.sandboxWarmpool,
     this.sandboxConnectionConfig,
-    GkeApiClient? apiClient,
-  }) : _apiClient = apiClient,
-       super(timeoutSeconds: timeoutSeconds) {
+    this._apiClient,
+  }) : super(timeoutSeconds: timeoutSeconds) {
     if (executorType == 'sandbox') {
       if (sandboxConnectionConfig != null &&
           sandboxGatewayName != null &&

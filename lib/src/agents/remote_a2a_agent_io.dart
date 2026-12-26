@@ -488,11 +488,11 @@ abstract class A2aClientFactory {
 class DefaultA2aClientFactory implements A2aClientFactory {
   /// Creates a default A2A client factory.
   const DefaultA2aClientFactory({
-    HttpClient? httpClient,
+    this._httpClient,
     this.timeout = const Duration(seconds: 600),
     this.streaming,
     this.defaultHeaders,
-  }) : _httpClient = httpClient;
+  });
 
   final HttpClient? _httpClient;
 
@@ -524,12 +524,11 @@ class HttpA2aClient implements A2aClient {
   /// Creates an [HttpA2aClient] targeting [agentCard].
   HttpA2aClient({
     required this.agentCard,
-    HttpClient? httpClient,
+    this._httpClient,
     this.timeout = const Duration(seconds: 600),
     this.streaming,
     Map<String, String>? defaultHeaders,
-  }) : _httpClient = httpClient,
-       _defaultHeaders = defaultHeaders == null
+  }) : _defaultHeaders = defaultHeaders == null
            ? const <String, String>{}
            : Map<String, String>.unmodifiable(defaultHeaders);
 
@@ -1001,7 +1000,7 @@ class RemoteA2aAgent extends BaseAgent {
     super.description = '',
     HttpClient? httpClient,
     this.timeout = defaultA2aTimeoutSeconds,
-    GenAIPartToA2APartConverter genaiPartConverter = convertGenaiPartToA2aPart,
+    this._genaiPartConverter = convertGenaiPartToA2aPart,
     A2APartToGenAIPartConverter a2aPartConverter = convertA2aPartToGenaiPart,
     A2aClientFactory? a2aClientFactory,
     this.a2aRequestMetaProvider,
@@ -1012,8 +1011,7 @@ class RemoteA2aAgent extends BaseAgent {
     super.subAgents,
     super.beforeAgentCallback,
     super.afterAgentCallback,
-  }) : _genaiPartConverter = genaiPartConverter,
-       _a2aPartConverter = a2aPartConverter,
+  }) : _a2aPartConverter = a2aPartConverter,
        _policyPartConverter = config.fileUriPolicy != null
            ? makeA2aPartConverter(config.fileUriPolicy!)
            : null,
@@ -1043,7 +1041,7 @@ class RemoteA2aAgent extends BaseAgent {
     super.description = '',
     HttpClient? httpClient,
     this.timeout = defaultA2aTimeoutSeconds,
-    GenAIPartToA2APartConverter genaiPartConverter = convertGenaiPartToA2aPart,
+    this._genaiPartConverter = convertGenaiPartToA2aPart,
     A2APartToGenAIPartConverter a2aPartConverter = convertA2aPartToGenaiPart,
     A2aClientFactory? a2aClientFactory,
     this.a2aRequestMetaProvider,
@@ -1055,8 +1053,7 @@ class RemoteA2aAgent extends BaseAgent {
     super.subAgents,
     super.beforeAgentCallback,
     super.afterAgentCallback,
-  }) : _genaiPartConverter = genaiPartConverter,
-       _a2aPartConverter = a2aPartConverter,
+  }) : _a2aPartConverter = a2aPartConverter,
        _policyPartConverter = config.fileUriPolicy != null
            ? makeA2aPartConverter(config.fileUriPolicy!)
            : null,

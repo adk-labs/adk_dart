@@ -98,10 +98,9 @@ class CloudTtsLlm extends BaseLlm {
     this.audioEncoding = 'LINEAR16',
     this.speakingSpeed = 1.0,
     this.pitch = 0.0,
-    CloudTtsClient? ttsClient,
-    CloudTtsSynthesizer? synthesizer,
-  }) : _ttsClient = ttsClient,
-       _synthesizer = synthesizer;
+    this._ttsClient,
+    this._synthesizer,
+  });
 
   /// Audio encoding name (`'LINEAR16'`, `'MP3'`, `'OGG_OPUS'`, `'MULAW'`, `'ALAW'`).
   final String audioEncoding;
@@ -278,8 +277,8 @@ class CloudTtsLlmConnection extends BaseLlmConnection {
   /// Creates a live connection backed by [llm].
   CloudTtsLlmConnection({
     required this.llm,
-    LlmRequest? initialRequest,
-  }) : _initialRequest = initialRequest;
+    this._initialRequest,
+  });
 
   /// Underlying [CloudTtsLlm] instance.
   final CloudTtsLlm llm;

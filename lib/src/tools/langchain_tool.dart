@@ -50,10 +50,9 @@ class LangchainTool extends FunctionTool {
     String? description,
     String? toolName,
     String? toolDescription,
-    Map<String, dynamic>? parametersJsonSchema,
+    this._parametersJsonSchema,
     this.returnDirect = false,
-  }) : _parametersJsonSchema = parametersJsonSchema,
-       super(
+  }) : super(
          func: toolRunner,
          name: _firstNonEmpty(name, toolName) ?? 'langchain_tool',
          description: _firstNonEmpty(description, toolDescription) ?? '',

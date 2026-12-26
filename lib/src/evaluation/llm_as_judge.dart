@@ -45,9 +45,8 @@ abstract class LlmAsJudge<C extends BaseCriterion> extends Evaluator {
     required EvalMetricSpec evalMetric,
     required this.expectedInvocationsRequired,
     C Function(BaseCriterion)? parseCriterion,
-    AutoRaterInvoker? autoRaterInvoker,
-  }) : _autoRaterInvoker = autoRaterInvoker,
-       _evalMetric = evalMetric {
+    this._autoRaterInvoker,
+  }) : _evalMetric = evalMetric {
     if (evalMetric.criterion == null) {
       throw ArgumentError(
         '`${evalMetric.metricName}` metric requires criterion for judge-based evaluation.',

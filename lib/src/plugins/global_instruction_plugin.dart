@@ -18,10 +18,9 @@ class GlobalInstructionPlugin extends BasePlugin {
   /// Creates a global instruction plugin.
   GlobalInstructionPlugin({
     String? globalInstruction,
-    GlobalInstructionProvider? globalInstructionProvider,
+    this._globalInstructionProvider,
     super.name = 'global_instruction',
-  }) : _globalInstruction = globalInstruction ?? '',
-       _globalInstructionProvider = globalInstructionProvider;
+  }) : _globalInstruction = globalInstruction ?? '';
 
   final String _globalInstruction;
   final GlobalInstructionProvider? _globalInstructionProvider;

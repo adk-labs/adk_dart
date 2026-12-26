@@ -511,14 +511,11 @@ class ElevenLabsSTT extends LiveIngress {
     this.minChunkMs = 100,
     this.flushTimeoutSecs = 3.0,
     this.includeTimestamps = false,
-    String? apiKey,
-    String? baseUrl,
-    ElevenLabsSpeechClient? client,
-    Map<String, String>? environment,
-  }) : _apiKey = apiKey,
-       _baseUrl = baseUrl,
-       _client = client,
-       _environment = environment {
+    this._apiKey,
+    this._baseUrl,
+    this._client,
+    this._environment,
+  }) {
     experimental(FeatureName.elevenLabs).checkEnabled();
     if (!supportedElevenLabsSttSampleRates.contains(sampleRate)) {
       final List<int> sorted = supportedElevenLabsSttSampleRates.toList()
@@ -876,14 +873,11 @@ class ElevenLabsTTS extends LiveEgress {
     this.useSpeakerBoost,
     this.speed,
     this.timeout = 30.0,
-    String? apiKey,
-    String? baseUrl,
-    ElevenLabsSpeechClient? client,
-    Map<String, String>? environment,
-  }) : _apiKey = apiKey,
-       _baseUrl = baseUrl,
-       _client = client,
-       _environment = environment {
+    this._apiKey,
+    this._baseUrl,
+    this._client,
+    this._environment,
+  }) {
     experimental(FeatureName.elevenLabs).checkEnabled();
     if (outputFormat != null) {
       this.outputFormat = outputFormat;

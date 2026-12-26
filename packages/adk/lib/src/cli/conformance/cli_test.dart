@@ -67,10 +67,9 @@ class ConformanceTestRunner {
     this.streamingMode,
     this.generateReport = false,
     this.reportDir,
-    AdkWebServerClient? client,
+    this._client,
     IOSink? out,
-  }) : _client = client,
-       _out = out ?? stdout;
+  }) : _out = out ?? stdout;
 
   /// Paths to conformance test directories.
   final List<String> paths;

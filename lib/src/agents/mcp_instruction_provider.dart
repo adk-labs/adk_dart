@@ -13,7 +13,7 @@ typedef McpPromptArgumentsProvider =
 class McpInstructionProvider {
   /// Creates an MCP instruction provider.
   ///
-  /// [arguments] specifies the arguments to send with the prompt request,
+  /// [_arguments] specifies the arguments to send with the prompt request,
   /// either a fixed `Map<String, String>` (or `Map<String, Object?>`) or a
   /// callable taking [ReadonlyContext] and returning a map. When `null`, no
   /// arguments are sent — the server's declared argument names are never
@@ -21,12 +21,10 @@ class McpInstructionProvider {
   McpInstructionProvider({
     required this.connectionParams,
     required this.promptName,
-    Object? errlog,
-    Object? arguments,
+    this._errlog,
+    this._arguments,
     McpSessionManager? sessionManager,
-  }) : _errlog = errlog,
-       _arguments = arguments,
-       _mcpSessionManager = sessionManager ?? McpSessionManager.instance;
+  }) : _mcpSessionManager = sessionManager ?? McpSessionManager.instance;
 
   /// MCP connection parameters used to access resources.
   final McpConnectionParams connectionParams;

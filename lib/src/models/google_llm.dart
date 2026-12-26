@@ -112,8 +112,8 @@ class Gemini extends BaseLlm {
     this.restTransport,
     this.requestTimeout,
     this.streamIdleTimeout,
-    GeminiGenerateHook? generateHook,
-  }) : _generateHook = generateHook;
+    this._generateHook,
+  });
 
   /// Whether to route requests through the interactions API.
   final bool useInteractionsApi;

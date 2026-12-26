@@ -103,15 +103,14 @@ class LiteLlm extends BaseLlm {
     required super.model,
     this.customProvider = '',
     this.completionsInvoker,
-    LiteLlmGenerateHook? generateHook,
+    this._generateHook,
     this.apiKey,
     this.baseUrl,
     Map<String, String>? extraHeaders,
     Map<String, Object?>? extraBody,
     this.useLiteLlmProxy,
     Map<String, String>? environment,
-  }) : _generateHook = generateHook,
-       extraHeaders = extraHeaders == null
+  }) : extraHeaders = extraHeaders == null
            ? null
            : Map<String, String>.from(extraHeaders),
        extraBody = extraBody == null

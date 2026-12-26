@@ -85,27 +85,20 @@ class CheckGroundingClient implements GroundingClient {
   /// or [citationThreshold] is outside `[0.0, 1.0]`.
   CheckGroundingClient({
     String? projectId,
-    String location = _globalLocation,
-    String groundingConfig = 'default_grounding_config',
+    this._location = _globalLocation,
+    this._groundingConfig = 'default_grounding_config',
     double citationThreshold = 0.6,
-    bool enableClaimLevelScore = true,
+    this._enableClaimLevelScore = true,
     GroundingLimits? limits,
     CheckGroundingTransport? transport,
-    CheckGroundingAuthHeadersProvider? authHeadersProvider,
+    this._authHeadersProvider,
     Map<String, String>? environment,
-    Duration timeout = _defaultTimeout,
-    int maxRetries = _defaultMaxRetries,
-    Duration retryInitialDelay = _defaultRetryInitial,
-  }) : _location = location,
-       _groundingConfig = groundingConfig,
-       _citationThreshold = citationThreshold,
-       _enableClaimLevelScore = enableClaimLevelScore,
+    this._timeout = _defaultTimeout,
+    this._maxRetries = _defaultMaxRetries,
+    this._retryInitialDelay = _defaultRetryInitial,
+  }) : _citationThreshold = citationThreshold,
        _limits = limits ?? GroundingLimits(),
-       _suppliedTransport = transport,
-       _authHeadersProvider = authHeadersProvider,
-       _timeout = timeout,
-       _maxRetries = maxRetries,
-       _retryInitialDelay = retryInitialDelay {
+       _suppliedTransport = transport {
     final Map<String, String> env = environment ?? Platform.environment;
     final String? resolvedProject =
         (projectId != null && projectId.trim().isNotEmpty)

@@ -530,8 +530,8 @@ class SessionWriteBuffer {
     this.persist, {
     this.maxWriteDelay = Duration.zero,
     this.maxBatchEvents = 1,
-    int maxUnreportedFailures = maxUnreportedFailures,
-  }) : _maxUnreportedFailures = maxUnreportedFailures;
+    this._maxUnreportedFailures = maxUnreportedFailures,
+  });
 
   /// Persistence callback invoked for each batch of events.
   final PersistFn persist;

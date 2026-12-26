@@ -214,8 +214,8 @@ class SemanticArgMatcher extends BaseArgMatcher {
     this.generateContentConfig,
     this.timeoutSeconds = 60.0,
     this.expected,
-    BaseLlm? llm,
-  }) : _llm = llm {
+    this._llm,
+  }) {
     if (criteria != null && criteria!.trim().isEmpty) {
       throw ArgumentError.value(
         criteria,

@@ -73,13 +73,12 @@ class GoogleMapsConfig {
     this.defaultSize = '600x400',
     this.timeout = 10.0,
     Map<String, String>? environment,
-    GoogleMapsSecretFetcher? secretFetcher,
+    this._secretFetcher,
     this.secretManagerAvailable = true,
     this.httpClient,
     this.onHttpLog,
   }) : _explicitApiKey = cleanGoogleMapsEnv(apiKey),
        _environment = environment,
-       _secretFetcher = secretFetcher,
        secretResourceName =
            cleanGoogleMapsEnv(secretResourceName) ??
            cleanGoogleMapsEnv(

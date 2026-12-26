@@ -50,15 +50,11 @@ class ManagedAgent extends BaseAgent {
     this.agentConfig,
     List<Object>? tools,
     this.mode,
-    GeminiRestTransport? restClient,
-    String? apiKey,
-    String? baseUrl,
-    String? apiVersion,
-  }) : tools = tools ?? <Object>[],
-       _restClient = restClient,
-       _apiKey = apiKey,
-       _baseUrl = baseUrl,
-       _apiVersion = apiVersion;
+    this._restClient,
+    this._apiKey,
+    this._baseUrl,
+    this._apiVersion,
+  }) : tools = tools ?? <Object>[];
 
   /// The Managed Agent identifier (e.g. `'antigravity-preview-09-2026'` or `'projects/PROJECT/locations/global/agents/AGENT'`).
   final String agentId;

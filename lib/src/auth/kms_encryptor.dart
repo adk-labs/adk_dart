@@ -49,10 +49,9 @@ typedef KmsDecryptCallback =
 class CallbackKmsClient extends KmsClient {
   /// Creates a callback-backed KMS client.
   const CallbackKmsClient({
-    required KmsEncryptCallback onEncrypt,
-    required KmsDecryptCallback onDecrypt,
-  }) : _onEncrypt = onEncrypt,
-       _onDecrypt = onDecrypt;
+    required this._onEncrypt,
+    required this._onDecrypt,
+  });
 
   final KmsEncryptCallback _onEncrypt;
   final KmsDecryptCallback _onDecrypt;

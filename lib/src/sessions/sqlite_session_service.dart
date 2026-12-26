@@ -1792,12 +1792,10 @@ const int _sqliteOpenFullMutex = 0x00010000;
 
 class _SqliteDatabase {
   _SqliteDatabase._({
-    required _SqliteBindings bindings,
-    required Pointer<_Sqlite3Handle> handle,
-    required String displayPath,
-  }) : _bindings = bindings,
-       _handle = handle,
-       _displayPath = displayPath;
+    required this._bindings,
+    required this._handle,
+    required this._displayPath,
+  });
 
   factory _SqliteDatabase.open({
     required String connectPath,

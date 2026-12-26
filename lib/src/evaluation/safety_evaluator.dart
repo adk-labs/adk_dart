@@ -12,9 +12,8 @@ class SafetyEvaluatorV1 extends Evaluator {
   /// Creates a safety evaluator using [evalMetric].
   SafetyEvaluatorV1(
     EvalMetricSpec evalMetric, {
-    VertexAiEvalInvoker? evalInvoker,
-  }) : _threshold = getMetricThreshold(evalMetric),
-       _evalInvoker = evalInvoker;
+    this._evalInvoker,
+  }) : _threshold = getMetricThreshold(evalMetric);
 
   final double _threshold;
   final VertexAiEvalInvoker? _evalInvoker;

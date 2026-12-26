@@ -42,15 +42,14 @@ class CredentialManager {
     _sharedAuthProviderRegistry.clear();
   }
 
-  /// Creates a credential manager for [authConfig].
+  /// Creates a credential manager for [_authConfig].
   CredentialManager({
-    required AuthConfig authConfig,
+    required this._authConfig,
     AuthProviderRegistry? authProviderRegistry,
     CredentialExchangerRegistry? exchangerRegistry,
     CredentialRefresherRegistry? refresherRegistry,
     OAuth2DiscoveryManager? discoveryManager,
-  }) : _authConfig = authConfig,
-       _authProviderRegistry = authProviderRegistry ?? AuthProviderRegistry(),
+  }) : _authProviderRegistry = authProviderRegistry ?? AuthProviderRegistry(),
        _exchangerRegistry = exchangerRegistry ?? CredentialExchangerRegistry(),
        _refresherRegistry = refresherRegistry ?? CredentialRefresherRegistry(),
        _discoveryManager = discoveryManager ?? OAuth2DiscoveryManager() {

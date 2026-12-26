@@ -234,8 +234,8 @@ class OtlpLogExporter {
     this.endpoint,
     this.session,
     this.headers,
-    OtlpHttpPost? httpPost,
-  }) : _httpPost = httpPost;
+    this._httpPost,
+  });
 
   /// Optional endpoint override.
   final String? endpoint;

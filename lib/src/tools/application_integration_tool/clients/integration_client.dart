@@ -21,7 +21,7 @@ class IntegrationClient {
     this.serviceAccountJson,
     ApplicationIntegrationRequestExecutor? requestExecutor,
     ApplicationIntegrationAccessTokenProvider? accessTokenProvider,
-    ConnectionsClient? connectionsClient,
+    this._connectionsClient,
     Duration? pollInterval,
     Future<void> Function(Duration duration)? sleeper,
   }) : triggers = triggers ?? <String>[],
@@ -32,7 +32,6 @@ class IntegrationClient {
        _accessTokenProvider =
            accessTokenProvider ??
            defaultApplicationIntegrationAccessTokenProvider,
-       _connectionsClient = connectionsClient,
        _pollInterval = pollInterval ?? const Duration(seconds: 1),
        _sleeper = sleeper ?? Future<void>.delayed;
 

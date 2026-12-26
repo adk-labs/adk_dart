@@ -19,20 +19,18 @@ import '../protocol.dart';
 class AgentCardBuilder {
   /// Creates an agent-card builder.
   AgentCardBuilder({
-    required BaseAgent agent,
+    required this._agent,
     String? rpcUrl,
     AgentCapabilities? capabilities,
     this.docUrl,
     this.provider,
     String? agentVersion,
     Map<String, A2aSecurityScheme>? securitySchemes,
-    List<Map<String, List<String>>>? defaultSkillSecurity,
-  }) : _agent = agent,
-       _rpcUrl = rpcUrl ?? 'http://localhost:80/a2a',
+    this._defaultSkillSecurity,
+  }) : _rpcUrl = rpcUrl ?? 'http://localhost:80/a2a',
        _capabilities = capabilities ?? AgentCapabilities(streaming: true),
        _agentVersion = agentVersion ?? '0.0.1',
-       _securitySchemes = securitySchemes ?? <String, A2aSecurityScheme>{},
-       _defaultSkillSecurity = defaultSkillSecurity;
+       _securitySchemes = securitySchemes ?? <String, A2aSecurityScheme>{};
 
   final BaseAgent _agent;
   final String _rpcUrl;

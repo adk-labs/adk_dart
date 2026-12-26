@@ -36,16 +36,15 @@ const Set<String> _skippedProcessors = <String>{
 /// Updates the instruction and tools of one live connection.
 class ContextUpdater {
   /// Creates a context updater bound to [flow], [llmConnection],
-  /// [invocationContext], and [llmRequest].
+  /// [invocationContext], and [_llmRequest].
   ContextUpdater({
     required BaseLlmFlow flow,
     required BaseLlmConnection llmConnection,
     required InvocationContext invocationContext,
-    required LlmRequest llmRequest,
+    required this._llmRequest,
   }) : _flow = flow,
        _llmConnection = llmConnection,
-       _invocationContext = invocationContext,
-       _llmRequest = llmRequest {
+       _invocationContext = invocationContext {
     final RunConfig? runConfig = invocationContext.runConfig;
     _updatesEnabled =
         runConfig == null ||

@@ -1218,9 +1218,8 @@ class LiveSkillGcsStore implements SkillGcsStore {
   /// Creates a live store using Google Cloud Storage JSON APIs.
   LiveSkillGcsStore({
     Uri? apiBaseUri,
-    Future<String> Function()? accessTokenProvider,
-  }) : _apiBaseUri = apiBaseUri ?? Uri.parse('https://storage.googleapis.com'),
-       _accessTokenProvider = accessTokenProvider;
+    this._accessTokenProvider,
+  }) : _apiBaseUri = apiBaseUri ?? Uri.parse('https://storage.googleapis.com');
 
   final Uri _apiBaseUri;
   final Future<String> Function()? _accessTokenProvider;

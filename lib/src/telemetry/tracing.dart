@@ -1335,9 +1335,8 @@ class GenerateContentSpan {
     this.serverAddress,
     this.serverPort,
     int? startTimeMicros,
-    LlmRequest? llmRequest,
-  }) : _llmRequest = llmRequest,
-       startTimeMicros =
+    this._llmRequest,
+  }) : startTimeMicros =
            startTimeMicros ?? DateTime.now().microsecondsSinceEpoch;
 
   /// Underlying trace span.

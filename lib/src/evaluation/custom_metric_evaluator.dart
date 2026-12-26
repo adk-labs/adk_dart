@@ -43,12 +43,11 @@ CustomMetricFunction _getMetricFunction(String customFunctionPath) {
 
 /// Evaluator that delegates scoring to a registered custom metric function.
 class CustomMetricEvaluator extends Evaluator {
-  /// Creates a custom metric evaluator from [evalMetric] and function path.
+  /// Creates a custom metric evaluator from [_evalMetric] and function path.
   CustomMetricEvaluator({
-    required EvalMetricSpec evalMetric,
+    required this._evalMetric,
     required String customFunctionPath,
-  }) : _evalMetric = evalMetric,
-       _metricFunction = _getMetricFunction(customFunctionPath);
+  }) : _metricFunction = _getMetricFunction(customFunctionPath);
 
   final EvalMetricSpec _evalMetric;
   final CustomMetricFunction _metricFunction;

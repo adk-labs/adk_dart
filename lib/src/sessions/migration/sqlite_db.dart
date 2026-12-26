@@ -119,12 +119,10 @@ ResolvedSqliteDbUrl resolveSqliteDbUrl(
 /// Thin SQLite wrapper used by migration scripts.
 class SqliteMigrationDatabase {
   SqliteMigrationDatabase._({
-    required _SqliteBindings bindings,
-    required Pointer<_Sqlite3Handle> handle,
-    required String displayPath,
-  }) : _bindings = bindings,
-       _handle = handle,
-       _displayPath = displayPath;
+    required this._bindings,
+    required this._handle,
+    required this._displayPath,
+  });
 
   /// Opens a SQLite connection using resolved path and mode options.
   factory SqliteMigrationDatabase.open({

@@ -70,13 +70,11 @@ List<int> _getInvocationStartIndices(
 class ContextFilterPlugin extends BasePlugin {
   /// Creates a context filter plugin.
   ContextFilterPlugin({
-    int? numInvocationsToKeep,
-    List<Content> Function(List<Content> contents)? customFilter,
+    this._numInvocationsToKeep,
+    this._customFilter,
     super.name = 'context_filter_plugin',
-    int removeAmount = 1,
-  }) : _numInvocationsToKeep = numInvocationsToKeep,
-       _customFilter = customFilter,
-       _removeAmount = removeAmount {
+    this._removeAmount = 1,
+  }) {
     if (_removeAmount < 1) {
       throw ArgumentError.value(
         _removeAmount,

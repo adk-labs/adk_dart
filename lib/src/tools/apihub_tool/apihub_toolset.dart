@@ -19,7 +19,7 @@ import 'clients/apihub_client.dart';
 class APIHubToolset extends BaseToolset {
   /// Creates an API Hub-backed OpenAPI toolset.
   APIHubToolset({
-    required String apihubResourceName,
+    required this._apihubResourceName,
     String? accessToken,
     String? serviceAccountJson,
     this.name = '',
@@ -32,8 +32,7 @@ class APIHubToolset extends BaseToolset {
     BaseAPIHubClient? apihubClient,
     super.toolFilter,
     this.allowPrivateNetworkAccess = false,
-  }) : _apihubResourceName = apihubResourceName,
-       _authScheme = authScheme,
+  }) : _authScheme = authScheme,
        _authCredential = authCredential,
        _credentialKey = credentialKey,
        _apihubClient =

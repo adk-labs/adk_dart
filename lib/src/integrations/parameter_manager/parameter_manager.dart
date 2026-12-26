@@ -52,14 +52,12 @@ class ParameterManagerClient {
   ParameterManagerClient({
     String? serviceAccountJson,
     String? authToken,
-    String? location,
+    this._location,
     Future<String> Function()? defaultTokenResolver,
-    ParameterManagerFetcher? fetcher,
+    this._fetcher,
   }) : _authToken = authToken,
-       _location = location,
        _defaultTokenResolver =
-           defaultTokenResolver ?? resolveDefaultGoogleAccessToken,
-       _fetcher = fetcher {
+           defaultTokenResolver ?? resolveDefaultGoogleAccessToken {
     final bool hasServiceAccount =
         serviceAccountJson != null && serviceAccountJson.isNotEmpty;
     final bool hasAuthToken = authToken != null && authToken.isNotEmpty;

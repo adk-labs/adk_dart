@@ -398,14 +398,11 @@ class FileUriPolicy {
   }
 
   const FileUriPolicy._({
-    required bool allowAll,
-    required List<_ParsedUri> allowedPrefixes,
-    required bool Function(FileUriContext context)? predicate,
-    required DisallowedAction onDisallowed,
-  }) : _allowAll = allowAll,
-       _allowedPrefixes = allowedPrefixes,
-       _predicate = predicate,
-       _onDisallowed = onDisallowed;
+    required this._allowAll,
+    required this._allowedPrefixes,
+    required this._predicate,
+    required this._onDisallowed,
+  });
 
   /// Admits every file URI except those that are never safe to fetch.
   ///

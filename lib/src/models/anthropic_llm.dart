@@ -1035,10 +1035,9 @@ class AnthropicLlm extends BaseLlm {
     this.isVertex = false,
     this.sdkMajorVersion,
     this.gcsDownloader,
-    AnthropicRestTransport? restTransport,
-    AnthropicGenerateHook? generateHook,
-  }) : _generateHook = generateHook,
-       _restTransport = restTransport;
+    this._restTransport,
+    this._generateHook,
+  });
 
   /// Max tokens requested for each Anthropic completion.
   final int maxTokens;

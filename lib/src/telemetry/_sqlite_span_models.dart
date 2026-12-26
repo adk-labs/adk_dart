@@ -94,15 +94,14 @@ class TraceFlags {
 class SpanContext {
   /// Creates a span context.
   ///
-  /// [traceId] and [spanId] may be an `int`, a `BigInt`, or a hex `String`.
+  /// [_traceId] and [_spanId] may be an `int`, a `BigInt`, or a hex `String`.
   const SpanContext({
-    required Object traceId,
-    required Object spanId,
+    required this._traceId,
+    required this._spanId,
     required this.isRemote,
     required this.traceFlags,
     required this.traceState,
-  }) : _traceId = traceId,
-       _spanId = spanId;
+  });
 
   final Object _traceId;
   final Object _spanId;

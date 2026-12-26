@@ -175,23 +175,19 @@ class McpTool extends BaseAuthenticatedTool {
   /// Creates an MCP-backed tool.
   McpTool({
     required McpBaseTool mcpTool,
-    required McpConnectionParams connectionParams,
-    required McpSessionManager sessionManager,
+    required this._connectionParams,
+    required this._sessionManager,
     AuthConfig? authConfig,
     String? credentialKey,
-    Object requireConfirmation = false,
+    this._requireConfirmation = false,
     this.headerProvider,
     this.asyncHeaderProvider,
     this.propagateGroundingMetadata = false,
-    bool? includeOutputSchema,
+    this._includeOutputSchema,
   }) : _mcpTool = mcpTool,
-       _connectionParams = connectionParams,
-       _sessionManager = sessionManager,
        _authConfig = (credentialKey != null && authConfig != null)
            ? authConfig.copyWith(credentialKey: credentialKey)
            : authConfig,
-       _requireConfirmation = requireConfirmation,
-       _includeOutputSchema = includeOutputSchema,
        super(
          name: mcpTool.name,
          description: mcpTool.description,

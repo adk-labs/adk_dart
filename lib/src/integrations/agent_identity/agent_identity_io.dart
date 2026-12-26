@@ -210,17 +210,12 @@ class HttpAgentIdentityCredentialsClient
     String? endpoint,
     this.accessToken,
     HttpClient Function()? httpClientFactory,
-    Future<AgentIdentityCredentialsResponse> Function({
-      required String userId,
-      required GcpAuthProviderScheme authScheme,
-    })?
-    handler,
+    this._handler,
   }) : endpoint =
            endpoint ??
            Platform.environment['AGENT_IDENTITY_CREDENTIALS_TARGET_HOST'] ??
            _defaultAgentIdentityCredentialsEndpoint,
-       _httpClientFactory = httpClientFactory ?? HttpClient.new,
-       _handler = handler;
+       _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   /// Base URL of the Agent Identity Credentials service.
   final String endpoint;
@@ -396,10 +391,10 @@ class HttpAgentIdentityCredentialsClient
 class AgentIdentityCredentialsProvider extends BaseAuthProvider {
   /// Creates an [AgentIdentityCredentialsProvider].
   AgentIdentityCredentialsProvider({
-    AgentIdentityCredentialsClient? client,
+    this._client,
     this.pollInterval = defaultNonInteractivePollInterval,
     this.pollTimeout = defaultNonInteractivePollTimeout,
-  }) : _client = client;
+  });
 
   final AgentIdentityCredentialsClient? _client;
 
@@ -630,10 +625,10 @@ class HttpIamConnectorCredentialsClient
 class IamConnectorCredentialsProvider extends BaseAuthProvider {
   /// Creates an [IamConnectorCredentialsProvider].
   IamConnectorCredentialsProvider({
-    IamConnectorCredentialsClient? client,
+    this._client,
     this.pollInterval = defaultNonInteractivePollInterval,
     this.pollTimeout = defaultNonInteractivePollTimeout,
-  }) : _client = client;
+  });
 
   final IamConnectorCredentialsClient? _client;
 
@@ -760,10 +755,9 @@ class IamConnectorCredentialsProvider extends BaseAuthProvider {
 class GcpAuthProvider extends BaseAuthProvider {
   /// Creates a [GcpAuthProvider].
   GcpAuthProvider({
-    AgentIdentityCredentialsProvider? agentIdentityProvider,
-    IamConnectorCredentialsProvider? iamConnectorProvider,
-  }) : _agentIdentityProvider = agentIdentityProvider,
-       _iamConnectorProvider = iamConnectorProvider;
+    this._agentIdentityProvider,
+    this._iamConnectorProvider,
+  });
 
   static final RegExp _connectorNamePattern = RegExp(
     r'^projects/[^/]+/locations/[^/]+/connectors/[^/]+$',

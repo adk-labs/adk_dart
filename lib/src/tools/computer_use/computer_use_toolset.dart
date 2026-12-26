@@ -106,16 +106,15 @@ class ComputerUseToolAdapter {
 
 /// Toolset that surfaces [BaseComputer] actions as ADK tools.
 class ComputerUseToolset extends BaseToolset {
-  /// Creates a computer-use toolset for [computer].
+  /// Creates a computer-use toolset for [_computer].
   ComputerUseToolset({
-    required BaseComputer computer,
+    required this._computer,
     List<String>? excludedPredefinedFunctions,
     this.allowPrivateNetworkAccess = false,
     super.toolFilter,
     super.toolNamePrefix,
     super.disableInvocationCache,
-  }) : _computer = computer,
-       _excludedPredefinedFunctions = <String>{...?excludedPredefinedFunctions};
+  }) : _excludedPredefinedFunctions = <String>{...?excludedPredefinedFunctions};
 
   final BaseComputer _computer;
   final Set<String> _excludedPredefinedFunctions;

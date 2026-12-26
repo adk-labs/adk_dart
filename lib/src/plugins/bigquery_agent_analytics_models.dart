@@ -684,10 +684,9 @@ class BatchProcessor implements BigQueryEventSink {
     this.batchFlushInterval = 1.0,
     RetryConfig? retryConfig,
     Future<void> Function(Duration)? sleep,
-    void Function(Object error, StackTrace stackTrace)? onFlushError,
+    this._onFlushError,
   }) : retryConfig = retryConfig ?? RetryConfig(),
-       _sleep = sleep ?? Future<void>.delayed,
-       _onFlushError = onFlushError {
+       _sleep = sleep ?? Future<void>.delayed {
     if (batchFlushInterval > 0) {
       final Duration interval = Duration(
         microseconds: (batchFlushInterval * 1000000).round(),
@@ -796,11 +795,11 @@ class BatchProcessor implements BigQueryEventSink {
 
 /// Offloads oversized BigQuery analytics payloads to Cloud Storage.
 class GCSOffloader {
-  /// Creates a [GCSOffloader] for [bucketName] using [uploadProvider].
+  /// Creates a [GCSOffloader] for [bucketName] using [_uploadProvider].
   const GCSOffloader({
     required this.bucketName,
-    required BigQueryGcsUploadProvider uploadProvider,
-  }) : _uploadProvider = uploadProvider;
+    required this._uploadProvider,
+  });
 
   /// Target GCS bucket name.
   final String bucketName;
@@ -824,10 +823,9 @@ class GCSOffloader {
 class _GcsJsonUploadProvider {
   _GcsJsonUploadProvider({
     required this.bucketName,
-    required http.Client httpClient,
-    required BigQueryAccessTokenProvider accessTokenProvider,
-  }) : _httpClient = httpClient,
-       _accessTokenProvider = accessTokenProvider;
+    required this._httpClient,
+    required this._accessTokenProvider,
+  });
 
   final String bucketName;
   final http.Client _httpClient;

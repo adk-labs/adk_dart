@@ -247,25 +247,16 @@ class DomainSpecificPublishTool extends GoogleTool {
     required super.func,
     required super.name,
     required super.description,
-    required FunctionDeclaration declaration,
+    required this._declaration,
     required Map<String, String> parameterNameToCloudEventKey,
     required Map<String, Object?> parameterDefaults,
-    required Future<Map<String, dynamic>> Function({
-      Map<String, dynamic> args,
-      Object? eventData,
-      Object? credentials,
-      EventarcToolConfig? settings,
-      Object? toolContext,
-    })
-    executor,
+    required this._executor,
     super.credentialsConfig,
     super.toolSettings,
-  }) : _declaration = declaration,
-       parameterNameToCloudEventKey = Map<String, String>.unmodifiable(
+  }) : parameterNameToCloudEventKey = Map<String, String>.unmodifiable(
          parameterNameToCloudEventKey,
        ),
        parameterDefaults = Map<String, Object?>.unmodifiable(parameterDefaults),
-       _executor = executor,
        _localCredentialsManager = credentialsConfig == null
            ? null
            : GoogleCredentialsManager(credentialsConfig);

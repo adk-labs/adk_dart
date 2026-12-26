@@ -309,9 +309,8 @@ class VertexAiRagMemoryService extends BaseMemoryService {
     String? location,
     Map<String, String>? environment,
     VertexAiRagClient? ragClient,
-    VertexAiRagClientFactory? ragClientFactory,
+    this._ragClientFactory,
   }) : _explicitRagClient = ragClient,
-       _ragClientFactory = ragClientFactory,
        _similarityTopK = similarityTopK,
        _vertexRagStore = VertexRagStore(
          ragResources: (ragCorpus == null || ragCorpus.trim().isEmpty)

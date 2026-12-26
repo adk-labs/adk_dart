@@ -14,11 +14,10 @@ class GoogleApiToOpenApiConverter {
   GoogleApiToOpenApiConverter(
     this.apiName,
     this.apiVersion, {
-    GoogleDiscoverySpecFetcher? specFetcher,
+    this._specFetcher,
     Map<String, Object?>? discoverySpec,
     this.discoveryUrl,
-  }) : _specFetcher = specFetcher,
-       _googleApiSpec = discoverySpec == null
+  }) : _googleApiSpec = discoverySpec == null
            ? null
            : Map<String, Object?>.from(discoverySpec);
 

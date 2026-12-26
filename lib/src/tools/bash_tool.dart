@@ -322,10 +322,9 @@ class ExecuteBashTool extends BaseTool {
   ExecuteBashTool({
     Directory? workspace,
     BashToolPolicy? policy,
-    SetRlimitFn? setrlimit,
+    this._setrlimit,
   }) : _workspace = workspace ?? Directory.current,
        _policy = policy ?? BashToolPolicy(),
-       _setrlimit = setrlimit,
        _descriptionHint = _buildAllowedHint(policy ?? BashToolPolicy()),
        super(
          name: 'execute_bash',

@@ -15,8 +15,8 @@ class ResponseEvaluator extends Evaluator {
     double? threshold,
     String? metricName,
     EvalMetricSpec? evalMetric,
-    VertexAiEvalInvoker? evalInvoker,
-  }) : _evalInvoker = evalInvoker {
+    this._evalInvoker,
+  }) {
     if ((threshold != null && evalMetric != null) ||
         (metricName != null && evalMetric != null)) {
       throw ArgumentError(

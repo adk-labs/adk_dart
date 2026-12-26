@@ -59,7 +59,7 @@ class GroundingPlugin extends BasePlugin {
   /// [facts] are checked against every final text response. Text longer than
   /// `client.limits.maxFactChars` is split into several chunks. A later fact
   /// with the same [Fact.id] replaces an earlier one.
-  /// [onResult] is an optional hook called with each check's result, including
+  /// [_onResult] is an optional hook called with each check's result, including
   /// skipped and failed checks.
   ///
   /// Throws an [ArgumentError] if the facts need more chunks than
@@ -67,13 +67,12 @@ class GroundingPlugin extends BasePlugin {
   GroundingPlugin({
     GroundingClient? client,
     Iterable<Fact> facts = const <Fact>[],
-    OnResult? onResult,
+    this._onResult,
     Iterable<String>? agentNames,
     super.name = 'grounding_plugin',
     Map<String, String>? environment,
   }) : _ownsClient = client == null,
        _client = client ?? CheckGroundingClient(environment: environment),
-       _onResult = onResult,
        _agentNames = agentNames == null
            ? null
            : Set<String>.unmodifiable(agentNames) {

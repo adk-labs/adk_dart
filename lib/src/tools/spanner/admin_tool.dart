@@ -248,8 +248,8 @@ class _RestSpannerAdminClient implements SpannerAdminClient {
   _RestSpannerAdminClient({
     required this.project,
     required this.credentials,
-    required String userAgent,
-  }) : _userAgent = userAgent;
+    required this._userAgent,
+  });
 
   final String project;
   final Object credentials;

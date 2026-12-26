@@ -12,10 +12,10 @@ import 'tool_context.dart';
 class VertexAiLoadProfilesTool extends BaseTool {
   /// Initializes the [VertexAiLoadProfilesTool].
   VertexAiLoadProfilesTool({
-    required VertexAiMemoryBankService memoryService,
+    required this._memoryService,
     super.name = 'load_profiles',
     super.description = 'Loads structured user profiles for the current user.',
-  }) : _memoryService = memoryService;
+  });
 
   final VertexAiMemoryBankService _memoryService;
 

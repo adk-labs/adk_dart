@@ -340,13 +340,11 @@ class RestAuthProviderCredentialsServiceClient
   /// Creates a [RestAuthProviderCredentialsServiceClient].
   RestAuthProviderCredentialsServiceClient({
     String? apiEndpoint,
-    HttpClient? httpClient,
-    Map<String, String>? environment,
+    this._httpClient,
+    this._environment,
   }) : apiEndpoint = _normalizeEndpoint(
          apiEndpoint ?? defaultAgentIdentityCredentialsEndpoint,
-       ),
-       _httpClient = httpClient,
-       _environment = environment;
+       );
 
   /// Target base endpoint URL (for example `https://agentidentitycredentials.googleapis.com`).
   final String apiEndpoint;

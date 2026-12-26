@@ -459,13 +459,10 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     this.clientCertificatePath,
     this.clientKeyPath,
     this.useMtlsEndpoint,
-    http.Client? httpClient,
-    http.Client Function()? httpClientFactory,
-    Map<String, String>? environment,
-  }) : _httpClient = httpClient,
-       _httpClientFactory = httpClientFactory,
-       _environment = environment,
-       super(model: model ?? defaultModel) {
+    this._httpClient,
+    this._httpClientFactory,
+    this._environment,
+  }) : super(model: model ?? defaultModel) {
     if (timeout != null &&
         (timeout! <= 0 || timeout!.isNaN || timeout!.isInfinite)) {
       throw ArgumentError.value(

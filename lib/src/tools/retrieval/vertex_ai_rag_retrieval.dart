@@ -336,12 +336,10 @@ class RestVertexAiRagClient implements VertexAiRagClient {
   RestVertexAiRagClient({
     this.project,
     this.location,
-    Uri? apiBaseUri,
-    Future<String> Function()? accessTokenProvider,
-    http.Client? httpClient,
-  }) : _apiBaseUri = apiBaseUri,
-       _accessTokenProvider = accessTokenProvider,
-       _httpClient = httpClient;
+    this._apiBaseUri,
+    this._accessTokenProvider,
+    this._httpClient,
+  });
 
   /// Google Cloud project ID used for retrieval queries.
   final String? project;

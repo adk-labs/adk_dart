@@ -47,12 +47,10 @@ class OpenAIDecisionsClassifier extends BaseClassifier {
     this.apiKeyProvider,
     this.baseUrl,
     this.timeout = 30.0,
-    OpenAIDecisionsClient? client,
-    http.Client? httpClient,
-    Map<String, String>? environment,
-  }) : _client = client,
-       _httpClient = httpClient,
-       _environment = environment {
+    this._client,
+    this._httpClient,
+    this._environment,
+  }) {
     if (apiKey != null && apiKeyProvider != null) {
       throw ArgumentError('Pass at most one of apiKey or apiKeyProvider.');
     }

@@ -191,8 +191,8 @@ class _RestSpannerClient implements SpannerClient {
   _RestSpannerClient({
     required this.project,
     required this.credentials,
-    required String userAgent,
-  }) : _userAgent = userAgent;
+    required this._userAgent,
+  });
 
   final String project;
   final Object credentials;
@@ -556,10 +556,9 @@ class _RestSpannerSnapshot implements SpannerSnapshot {
 
 class _RestSpannerResultSet implements SpannerResultSet {
   _RestSpannerResultSet({
-    required List<List<Object?>> rows,
-    required List<String> fieldNames,
-  }) : _rows = rows,
-       _fieldNames = fieldNames;
+    required this._rows,
+    required this._fieldNames,
+  });
 
   factory _RestSpannerResultSet.fromResultSet(Map<String, Object?> resultSet) {
     final List<Map<String, Object?>> fieldSpecs = _listOfMaps(

@@ -164,12 +164,11 @@ class BigtableToolset extends BaseToolset {
   /// Creates a Bigtable toolset with optional credential and tool settings.
   BigtableToolset({
     super.toolFilter,
-    BigtableCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     BigtableToolSettings? bigtableToolSettings,
     List<String>? viewParameterNames,
     Map<String, Object?>? viewParameters,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = bigtableToolSettings ?? BigtableToolSettings(),
+  }) : _toolSettings = bigtableToolSettings ?? BigtableToolSettings(),
        viewParameterNames = viewParameterNames == null
            ? null
            : List<String>.unmodifiable(viewParameterNames),

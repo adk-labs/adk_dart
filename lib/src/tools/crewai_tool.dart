@@ -47,10 +47,9 @@ class CrewaiTool extends FunctionTool {
     String? description,
     String? toolName,
     String? toolDescription,
-    Map<String, dynamic>? parametersJsonSchema,
+    this._parametersJsonSchema,
     super.toolContextParamNames,
   }) : _mandatoryArgs = List<String>.from(mandatoryArgs),
-       _parametersJsonSchema = parametersJsonSchema,
        super(
          func: toolRunner,
          name: _firstNonEmptyNormalized(name, toolName) ?? 'crewai_tool',

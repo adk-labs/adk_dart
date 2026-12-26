@@ -144,7 +144,7 @@ class ToolReflectionContext {
   /// Creates a tool reflection context.
   const ToolReflectionContext({
     required this.tool,
-    String? toolName,
+    this._toolName,
     required this.toolArgs,
     required this.toolContext,
     required this.error,
@@ -153,7 +153,7 @@ class ToolReflectionContext {
     required this.retryCount,
     required this.maxRetries,
     this.defaultGuidance = '',
-  }) : _toolName = toolName;
+  });
 
   /// The tool that failed.
   final BaseTool tool;

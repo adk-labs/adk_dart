@@ -51,10 +51,9 @@ class VertexAiExampleStore extends BaseExampleProvider {
   /// Creates a Vertex AI example store provider.
   VertexAiExampleStore(
     this.examplesStoreName, {
-    VertexAiExampleSearcher? searcher,
-    VertexAiExampleAsyncSearcher? asyncSearcher,
-  }) : _searcher = searcher,
-       _asyncSearcher = asyncSearcher;
+    this._searcher,
+    this._asyncSearcher,
+  });
 
   /// Example store resource name.
   final String examplesStoreName;

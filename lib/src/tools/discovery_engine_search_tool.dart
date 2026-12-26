@@ -253,7 +253,7 @@ class DiscoveryEngineSearchTool extends FunctionTool {
     this.filter,
     this.maxResults,
     this.location,
-    SearchResultMode? searchResultMode,
+    this._searchResultMode,
     String? name,
     String? description,
     this.searchHandler,
@@ -266,7 +266,6 @@ class DiscoveryEngineSearchTool extends FunctionTool {
            httpRequestProvider ?? _defaultDiscoveryEngineHttpRequestProvider,
        _accessTokenProvider =
            accessTokenProvider ?? _defaultDiscoveryEngineAccessTokenProvider,
-       _searchResultMode = searchResultMode,
        super(
          func: _discoveryEngineSearchPlaceholder,
          name: (name != null && name.isNotEmpty)

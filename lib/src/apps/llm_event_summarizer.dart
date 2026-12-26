@@ -32,9 +32,8 @@ bool _hasSummaryText(Content content) {
 /// Summarizes event history into a compaction event using an LLM.
 class LlmEventSummarizer extends BaseEventsSummarizer {
   /// Creates an LLM event summarizer.
-  LlmEventSummarizer({required BaseLlm llm, String? promptTemplate})
-    : _llm = llm,
-      _promptTemplate = promptTemplate ?? _defaultPromptTemplate;
+  LlmEventSummarizer({required this._llm, String? promptTemplate})
+    : _promptTemplate = promptTemplate ?? _defaultPromptTemplate;
 
   static const String _defaultPromptTemplate =
       'The following is a conversation history between a user and an AI agent.'

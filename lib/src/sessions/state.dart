@@ -66,14 +66,12 @@ class _StateAccesses {
 
 /// Map-like state container with change tracking.
 class State extends MapBase<String, Object?> {
-  /// Creates state from base [value] and mutable [delta] map.
+  /// Creates state from base [_value] and mutable [_delta] map.
   State({
-    required Map<String, Object?> value,
-    required Map<String, Object?> delta,
-    Object? schema,
-  }) : _value = value,
-       _delta = delta,
-       _schema = schema;
+    required this._value,
+    required this._delta,
+    this._schema,
+  });
 
   /// Prefix used for app-scoped state keys.
   static const String appPrefix = 'app:';

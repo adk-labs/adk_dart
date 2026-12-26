@@ -104,11 +104,9 @@ class FinishTaskTool extends BaseTool {
   FinishTaskTool._({
     required this.taskAgentName,
     required this.outputSchema,
-    required Map<String, dynamic> outputSchemaJson,
-    required String? wrapperKey,
-  }) : _outputSchemaJson = outputSchemaJson,
-       _wrapperKey = wrapperKey,
-       super(
+    required this._outputSchemaJson,
+    required this._wrapperKey,
+  }) : super(
          name: finishTaskToolName,
          description:
              'Signal that this agent has completed its delegated task. '

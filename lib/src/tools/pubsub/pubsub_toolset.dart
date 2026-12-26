@@ -17,10 +17,9 @@ class PubSubToolset extends BaseToolset {
   /// Creates a Pub/Sub toolset.
   PubSubToolset({
     super.toolFilter,
-    PubSubCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     PubSubToolConfig? pubsubToolConfig,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = pubsubToolConfig ?? PubSubToolConfig();
+  }) : _toolSettings = pubsubToolConfig ?? PubSubToolConfig();
 
   final PubSubCredentialsConfig? _credentialsConfig;
   final PubSubToolConfig _toolSettings;

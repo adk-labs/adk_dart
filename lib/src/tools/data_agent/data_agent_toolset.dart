@@ -16,10 +16,9 @@ class DataAgentToolset extends BaseToolset {
   /// Creates a Data Agent toolset with optional credential and tool settings.
   DataAgentToolset({
     super.toolFilter,
-    DataAgentCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     DataAgentToolConfig? dataAgentToolConfig,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = dataAgentToolConfig ?? DataAgentToolConfig();
+  }) : _toolSettings = dataAgentToolConfig ?? DataAgentToolConfig();
 
   final DataAgentCredentialsConfig? _credentialsConfig;
   final DataAgentToolConfig _toolSettings;

@@ -23,10 +23,9 @@ class BigQueryToolset extends BaseToolset {
   /// Creates a BigQuery toolset with optional credential and tool settings.
   BigQueryToolset({
     super.toolFilter,
-    BigQueryCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     BigQueryToolConfig? bigqueryToolConfig,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = bigqueryToolConfig ?? BigQueryToolConfig();
+  }) : _toolSettings = bigqueryToolConfig ?? BigQueryToolConfig();
 
   final BigQueryCredentialsConfig? _credentialsConfig;
   final BigQueryToolConfig _toolSettings;

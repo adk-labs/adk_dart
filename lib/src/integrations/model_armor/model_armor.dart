@@ -246,11 +246,10 @@ class GoogleCloudModelArmorClient implements ModelArmorClient {
     required this.location,
     ModelArmorHttpPost? httpPost,
     ModelArmorAuthHeadersProvider? authHeadersProvider,
-    Uri? apiBaseUri,
+    this._apiBaseUri,
   }) : _httpPost = httpPost ?? _defaultModelArmorHttpPost,
        _authHeadersProvider =
-           authHeadersProvider ?? _defaultModelArmorAuthHeadersProvider,
-       _apiBaseUri = apiBaseUri;
+           authHeadersProvider ?? _defaultModelArmorAuthHeadersProvider;
 
   /// Google Cloud location for the regional Model Armor endpoint.
   final String location;

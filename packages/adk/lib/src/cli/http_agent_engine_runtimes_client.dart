@@ -27,7 +27,7 @@ class HttpAgentEngineRuntimesClient implements AgentEngineRuntimesClient {
   /// When [endpointBaseUrl] is omitted, requests target
   /// `https://$region-aiplatform.googleapis.com/v1beta1`.
   ///
-  /// When [accessTokenProvider] is omitted, bearer tokens are resolved from
+  /// When [_accessTokenProvider] is omitted, bearer tokens are resolved from
   /// [environment] (`GOOGLE_OAUTH_ACCESS_TOKEN`, `GCLOUD_ACCESS_TOKEN`,
   /// `GOOGLE_ACCESS_TOKEN`, `ACCESS_TOKEN`) or via `gcloud auth print-access-token`.
   HttpAgentEngineRuntimesClient({
@@ -35,7 +35,7 @@ class HttpAgentEngineRuntimesClient implements AgentEngineRuntimesClient {
     required String region,
     String? endpointBaseUrl,
     http.Client? httpClient,
-    AgentEngineAccessTokenProvider? accessTokenProvider,
+    this._accessTokenProvider,
     Map<String, String>? environment,
     this.operationPollInterval = const Duration(seconds: 2),
     this.maxOperationPolls = 60,
@@ -48,7 +48,6 @@ class HttpAgentEngineRuntimesClient implements AgentEngineRuntimesClient {
        ),
        _httpClient = httpClient ?? http.Client(),
        _ownsHttpClient = httpClient == null,
-       _accessTokenProvider = accessTokenProvider,
        _environment = environment ?? Platform.environment {
     if (this.project.isEmpty) {
       throw ArgumentError.value(project, 'project', 'Project must not be empty.');

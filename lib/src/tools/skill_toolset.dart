@@ -856,11 +856,10 @@ String _generateNonceHex() {
 
 class _SkillScriptCodeExecutor {
   _SkillScriptCodeExecutor({
-    required BaseCodeExecutor baseExecutor,
-    required int scriptTimeout,
+    required this._baseExecutor,
+    required this._scriptTimeout,
     this.saveOutputArtifacts = false,
-  }) : _baseExecutor = baseExecutor,
-       _scriptTimeout = scriptTimeout;
+  });
 
   final BaseCodeExecutor _baseExecutor;
   final int _scriptTimeout;
@@ -1759,9 +1758,9 @@ class SkillToolset extends BaseToolset {
     List<Skill>? skills,
     SkillRegistry? registry,
     List<Object>? additionalTools,
-    BaseCodeExecutor? codeExecutor,
+    this._codeExecutor,
     this.environment,
-    int scriptTimeout = _defaultScriptTimeout,
+    this._scriptTimeout = _defaultScriptTimeout,
     String? skillsFolder,
     this.saveOutputArtifacts = false,
     SkillLifecycleConfig? lifecycleConfig,
@@ -1770,8 +1769,6 @@ class SkillToolset extends BaseToolset {
     super.toolFilter,
     super.disableInvocationCache = true,
   }) : _registry = registry,
-       _codeExecutor = codeExecutor,
-       _scriptTimeout = scriptTimeout,
        _explicitSkillsFolder = skillsFolder,
        lifecycleConfig =
            lifecycleConfig ?? SkillLifecycleConfig(enabled: false) {

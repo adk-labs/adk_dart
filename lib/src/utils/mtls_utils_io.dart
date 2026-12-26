@@ -228,7 +228,7 @@ typedef ClientCertLoader =
 /// Manages the creation and lifecycle of client certificates for mTLS.
 class MtlsClientCerts {
   /// Creates an mTLS client certificate manager.
-  MtlsClientCerts({ClientCertLoader? loader}) : _loader = loader;
+  MtlsClientCerts({this._loader});
 
   final ClientCertLoader? _loader;
   Directory? _tempDir;

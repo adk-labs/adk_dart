@@ -27,9 +27,8 @@ class DaytonaEnvironment extends BaseEnvironment {
     this.envVars,
     Directory? workingDir,
     Directory? workingDirectory,
-    http.Client? httpClient,
-  }) : _httpClient = httpClient,
-       _workingDir =
+    this._httpClient,
+  }) : _workingDir =
            workingDir ?? workingDirectory ?? Directory(_daytonaSandboxHome),
        super(
          workingDirectory:

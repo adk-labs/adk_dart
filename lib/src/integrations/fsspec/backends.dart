@@ -355,7 +355,7 @@ class FsspecObjectMetadata {
 /// Creates version objects and reads their metadata for one fsspec backend.
 abstract class FsspecBackendAdapter {
   /// Creates a backend adapter for [fs].
-  FsspecBackendAdapter(this.fs, {double Function()? clock}) : _clock = clock;
+  FsspecBackendAdapter(this.fs, {this._clock});
 
   /// Underlying fsspec filesystem.
   final FilesystemProtocol fs;

@@ -117,7 +117,7 @@ void resetEventarcPublisherClientFactory() {
 /// Represents an event loop scope for Eventarc publisher client caching.
 class EventarcLoopScope {
   /// Creates a loop scope.
-  EventarcLoopScope({bool Function()? isClosed}) : _isClosed = isClosed;
+  EventarcLoopScope({this._isClosed});
 
   final bool Function()? _isClosed;
   bool _closed = false;

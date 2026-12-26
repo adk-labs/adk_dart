@@ -91,18 +91,15 @@ class GoogleApiTool extends BaseTool {
   /// Creates a tool directly from a [GoogleApiOperation].
   GoogleApiTool({
     required GoogleApiOperation operation,
-    required String baseUrl,
-    AuthCredential? authCredential,
-    Object? authScheme,
+    required String this._baseUrl,
+    this._authCredential,
+    this._authScheme,
     Map<String, String>? defaultHeaders,
     GoogleApiRequestExecutor? requestExecutor,
   }) : _operation = operation,
-       _baseUrl = baseUrl,
        _defaultHeaders = defaultHeaders ?? <String, String>{},
        _legacyRequestExecutor = requestExecutor ?? _defaultHttpRequestExecutor,
        _restApiTool = null,
-       _authCredential = authCredential,
-       _authScheme = authScheme,
        super(
          name: operation.declarationName,
          description: operation.description.isEmpty

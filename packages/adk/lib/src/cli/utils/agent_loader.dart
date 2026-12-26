@@ -61,14 +61,13 @@ class AgentLoader extends BaseAgentLoader {
 
   /// Creates a loader rooted at [agentsDir].
   ///
-  /// When [enableDevProjectFallback] is true, directories containing only
+  /// When [_enableDevProjectFallback] is true, directories containing only
   /// `adk.json` or `agent.dart` are loaded through the dev runtime fallback.
   AgentLoader(
     this.agentsDir, {
     Map<String, AgentFactory>? agentFactories,
-    bool enableDevProjectFallback = true,
-  }) : _agentFactories = agentFactories ?? <String, AgentFactory>{},
-       _enableDevProjectFallback = enableDevProjectFallback;
+    this._enableDevProjectFallback = true,
+  }) : _agentFactories = agentFactories ?? <String, AgentFactory>{};
 
   /// Root directory that contains loadable agents.
   String agentsDir;

@@ -126,8 +126,8 @@ class SimpleTeamsTurnContext implements TeamsTurnContext {
   /// Creates a [SimpleTeamsTurnContext] for [activity].
   SimpleTeamsTurnContext({
     required this.activity,
-    Future<Object?> Function(Object activityOrText)? onSendActivity,
-  }) : _onSendActivity = onSendActivity;
+    this._onSendActivity,
+  });
 
   @override
   final TeamsActivity activity;
@@ -206,9 +206,8 @@ class TeamsHttpApp {
   TeamsHttpApp({
     required this.agentApp,
     required this.authConfiguration,
-    required Future<void> Function(TeamsTurnContext context, [Object? state])
-    onMessage,
-  }) : _onMessage = onMessage;
+    required this._onMessage,
+  });
 
   /// Underlying Teams agent application.
   final TeamsAgentApplication agentApp;

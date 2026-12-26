@@ -8,9 +8,8 @@ class DynamicExtraPlugin extends BasePlugin {
   DynamicExtraPlugin({
     super.name = 'dynamic_extra_plugin',
     String? baseDir,
-    String? pluginSpec,
-  }) : _baseDir = baseDir ?? Directory.current.path,
-       _pluginSpec = pluginSpec;
+    this._pluginSpec,
+  }) : _baseDir = baseDir ?? Directory.current.path;
 
   final String _baseDir;
   final String? _pluginSpec;

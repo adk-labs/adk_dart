@@ -122,9 +122,9 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
     String? apiKey,
     http.Client? httpClient,
     BigQueryAccessTokenProvider? accessTokenProvider,
-    BigQueryAnalyticsViewExecutor? analyticsViewExecutor,
-    BigQueryStoredViewInspector? storedViewInspector,
-    bool parallelViewCreation = false,
+    this._analyticsViewExecutor,
+    this._storedViewInspector,
+    this._parallelViewCreation = false,
   }) : config = config ?? BigQueryLoggerConfig(),
        _sink =
            sink ??
@@ -145,9 +145,6 @@ class BigQueryAgentAnalyticsPlugin extends BasePlugin {
                        : () async => accessToken,
                  )
                : InMemoryBigQueryEventSink()),
-       _analyticsViewExecutor = analyticsViewExecutor,
-       _storedViewInspector = storedViewInspector,
-       _parallelViewCreation = parallelViewCreation,
        super(name: 'bigquery_agent_analytics') {
     _applyConfigOverrides(configOverrides);
     this.tableId = tableId ?? this.config.tableId;

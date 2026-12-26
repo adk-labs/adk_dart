@@ -105,14 +105,12 @@ class GoogleOidcVerifier {
   GoogleOidcVerifier({
     required this.audience,
     List<String>? allowedEmails,
-    OidcTokenVerifier? tokenVerifier,
-    http.Client? httpClient,
+    this._tokenVerifier,
+    this._httpClient,
   }) : allowedEmails = allowedEmails
            ?.map((String email) => email.trim())
            .where((String email) => email.isNotEmpty)
-           .toList(growable: false),
-       _tokenVerifier = tokenVerifier,
-       _httpClient = httpClient;
+           .toList(growable: false);
 
   /// Expected OIDC token audience.
   final String audience;

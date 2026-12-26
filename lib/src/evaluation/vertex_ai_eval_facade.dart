@@ -101,14 +101,11 @@ typedef VertexAiEvalInvoker =
 class VertexAiEvalFacade extends Evaluator {
   /// Creates a Vertex AI Eval facade.
   VertexAiEvalFacade({
-    required double threshold,
-    required String metricName,
-    bool expectedInvocationsRequired = false,
+    required this._threshold,
+    required this._metricName,
+    this._expectedInvocationsRequired = false,
     VertexAiEvalInvoker? evalInvoker,
-  }) : _threshold = threshold,
-       _metricName = metricName,
-       _expectedInvocationsRequired = expectedInvocationsRequired,
-       _evalInvoker = evalInvoker ?? _defaultPerformEval;
+  }) : _evalInvoker = evalInvoker ?? _defaultPerformEval;
 
   final double _threshold;
   final String _metricName;
@@ -254,12 +251,10 @@ class VertexAiEvalFacade extends Evaluator {
 class MultiTurnVertexAiEvalFacade extends Evaluator {
   /// Creates a multi-turn Vertex AI Eval facade.
   MultiTurnVertexAiEvalFacade({
-    required double threshold,
-    required String metricName,
+    required this._threshold,
+    required this._metricName,
     VertexAiEvalInvoker? evalInvoker,
-  }) : _threshold = threshold,
-       _metricName = metricName,
-       _evalInvoker = evalInvoker ?? VertexAiEvalFacade._defaultPerformEval;
+  }) : _evalInvoker = evalInvoker ?? VertexAiEvalFacade._defaultPerformEval;
 
   final double _threshold;
   final String _metricName;

@@ -208,18 +208,12 @@ class HttpAgentIdentityCredentialsClient
   HttpAgentIdentityCredentialsClient({
     String? endpoint,
     this.accessToken,
-    Object Function()? httpClientFactory,
-    Future<AgentIdentityCredentialsResponse> Function({
-      required String userId,
-      required GcpAuthProviderScheme authScheme,
-    })?
-    handler,
+    this._httpClientFactory,
+    this._handler,
   }) : endpoint =
            endpoint ??
            readSystemEnvironment()['AGENT_IDENTITY_CREDENTIALS_TARGET_HOST'] ??
-           _defaultAgentIdentityCredentialsEndpoint,
-       _httpClientFactory = httpClientFactory,
-       _handler = handler;
+           _defaultAgentIdentityCredentialsEndpoint;
 
   /// Base URL of the Agent Identity Credentials service.
   final String endpoint;
@@ -262,10 +256,10 @@ class HttpAgentIdentityCredentialsClient
 class AgentIdentityCredentialsProvider extends BaseAuthProvider {
   /// Creates an [AgentIdentityCredentialsProvider].
   AgentIdentityCredentialsProvider({
-    AgentIdentityCredentialsClient? client,
+    this._client,
     this.pollInterval = defaultNonInteractivePollInterval,
     this.pollTimeout = defaultNonInteractivePollTimeout,
-  }) : _client = client;
+  });
 
   final AgentIdentityCredentialsClient? _client;
 
@@ -421,12 +415,11 @@ class HttpIamConnectorCredentialsClient
   HttpIamConnectorCredentialsClient({
     String? endpoint,
     this.accessToken,
-    Object Function()? httpClientFactory,
+    this._httpClientFactory,
   }) : endpoint =
            endpoint ??
            readSystemEnvironment()['IAM_CONNECTOR_CREDENTIALS_TARGET_HOST'] ??
-           defaultIamConnectorsEndpoint,
-       _httpClientFactory = httpClientFactory;
+           defaultIamConnectorsEndpoint;
 
   /// Base URL of the IAM Connectors service.
   final String endpoint;
@@ -460,10 +453,10 @@ class HttpIamConnectorCredentialsClient
 class IamConnectorCredentialsProvider extends BaseAuthProvider {
   /// Creates an [IamConnectorCredentialsProvider].
   IamConnectorCredentialsProvider({
-    IamConnectorCredentialsClient? client,
+    this._client,
     this.pollInterval = defaultNonInteractivePollInterval,
     this.pollTimeout = defaultNonInteractivePollTimeout,
-  }) : _client = client;
+  });
 
   final IamConnectorCredentialsClient? _client;
 
@@ -590,10 +583,9 @@ class IamConnectorCredentialsProvider extends BaseAuthProvider {
 class GcpAuthProvider extends BaseAuthProvider {
   /// Creates a [GcpAuthProvider].
   GcpAuthProvider({
-    AgentIdentityCredentialsProvider? agentIdentityProvider,
-    IamConnectorCredentialsProvider? iamConnectorProvider,
-  }) : _agentIdentityProvider = agentIdentityProvider,
-       _iamConnectorProvider = iamConnectorProvider;
+    this._agentIdentityProvider,
+    this._iamConnectorProvider,
+  });
 
   static final RegExp _connectorNamePattern = RegExp(
     r'^projects/[^/]+/locations/[^/]+/connectors/[^/]+$',

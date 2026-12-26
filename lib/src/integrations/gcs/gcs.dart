@@ -1330,10 +1330,9 @@ class GCSToolset extends BaseToolset {
   /// Creates a GCS storage toolset.
   GCSToolset({
     super.toolFilter,
-    GCSCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     GCSToolSettings? gcsToolSettings,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = gcsToolSettings ?? GCSToolSettings(),
+  }) : _toolSettings = gcsToolSettings ?? GCSToolSettings(),
        super(toolNamePrefix: defaultGcsToolNamePrefix);
 
   final GCSCredentialsConfig? _credentialsConfig;
@@ -1423,10 +1422,9 @@ class GCSAdminToolset extends BaseToolset {
   /// Creates a GCS admin toolset.
   GCSAdminToolset({
     super.toolFilter,
-    GCSCredentialsConfig? credentialsConfig,
+    this._credentialsConfig,
     GCSToolSettings? gcsToolSettings,
-  }) : _credentialsConfig = credentialsConfig,
-       _toolSettings = gcsToolSettings ?? GCSToolSettings(),
+  }) : _toolSettings = gcsToolSettings ?? GCSToolSettings(),
        super(toolNamePrefix: defaultGcsToolNamePrefix);
 
   final GCSCredentialsConfig? _credentialsConfig;

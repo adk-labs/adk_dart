@@ -23,13 +23,12 @@ class McpSessionConnectionException implements Exception {
 class SessionContext<T> {
   /// Creates a session lifecycle context.
   SessionContext({
-    required Future<T> Function() startSession,
-    Future<void> Function(T session)? closeSession,
+    required this._startSession,
+    this._closeSession,
     this.timeout = const Duration(seconds: 5),
     this.cancelDrainTimeout = const Duration(seconds: 5),
     this.messageHandler,
-  }) : _startSession = startSession,
-       _closeSession = closeSession;
+  });
 
   final Future<T> Function() _startSession;
   final Future<void> Function(T session)? _closeSession;

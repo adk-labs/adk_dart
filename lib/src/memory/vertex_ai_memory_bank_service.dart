@@ -256,12 +256,11 @@ class VertexAiMemoryBankHttpApiClient
     this.location,
     this.apiKey,
     Object? httpOptions,
-    String apiVersion = 'v1beta1',
+    this._apiVersion = 'v1beta1',
     http.Client? httpClient,
     VertexAiMemoryBankAccessTokenProvider? accessTokenProvider,
     VertexAiMemoryBankUriBuilder? uriBuilder,
   }) : httpOptions = mergeTrackingHttpOptions(httpOptions: httpOptions),
-       _apiVersion = apiVersion,
        _httpClient = httpClient ?? http.Client(),
        _accessTokenProvider =
            accessTokenProvider ?? _defaultVertexAiAccessTokenProvider,

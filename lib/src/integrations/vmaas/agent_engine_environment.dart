@@ -308,23 +308,13 @@ class ShellBackedAgentEngineSandboxClient
   /// Creates a shell-backed Agent Engine sandbox client using [commandRunner].
   ShellBackedAgentEngineSandboxClient({
     required this.commandRunner,
-    Future<String> Function({
-      required String agentEngineResourceName,
-      String? sandboxConfig,
-      Duration? ttl,
-    })?
-    createSandboxFn,
-    Future<void> Function(String sandboxResourceName)? deleteSandboxFn,
-    Future<String> Function(String sandboxResourceName)? getSandboxStateFn,
-    Future<void> Function(String sandboxResourceName)? waitUntilRunningFn,
-    Future<void> Function(String sandboxResourceName)? pauseSandboxFn,
-    Future<void> Function(String sandboxResourceName)? resumeSandboxFn,
-  }) : _createSandboxFn = createSandboxFn,
-       _deleteSandboxFn = deleteSandboxFn,
-       _getSandboxStateFn = getSandboxStateFn,
-       _waitUntilRunningFn = waitUntilRunningFn,
-       _pauseSandboxFn = pauseSandboxFn,
-       _resumeSandboxFn = resumeSandboxFn;
+    this._createSandboxFn,
+    this._deleteSandboxFn,
+    this._getSandboxStateFn,
+    this._waitUntilRunningFn,
+    this._pauseSandboxFn,
+    this._resumeSandboxFn,
+  });
 
   /// Callback that executes a shell command in the remote Agent Engine sandbox.
   final Future<EnvironmentExecutionResult> Function({
@@ -657,7 +647,7 @@ class _AsyncLock {
 }
 
 class _AsyncEvent {
-  _AsyncEvent({bool isSet = false}) : _isSet = isSet {
+  _AsyncEvent({this._isSet = false}) {
     if (_isSet) {
       _completer = null;
     } else {
@@ -747,15 +737,13 @@ class AgentEngineEnvironment extends BaseEnvironment {
     this.maxUnreachableRetries = defaultMaxUnreachableRetries,
     this.unreachableRetryDelay = const Duration(seconds: 2),
     this.unreachableRetryTimeout = const Duration(seconds: 60),
-    AgentEngineEnvironmentClient? client,
-    SandboxManager? sandboxManager,
+    this._client,
+    this._sandboxManager,
     Directory? workingDirectory,
   }) : _workingDir = _coerceAgentEngineWorkingDir(
          workingDir,
          fallback: workingDirectory ?? Directory(agentEngineSandboxWorkspace),
        ),
-       _client = client,
-       _sandboxManager = sandboxManager,
        super(
          workingDirectory: _coerceAgentEngineWorkingDir(
            workingDir,
@@ -1701,22 +1689,14 @@ const Map<String, int> cdpModifierBitflags = <String, int>{
 class SandboxClient {
   /// Creates a [SandboxClient].
   SandboxClient({
-    required String accessToken,
+    required this._accessToken,
     String endpoint = 'https://us-central1-aiplatform.googleapis.com',
     this.actionWaitDelay = Duration.zero,
-    Future<List<Map<String, Object?>>> Function({
-      required String sandboxName,
-      required List<Map<String, Object?>> commands,
-      required String accessToken,
-      required String baseUrl,
-    })?
-    cdpTransport,
+    this._cdpTransport,
     HttpClient Function()? httpClientFactory,
-  }) : _accessToken = accessToken,
-       baseUrl = endpoint.startsWith('https://')
+  }) : baseUrl = endpoint.startsWith('https://')
            ? endpoint
            : 'https://$endpoint',
-       _cdpTransport = cdpTransport,
        _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   String _accessToken;
@@ -3581,7 +3561,7 @@ class AgentEngineSandboxComputer extends BaseComputer {
     this.viewportSize = (1280, 720),
     SandboxManager? sandboxManager,
     SandboxClient? sandboxClient,
-    Future<String> Function()? accessTokenProvider,
+    this._accessTokenProvider,
     DateTime Function()? clock,
   }) : _agentEngineName =
            agentEngineName ??
@@ -3603,7 +3583,6 @@ class AgentEngineSandboxComputer extends BaseComputer {
              accessToken: '',
              endpoint: 'https://$location-aiplatform.googleapis.com',
            ),
-       _accessTokenProvider = accessTokenProvider,
        _clock = clock ?? DateTime.now;
 
   static String? _extractParentEngineName(String? resourceName) {
