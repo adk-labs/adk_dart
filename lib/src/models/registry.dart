@@ -29,6 +29,14 @@ class LLMRegistry {
 
   static final List<_RegistryEntry> _entries = <_RegistryEntry>[];
   static bool _defaultsRegistered = false;
+  static final RegExp _geminiResourceNamePattern = RegExp(r'^models/([^/:]+)$');
+  static const Set<String> _nonGeminiBuiltinClassNames = <String>{
+    'GemmaLlm',
+    'Gemma3Ollama',
+    'ApigeeLlm',
+    'AnthropicLlm',
+    'LiteLlm',
+  };
 
   /// Registers a model [factory] for [supportedModels] regex patterns.
   static void register({
@@ -73,7 +81,30 @@ class LLMRegistry {
     return prefixLower == normClassName || prefixLower == className.toLowerCase();
   }
 
-  static _RegistryEntry? _resolveEntry(String model) {
+  static bool _isGeminiResourceFallbackEligible(
+    _RegistryEntry candidate,
+    String innerModel,
+  ) {
+    final String? className = candidate.className;
+    if (className == 'Gemini') {
+      return true;
+    }
+    if (className != null && _nonGeminiBuiltinClassNames.contains(className)) {
+      return false;
+    }
+    try {
+      final BaseLlm probe = candidate.factory(innerModel);
+      // The Gemma 3 workaround requires a bare gemma- name at call time.
+      return probe is Gemini && probe is! GemmaLlm;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static _RegistryEntry? _resolveEntry(
+    String model, {
+    bool allowGeminiResourceFallback = true,
+  }) {
     ensureDefaultModelsRegistered();
     final (String? prefix, _) = _parseModel(model);
     if (prefix != null) {
@@ -88,6 +119,24 @@ class LLMRegistry {
       if (entry.pattern.hasMatch(model) &&
           entry.pattern.stringMatch(model) == model) {
         return entry;
+      }
+    }
+    // A Gemini API resource name is a fallback. An explicit registration
+    // for the entire name must win, and newLlm keeps the original spelling.
+    if (allowGeminiResourceFallback) {
+      final RegExpMatch? resourceMatch = _geminiResourceNamePattern.firstMatch(
+        model,
+      );
+      if (resourceMatch != null) {
+        final String innerModel = resourceMatch.group(1)!;
+        final _RegistryEntry? candidate = _resolveEntry(
+          innerModel,
+          allowGeminiResourceFallback: false,
+        );
+        if (candidate != null &&
+            _isGeminiResourceFallbackEligible(candidate, innerModel)) {
+          return candidate;
+        }
       }
     }
     return null;

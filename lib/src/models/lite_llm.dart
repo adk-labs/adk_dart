@@ -468,6 +468,21 @@ class LiteLlm extends BaseLlm {
     }
   }
 
+  static String? _extractRefusal(Map<String, Object?> message) {
+    final Object? refusal = message['refusal'];
+    if (refusal is String && refusal.isNotEmpty) {
+      return refusal;
+    }
+    final Map<String, Object?> providerFields = _asMap(
+      message['provider_specific_fields'],
+    );
+    final Object? providerRefusal = providerFields['refusal'];
+    if (providerRefusal is String && providerRefusal.isNotEmpty) {
+      return providerRefusal;
+    }
+    return null;
+  }
+
   /// Parses one LiteLLM completion response into [LlmResponse].
   static LlmResponse parseCompletionResponse(
     Map<String, Object?> response, {
@@ -532,6 +547,10 @@ class LiteLlm extends BaseLlm {
         );
     if (contentRaw is String && contentRaw.isNotEmpty) {
       parts.add(Part.text(contentRaw));
+    }
+    final String? refusalText = _extractRefusal(effectiveMessage);
+    if (refusalText != null) {
+      parts.add(Part.text(refusalText));
     }
 
     final List<(String, int)> malformedToolCalls = <(String, int)>[];
@@ -654,6 +673,7 @@ class LiteLlm extends BaseLlm {
 
     bool multipleChoicesLogged = false;
     final List<String> textParts = <String>[];
+    final List<String> refusalParts = <String>[];
     final List<String> rawTextParts = <String>[];
     final List<Part> reasoningParts = <Part>[];
     final Map<int, _StreamFunctionCallState> functionCalls =
@@ -674,6 +694,7 @@ class LiteLlm extends BaseLlm {
 
     void resetStreamBuffers() {
       textParts.clear();
+      refusalParts.clear();
       rawTextParts.clear();
       textTracker.reset();
       sawStructuredToolCalls = false;
@@ -714,9 +735,11 @@ class LiteLlm extends BaseLlm {
       required String finishReason,
     }) {
       final String combinedText = textParts.join();
+      final String combinedRefusal = refusalParts.join();
       final List<Part> parts = <Part>[
         ...finalizedThoughtParts(hasToolCalls: false),
         if (combinedText.isNotEmpty) Part.text(combinedText),
+        if (combinedRefusal.isNotEmpty) Part.text(combinedRefusal),
       ];
       final LlmResponse response = LlmResponse(
         modelVersion: modelVersion,
@@ -746,6 +769,10 @@ class LiteLlm extends BaseLlm {
         callParts.addAll(thoughtParts);
         if (remainder != null && remainder.isNotEmpty) {
           callParts.add(Part.text(remainder));
+        }
+        final String combinedRefusal = refusalParts.join();
+        if (combinedRefusal.isNotEmpty) {
+          callParts.add(Part.text(combinedRefusal));
         }
         for (final Map<String, Object?> callMap in parsedCalls) {
           final Part? parsedPart = _tryParseFunctionCall(callMap);
@@ -827,9 +854,11 @@ class LiteLlm extends BaseLlm {
       }
 
       final String combinedText = textParts.join();
+      final String combinedRefusal = refusalParts.join();
       final List<Part> allParts = <Part>[
         ...finalizedThoughtParts(hasToolCalls: callParts.isNotEmpty),
         if (combinedText.isNotEmpty) Part.text(combinedText),
+        if (combinedRefusal.isNotEmpty) Part.text(combinedRefusal),
         ...callParts,
       ];
       final LlmResponse response = LlmResponse(
@@ -952,12 +981,25 @@ class LiteLlm extends BaseLlm {
             allowBareJson: allowBareJson,
           );
 
+      final String? refusalText = _extractRefusal(eff);
       bool hadChunkDelta = chunkReasoning.isNotEmpty;
       if (contentRaw is String && contentRaw.isNotEmpty) {
         hadChunkDelta = true;
         textParts.add(contentRaw);
         yield LlmResponse(
           content: Content(role: 'model', parts: <Part>[Part.text(contentRaw)]),
+          partial: true,
+          modelVersion: effectiveChunkModel,
+        );
+      }
+      if (refusalText != null) {
+        hadChunkDelta = true;
+        refusalParts.add(refusalText);
+        yield LlmResponse(
+          content: Content(
+            role: 'model',
+            parts: <Part>[Part.text(refusalText)],
+          ),
           partial: true,
           modelVersion: effectiveChunkModel,
         );
@@ -1075,7 +1117,9 @@ class LiteLlm extends BaseLlm {
               (finishReason == 'stop' && !hadChunkDelta)) &&
           (functionCalls.isNotEmpty || hasHeldBackToolCalls());
       final bool finalizeText =
-          (textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+          (textParts.isNotEmpty ||
+              refusalParts.isNotEmpty ||
+              reasoningParts.isNotEmpty) &&
           (finishReason == 'length' ||
               (finishReason == 'stop' &&
                   !hadChunkDelta &&
@@ -1086,7 +1130,9 @@ class LiteLlm extends BaseLlm {
           modelVersion: effectiveChunkModel,
           finishReason: finishReason!,
         );
-        if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+        if ((textParts.isNotEmpty ||
+                refusalParts.isNotEmpty ||
+                reasoningParts.isNotEmpty) &&
             aggregatedWithToolCall.content == null) {
           aggregatedText = finalizeTextResponse(
             modelVersion: effectiveChunkModel,
@@ -1111,7 +1157,9 @@ class LiteLlm extends BaseLlm {
         modelVersion: resolvedModelVersion,
         finishReason: lastFinishReason ?? 'tool_calls',
       );
-      if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+      if ((textParts.isNotEmpty ||
+              refusalParts.isNotEmpty ||
+              reasoningParts.isNotEmpty) &&
           aggregatedText == null &&
           aggregatedWithToolCall.content == null) {
         aggregatedText = finalizeTextResponse(
@@ -1122,7 +1170,9 @@ class LiteLlm extends BaseLlm {
       resetStreamBuffers();
     }
 
-    if ((textParts.isNotEmpty || reasoningParts.isNotEmpty) &&
+    if ((textParts.isNotEmpty ||
+            refusalParts.isNotEmpty ||
+            reasoningParts.isNotEmpty) &&
         aggregatedText == null) {
       aggregatedText = finalizeTextResponse(
         modelVersion: resolvedModelVersion,
