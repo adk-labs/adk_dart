@@ -17,6 +17,9 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.29 (`adk-python` `v2.17.1` / `4f970a25d` Parity Sync, Dart `^3.13.0`)**:
+  - Skipped `part.thought` reasoning parts and redacted exception text via `reportError` in `SlackRunner` (`a946fefa4`, `7f73f7542`), preserved existing `oauth2.refreshToken` on non-rotating refreshes (`580c24ee4`), asked compaction summaries to copy exact identifiers verbatim (`bff36c2a7`), ordered `InMemoryMemoryService` ties newest-first (`d1d06cd51`), resolved bare `models/<name>` Gemini resource names after explicit registrations in `LLMRegistry` (`e5b1391bf`), and preserved `LiteLlm` refusal text without inline tool-call parsing (`084fd508d`).
+  - Raised minimum Dart SDK to `^3.13.0` across all 5 packages and examples, adopted private named initializing formals, Dart 3.13 primary constructors, and idiomatic pattern matching, modernized docs/Mermaid diagrams and agent skills, and added Shift-Left quality gates.
 - **2026.12.26 (`adk-python` `v2.17.1` / `229e79b64` Parity Fixes)**:
   - Fixed `FunctionTool` argument validation under `FUNCTION_TOOL_ARG_VALIDATION` for preprocessed `DateTime`, `Duration`, `Enum`, and `Set<Enum>` values (`99cad0fc`), added snake_case `derived_struct_data`/`extractive_answers` fallbacks in `DiscoveryEngineSearchTool`, allowed whitespace around PEP 440 operators in `adk` deploy Dockerfile requirement detection, added async `headerProvider` support in `ApiRegistry` (`756776f6`), and broadened `retryIdempotentMcpCall` to retry transient `Exception`s once including idempotent session initialization in `McpSessionManager.callTool`.
 - **2026.12.24 (`adk-python` `v2.17.1` Parity Sync, `636c3bc77..229e79b64`)**:
@@ -105,7 +108,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.26`; exported ADK baseline is `2.17.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.29`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -288,9 +291,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.26
+  adk_dart: ^2026.12.29
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.26
+  # adk: ^2026.12.29
 ```
 
 If you prefer a shorter import path, use the facade package:

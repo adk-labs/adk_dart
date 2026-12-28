@@ -1,5 +1,17 @@
-## Unreleased
+## 2026.12.29
 
+- **Upstream sync baseline (`adk-python` `229e79b64..4f970a25d`)**:
+  - Ported all applicable commits from upstream `adk-python` (`229e79b64..4f970a25d`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Notes: `2fe7a495f` (Python runtime lazy OAuth import) is N/A in statically compiled Dart; `4f970a25d` (`load_skill_from_dir` rename) is already publicly exported as `loadSkillFromDir` in `lib/src/skills/_utils.dart`.
+  - Aligned `adk_mcp` dependency to `^2026.12.29` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.29`.
+- **Slack, OAuth2 Refresh, Compaction & Memory Parity (`7ccfbc37`)**:
+  - Updated `SlackRunner.handleMessage` to skip `part.thought` reasoning parts so model thoughts are never posted as Slack replies (`a946fefa4`), and redacted unhandled exception details via `reportError` so Slack users see a generic message with an opaque `error_id` correlation token unless `ADK_DEBUG_ERRORS` is enabled (`7f73f7542`).
+  - Updated `updateCredentialWithTokens` to preserve existing `oauth2.refreshToken` when token refresh responses omit it or return `null`/empty string (`580c24ee4`, RFC 6749 §6).
+  - Added instruction #3 to `LlmEventSummarizer._defaultPromptTemplate` asking compaction summaries to copy exact identifiers and values verbatim without shortening, rounding, or inventing them (`bff36c2a7`).
+  - Updated `InMemoryMemoryService.searchMemory` so newer `event.timestamp` values win ties when multiple memories share the same keyword match count (keeping deterministic insertion order when timestamps also tie) (`d1d06cd51`).
+- **`LLMRegistry` Gemini Resource Fallback & `LiteLlm` Refusal Preservation (`d8e03e16`)**:
+  - Added fallback resolution for bare `models/<name>` Gemini API resource names in `LLMRegistry._resolveEntry` after explicit registrations, allowing `Gemini` and non-`GemmaLlm` subclasses while preserving the caller's original `models/<name>` spelling (`e5b1391bf`).
+  - Extracted `message.refusal`, `delta.refusal`, and `provider_specific_fields.refusal` in `LiteLlm` (both non-streaming and streaming) as model text parts without ever passing refusal text through inline tool-call parsing (`084fd508d`).
 - **Minimum Dart SDK Requirement (`9a29b94f`)**:
   - Raised `environment.sdk` to `^3.13.0` across all 5 monorepo packages (`adk_dart`, `adk_mcp`, `adk`, `adk_litertlm`, `flutter_adk`) and `examples/` to enable Dart 3.13 private named initializing formals and primary constructors.
 - **Dart 3.13 Modernization & Pattern Matching (`72085cd2`, `093a7269`, `3fe8801e`)**:

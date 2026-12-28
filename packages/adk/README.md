@@ -13,6 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.29 Sync**: Aligned with `adk_dart ^2026.12.29` and `adk_mcp ^2026.12.29` (`adk-python` `v2.17.1` / `229e79b64..4f970a25d`, `adk-web` `33b24b4`); raises minimum Dart SDK to `^3.13.0`, fixes `packages/adk/lib/src/version.dart` sync, refactors Dev Web Server routes to Dart 3 pattern matching, and migrates conformance models to primary constructors.
 - **2026.12.26 Sync**: Aligned with `adk_dart ^2026.12.26` and `adk_mcp ^2026.12.26` (`adk-python` `v2.17.1` / `229e79b64`, `adk-web` `33b24b4`); allows optional whitespace around PEP 440 version operators in deploy Dockerfile requirement detection (`99cad0fc`).
 - **2026.12.24 Sync**: Aligned with `adk_dart ^2026.12.24` and `adk_mcp ^2026.12.24` (`adk-python` `v2.17.1` / `636c3bc77..229e79b64`, `adk-web` `33b24b4`); installs agent `requirements.txt` before copying source in deploy Dockerfiles when no local deps exist (`cf1c01c6f`).
 - **2026.12.23+1 Sync**: Aligned with `adk_dart ^2026.12.23+1` and `adk_mcp ^2026.12.23+1` (`adk-python` `v2.17.1` / `62c207772..636c3bc77`, `adk-web` `33b24b460`); forwards `enableSseStreaming` and formats `time_to_first_response_token_v1` in seconds (`b970fc970`).
@@ -135,7 +136,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.26
+  adk: ^2026.12.29
 ```
 
 For local repository development:

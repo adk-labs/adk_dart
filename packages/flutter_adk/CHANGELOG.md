@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2026.12.29
 
+- Updated `adk_dart` dependency to `^2026.12.29` (`adk-python` `229e79b64..4f970a25d` / `v2.17.1`).
+- Raised minimum Dart SDK constraint to `^3.13.0` (`9a29b94f`).
 - Migrated `AdkPromptSuggestion`, `AdkSessionInfo`, `AdkWorkflowStep`, and `AdkAttachment` to Dart 3.13 `class const` primary constructors (`9f39fbbc`).
 - Updated bundled `skills/flutter-adk-ui-builder/SKILL.md` to `2026.12.26` (`9ac70004`) and added Mermaid architecture diagrams to `README.md` and `docs/WIDGET_SPECIFICATION.ko.md` (`13245913`).
 
