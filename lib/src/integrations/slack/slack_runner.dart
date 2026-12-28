@@ -9,6 +9,7 @@ import '../../events/event.dart';
 import '../../platform/time.dart';
 import '../../runners/runner.dart';
 import '../../types/content.dart';
+import '../../utils/error_reporting.dart';
 
 const int _maxProcessedEvents = 1024;
 const double _processedEventTtlSeconds = 600.0;
@@ -168,6 +169,10 @@ class SlackRunner {
           continue;
         }
         for (final Part part in content.parts) {
+          // Thoughts are the model's reasoning, not part of its reply.
+          if (part.thought) {
+            continue;
+          }
           final String messageText = (part.text ?? '').trim();
           if (messageText.isEmpty) {
             continue;
@@ -191,8 +196,13 @@ class SlackRunner {
       if (thinkingTs != null) {
         await slackApp.client.chatDelete(channel: channelId, ts: thinkingTs);
       }
-    } catch (error) {
-      final String errorMessage = 'Sorry, I encountered an error: $error';
+    } catch (error, stackTrace) {
+      final String errorMessage = reportError(
+        error,
+        summary: 'Sorry, I encountered an error.',
+        logMessage: 'Error running ADK agent for Slack',
+        stackTrace: stackTrace,
+      );
       if (thinkingTs != null) {
         await slackApp.client.chatUpdate(
           channel: channelId,

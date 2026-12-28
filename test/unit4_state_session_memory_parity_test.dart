@@ -909,7 +909,7 @@ void main() {
   });
 
   group('8. Memory services & tools parity', () {
-    test('InMemoryMemoryService empty query returns empty, skips empty-words unconditionally, and stable-sorts ties', () async {
+    test('InMemoryMemoryService empty query returns empty, skips empty-words unconditionally, and orders ties newest first', () async {
       final InMemoryMemoryService service = InMemoryMemoryService();
       await service.addSessionToMemory(
         Session(
@@ -957,8 +957,8 @@ void main() {
         query: 'alpha',
       );
       expect(res.memories.map((MemoryEntry m) => m.id).toList(), <String>[
-        'e1',
         'e2',
+        'e1',
       ]);
     });
 

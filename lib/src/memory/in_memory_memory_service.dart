@@ -12,6 +12,10 @@ import 'memory_entry.dart';
 
 /// Memory service backed by process-local event collections.
 ///
+/// Uses keyword matching instead of semantic search. A search returns at most
+/// ten memories, the ones sharing the most words with the query, newest first
+/// when they tie.
+///
 /// ```dart
 /// final memoryService = InMemoryMemoryService();
 /// await memoryService.addSessionToMemory(session);
@@ -113,8 +117,8 @@ class InMemoryMemoryService extends BaseMemoryService {
     if (wordsInQuery.isEmpty) {
       return SearchMemoryResponse(memories: <MemoryEntry>[]);
     }
-    final List<(int, int, MemoryEntry)> scoredMemories =
-        <(int, int, MemoryEntry)>[];
+    final List<(int, double, int, MemoryEntry)> scoredMemories =
+        <(int, double, int, MemoryEntry)>[];
     int insertionIndex = 0;
 
     for (final List<Event> events in sessions.values) {
@@ -156,6 +160,7 @@ class InMemoryMemoryService extends BaseMemoryService {
         if (matchedWords > 0) {
           scoredMemories.add((
             matchedWords,
+            event.timestamp,
             insertionIndex++,
             MemoryEntry(
               id: event.id,
@@ -170,17 +175,27 @@ class InMemoryMemoryService extends BaseMemoryService {
       }
     }
 
-    scoredMemories.sort(((int, int, MemoryEntry) a, (int, int, MemoryEntry) b) {
+    // Keep the events matching the most query words and, among equal matches,
+    // the newest. Otherwise the ten oldest would hide every later one.
+    // insertionIndex preserves deterministic stability when timestamps also tie.
+    scoredMemories.sort((
+      (int, double, int, MemoryEntry) a,
+      (int, double, int, MemoryEntry) b,
+    ) {
       final int scoreCompare = b.$1.compareTo(a.$1);
       if (scoreCompare != 0) {
         return scoreCompare;
       }
-      return a.$2.compareTo(b.$2);
+      final int timestampCompare = b.$2.compareTo(a.$2);
+      if (timestampCompare != 0) {
+        return timestampCompare;
+      }
+      return a.$3.compareTo(b.$3);
     });
 
     final List<MemoryEntry> topMemories = scoredMemories
         .take(_maxSearchResults)
-        .map(((int, int, MemoryEntry) item) => item.$3)
+        .map(((int, double, int, MemoryEntry) item) => item.$4)
         .toList();
 
     return SearchMemoryResponse(memories: topMemories);

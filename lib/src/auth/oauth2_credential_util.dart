@@ -274,7 +274,13 @@ void updateCredentialWithTokens(
   }
 
   oauth2.accessToken = tokens['access_token']?.toString();
-  oauth2.refreshToken = tokens['refresh_token']?.toString();
+  // RFC 6749 section 6 leaves issuing a new refresh token optional and
+  // keeps the submitted one valid until one is issued, so a response
+  // without one must not erase the stored token.
+  final Object? rotatedRefreshToken = tokens['refresh_token'];
+  if (rotatedRefreshToken is String && rotatedRefreshToken.isNotEmpty) {
+    oauth2.refreshToken = rotatedRefreshToken;
+  }
   oauth2.idToken = tokens['id_token']?.toString();
   oauth2.expiresAt = _asInt(tokens['expires_at']);
   oauth2.expiresIn = _asInt(tokens['expires_in']);
