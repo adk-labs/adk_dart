@@ -596,6 +596,18 @@ void main() {
       expect(folder.dotAdkDir.path, contains('.adk'));
     });
 
+    test('createLocalSessionService defaults to shared SqliteSessionService', () {
+      final Directory tempDir = Directory.systemTemp.createTempSync(
+        'adk_local_sess_default_',
+      );
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final BaseSessionService service = createLocalSessionService(
+        baseDir: tempDir.path,
+      );
+      expect(service, isA<SqliteSessionService>());
+    });
+
     test('createLocalSessionService perAgent false and absolute path edge cases', () async {
       final Directory tempDir = Directory.systemTemp.createTempSync('adk_local_sess_');
       addTearDown(() => tempDir.deleteSync(recursive: true));

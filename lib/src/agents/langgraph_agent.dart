@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import '../events/event.dart';
+import '../events/rewind_events.dart';
 import '../sessions/session_util.dart';
 import '../types/content.dart';
 import 'base_agent.dart';
@@ -139,6 +140,9 @@ typedef LangGraphInvoker =
 typedef LangGraphStateChecker = FutureOr<bool> Function(String threadId);
 
 /// Agent that delegates response generation to LangGraph.
+///
+/// Rewound events are skipped when building messages sent to the graph. With a
+/// checkpointer, graph checkpoint state itself is untouched by rewind.
 class LangGraphAgent extends BaseAgent {
   /// Creates a LangGraph agent.
   LangGraphAgent({
@@ -244,7 +248,7 @@ class LangGraphAgent extends BaseAgent {
     final List<LangGraphMessage> messages = <LangGraphMessage>[
       if (instruction.isNotEmpty && !graphHasState)
         LangGraphMessage.system(instruction),
-      ...getMessages(ctx.session.events),
+      ...getMessages(getActiveEvents(ctx.session.events)),
     ];
 
     final Object? rawResult = await Future<Object?>.value(

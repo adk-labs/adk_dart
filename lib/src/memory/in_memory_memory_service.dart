@@ -314,17 +314,27 @@ String _normalizeCommonNfc(String text) {
   return unorm.nfc(text);
 }
 
-Set<String> _extractWordsLower(String text) {
+// Digit keycap emoji: a digit, an optional U+FE0F, and U+20E3.
+final RegExp _digitKeycapRegex = RegExp(r'[0-9]\uFE0F?\u20E3');
+
+List<String> _extractTokens(String text) {
   final String normalized = _normalizeCommonNfc(text);
-  return extractWordTokens(
-    normalized,
-  ).map((String word) => word.toLowerCase()).toSet();
+  // Keycap marks count as word characters, so "1️⃣Install" would otherwise be
+  // a single token and a query for "Install" would match nothing.
+  final String separated = normalized.replaceAllMapped(
+    _digitKeycapRegex,
+    (Match m) => ' ${m.group(0)!} ',
+  );
+  return extractWordTokens(separated);
+}
+
+Set<String> _extractWordsLower(String text) {
+  return _extractTokens(text).map((String word) => word.toLowerCase()).toSet();
 }
 
 Set<String> _extractSearchableWords(String text) {
-  final String normalized = _normalizeCommonNfc(text);
   final Set<String> words = <String>{};
-  for (final String word in extractWordTokens(normalized)) {
+  for (final String word in _extractTokens(text)) {
     words.add(word.toLowerCase());
     if (!_isAscii(word)) {
       // Split before lowercasing: `'İ'.toLowerCase()` expands to `'i\u0307'`,

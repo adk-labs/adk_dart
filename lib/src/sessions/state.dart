@@ -88,6 +88,8 @@ class State extends MapBase<String, Object?> {
   final Map<String, (Object?, Object?)> _snapshots =
       <String, (Object?, Object?)>{};
   final Set<String> _recordedNestedKeys = <String>{};
+  final Set<String> _withdrawnNestedKeys = <String>{};
+  final Set<String> _nonJsonNestedKeys = <String>{};
   final Set<String> _removedKeys = <String>{};
   final Map<String, Object?> _writtenValues = <String, Object?>{};
   _StateAccesses? _accesses;
@@ -122,6 +124,8 @@ class State extends MapBase<String, Object?> {
       _writtenValues[key] = value;
       _snapshots.remove(key);
       _recordedNestedKeys.remove(key);
+      _withdrawnNestedKeys.remove(key);
+      _nonJsonNestedKeys.remove(key);
       if (accesses != null) {
         accesses.writes[key] = (accesses.sequence.next(), value);
       }
@@ -158,6 +162,8 @@ class State extends MapBase<String, Object?> {
 
   void _takeSnapshot(String key, Object? value) {
     _snapshots.remove(key);
+    _withdrawnNestedKeys.remove(key);
+    _nonJsonNestedKeys.remove(key);
     try {
       final Object? snapshot = _deepCopyContainer(
         value,
@@ -190,12 +196,16 @@ class State extends MapBase<String, Object?> {
       } else {
         _snapshots.remove(key);
         _recordedNestedKeys.remove(key);
+        _withdrawnNestedKeys.remove(key);
+        _nonJsonNestedKeys.remove(key);
         continue;
       }
 
       if (!identical(current, handedOut)) {
         _snapshots.remove(key);
         _recordedNestedKeys.remove(key);
+        _withdrawnNestedKeys.remove(key);
+        _nonJsonNestedKeys.remove(key);
         continue;
       }
 
@@ -206,23 +216,39 @@ class State extends MapBase<String, Object?> {
         changed = true;
       }
 
-      if (changed) {
-        if (!_equalsItsJsonForm(current)) {
-          _snapshots.remove(key);
-          if (_recordedNestedKeys.remove(key)) {
-            _delta.remove(key);
-            _writtenValues.remove(key);
-          }
+      if (!changed && !_withdrawnNestedKeys.contains(key)) {
+        _nonJsonNestedKeys.remove(key);
+        continue;
+      }
+      if (!_equalsItsJsonForm(current)) {
+        if (_recordedNestedKeys.remove(key) && _delta.containsKey(key)) {
+          _withdrawnNestedKeys.add(key);
+          _delta.remove(key);
+          _writtenValues.remove(key);
           continue;
         }
-        if (!_delta.containsKey(key)) {
-          _recordedNestedKeys.add(key);
+        // Keep the snapshot so tracking resumes when this container becomes
+        // JSON again. If it was explicitly assigned, snapshot it as-is so a
+        // later mutation is compared against the current non-JSON value.
+        if (_delta.containsKey(key)) {
+          _takeSnapshot(key, current);
+          continue;
         }
-        _value[key] = current;
-        _delta[key] = current;
-        _writtenValues[key] = current;
-        _takeSnapshot(key, current);
+        if (!_nonJsonNestedKeys.contains(key) &&
+            !_withdrawnNestedKeys.contains(key)) {
+          _nonJsonNestedKeys.add(key);
+        }
+        continue;
       }
+      _withdrawnNestedKeys.remove(key);
+      _nonJsonNestedKeys.remove(key);
+      if (!_delta.containsKey(key)) {
+        _recordedNestedKeys.add(key);
+      }
+      _value[key] = current;
+      _delta[key] = current;
+      _writtenValues[key] = current;
+      _takeSnapshot(key, current);
     }
   }
 
@@ -252,6 +278,8 @@ class State extends MapBase<String, Object?> {
     _removedKeys.add(key);
     _snapshots.remove(key);
     _recordedNestedKeys.remove(key);
+    _withdrawnNestedKeys.remove(key);
+    _nonJsonNestedKeys.remove(key);
     final _StateAccesses? accesses = _accesses;
     if (accesses != null) {
       accesses.writes[key] = (accesses.sequence.next(), null);
@@ -306,6 +334,8 @@ class State extends MapBase<String, Object?> {
           _writtenValues.remove(k);
           _snapshots.remove(k);
           _recordedNestedKeys.remove(k);
+          _withdrawnNestedKeys.remove(k);
+          _nonJsonNestedKeys.remove(k);
           _removedKeys.remove(k);
         }
       }
@@ -317,12 +347,16 @@ class State extends MapBase<String, Object?> {
       if (!_delta.containsKey(k) && !_value.containsKey(k)) {
         _snapshots.remove(k);
         _recordedNestedKeys.remove(k);
+        _withdrawnNestedKeys.remove(k);
+        _nonJsonNestedKeys.remove(k);
         continue;
       }
       final Object? current = _delta.containsKey(k) ? _delta[k] : _value[k];
       if (!identical(current, handedOut)) {
         _snapshots.remove(k);
         _recordedNestedKeys.remove(k);
+        _withdrawnNestedKeys.remove(k);
+        _nonJsonNestedKeys.remove(k);
       } else if (keySet.contains(k) &&
           _value.containsKey(k) &&
           identical(_value[k], current)) {

@@ -1,6 +1,8 @@
 /// Workflow replay and resume state reconstruction helpers.
 library;
 
+import 'dart:collection';
+
 import '../agents/base_agent.dart';
 import '../agents/context.dart';
 import '../events/event.dart';
@@ -8,7 +10,250 @@ import '../events/interrupts.dart';
 import '../events/node_path_builder.dart';
 import '../events/rewind_events.dart';
 import '../types/content.dart';
+import '../utils/function_call_names.dart';
 import 'workflow.dart';
+
+const List<String> _pathInterruptPrefixes = <String>[
+  workflowAuthInterruptPrefix,
+  'wf_tool_confirmation:',
+];
+
+bool _hasPathInterruptPrefix(String interruptId) {
+  for (final String prefix in _pathInterruptPrefixes) {
+    if (interruptId.startsWith(prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Whether [event] is a non-error user reply rather than a synthetic error seal.
+bool isUserReply(Event event) =>
+    event.author == 'user' && event.errorCode == null;
+
+/// Returns interrupt IDs emitted by [event] that it is allowed to own.
+///
+/// Only the path encoded in a `wf_auth:` or `wf_tool_confirmation:` ID may
+/// emit it.
+Set<String> ownedInterruptIds(Event event) {
+  final String path = event.nodeInfo.path;
+  final Set<String> owned = <String>{};
+  for (final String fid in extractEventInterruptIds(event)) {
+    if (!_hasPathInterruptPrefix(fid)) {
+      owned.add(fid);
+      continue;
+    }
+    final int colon = fid.indexOf(':');
+    if (path.isNotEmpty && colon >= 0 && fid.substring(colon + 1) == path) {
+      owned.add(fid);
+    }
+  }
+  return owned;
+}
+
+/// Whether [event] represents a terminal outcome for workflow replay scanning.
+bool isTerminalWorkflowEvent(Event event) {
+  return (event.hasOutput && event.output != null) ||
+      ((event.nodeInfo.messageAsOutput ?? false) && event.content != null) ||
+      event.actions.route != null ||
+      event.errorCode != null ||
+      ownedInterruptIds(event).isNotEmpty;
+}
+
+class _TrackedInterrupt {
+  // A scan may group several emitters under a single direct child. Keep each
+  // source until sealed so its schema cannot outlive the emitter.
+  final Map<String, Map<String, Event>> sources =
+      <String, Map<String, Event>>{};
+  String? answeredBy; // 'direct' | 'branch' | null
+}
+
+/// A matched user reply for a tracked workflow interrupt.
+class InterruptReply {
+  /// Creates a matched interrupt reply.
+  const InterruptReply({
+    required this.interruptId,
+    required this.owner,
+    required this.source,
+    required this.response,
+  });
+
+  /// The resolved interrupt call ID.
+  final String interruptId;
+
+  /// The tracked owner key (full node path in index, child key in scans).
+  final String owner;
+
+  /// The emitting event that owns [interruptId].
+  final Event source;
+
+  /// The matched function response part from the user event.
+  final FunctionResponse response;
+}
+
+/// Matches replies and error seals in event order for one view of history.
+///
+/// Answering retires a wait for branch matching, while direct updates still
+/// belong to the same call until a new emission replaces it.
+class InterruptTracker {
+  /// Creates an empty interrupt tracker.
+  InterruptTracker();
+
+  final Map<(String, String), _TrackedInterrupt> _calls =
+      <(String, String), _TrackedInterrupt>{};
+  final Map<String, _TrackedInterrupt> _latest = <String, _TrackedInterrupt>{};
+
+  _TrackedInterrupt? _lookup(Event event, String fid) {
+    return _calls[(event.invocationId, fid)] ?? _latest[fid];
+  }
+
+  /// Records owned interrupt IDs emitted by [event] under [owner].
+  ///
+  /// Returns `(ownedIds, replacedOwners)` where `replacedOwners` lists prior
+  /// owners whose answered waits were superseded by a re-emission.
+  (Set<String>, List<String>) record(Event event, String? owner) {
+    final Set<String> ids = ownedInterruptIds(event);
+    final List<String> replaced = <String>[];
+    final String emitterPath = event.nodeInfo.path;
+    for (final String fid in ids) {
+      final (String, String) key = (event.invocationId, fid);
+      _TrackedInterrupt? call = _calls[key];
+      if (call != null && call.answeredBy != null) {
+        replaced.addAll(call.sources.keys);
+        _calls.remove(key);
+        call = null;
+      }
+      // An out-of-scope ID still suppresses fallback to an enclosing branch.
+      final _TrackedInterrupt active = _calls.putIfAbsent(
+        key,
+        _TrackedInterrupt.new,
+      );
+      _latest[fid] = active;
+      if (owner != null) {
+        active.sources.putIfAbsent(owner, () => <String, Event>{})[emitterPath] =
+            event;
+      }
+    }
+    return (ids, replaced);
+  }
+
+  /// Matches user function responses in [event] against tracked waits.
+  ///
+  /// Returns `null` for a general root prompt (no part matched any tracked
+  /// call), or an empty list for a stale/out-of-scope/sealed branch reply.
+  List<InterruptReply>? replies(Event event, {bool historyOnly = false}) {
+    final Content? content = event.content;
+    if (content == null || content.parts.isEmpty) {
+      return null;
+    }
+    final List<InterruptReply> matchedReplies = <InterruptReply>[];
+    bool matched = false;
+    for (final Part part in content.parts) {
+      final FunctionResponse? fr = part.functionResponse;
+      final String? frId = fr?.id;
+      if (fr == null || frId == null || frId.isEmpty) {
+        continue;
+      }
+      // Match each part separately. A duplicate direct response must not fall
+      // through to an enclosing interrupt named in its branch.
+      final List<String> candidateIds = _lookup(event, frId) != null
+          ? <String>[frId]
+          : BranchPath.fromString(event.branch).orderedRunIds;
+      for (final String fid in candidateIds) {
+        final _TrackedInterrupt? call = _lookup(event, fid);
+        if (call == null) {
+          continue;
+        }
+        matched = true;
+        if (call.sources.isEmpty ||
+            (fid != frId &&
+                (call.answeredBy != null || _hasPathInterruptPrefix(fid)))) {
+          continue;
+        }
+        final MapEntry<String, Map<String, Event>> firstEntry =
+            call.sources.entries.first;
+        final String owner = firstEntry.key;
+        final Map<String, Event> ownerSources = firstEntry.value;
+        // Track prior turns for routing without validating unrelated history.
+        if (!historyOnly &&
+            (call.sources.length > 1 || ownerSources.length > 1)) {
+          final List<String> paths = <String>[
+            for (final Map<String, Event> sourceMap in call.sources.values)
+              ...sourceMap.keys,
+          ]..sort();
+          throw WorkflowDataError(
+            "Ambiguous interrupt id '$fid': multiple active nodes $paths "
+            'are waiting on it.',
+          );
+        }
+        call.answeredBy = fid == frId ? 'direct' : 'branch';
+        if (historyOnly) {
+          continue;
+        }
+        final Event source = ownerSources.values.first;
+        matchedReplies.add(
+          InterruptReply(
+            interruptId: fid,
+            owner: owner,
+            source: source,
+            response: fr,
+          ),
+        );
+      }
+    }
+    return matched ? matchedReplies : null;
+  }
+
+  /// Seals unanswered waits matching error response IDs in [event].
+  ///
+  /// Returns `(interruptId, owner)` pairs whose last emitter was sealed.
+  List<(String, String)> seal(Event event, String path) {
+    final Content? content = event.content;
+    if (_calls.isEmpty || content == null || content.parts.isEmpty) {
+      return const <(String, String)>[];
+    }
+    final List<(String, String)> closed = <(String, String)>[];
+    final NodePathBuilder? scope = path.isNotEmpty
+        ? NodePathBuilder.fromString(path)
+        : null;
+    for (final Part part in content.parts) {
+      final FunctionResponse? fr = part.functionResponse;
+      final String? frId = fr?.id;
+      if (fr == null || frId == null || frId.isEmpty) {
+        continue;
+      }
+      final _TrackedInterrupt? call = _calls[(event.invocationId, frId)];
+      if (call == null) {
+        continue;
+      }
+      // The outer call can still be aborted after a sub-branch answered,
+      // but only until it receives its own direct response.
+      if (call.answeredBy != null &&
+          (path.isNotEmpty || call.answeredBy == 'direct')) {
+        continue;
+      }
+      for (final String owner in call.sources.keys.toList(growable: false)) {
+        final Map<String, Event> ownerSources = call.sources[owner]!;
+        if (scope != null) {
+          for (final String emitter in ownerSources.keys.toList(
+            growable: false,
+          )) {
+            if (emitter.isNotEmpty && scope.includesNodePath(emitter)) {
+              ownerSources.remove(emitter);
+            }
+          }
+          if (ownerSources.isNotEmpty) {
+            continue;
+          }
+        }
+        call.sources.remove(owner);
+        closed.add((frId, owner));
+      }
+      // Keep the ID until reuse: a late reply is not a general prompt.
+    }
+    return closed;
+  }
+}
 
 /// ReplayManager - unified orchestrator for event rehydration, interception, and sequence barriers.
 class ReplayManager {
@@ -21,7 +266,9 @@ class ReplayManager {
   final Map<String, List<Event>> _eventsByParent = <String, List<Event>>{};
   final Map<String, List<Event>> _transitiveEventsByParent =
       <String, List<Event>>{};
-  final Map<String, String> _fcToParent = <String, String>{};
+  InterruptTracker _interrupts = InterruptTracker();
+  final Set<String> _sealedParents = <String>{};
+  List<Event> _rootUserPrompts = <Event>[];
   List<Event> _liveEvents = <Event>[];
   int _indexedEventCount = 0;
   Event? _indexedLastEvent;
@@ -86,104 +333,92 @@ class ReplayManager {
   void _buildEventIndex(List<Event> events) {
     _eventsByParent.clear();
     _transitiveEventsByParent.clear();
-    _fcToParent.clear();
+    _interrupts = InterruptTracker();
+    _sealedParents.clear();
+    _rootUserPrompts = <Event>[];
     _liveEvents = events.where(_inScope).toList();
     _indexEvents(events);
   }
 
   void _indexEvents(List<Event> events) {
+    // Only advertise a valid prefix after the whole batch succeeds. A rejected
+    // ambiguous reply must not leave partial state for a corrected retry.
+    _recordIndexedThrough(const <Event>[]);
     for (final Event event in events) {
-      if (event.author == 'user') {
-        if (_inScope(event)) {
-          _indexUserEvent(event, _fcToParent);
+      final bool inScope = _inScope(event);
+      if (isUserReply(event)) {
+        final List<InterruptReply>? replies = _interrupts.replies(
+          event,
+          historyOnly: !inScope,
+        );
+        final Content? content = event.content;
+        if (!inScope || content == null || content.parts.isEmpty) {
+          continue;
+        }
+        if (replies == null) {
+          _rootUserPrompts.add(event);
+          _addEventToIndex('', event);
+        } else {
+          for (final InterruptReply reply in replies) {
+            _addEventToIndex(parentNodePath(reply.owner), event);
+          }
         }
         continue;
       }
 
       final String path = event.nodeInfo.path;
-      if (path.isEmpty) {
-        if (event.errorCode != null && _inScope(event)) {
-          // Routes pathless error seals to the owning interrupt's parent.
-          _indexEventByResponseIds(event, _fcToParent);
-        }
-        continue;
+      if (path.isNotEmpty && inScope) {
+        _addEventToIndex(parentNodePath(path), event);
       }
-
-      final String parentPath = parentNodePath(path);
-
-      if (_inScope(event)) {
-        _addEventToIndex(parentPath, event);
-      }
-
-      // Track interrupts to route future user responses and error seals.
-      for (final String fid in extractEventInterruptIds(event)) {
-        _fcToParent[fid] = parentPath;
-      }
-    }
-  }
-
-  Set<String> _indexEventByResponseIds(
-    Event event,
-    Map<String, String> fcToParent,
-  ) {
-    final Set<String> addedParents = <String>{};
-    final Content? content = event.content;
-    if (content == null || content.parts.isEmpty) {
-      return addedParents;
-    }
-    for (final Part part in content.parts) {
-      final String? frId = part.functionResponse?.id;
-      if (frId != null && frId.isNotEmpty && fcToParent.containsKey(frId)) {
-        final String parent = fcToParent[frId]!;
-        if (addedParents.add(parent)) {
-          _addEventToIndex(parent, event);
+      if (event.errorCode != null) {
+        for (final (_, String owner) in _interrupts.seal(event, path)) {
+          if (inScope) {
+            _addEventToIndex(parentNodePath(owner), event);
+            // Only barriers between the emitter and seal need nested waits.
+            String curr = owner;
+            while (curr.isNotEmpty && curr != path) {
+              curr = parentNodePath(curr);
+              _sealedParents.add(curr);
+            }
+          }
         }
       }
-    }
-    return addedParents;
-  }
-
-  void _indexUserEvent(Event event, Map<String, String> fcToParent) {
-    final Content? content = event.content;
-    if (content == null || content.parts.isEmpty) {
-      return;
-    }
-    final Set<String> addedParents = _indexEventByResponseIds(
-      event,
-      fcToParent,
-    );
-    bool matched = addedParents.isNotEmpty;
-
-    if (event.branch != null && event.branch!.isNotEmpty) {
-      final Set<String> branchRunIds = BranchPath.fromString(
-        event.branch,
-      ).orderedRunIds.toSet();
-      for (final MapEntry<String, String> entry in fcToParent.entries) {
-        if (branchRunIds.contains(entry.key) &&
-            addedParents.add(entry.value)) {
-          _addEventToIndex(entry.value, event);
-          matched = true;
+      // A pathless call has no parent bucket. Track it so that a later
+      // response isn't treated as a general user prompt.
+      final (_, List<String> replaced) = _interrupts.record(
+        event,
+        path.isNotEmpty ? path : null,
+      );
+      // A batched response can reach the old bucket through another ID. That
+      // scan must see the re-emission before it can process the response.
+      for (final String previous in replaced) {
+        if (inScope) {
+          _addEventToIndex(parentNodePath(previous), event);
         }
       }
-    }
-
-    if (!matched) {
-      // General user prompt event: add to root ("")
-      _eventsByParent.putIfAbsent('', () => <Event>[]).add(event);
-      _transitiveEventsByParent.putIfAbsent('', () => <Event>[]).add(event);
     }
   }
 
   void _addEventToIndex(String parentPath, Event event) {
-    _eventsByParent.putIfAbsent(parentPath, () => <Event>[]).add(event);
+    // An event routed to several parents (a reused interrupt ID) reaches their
+    // shared ancestor buckets once per parent; keep one copy per bucket.
+    void appendUnique(List<Event> bucket) {
+      if (bucket.isEmpty || !identical(bucket.last, event)) {
+        bucket.add(event);
+      }
+    }
+
+    appendUnique(_eventsByParent.putIfAbsent(parentPath, () => <Event>[]));
 
     String curr = parentPath;
     while (curr.isNotEmpty) {
-      _transitiveEventsByParent.putIfAbsent(curr, () => <Event>[]).add(event);
+      appendUnique(
+        _transitiveEventsByParent.putIfAbsent(curr, () => <Event>[]),
+      );
       curr = parentNodePath(curr);
     }
 
-    _transitiveEventsByParent.putIfAbsent('', () => <Event>[]).add(event);
+    appendUnique(_transitiveEventsByParent.putIfAbsent('', () => <Event>[]));
   }
 
   /// Retrieves pre-filtered session events relevant to rehydrating a node path.
@@ -204,11 +439,15 @@ class ReplayManager {
       return sessionEvents;
     }
 
-    // Top-level user text prompts live under root key ("").
-    final List<Event> rootEvents = _eventsByParent[''] ?? <Event>[];
+    // General root user prompts live in `_rootUserPrompts`, keeping replies
+    // routed to top-level emitters out of descendant rehydration streams.
+    if (_rootUserPrompts.isEmpty) {
+      return nodeEvents;
+    }
+
     final Set<Event> nodeEventIds = Set<Event>.identity()..addAll(nodeEvents);
-    final List<Event> userPrompts = rootEvents
-        .where((Event e) => e.author == 'user' && !nodeEventIds.contains(e))
+    final List<Event> userPrompts = _rootUserPrompts
+        .where((Event e) => !nodeEventIds.contains(e))
         .toList();
 
     if (userPrompts.isEmpty) {
@@ -249,7 +488,9 @@ class ReplayManager {
   ) {
     return _parentSequenceBarriers.putIfAbsent(parentPath, () {
       _ensureIndex(ctx);
-      final List<Event> events = _eventsByParent[parentPath] ?? <Event>[];
+      final List<Event> events = _sealedParents.contains(parentPath)
+          ? (_transitiveEventsByParent[parentPath] ?? <Event>[])
+          : (_eventsByParent[parentPath] ?? <Event>[]);
       final (List<String> seq, Set<String> completed) = _scanSequence(
         events,
         ctx,
@@ -281,9 +522,9 @@ class ReplayManager {
     final NodePathBuilder basePathBuilder = NodePathBuilder.fromString(
       basePath,
     );
-    final List<String> sequence = <String>[];
+    final LinkedHashSet<String> sequence = LinkedHashSet<String>();
     final Set<String> completed = <String>{};
-    final Map<String, Set<String>> interruptOwners = <String, Set<String>>{};
+    final InterruptTracker interrupts = InterruptTracker();
     final Map<String, Set<String>> openInterrupts = <String, Set<String>>{};
     final String invocationId = ctx.invocationContext.invocationId;
 
@@ -292,119 +533,58 @@ class ReplayManager {
         continue;
       }
 
-      if (event.author == 'user' &&
-          event.content != null &&
-          event.content!.parts.isNotEmpty) {
-        for (final Part part in event.content!.parts) {
-          final String? frId = part.functionResponse?.id;
-          if (frId != null && frId.isNotEmpty) {
-            final Set<String>? directOwners = interruptOwners[frId];
-            if (directOwners != null && directOwners.isNotEmpty) {
-              if (directOwners.length > 1) {
-                throw WorkflowDataError(
-                  'Ambiguous interrupt response for call id "$frId": '
-                  'multiple nodes claim ownership.',
-                );
-              }
-              interruptOwners.remove(frId);
-              for (final String ownerSeg in directOwners) {
-                openInterrupts[ownerSeg]?.remove(frId);
-              }
-            } else if (event.branch != null && event.branch!.isNotEmpty) {
-              final Set<String> branchRunIds = BranchPath.fromString(
-                event.branch,
-              ).orderedRunIds.toSet();
-              for (final String intId
-                  in interruptOwners.keys
-                      .where(branchRunIds.contains)
-                      .toList(growable: false)) {
-                final Set<String>? segs = interruptOwners[intId];
-                if (segs != null && segs.length > 1) {
-                  throw WorkflowDataError(
-                    'Ambiguous interrupt response for call id "$intId": '
-                    'multiple nodes claim ownership.',
-                  );
-                }
-                interruptOwners.remove(intId);
-                if (segs != null) {
-                  for (final String seg in segs) {
-                    openInterrupts[seg]?.remove(intId);
-                  }
-                }
-              }
-            }
-          }
+      if (isUserReply(event)) {
+        for (final InterruptReply reply
+            in interrupts.replies(event) ?? const <InterruptReply>[]) {
+          openInterrupts[reply.owner]?.remove(reply.interruptId);
         }
         continue;
       }
 
       final String eventNodePath = event.nodeInfo.path;
-      if (event.errorCode != null &&
-          event.content != null &&
-          event.content!.parts.isNotEmpty) {
-        for (final Part part in event.content!.parts) {
-          final String? frId = part.functionResponse?.id;
-          if (frId != null && frId.isNotEmpty) {
-            final Set<String>? owners = interruptOwners[frId];
-            final Set<String> sealedSegs;
-            if (owners == null) {
-              sealedSegs = const <String>{};
-            } else if (eventNodePath.isNotEmpty) {
-              final NodePathBuilder sealBuilder = NodePathBuilder.fromString(
-                eventNodePath,
-              );
-              if (sealBuilder.isDescendantOf(basePathBuilder)) {
-                final String sealingSeg = basePathBuilder
-                    .getDirectChild(sealBuilder)
-                    .leafSegment;
-                owners.remove(sealingSeg);
-                if (owners.isEmpty) {
-                  interruptOwners.remove(frId);
-                }
-                sealedSegs = <String>{sealingSeg};
-              } else {
-                sealedSegs = const <String>{};
-              }
-            } else {
-              interruptOwners.remove(frId);
-              sealedSegs = owners;
-            }
-            for (final String ownerSeg in sealedSegs) {
-              final Set<String>? openSet = openInterrupts[ownerSeg];
-              if (openSet != null) {
-                openSet.remove(frId);
-                if (openSet.isEmpty &&
-                    (eventNodePath.isEmpty || !completed.contains(ownerSeg))) {
-                  completed.remove(ownerSeg);
-                  sequence.remove(ownerSeg);
-                }
-              }
-            }
-          }
-        }
-      }
-      if (eventNodePath.isEmpty) {
-        continue;
-      }
-
       final NodePathBuilder eventPathBuilder = NodePathBuilder.fromString(
         eventNodePath,
       );
+      final bool belowBase = eventPathBuilder.isDescendantOf(basePathBuilder);
+      if (event.errorCode != null) {
+        for (final (String fid, String owner) in interrupts.seal(
+          event,
+          eventNodePath,
+        )) {
+          openInterrupts[owner]?.remove(fid);
+          if (!belowBase) {
+            completed.remove(owner);
+          }
+          if ((openInterrupts[owner]?.isEmpty ?? true) &&
+              !completed.contains(owner)) {
+            sequence.remove(owner);
+          }
+        }
+      }
 
-      if (!eventPathBuilder.isDescendantOf(basePathBuilder)) {
+      if (!belowBase) {
+        interrupts.record(event, null);
         continue;
       }
 
       final NodePathBuilder childPath = basePathBuilder.getDirectChild(
         eventPathBuilder,
       );
+      final String segment = childPath.leafSegment;
+      final (Set<String> interruptIds, _) = interrupts.record(event, segment);
+      if (interruptIds.isNotEmpty) {
+        openInterrupts
+            .putIfAbsent(segment, () => <String>{})
+            .addAll(interruptIds);
+      }
+      // Nested waits can invalidate a slot but cannot place a dynamic child.
       if (strictDirectChild && eventPathBuilder != childPath) {
         continue;
       }
 
       // Only direct child events, events with delegated output for the child,
       // or descendant interrupt events represent terminal outcomes for the child itself.
-      final bool isInterrupt = _isInterruptEvent(event);
+      final bool isInterrupt = interruptIds.isNotEmpty;
       final bool isChildEvent =
           eventPathBuilder == childPath ||
           (event.nodeInfo.outputFor?.contains(childPath.toString()) ?? false) ||
@@ -413,16 +593,10 @@ class ReplayManager {
         continue;
       }
 
-      final String segment = childPath.leafSegment;
-
       if (_isTerminalEvent(event)) {
         final bool hasResult = _eventHasResult(event);
         if (isInterrupt) {
           completed.remove(segment);
-          for (final String fid in extractEventInterruptIds(event)) {
-            interruptOwners.putIfAbsent(fid, () => <String>{}).add(segment);
-            openInterrupts.putIfAbsent(segment, () => <String>{}).add(fid);
-          }
         }
         if (event.errorCode != null && !hasResult && !isInterrupt) {
           if (eventPathBuilder == childPath) {
@@ -434,9 +608,7 @@ class ReplayManager {
         if (completed.contains(segment)) {
           continue;
         }
-        if (sequence.contains(segment)) {
-          sequence.remove(segment);
-        }
+        sequence.remove(segment);
         sequence.add(segment);
         if (!isInterrupt && hasResult) {
           completed.add(segment);
@@ -444,7 +616,7 @@ class ReplayManager {
       }
     }
 
-    return (sequence, completed);
+    return (sequence.toList(), completed);
   }
 
   bool _eventHasResult(Event event) {
@@ -454,15 +626,7 @@ class ReplayManager {
         event.actions.transferToAgent != null;
   }
 
-  bool _isInterruptEvent(Event event) => isInterruptEvent(event);
-
-  bool _isTerminalEvent(Event event) {
-    return event.isFinalResponse() ||
-        event.hasOutput ||
-        event.actions.route != null ||
-        event.errorCode != null ||
-        _isInterruptEvent(event);
-  }
+  bool _isTerminalEvent(Event event) => isTerminalWorkflowEvent(event);
 
   /// Advance sequence barrier if initialized for parentPath.
   void advanceSequence(String parentPath, String key) {

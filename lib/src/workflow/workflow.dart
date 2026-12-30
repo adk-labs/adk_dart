@@ -38,6 +38,7 @@ import '../tools/base_tool.dart';
 import '../tools/node_tool.dart';
 import '../tools/tool_confirmation.dart';
 import '../types/content.dart';
+import '../utils/function_call_names.dart';
 import '../utils/platform_io/file_io.dart';
 import 'edges_builder.dart';
 import 'replay_manager.dart';
@@ -1675,7 +1676,7 @@ WorkflowResult? _rehydratedResultForContext(
   final bool hasUserFunctionResponse = context.session.events.any(
     (Event event) =>
         event.invocationId == context.invocationId &&
-        event.author == 'user' &&
+        isUserReply(event) &&
         event.getFunctionResponses().isNotEmpty,
   );
   if (!context.isResumable && !hasUserFunctionResponse) {
