@@ -1,3 +1,26 @@
+## 2026.12.30
+
+- **Upstream sync baseline (`adk-python` `4f970a25d..16cba76fc`)**:
+  - Ported all applicable commits from upstream `adk-python` (`4f970a25d..16cba76fc`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Notes: `0a989edfe` (Python `pip install "google-adk[eval]"` quickstart README blurb) is N/A in Dart; `58c2ecd01` (id-less long-running A2A calls) and `5933e2d28` (`createLocalSessionService` default `SqliteSessionService`) were already aligned in Dart and now have dedicated regression tests.
+  - Aligned `adk_mcp` dependency to `^2026.12.30` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.30`.
+- **Workflow Replay, LangGraph, State & Memory Parity (`4c0ae842`)**:
+  - Added shared `isUserReply`, `ownedInterruptIds`, `isTerminalWorkflowEvent`, `InterruptReply`, and `InterruptTracker` across `ReplayManager` indexing, sequence scanning, and `_workflowResultFromEvents` / `_applyWorkflowResumeResponses`, scoping error seals by path, preserving surviving sibling emitters and schemas, resetting cached index prefixes on `WorkflowDataError`, rejecting branch replies for `wf_auth:`/`wf_tool_confirmation:`, and excluding user-authored error seals from root prompts (`16cba76fc`).
+  - Updated `LangGraphAgent.runAsyncImpl` to pass `getActiveEvents(ctx.session.events)` into `getMessages` so rewound turns are skipped (`964eaea3a`).
+  - Updated `State.recordNestedWrites` with `_withdrawnNestedKeys` / `_nonJsonNestedKeys` so nested containers that temporarily hold non-JSON values keep their snapshot and resume tracking when they become JSON again (`955eb4549`).
+  - Split digit keycap emoji (`[0-9]\uFE0F?\u20E3`) from adjacent words in `InMemoryMemoryService` tokenization so `"1️⃣Install"` and `"Step1️⃣"` match both the word and the keycap (`2a6261888`), and added `SqliteMemoryService` regression coverage.
+  - Added a regression test covering `createLocalSessionService`'s default `SqliteSessionService` return value (`5933e2d28`).
+- **Artifacts, OAuth2 Discovery, OpenAPI & `AgentConfig.json` Parity (`722b1ce3`)**:
+  - Added `file_data` URI reference support to `FileArtifactService` (`_FileArtifactMetadata.fileUri`, `FileArtifactVersion.fileUri`, scope validation on save, recursive `artifact://` resolution capped at `maxArtifactReferenceDepth` on load, and staging rollback on error) (`2cdd88730`).
+  - Restricted `GcsArtifactService` key listing and version parsing to unpadded numeric versions (`^(?:0|[1-9][0-9]*)$`), ignoring stray unversioned objects, directory placeholders, and zero-padded versions like `/01` (`5c4dcadd2`).
+  - Stripped repeated trailing slashes in `OAuth2DiscoveryManager.discoverAuthServerMetadata` and added trailing-slash-then-stripped fallback probing in `discoverResourceMetadata` (`ff720bd13`).
+  - Replaced `inSchema` boolean tracking with `_SchemaPosition` in `OpenApiSpecParser.sanitizeSchemaTypes` so `default`, `enum`, `example`, `examples`, `const`, and `x-*` instance values stay untouched while nested schemas and user-named maps (e.g., header `x-next`) are still sanitized (`2fa33120b`).
+  - Added `$defs.ThinkingLevel` (including `XHIGH`), snake_case/camelCase `ThinkingConfig` fields, and `thinking_config` in `lib/src/agents/config_schemas/AgentConfig.json` (`aaca760cd`).
+- **A2A Extension `serviceParameters` & `PerTurnUserSimulatorQualityV1` Parity (`36630f85`)**:
+  - Added `a2aV1HttpExtensionHeader` (`A2A-Extensions`), mutable `state` + `serviceParameters` on `A2aClientCallContext`, `extractExtensionHeaderValues`, `mergeExtensionHeaders`, `injectNewIntegrationExtensionIntoContext`, and `mergeExtensionIntoServiceParameters` in `lib/src/a2a/interceptors.dart`; wired `useLegacy` (default `true`) and outgoing `serviceParameters` header delivery in both `remote_a2a_agent_io.dart` and `remote_a2a_agent_stub.dart` without mutating caller maps (`e72d560cd`).
+  - Added id-less long-running call regression coverage for `convertA2aMessageToEvent` (`58c2ecd01`).
+  - Updated `PerTurnUserSimulatorQualityV1` to exclude unevaluated turns from the average, guard against complete judge outages turning turn-0 `PASSED` into `1.0 PASSED`, and mark audio-only/thought-only/empty-parts turns `NOT_EVALUATED` without calling the judge while keeping explicit empty text scored `0.0 FAILED` (`c1ce275d9`, `d8d8dd31d`).
+
 ## 2026.12.29
 
 - **Upstream sync baseline (`adk-python` `229e79b64..4f970a25d`)**:

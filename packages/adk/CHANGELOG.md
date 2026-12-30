@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.30
+
+- Synced with `adk_dart: ^2026.12.30` and `adk_mcp: ^2026.12.30` (`adk-python` `4f970a25d..16cba76fc` / `v2.17.1`; `adk-web` `33b24b4`).
+- Added unit test confirming `createLocalSessionService` defaults to shared `SqliteSessionService` when `perAgent` is omitted (`5933e2d28` / `4c0ae842`).
+
 ## 2026.12.29
 
 - Synced with `adk_dart: ^2026.12.29` and `adk_mcp: ^2026.12.29` (`adk-python` `229e79b64..4f970a25d` / `v2.17.1`; `adk-web` `33b24b4`).
