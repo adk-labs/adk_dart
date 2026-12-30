@@ -1896,6 +1896,18 @@
           ],
           "default": null,
           "description": "The thinking features configuration.\n      "
+        },
+        "thinking_config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The thinking features configuration.\n      "
         }
       },
       "title": "GenerateContentConfig",
@@ -3873,6 +3885,19 @@
           "description": "Indicates whether to include thoughts in the response. If true, thoughts are returned only if the model supports thought and thoughts are available.\n      ",
           "title": "Includethoughts"
         },
+        "include_thoughts": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Indicates whether to include thoughts in the response. If true, thoughts are returned only if the model supports thought and thoughts are available.\n      ",
+          "title": "Include Thoughts"
+        },
         "thinkingBudget": {
           "anyOf": [
             {
@@ -3885,10 +3910,60 @@
           "default": null,
           "description": "Indicates the thinking budget in tokens. 0 is DISABLED. -1 is AUTOMATIC. The default values and allowed ranges are model dependent.\n      ",
           "title": "Thinkingbudget"
+        },
+        "thinking_budget": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Indicates the thinking budget in tokens. 0 is DISABLED. -1 is AUTOMATIC. The default values and allowed ranges are model dependent.\n      ",
+          "title": "Thinking Budget"
+        },
+        "thinkingLevel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Indicates the thinking level."
+        },
+        "thinking_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Indicates the thinking level."
         }
       },
       "title": "ThinkingConfig",
       "type": "object"
+    },
+    "ThinkingLevel": {
+      "description": "The number of thoughts tokens that the model should generate.",
+      "enum": [
+        "THINKING_LEVEL_UNSPECIFIED",
+        "MINIMAL",
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "XHIGH"
+      ],
+      "title": "ThinkingLevel",
+      "type": "string"
     },
     "ToolAnnotations": {
       "additionalProperties": true,

@@ -339,6 +339,7 @@ class _FileArtifactMetadata {
     this.createTime,
     this.mimeType,
     this.displayName,
+    this.fileUri,
   });
 
   /// Original logical filename provided to the service.
@@ -359,6 +360,9 @@ class _FileArtifactMetadata {
   /// User-facing filename from `inlineData.displayName` when persisted.
   final String? displayName;
 
+  /// External or `artifact://` URI stored for a `fileData` artifact.
+  final String? fileUri;
+
   /// Caller-provided metadata payload.
   final Map<String, Object?> customMetadata;
 
@@ -372,6 +376,7 @@ class _FileArtifactMetadata {
       if (createTime != null) 'createTime': createTime,
       if (mimeType != null) 'mimeType': mimeType,
       if (displayName != null) 'displayName': displayName,
+      if (fileUri != null) 'fileUri': fileUri,
     };
   }
 
@@ -399,6 +404,7 @@ class _FileArtifactMetadata {
         mimeType: (decoded['mimeType'] ?? decoded['mime_type']) as String?,
         displayName:
             (decoded['displayName'] ?? decoded['display_name']) as String?,
+        fileUri: (decoded['fileUri'] ?? decoded['file_uri']) as String?,
         customMetadata: rawCustomMetadata is Map
             ? rawCustomMetadata.map(
                 (Object? key, Object? value) => MapEntry('$key', value),
@@ -419,11 +425,13 @@ void _writeMetadata(
   required String canonicalUri,
   required Map<String, Object?> customMetadata,
   String? displayName,
+  String? fileUri,
 }) {
   final _FileArtifactMetadata metadata = _FileArtifactMetadata(
     fileName: filename,
     mimeType: mimeType,
     displayName: displayName,
+    fileUri: fileUri,
     version: version,
     canonicalUri: canonicalUri,
     createTime: DateTime.now().millisecondsSinceEpoch / 1000,
@@ -611,6 +619,7 @@ class FileArtifactService extends BaseArtifactService {
     try {
       String? mimeType;
       String? displayName;
+      String? fileUri;
       if (artifact.inlineData != null) {
         contentPath.writeAsBytesSync(artifact.inlineData!.data);
         mimeType = artifact.inlineData!.mimeType.isEmpty
@@ -619,9 +628,36 @@ class FileArtifactService extends BaseArtifactService {
         displayName = artifact.inlineData!.displayName;
       } else if (artifact.text != null) {
         contentPath.writeAsBytesSync(utf8.encode(artifact.text!));
+      } else if (artifact.fileData != null) {
+        final FileData fileData = artifact.fileData!;
+        if (fileData.fileUri.trim().isEmpty) {
+          throw InputValidationError(
+            'Artifact file_data must have a file_uri.',
+          );
+        }
+        if (isArtifactRef(artifact)) {
+          final ParsedArtifactUri? parsedUri = parseArtifactUri(
+            fileData.fileUri,
+          );
+          if (parsedUri == null) {
+            throw InputValidationError(
+              'Invalid artifact reference URI: ${fileData.fileUri}',
+            );
+          }
+          validateArtifactReferenceScope(
+            appName: appName,
+            userId: userId,
+            sessionId: sessionId,
+            parsedUri: parsedUri,
+          );
+        }
+        contentPath.writeAsBytesSync(const <int>[]);
+        mimeType = fileData.mimeType;
+        displayName = fileData.displayName;
+        fileUri = fileData.fileUri;
       } else {
         throw InputValidationError(
-          'Artifact must have either inline_data or text content.',
+          'Artifact must have inline_data, text, or file_data content.',
         );
       }
 
@@ -637,6 +673,7 @@ class FileArtifactService extends BaseArtifactService {
         filename: filename,
         mimeType: mimeType,
         displayName: displayName,
+        fileUri: fileUri,
         version: nextVersion,
         canonicalUri: canonicalUri,
         customMetadata: customMetadata ?? <String, Object?>{},
@@ -665,6 +702,24 @@ class FileArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
     int? version,
+  }) {
+    return _loadArtifactInternal(
+      appName: appName,
+      userId: userId,
+      filename: filename,
+      sessionId: sessionId,
+      version: version,
+      remainingDepth: maxArtifactReferenceDepth,
+    );
+  }
+
+  Future<Part?> _loadArtifactInternal({
+    required String appName,
+    required String userId,
+    required String filename,
+    String? sessionId,
+    int? version,
+    required int remainingDepth,
   }) async {
     final _ResolvedArtifactPath artifactPath = _artifactPath(
       appName,
@@ -704,6 +759,34 @@ class FileArtifactService extends BaseArtifactService {
         .where((String segment) => segment.isNotEmpty)
         .last;
     final File contentPath = File(_appendPath(versionDir.path, storedFilename));
+
+    if (metadata != null &&
+        metadata.fileUri != null &&
+        metadata.fileUri!.isNotEmpty) {
+      final String storedUri = metadata.fileUri!;
+      if (storedUri.startsWith('artifact://')) {
+        final ParsedArtifactUri parsedUri = resolveArtifactReference(
+          fileUri: storedUri,
+          appName: appName,
+          userId: userId,
+          sessionId: sessionId,
+          remainingDepth: remainingDepth,
+        );
+        return _loadArtifactInternal(
+          appName: parsedUri.appName,
+          userId: parsedUri.userId,
+          filename: parsedUri.filename,
+          sessionId: parsedUri.sessionId,
+          version: parsedUri.version,
+          remainingDepth: remainingDepth - 1,
+        );
+      }
+      return Part.fromFileData(
+        fileUri: storedUri,
+        mimeType: mimeType,
+        displayName: metadata.displayName,
+      );
+    }
 
     if (!contentPath.existsSync()) {
       return null;
@@ -1002,6 +1085,7 @@ class FileArtifactVersion extends ArtifactVersion {
     required super.canonicalUri,
     this.fileName = '',
     this.displayName,
+    this.fileUri,
     super.customMetadata,
     super.createTime,
     super.mimeType,
@@ -1012,4 +1096,7 @@ class FileArtifactVersion extends ArtifactVersion {
 
   /// User-facing filename from `inlineData.displayName` when persisted.
   final String? displayName;
+
+  /// External or `artifact://` URI stored for a `fileData` artifact.
+  final String? fileUri;
 }

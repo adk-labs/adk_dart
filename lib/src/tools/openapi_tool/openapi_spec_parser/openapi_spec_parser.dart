@@ -23,6 +23,53 @@ const Set<String> _validSchemaTypes = <String>{
 
 const Set<String> _schemaContainerKeys = <String>{'schema', 'schemas'};
 
+const Set<String> _schemaMapKeys = <String>{
+  r'$defs',
+  'definitions',
+  'dependentSchemas',
+  'patternProperties',
+  'properties',
+};
+
+const Set<String> _schemaListKeys = <String>{
+  'allOf',
+  'anyOf',
+  'oneOf',
+  'prefixItems',
+};
+
+const Set<String> _nestedSchemaKeys = <String>{
+  'additionalItems',
+  'additionalProperties',
+  'contains',
+  'contentSchema',
+  'else',
+  'if',
+  'items',
+  'not',
+  'propertyNames',
+  'then',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+};
+
+const Set<String> _instanceValueKeys = <String>{'example', 'examples'};
+
+const Set<String> _namedMapKeys = <String>{
+  'callbacks',
+  'content',
+  'encoding',
+  'headers',
+  'links',
+  'parameters',
+  'pathItems',
+  'requestBodies',
+  'responses',
+  'webhooks',
+};
+
+enum _SchemaPosition { other, schema, schemaMap, schemaList, nameMap, value }
+
 const Set<String> _allowedHttpMethods = <String>{
   'get',
   'post',
@@ -427,31 +474,66 @@ class OpenApiSpecParser {
       }
     }
 
-    Object? sanitizeRecursive(Object? obj, {required bool inSchema}) {
+    Object? sanitizeRecursive(
+      Object? obj, {
+      required _SchemaPosition position,
+    }) {
+      // Keywords such as default, enum, and examples hold instance data.
+      if (position == _SchemaPosition.value) {
+        return obj;
+      }
       if (obj is Map) {
         final Map<String, Object?> map = _readMap(obj);
-        if (inSchema) {
+        if (position == _SchemaPosition.schema) {
           sanitizeTypeField(map);
         }
         for (final MapEntry<String, Object?> entry in map.entries.toList()) {
-          final bool nextInSchema =
-              inSchema ||
-              _schemaContainerKeys.contains(entry.key.toLowerCase());
-          map[entry.key] = sanitizeRecursive(
-            entry.value,
-            inSchema: nextInSchema,
-          );
+          final String key = entry.key;
+          _SchemaPosition childPosition = position == _SchemaPosition.schema
+              ? _SchemaPosition.value
+              : _SchemaPosition.other;
+          if (position == _SchemaPosition.schemaMap) {
+            childPosition = _SchemaPosition.schema;
+          } else if (position == _SchemaPosition.schema) {
+            if (_nestedSchemaKeys.contains(key)) {
+              childPosition = _SchemaPosition.schema;
+            } else if (_schemaMapKeys.contains(key)) {
+              childPosition = _SchemaPosition.schemaMap;
+            } else if (_schemaListKeys.contains(key)) {
+              childPosition = _SchemaPosition.schemaList;
+            }
+          } else if (position == _SchemaPosition.nameMap) {
+            // Keys here are user-chosen names, such as a header named "x-next".
+            childPosition = _SchemaPosition.other;
+          } else if (_schemaContainerKeys.contains(key)) {
+            childPosition = key == 'schema'
+                ? _SchemaPosition.schema
+                : _SchemaPosition.schemaMap;
+          } else if (_instanceValueKeys.contains(key) || key.startsWith('x-')) {
+            childPosition = _SchemaPosition.value;
+          } else if (_namedMapKeys.contains(key)) {
+            childPosition = _SchemaPosition.nameMap;
+          }
+          map[key] = sanitizeRecursive(entry.value, position: childPosition);
         }
         return map;
       } else if (obj is List) {
+        final _SchemaPosition listPosition =
+            position == _SchemaPosition.schemaList
+            ? _SchemaPosition.schema
+            : _SchemaPosition.other;
         return obj
-            .map((Object? item) => sanitizeRecursive(item, inSchema: inSchema))
+            .map(
+              (Object? item) =>
+                  sanitizeRecursive(item, position: listPosition),
+            )
             .toList();
       }
       return obj;
     }
 
-    return sanitizeRecursive(copy, inSchema: false) as Map<String, Object?>;
+    return sanitizeRecursive(copy, position: _SchemaPosition.other)
+        as Map<String, Object?>;
   }
 
   Map<String, Object?> _resolveReferences(Map<String, Object?> openapiSpec) {

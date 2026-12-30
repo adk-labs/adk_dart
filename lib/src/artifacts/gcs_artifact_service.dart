@@ -254,6 +254,25 @@ class GcsArtifactService extends BaseArtifactService {
     return 'gs://$bucketName/$blobName';
   }
 
+  static final RegExp _validVersionPattern = RegExp(r'^(?:0|[1-9][0-9]*)$');
+
+  bool _isValidVersion(String version) {
+    return _validVersionPattern.hasMatch(version);
+  }
+
+  String? _versionedFilename(String fnAndVersion) {
+    final int lastSlash = fnAndVersion.lastIndexOf('/');
+    if (lastSlash <= 0) {
+      return null;
+    }
+    final String filename = fnAndVersion.substring(0, lastSlash);
+    final String version = fnAndVersion.substring(lastSlash + 1);
+    if (!_isValidVersion(version)) {
+      return null;
+    }
+    return filename;
+  }
+
   int? _parseVersion(String blobName, String prefix) {
     if (!blobName.startsWith(prefix)) {
       return null;
@@ -262,7 +281,7 @@ class GcsArtifactService extends BaseArtifactService {
     if (suffix.isEmpty || suffix.contains('/')) {
       return null;
     }
-    if (!RegExp(r'^[0-9]+$').hasMatch(suffix)) {
+    if (!_isValidVersion(suffix)) {
       return null;
     }
     return int.tryParse(suffix);
@@ -937,7 +956,10 @@ class GcsArtifactService extends BaseArtifactService {
           continue;
         }
         final String rest = blobName.substring(sessionPrefix.length);
-        filenames.add(_removeVersionSegment(rest));
+        final String? filename = _versionedFilename(rest);
+        if (filename != null && !_fileHasUserNamespace(filename)) {
+          filenames.add(filename);
+        }
       }
     }
 
@@ -947,7 +969,10 @@ class GcsArtifactService extends BaseArtifactService {
         continue;
       }
       final String rest = blobName.substring(userPrefix.length);
-      filenames.add(_removeVersionSegment(rest));
+      final String? filename = _versionedFilename(rest);
+      if (filename != null && _fileHasUserNamespace(filename)) {
+        filenames.add(filename);
+      }
     }
 
     final List<String> sorted = filenames.toList()..sort();
@@ -971,7 +996,10 @@ class GcsArtifactService extends BaseArtifactService {
           continue;
         }
         final String rest = blobName.substring(sessionPrefix.length);
-        filenames.add(_removeVersionSegment(rest));
+        final String? filename = _versionedFilename(rest);
+        if (filename != null && !_fileHasUserNamespace(filename)) {
+          filenames.add(filename);
+        }
       }
     }
 
@@ -984,7 +1012,10 @@ class GcsArtifactService extends BaseArtifactService {
         continue;
       }
       final String rest = blobName.substring(userPrefix.length);
-      filenames.add(_removeVersionSegment(rest));
+      final String? filename = _versionedFilename(rest);
+      if (filename != null && _fileHasUserNamespace(filename)) {
+        filenames.add(filename);
+      }
     }
 
     final List<String> sorted = filenames.toList()..sort();
@@ -1900,14 +1931,6 @@ class GcsArtifactService extends BaseArtifactService {
       return DateTime.now().millisecondsSinceEpoch / 1000;
     }
     return parsed.toUtc().millisecondsSinceEpoch / 1000;
-  }
-
-  String _removeVersionSegment(String blobPathSuffix) {
-    final List<String> parts = blobPathSuffix.split('/');
-    if (parts.length <= 1) {
-      return blobPathSuffix;
-    }
-    return parts.sublist(0, parts.length - 1).join('/');
   }
 
   static String _normalizeBucketName(String value) {

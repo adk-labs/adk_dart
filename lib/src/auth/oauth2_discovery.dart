@@ -131,16 +131,13 @@ class OAuth2DiscoveryManager {
     final String baseUrl =
         '${parsed.scheme}://${parsed.host}'
         '${parsed.hasPort ? ':${parsed.port}' : ''}';
-    final String path = parsed.path;
+    final String path = parsed.path.replaceFirst(RegExp(r'/+$'), '');
     final List<String> endpointsToTry;
-    if (path.isNotEmpty && path != '/') {
-      final String normalizedPath = path.endsWith('/')
-          ? path.substring(0, path.length - 1)
-          : path;
+    if (path.isNotEmpty) {
       endpointsToTry = <String>[
-        '$baseUrl/.well-known/oauth-authorization-server$normalizedPath',
-        '$baseUrl/.well-known/openid-configuration$normalizedPath',
-        '$baseUrl$normalizedPath/.well-known/openid-configuration',
+        '$baseUrl/.well-known/oauth-authorization-server$path',
+        '$baseUrl/.well-known/openid-configuration$path',
+        '$baseUrl$path/.well-known/openid-configuration',
       ];
     } else {
       endpointsToTry = <String>[
@@ -204,47 +201,59 @@ class OAuth2DiscoveryManager {
     final String baseUrl =
         '${parsed.scheme}://${parsed.host}'
         '${parsed.hasPort ? ':${parsed.port}' : ''}';
-    final String path = parsed.path;
-    final String endpoint = (path.isNotEmpty && path != '/')
-        ? '$baseUrl/.well-known/oauth-protected-resource$path'
-        : '$baseUrl/.well-known/oauth-protected-resource';
-    final Uri? uri = Uri.tryParse(endpoint);
-    if (uri == null) {
-      return null;
+    final String path = parsed.path.replaceFirst(RegExp(r'/+$'), '');
+    final List<String> endpointsToTry;
+    if (path.isNotEmpty) {
+      endpointsToTry = <String>[
+        if (parsed.path.endsWith('/'))
+          '$baseUrl/.well-known/oauth-protected-resource$path/',
+        '$baseUrl/.well-known/oauth-protected-resource$path',
+      ];
+    } else {
+      endpointsToTry = <String>[
+        '$baseUrl/.well-known/oauth-protected-resource',
+      ];
     }
 
-    try {
-      final ({int statusCode, String body}) response = await _httpGet(
-        uri,
-      ).timeout(const Duration(seconds: 5));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
+    for (final String endpoint in endpointsToTry) {
+      final Uri? uri = Uri.tryParse(endpoint);
+      if (uri == null) {
+        continue;
       }
-      final Object? decoded = jsonDecode(response.body);
-      if (decoded is! Map) {
-        return null;
+
+      try {
+        final ({int statusCode, String body}) response = await _httpGet(
+          uri,
+        ).timeout(const Duration(seconds: 5));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          continue;
+        }
+        final Object? decoded = jsonDecode(response.body);
+        if (decoded is! Map) {
+          continue;
+        }
+        final ProtectedResourceMetadata metadata =
+            ProtectedResourceMetadata.fromJson(
+              decoded.map(
+                (Object? key, Object? value) =>
+                    MapEntry<String, Object?>(key.toString(), value),
+              ),
+            );
+        if (_normalizeUrl(metadata.resource) == _normalizeUrl(resourceUrl)) {
+          return metadata;
+        }
+      } on TimeoutException {
+        continue;
+      } on FormatException {
+        continue;
+      } on http.ClientException {
+        continue;
+      } catch (error) {
+        if (isIoNetworkException(error)) {
+          continue;
+        }
+        rethrow;
       }
-      final ProtectedResourceMetadata metadata =
-          ProtectedResourceMetadata.fromJson(
-            decoded.map(
-              (Object? key, Object? value) =>
-                  MapEntry<String, Object?>(key.toString(), value),
-            ),
-          );
-      if (_normalizeUrl(metadata.resource) == _normalizeUrl(resourceUrl)) {
-        return metadata;
-      }
-    } on TimeoutException {
-      return null;
-    } on FormatException {
-      return null;
-    } on http.ClientException {
-      return null;
-    } catch (error) {
-      if (isIoNetworkException(error)) {
-        return null;
-      }
-      rethrow;
     }
 
     return null;
