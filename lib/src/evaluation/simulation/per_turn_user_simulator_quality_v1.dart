@@ -1,6 +1,8 @@
 /// Per-turn quality metric for LLM-backed user simulation.
 library;
 
+import 'dart:developer' as developer;
+
 import '../../models/base_llm.dart';
 import '../../models/llm_request.dart';
 import '../../models/llm_response.dart';
@@ -99,9 +101,38 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     results.addAll(gatheredResults.sublist(0, gatheredResults.length - 1));
     final PerInvocationResult stopSignalEvaluation = gatheredResults.last;
 
+    final bool finalTurnHasText =
+        _getNonThoughtText(actualInvocations.last.userContent) != null;
+    // If the conversation did not end correctly, indicate so by marking the
+    // last user turn as failed.
     if (stopSignalEvaluation.evalStatus == EvalStatus.failed &&
         results.isNotEmpty) {
       results[results.length - 1] = stopSignalEvaluation;
+    } else if (finalTurnHasText && _isUnevaluated(stopSignalEvaluation)) {
+      developer.log(
+        'Stop-signal evaluation for metric `${_evalMetric.metricName}` '
+        'could not be evaluated and was skipped.',
+        name: 'adk_dart.evaluation',
+        level: 900,
+      );
+    }
+
+    // Prevent a complete judge outage from silently reporting 1.0 PASSED based
+    // solely on the deterministic turn-0 starting-prompt check.
+    final bool anyJudgeTurnHasText =
+        finalTurnHasText ||
+        actualInvocations
+            .skip(1)
+            .any(
+              (Invocation inv) => _getNonThoughtText(inv.userContent) != null,
+            );
+    if (anyJudgeTurnHasText &&
+        gatheredResults.every(_isUnevaluated) &&
+        results.first.evalStatus != EvalStatus.failed) {
+      results[0] = PerInvocationResult(
+        actualInvocation: results.first.actualInvocation,
+        evalStatus: EvalStatus.notEvaluated,
+      );
     }
 
     return _aggregateConversationResults(results);
@@ -111,7 +142,7 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     Invocation firstInvocation,
     ConversationScenario conversationScenario,
   ) {
-    final String? userText = getTextFromContent(firstInvocation.userContent);
+    final String? userText = _getNonThoughtText(firstInvocation.userContent);
     if (userText == null) {
       return PerInvocationResult(
         actualInvocation: firstInvocation,
@@ -136,6 +167,13 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     required ConversationScenario conversationScenario,
     JudgeEvaluationSemaphore? semaphore,
   }) async {
+    if (_getNonThoughtText(invocationAtStep.userContent) == null) {
+      return PerInvocationResult(
+        actualInvocation: invocationAtStep,
+        evalStatus: EvalStatus.notEvaluated,
+      );
+    }
+
     final String autoRaterPrompt = _formatLlmPrompt(
       invocation: invocationAtStep,
       invocationHistory: invocationHistory,
@@ -188,9 +226,19 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     required List<Invocation> invocationHistory,
     required ConversationScenario conversationScenario,
     JudgeEvaluationSemaphore? semaphore,
-  }) {
+  }) async {
+    final Invocation stopSignalInvocation = _getStopSignalInvocation(
+      _stopSignal,
+    );
+    if (invocationHistory.isEmpty ||
+        _getNonThoughtText(invocationHistory.last.userContent) == null) {
+      return PerInvocationResult(
+        actualInvocation: stopSignalInvocation,
+        evalStatus: EvalStatus.notEvaluated,
+      );
+    }
     return _evaluateIntermediateTurn(
-      invocationAtStep: _getStopSignalInvocation(_stopSignal),
+      invocationAtStep: stopSignalInvocation,
       invocationHistory: invocationHistory,
       conversationScenario: conversationScenario,
       semaphore: semaphore,
@@ -205,7 +253,7 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     return getPerTurnUserSimulatorQualityPrompt(
       conversationPlan: conversationScenario.conversationPlan,
       conversationHistory: _formatConversationHistory(invocationHistory),
-      generatedUserResponse: getTextFromContent(invocation.userContent) ?? '',
+      generatedUserResponse: _getNonThoughtText(invocation.userContent) ?? '',
       stopSignal: _stopSignal,
       userPersona: conversationScenario.userPersona,
     );
@@ -264,13 +312,37 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
     }
 
     double numValid = 0.0;
+    int numEvaluated = 0;
+    int numSkipped = 0;
     for (final PerInvocationResult result in perInvocationResults) {
+      if (_isUnevaluated(result)) {
+        numSkipped += 1;
+        continue;
+      }
       if (result.evalStatus == EvalStatus.passed && result.score != null) {
         numValid += result.score!;
       }
+      numEvaluated += 1;
     }
 
-    final double overall = numValid / perInvocationResults.length;
+    if (numSkipped > 0) {
+      developer.log(
+        'Skipped $numSkipped of ${perInvocationResults.length} unevaluated '
+        'user turns for metric `${_evalMetric.metricName}`.',
+        name: 'adk_dart.evaluation',
+        level: 900,
+      );
+    }
+
+    if (numEvaluated == 0) {
+      return EvaluationResult(
+        overallScore: null,
+        overallEvalStatus: EvalStatus.notEvaluated,
+        perInvocationResults: perInvocationResults,
+      );
+    }
+
+    final double overall = numValid / numEvaluated;
     final double threshold = _evalMetric.threshold ?? _criterion.threshold;
     return EvaluationResult(
       overallScore: overall,
@@ -280,20 +352,54 @@ class PerTurnUserSimulatorQualityV1 extends Evaluator {
   }
 }
 
+bool _isUnevaluated(PerInvocationResult result) =>
+    result.score == null || result.evalStatus == EvalStatus.notEvaluated;
+
+String? _getNonThoughtText(Object? content) {
+  if (content == null) {
+    return null;
+  }
+  if (content is Content) {
+    final bool hasVisibleText = content.parts.any(
+      (Part part) => part.text != null && !part.thought,
+    );
+    if (!hasVisibleText) {
+      return null;
+    }
+    return getTextFromContent(content) ?? '';
+  }
+  if (content is Map) {
+    final Object? rawParts = content['parts'];
+    if (rawParts is! List) {
+      return null;
+    }
+    final bool hasVisibleText = rawParts.any(
+      (Object? raw) =>
+          raw is Map && raw['thought'] != true && raw['text'] is String,
+    );
+    if (!hasVisibleText) {
+      return null;
+    }
+    return getTextFromContent(content) ?? '';
+  }
+  return null;
+}
+
 String _formatConversationHistory(List<Invocation> invocations) {
   final List<String> history = <String>[];
   for (final Invocation invocation in invocations) {
-    final String? userText = getTextFromContent(invocation.userContent);
-    if (userText != null && userText.isNotEmpty) {
+    final String? userText = _getNonThoughtText(invocation.userContent);
+    if (userText != null) {
       history.add('user: $userText');
     }
     final EvalJsonMap? finalResponse = invocation.finalResponse;
-    if (finalResponse != null) {
-      final String role = (finalResponse['role'] as String?) ?? 'model';
-      final String? responseText = getTextFromContent(finalResponse);
-      if (responseText != null && responseText.isNotEmpty) {
-        history.add('$role: $responseText');
-      }
+    final String? responseText = _getNonThoughtText(finalResponse);
+    if (finalResponse != null && responseText != null) {
+      final String? rawRole = finalResponse['role'] as String?;
+      final String role = (rawRole == null || rawRole.isEmpty)
+          ? 'model'
+          : rawRole;
+      history.add('$role: $responseText');
     }
   }
   return history.join('\n\n');

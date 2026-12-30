@@ -10,7 +10,11 @@ import '../a2a/converters/event_converter.dart';
 import '../a2a/converters/file_uri_policy.dart';
 import '../a2a/converters/part_converter.dart';
 import '../a2a/converters/utils.dart';
-import '../a2a/interceptors.dart' show A2aClientCallContext;
+import '../a2a/interceptors.dart'
+    show
+        A2aClientCallContext,
+        injectNewIntegrationExtensionIntoContext,
+        mergeExtensionIntoServiceParameters;
 import '../a2a/logs/log_utils.dart';
 import '../a2a/protocol.dart';
 export '../a2a/interceptors.dart' show A2aClientCallContext;
@@ -602,6 +606,7 @@ class HttpA2aClient implements A2aClient {
           });
         }
       }
+      context?.serviceParameters.forEach(httpRequest.headers.set);
 
       httpRequest.add(utf8.encode(jsonEncode(rpcPayload)));
       final HttpClientResponse response = await httpRequest.close().timeout(
@@ -1008,6 +1013,7 @@ class RemoteA2aAgent extends BaseAgent {
     this.config = const A2aRemoteAgentConfig(),
     this.mode,
     this.outputSchema,
+    this.useLegacy = true,
     super.subAgents,
     super.beforeAgentCallback,
     super.afterAgentCallback,
@@ -1049,6 +1055,7 @@ class RemoteA2aAgent extends BaseAgent {
     this.config = const A2aRemoteAgentConfig(),
     this.mode,
     this.outputSchema,
+    this.useLegacy = true,
     _SharedResolution? sharedResolution,
     super.subAgents,
     super.beforeAgentCallback,
@@ -1148,6 +1155,10 @@ class RemoteA2aAgent extends BaseAgent {
 
   /// Optional output schema used to unwrap task-mode outputs.
   final Object? outputSchema;
+
+  /// Whether to use legacy A2A v0.3 integration behavior without injecting the
+  /// ADK v1.x `A2A-Extensions` header into `serviceParameters`.
+  final bool useLegacy;
 
   final _SharedResolution _resolution;
   String? _agentCardSource;
@@ -1275,6 +1286,7 @@ class RemoteA2aAgent extends BaseAgent {
         'config',
         'mode',
         'outputSchema',
+        'useLegacy',
       },
     );
 
@@ -1356,6 +1368,11 @@ class RemoteA2aAgent extends BaseAgent {
         update: cloneUpdate,
         fieldName: 'outputSchema',
         currentValue: outputSchema,
+      ),
+      useLegacy: cloneFieldValue<bool>(
+        update: cloneUpdate,
+        fieldName: 'useLegacy',
+        currentValue: useLegacy,
       ),
       sharedResolution: shareResolution ? _resolution : null,
       subAgents: <BaseAgent>[],
@@ -1999,9 +2016,25 @@ class RemoteA2aAgent extends BaseAgent {
     A2aMessage request,
     A2aRequestParametersConfig parameters,
   ) async {
-    final List<A2aRequestInterceptor>? interceptors =
-        config.requestInterceptors;
-    if (interceptors == null || interceptors.isEmpty) {
+    final List<A2aRequestInterceptor> interceptors = <A2aRequestInterceptor>[
+      ...?config.requestInterceptors,
+      if (!useLegacy)
+        A2aRequestInterceptor(
+          beforeRequest: (
+            InvocationContext _,
+            A2aMessage a2aRequest,
+            A2aRequestParametersConfig params,
+          ) {
+            params.clientCallContext ??= A2aClientCallContext();
+            injectNewIntegrationExtensionIntoContext(params.clientCallContext!);
+            return A2aBeforeRequestResult.request(
+              a2aRequest,
+              parameters: params,
+            );
+          },
+        ),
+    ];
+    if (interceptors.isEmpty) {
       return A2aBeforeRequestResult.request(request, parameters: parameters);
     }
 
@@ -2146,6 +2179,20 @@ class RemoteA2aAgent extends BaseAgent {
             beforeRequestResult.parameters;
         if (a2aRequestMetaProvider != null) {
           parameters.requestMetadata = a2aRequestMetaProvider!(ctx, a2aRequest);
+        }
+        if (!useLegacy) {
+          parameters.clientCallContext ??= A2aClientCallContext();
+          final Map<String, String>? defaultHeaders =
+              _a2aClient is HttpA2aClient
+              ? (_a2aClient! as HttpA2aClient)._defaultHeaders
+              : (_a2aClientFactory is DefaultA2aClientFactory
+                    ? (_a2aClientFactory! as DefaultA2aClientFactory)
+                          .defaultHeaders
+                    : null);
+          mergeExtensionIntoServiceParameters(
+            parameters.clientCallContext!,
+            defaultHeaders: defaultHeaders,
+          );
         }
 
         A2aTask? lastTask;

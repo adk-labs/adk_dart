@@ -11,8 +11,11 @@ import '../types/content.dart';
 import 'converters/part_converter.dart';
 import 'protocol.dart';
 
-/// Standard HTTP header used to advertise A2A extensions.
+/// Standard HTTP header used to advertise A2A extensions on v0.3 peers.
 const String a2aHttpExtensionHeader = 'X-A2A-Extensions';
+
+/// Standard HTTP header used to advertise A2A extensions on v1.x peers.
+const String a2aV1HttpExtensionHeader = 'A2A-Extensions';
 
 /// URI identifying the ADK A2A integration extension.
 const String newA2aAdkIntegrationExtension =
@@ -21,11 +24,17 @@ const String newA2aAdkIntegrationExtension =
 /// Mutable call context passed to A2A client transports.
 class A2aClientCallContext {
   /// Creates an [A2aClientCallContext].
-  A2aClientCallContext({Map<String, Object?>? state})
-    : state = state ?? <String, Object?>{};
+  A2aClientCallContext({
+    Map<String, Object?>? state,
+    Map<String, String>? serviceParameters,
+  }) : state = state ?? <String, Object?>{},
+       serviceParameters = serviceParameters ?? <String, String>{};
 
   /// Arbitrary transport state (such as `http_kwargs`).
-  final Map<String, Object?> state;
+  Map<String, Object?> state;
+
+  /// Transport-level service parameters mapped to HTTP headers or metadata.
+  Map<String, String> serviceParameters;
 }
 
 /// Parameters configuration passed through A2A request interceptors.
@@ -163,34 +172,184 @@ class ExecuteInterceptor {
   afterAgent;
 }
 
+/// Extracts non-empty string values for [headerName] from a header mapping.
+List<String> extractExtensionHeaderValues(Object? headers, String headerName) {
+  if (headers is! Map) {
+    return const <String>[];
+  }
+  final String targetLower = headerName.toLowerCase();
+  final List<String> values = <String>[];
+  headers.forEach((Object? key, Object? value) {
+    if (key is! String || key.toLowerCase() != targetLower) {
+      return;
+    }
+    if (value is String && value.isNotEmpty) {
+      values.add(value);
+    } else if (value is Iterable) {
+      for (final Object? item in value) {
+        if (item is String && item.isNotEmpty) {
+          values.add(item);
+        }
+      }
+    }
+  });
+  return values;
+}
+
+List<String> _splitExtensionUris(Iterable<String> values) {
+  final Set<String> unique = <String>{};
+  for (final String value in values) {
+    for (final String part in value.split(',')) {
+      final String trimmed = part.trim();
+      if (trimmed.isNotEmpty) {
+        unique.add(trimmed);
+      }
+    }
+  }
+  return unique.toList();
+}
+
+bool _hasHeaderCaseInsensitive(Map<String, String> headers, String name) {
+  final String targetLower = name.toLowerCase();
+  for (final String key in headers.keys) {
+    if (key.toLowerCase() == targetLower) {
+      return true;
+    }
+  }
+  return false;
+}
+
+List<String> _legacyStateExtensionValues(
+  Map<String, Object?> state,
+  String headerName,
+) {
+  final Object? rawHttpKwargs = state['http_kwargs'];
+  if (rawHttpKwargs is! Map) {
+    return const <String>[];
+  }
+  return extractExtensionHeaderValues(rawHttpKwargs['headers'], headerName);
+}
+
+/// Returns a copy of [headers] with extension URIs merged under [headerName].
+///
+/// Existing keys matching [headerName] case-insensitively are combined and
+/// replaced by a single [headerName] entry containing deduplicated URIs in
+/// `[prependUris, existing, extraUris]` order.
+Map<String, String> mergeExtensionHeaders(
+  Map<String, String>? headers,
+  Iterable<String> extraUris, {
+  required String headerName,
+  Iterable<String> prependUris = const <String>[],
+}) {
+  final Map<String, String> merged = <String, String>{};
+  final List<String> existingValues = <String>[];
+  final String targetLower = headerName.toLowerCase();
+  if (headers != null) {
+    headers.forEach((String key, String value) {
+      if (key.toLowerCase() == targetLower) {
+        if (value.isNotEmpty) {
+          existingValues.add(value);
+        }
+      } else {
+        merged[key] = value;
+      }
+    });
+  }
+  final List<String> uris = _splitExtensionUris(<String>[
+    ...prependUris,
+    ...existingValues,
+    ...extraUris,
+  ]);
+  if (uris.isNotEmpty) {
+    merged[headerName] = uris.join(',');
+  }
+  return merged;
+}
+
+/// Writes the ADK integration extension header into [clientCallContext]'s
+/// `state['http_kwargs']['headers']` without mutating caller-owned maps.
+void injectNewIntegrationExtensionIntoContext(
+  A2aClientCallContext clientCallContext, {
+  String headerName = a2aV1HttpExtensionHeader,
+}) {
+  final Map<String, Object?> state = Map<String, Object?>.from(
+    clientCallContext.state,
+  );
+  final Object? rawHttpKwargs = state['http_kwargs'];
+  final Map<String, Object?> httpKwargs = rawHttpKwargs is Map
+      ? Map<String, Object?>.from(rawHttpKwargs)
+      : <String, Object?>{};
+  final Object? rawHeaders = httpKwargs['headers'];
+  final Map<String, String>? headers = rawHeaders is Map
+      ? rawHeaders.map((Object? k, Object? v) => MapEntry('$k', '$v'))
+      : null;
+  httpKwargs['headers'] = mergeExtensionHeaders(
+    headers,
+    const <String>[newA2aAdkIntegrationExtension],
+    headerName: headerName,
+  );
+  state['http_kwargs'] = httpKwargs;
+  clientCallContext.state = state;
+}
+
+/// Merges the ADK new-integration extension URI into
+/// `clientCallContext.serviceParameters` without mutating prior maps.
+///
+/// Combines default headers, existing `serviceParameters`, and any extension
+/// URIs set in `state['http_kwargs']['headers']` under [headerName] (defaulting
+/// to `A2A-Extensions`), while preserving and updating legacy
+/// `X-A2A-Extensions` headers when already present.
+void mergeExtensionIntoServiceParameters(
+  A2aClientCallContext clientCallContext, {
+  Map<String, String>? defaultHeaders,
+  String headerName = a2aV1HttpExtensionHeader,
+}) {
+  final Map<String, Object?> state = clientCallContext.state;
+  Map<String, String> serviceParameters = mergeExtensionHeaders(
+    clientCallContext.serviceParameters,
+    <String>[
+      ..._legacyStateExtensionValues(state, headerName),
+      newA2aAdkIntegrationExtension,
+    ],
+    headerName: headerName,
+    prependUris: extractExtensionHeaderValues(defaultHeaders, headerName),
+  );
+
+  if (headerName.toLowerCase() != a2aHttpExtensionHeader.toLowerCase()) {
+    List<String> legacyXUris = _legacyStateExtensionValues(
+      state,
+      a2aHttpExtensionHeader,
+    );
+    final bool hasLegacyX = _hasHeaderCaseInsensitive(
+      serviceParameters,
+      a2aHttpExtensionHeader,
+    );
+    if (legacyXUris.isEmpty && !hasLegacyX) {
+      legacyXUris = extractExtensionHeaderValues(
+        defaultHeaders,
+        a2aHttpExtensionHeader,
+      );
+    }
+    if (legacyXUris.isNotEmpty || hasLegacyX) {
+      serviceParameters = mergeExtensionHeaders(
+        serviceParameters,
+        const <String>[newA2aAdkIntegrationExtension],
+        headerName: a2aHttpExtensionHeader,
+        prependUris: legacyXUris,
+      );
+    }
+  }
+
+  clientCallContext.serviceParameters = serviceParameters;
+}
+
 Future<(Object, ParametersConfig)> _injectIntegrationExtensionBeforeRequest(
   InvocationContext _,
   A2aMessage a2aRequest,
   ParametersConfig params,
 ) async {
   params.clientCallContext ??= A2aClientCallContext();
-  final Map<String, Object?> httpKwargs =
-      (params.clientCallContext!.state['http_kwargs'] is Map)
-      ? Map<String, Object?>.from(
-          params.clientCallContext!.state['http_kwargs'] as Map,
-        )
-      : <String, Object?>{};
-  final Map<String, String> headers = (httpKwargs['headers'] is Map)
-      ? (httpKwargs['headers'] as Map).map(
-          (Object? k, Object? v) => MapEntry('$k', '$v'),
-        )
-      : <String, String>{};
-  final List<String> extensions = (headers[a2aHttpExtensionHeader] ?? '')
-      .split(',')
-      .map((String e) => e.trim())
-      .where((String e) => e.isNotEmpty)
-      .toList();
-  if (!extensions.contains(newA2aAdkIntegrationExtension)) {
-    extensions.add(newA2aAdkIntegrationExtension);
-  }
-  headers[a2aHttpExtensionHeader] = extensions.join(',');
-  httpKwargs['headers'] = headers;
-  params.clientCallContext!.state['http_kwargs'] = httpKwargs;
+  injectNewIntegrationExtensionIntoContext(params.clientCallContext!);
   return (a2aRequest, params);
 }
 
