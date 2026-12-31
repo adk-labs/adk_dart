@@ -16,6 +16,43 @@ const String bigQueryUserAgent = 'adk-bigquery-tool google-adk/$adkVersion';
 /// Default ADK user-agent string for Dataplex catalog requests.
 const String dataplexUserAgent = 'adk-dataplex-tool google-adk/$adkVersion';
 
+/// Default per-request HTTP timeout for BigQuery metadata calls.
+const Duration defaultBigQueryMetadataTimeout = Duration(seconds: 60);
+
+/// Default total retry deadline across attempts for BigQuery metadata calls.
+const Duration defaultBigQueryMetadataRetryDeadline = Duration(seconds: 120);
+
+/// Per-request HTTP timeout and retry deadline options for BigQuery calls.
+class BigQueryRequestOptions {
+  /// Creates BigQuery request options.
+  const BigQueryRequestOptions({this.timeout, this.retryDeadline});
+
+  /// Per-attempt HTTP request timeout.
+  final Duration? timeout;
+
+  /// Total wall-clock deadline across retry attempts.
+  final Duration? retryDeadline;
+}
+
+final Object _bigQueryRequestOptionsZoneKey = Object();
+
+/// Runs [body] with [options] active in the current [Zone] for BigQuery calls.
+T runWithBigQueryRequestOptions<T>(
+  BigQueryRequestOptions options,
+  T Function() body,
+) {
+  return runZoned<T>(
+    body,
+    zoneValues: <Object?, Object?>{_bigQueryRequestOptionsZoneKey: options},
+  );
+}
+
+/// Returns the active [BigQueryRequestOptions] from [Zone.current], if any.
+BigQueryRequestOptions? currentBigQueryRequestOptions() {
+  final Object? value = Zone.current[_bigQueryRequestOptionsZoneKey];
+  return value is BigQueryRequestOptions ? value : null;
+}
+
 /// BigQuery dataset identifier with project scope.
 class BigQueryDatasetReference {
   /// Creates a dataset reference.
@@ -810,42 +847,123 @@ class _RestBigQueryClient implements BigQueryClient {
       scopes: _bigQueryScopes,
       serviceName: 'BigQuery',
     );
-    final HttpClient client = HttpClient();
-    try {
-      final HttpClientRequest request = await client.openUrl(
-        method.toUpperCase(),
-        uri,
-      );
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $accessToken');
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      if (userAgents.isNotEmpty) {
-        request.headers.set(HttpHeaders.userAgentHeader, userAgents.join(' '));
+    final BigQueryRequestOptions? options = currentBigQueryRequestOptions();
+    final Duration? timeout = options?.timeout;
+    final Duration? retryDeadline = options?.retryDeadline;
+    final DateTime? deadline = retryDeadline == null
+        ? null
+        : DateTime.now().add(retryDeadline);
+
+    int attempt = 0;
+    while (true) {
+      Duration? attemptTimeout = timeout;
+      if (deadline != null) {
+        final Duration remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          throw TimeoutException(
+            'BigQuery API request exceeded retry deadline.',
+            retryDeadline,
+          );
+        }
+        attemptTimeout = (timeout == null || remaining < timeout)
+            ? remaining
+            : timeout;
       }
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+
+      final HttpClient client = HttpClient();
+      if (attemptTimeout != null) {
+        client.connectionTimeout = attemptTimeout;
       }
-      final HttpClientResponse response = await request.close();
-      final String bodyText = await utf8.decoder.bind(response).join();
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'BigQuery API request failed (${response.statusCode}): $bodyText',
-          uri: uri,
+      try {
+        final Future<HttpClientRequest> openFuture = client.openUrl(
+          method.toUpperCase(),
+          uri,
         );
+        final HttpClientRequest request = attemptTimeout != null
+            ? await openFuture.timeout(attemptTimeout)
+            : await openFuture;
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $accessToken',
+        );
+        request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+        if (userAgents.isNotEmpty) {
+          request.headers.set(
+            HttpHeaders.userAgentHeader,
+            userAgents.join(' '),
+          );
+        }
+        if (body != null) {
+          request.headers.contentType = ContentType.json;
+          request.write(jsonEncode(body));
+        }
+        final Future<HttpClientResponse> closeFuture = request.close();
+        final HttpClientResponse response = attemptTimeout != null
+            ? await closeFuture.timeout(attemptTimeout)
+            : await closeFuture;
+        final Future<String> readFuture = utf8.decoder.bind(response).join();
+        final String bodyText = attemptTimeout != null
+            ? await readFuture.timeout(attemptTimeout)
+            : await readFuture;
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          final bool retryableStatus =
+              response.statusCode == 429 ||
+              response.statusCode == 500 ||
+              response.statusCode == 502 ||
+              response.statusCode == 503 ||
+              response.statusCode == 504;
+          if (retryableStatus &&
+              deadline != null &&
+              DateTime.now().isBefore(deadline)) {
+            await _delayBeforeRetry(attempt, deadline);
+            attempt += 1;
+            continue;
+          }
+          throw HttpException(
+            'BigQuery API request failed (${response.statusCode}): $bodyText',
+            uri: uri,
+          );
+        }
+        if (bodyText.trim().isEmpty) {
+          return <String, Object?>{};
+        }
+        final Object? decoded = jsonDecode(bodyText);
+        if (decoded is! Map) {
+          throw StateError('BigQuery API response is not a JSON object.');
+        }
+        return decoded.map(
+          (Object? key, Object? value) => MapEntry('$key', value),
+        );
+      } on TimeoutException {
+        if (deadline != null && DateTime.now().isBefore(deadline)) {
+          await _delayBeforeRetry(attempt, deadline);
+          attempt += 1;
+          continue;
+        }
+        rethrow;
+      } on SocketException {
+        if (deadline != null && DateTime.now().isBefore(deadline)) {
+          await _delayBeforeRetry(attempt, deadline);
+          attempt += 1;
+          continue;
+        }
+        rethrow;
+      } finally {
+        client.close(force: true);
       }
-      if (bodyText.trim().isEmpty) {
-        return <String, Object?>{};
-      }
-      final Object? decoded = jsonDecode(bodyText);
-      if (decoded is! Map) {
-        throw StateError('BigQuery API response is not a JSON object.');
-      }
-      return decoded.map(
-        (Object? key, Object? value) => MapEntry('$key', value),
-      );
-    } finally {
-      client.close(force: true);
     }
+  }
+
+  Future<void> _delayBeforeRetry(int attempt, DateTime deadline) async {
+    final int backoffMs = min(200 * (attempt + 1), 2000);
+    final Duration remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      return;
+    }
+    final Duration delay = Duration(milliseconds: backoffMs) < remaining
+        ? Duration(milliseconds: backoffMs)
+        : remaining;
+    await Future<void>.delayed(delay);
   }
 }
 

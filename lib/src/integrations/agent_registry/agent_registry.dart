@@ -993,7 +993,7 @@ class AgentRegistry {
     final AgentCard? storedCard = _tryStoredAgentCard(agentInfo);
     if (storedCard != null) {
       return AgentRegistryRemoteA2aAgent(
-        name: _cleanName(storedCard.name),
+        name: _cleanAgentName(storedCard.name),
         agentCard: storedCard,
         description: storedCard.description,
         authScheme: resolvedAuthScheme,
@@ -1001,7 +1001,7 @@ class AgentRegistry {
       );
     }
 
-    final String name = _cleanName(
+    final String name = _cleanAgentName(
       _readString(agentInfo['displayName']).isEmpty
           ? agentName
           : _readString(agentInfo['displayName']),
@@ -1219,6 +1219,12 @@ String _cleanName(String name) {
   final String first = clean[0];
   final bool startsValid = RegExp(r'[A-Za-z_]').hasMatch(first);
   return startsValid ? clean : '_$clean';
+}
+
+/// Cleans a name and avoids `"user"`, which `BaseAgent` reserves.
+String _cleanAgentName(String name) {
+  final String clean = _cleanName(name);
+  return clean == 'user' ? 'agent_user' : clean;
 }
 
 String _readString(Object? value) => value is String ? value : '${value ?? ''}';

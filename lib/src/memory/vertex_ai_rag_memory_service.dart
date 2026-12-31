@@ -8,6 +8,7 @@ import 'dart:developer' as developer;
 
 import '../events/event.dart';
 import '../events/rewind_events.dart';
+import '../models/llm_request.dart' show HttpOptions;
 import '../sessions/session.dart';
 import '../types/content.dart';
 import '../utils/system_environment/system_environment.dart';
@@ -16,6 +17,9 @@ import 'base_memory_service.dart';
 import 'memory_entry.dart';
 
 const String _memoryDisplayNamePrefix = 'adk-memory-v1';
+
+/// Default per-request HTTP timeout (in milliseconds) for Vertex AI RAG clients.
+const int defaultVertexAiRagHttpTimeoutMs = 60000;
 
 /// One RAG corpus resource reference.
 class VertexRagStoreRagResource {
@@ -298,6 +302,14 @@ class _RankedContext {
 typedef VertexAiRagClientFactory =
     VertexAiRagClient Function({String? project, String? location});
 
+/// Factory that constructs a [VertexAiRagClient] with explicit [httpOptions].
+typedef VertexAiRagClientWithOptionsFactory =
+    VertexAiRagClient Function({
+      String? project,
+      String? location,
+      HttpOptions? httpOptions,
+    });
+
 /// Memory service that stores sessions in a Vertex AI RAG corpus.
 class VertexAiRagMemoryService extends BaseMemoryService {
   /// Creates a RAG-backed memory service.
@@ -310,8 +322,12 @@ class VertexAiRagMemoryService extends BaseMemoryService {
     Map<String, String>? environment,
     VertexAiRagClient? ragClient,
     this._ragClientFactory,
+    this._ragClientWithOptionsFactory,
+    HttpOptions? httpOptions,
   }) : _explicitRagClient = ragClient,
        _similarityTopK = similarityTopK,
+       _httpOptions =
+           httpOptions ?? HttpOptions(timeout: defaultVertexAiRagHttpTimeoutMs),
        _vertexRagStore = VertexRagStore(
          ragResources: (ragCorpus == null || ragCorpus.trim().isEmpty)
              ? <VertexRagStoreRagResource>[]
@@ -346,8 +362,10 @@ class VertexAiRagMemoryService extends BaseMemoryService {
   late final String? _project;
   late final String? _location;
   final int? _similarityTopK;
+  final HttpOptions _httpOptions;
   final VertexAiRagClient? _explicitRagClient;
   final VertexAiRagClientFactory? _ragClientFactory;
+  final VertexAiRagClientWithOptionsFactory? _ragClientWithOptionsFactory;
   late final VertexAiRagClient _defaultInMemoryClient =
       InMemoryVertexAiRagClient();
   final Expando<VertexAiRagClient> _apiClientPerZone =
@@ -360,11 +378,15 @@ class VertexAiRagMemoryService extends BaseMemoryService {
   /// Resolved Google Cloud location, if configured.
   String? get location => _location;
 
+  /// Default HTTP options passed to clients built via
+  /// [VertexAiRagClientWithOptionsFactory].
+  HttpOptions get httpOptions => _httpOptions;
+
   VertexAiRagClient _getApiClient() {
     if (_explicitRagClient != null) {
       return _explicitRagClient;
     }
-    if (_ragClientFactory == null) {
+    if (_ragClientFactory == null && _ragClientWithOptionsFactory == null) {
       return _defaultInMemoryClient;
     }
     final Zone currentZone = Zone.current;
@@ -377,6 +399,15 @@ class VertexAiRagMemoryService extends BaseMemoryService {
   }
 
   VertexAiRagClient _buildApiClient() {
+    final VertexAiRagClientWithOptionsFactory? withOptionsFactory =
+        _ragClientWithOptionsFactory;
+    if (withOptionsFactory != null) {
+      return withOptionsFactory(
+        project: _project,
+        location: _location,
+        httpOptions: _httpOptions,
+      );
+    }
     return _ragClientFactory!(project: _project, location: _location);
   }
 

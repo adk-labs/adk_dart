@@ -7,7 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 const Duration _defaultLoadWebPageTimeout = Duration(seconds: 10);
-const Duration _maxBodyReadDuration = Duration(seconds: 60);
+const Duration _maxFetchDuration = Duration(seconds: 90);
 const int _defaultLoadWebPageMaxResponseBytes = 1024 * 1024;
 const int _maxRedirects = 5;
 
@@ -42,12 +42,42 @@ String _extractRawUrlAuthority(String url) {
 
 /// The extracted readable text for [url] or an error message string.
 ///
-/// Only HTTP/HTTPS URLs are supported.
+/// Only HTTP/HTTPS URLs are supported. A single [maxFetchDuration] budget
+/// (90 seconds by default) is shared across resolved address attempts and
+/// streamed response body reads.
 Future<String> loadWebPage(
   String url, {
   Duration timeout = _defaultLoadWebPageTimeout,
   int maxResponseBytes = _defaultLoadWebPageMaxResponseBytes,
   bool allowPrivateAddresses = false,
+  Duration maxFetchDuration = _maxFetchDuration,
+}) {
+  return loadWebPageWithHooks(
+    url,
+    timeout: timeout,
+    maxResponseBytes: maxResponseBytes,
+    allowPrivateAddresses: allowPrivateAddresses,
+    maxFetchDuration: maxFetchDuration,
+  );
+}
+
+/// Internal hookable entry point for [loadWebPage], exposed for deterministic
+/// timeout-budget testing.
+Future<String> loadWebPageWithHooks(
+  String url, {
+  Duration timeout = _defaultLoadWebPageTimeout,
+  int maxResponseBytes = _defaultLoadWebPageMaxResponseBytes,
+  bool allowPrivateAddresses = false,
+  Duration maxFetchDuration = _maxFetchDuration,
+  DateTime Function()? clock,
+  Future<List<InternetAddress>> Function(String host, Duration timeout)?
+  lookupAddresses,
+  Future<ConnectionTask<Socket>> Function(
+    InternetAddress address,
+    int port,
+    Duration timeout,
+  )?
+  connectAddress,
 }) async {
   if (maxResponseBytes <= 0) {
     throw ArgumentError.value(
@@ -69,6 +99,9 @@ Future<String> loadWebPage(
     return 'Failed to fetch URL "$url": invalid URL (${e.message}).';
   }
 
+  final DateTime Function() now = clock ?? DateTime.now;
+  final DateTime fetchDeadline = now().add(maxFetchDuration);
+
   for (int redirectCount = 0; redirectCount <= _maxRedirects; redirectCount += 1) {
     if (currentUri.authority.contains(r'\') ||
         currentUri.userInfo.toLowerCase().contains('%5c')) {
@@ -82,6 +115,14 @@ Future<String> loadWebPage(
       return 'Failed to fetch URL "$url": host is missing.';
     }
 
+    final Duration preResolveRemaining = fetchDeadline.difference(now());
+    if (preResolveRemaining <= Duration.zero) {
+      return 'Failed to fetch URL "$url": timed out after ${_formatDuration(maxFetchDuration)}.';
+    }
+    final Duration resolveTimeout = timeout < preResolveRemaining
+        ? timeout
+        : preResolveRemaining;
+
     final List<InternetAddress>? pinnedAddresses;
     if (allowPrivateAddresses) {
       pinnedAddresses = null;
@@ -89,15 +130,24 @@ Future<String> loadWebPage(
       try {
         pinnedAddresses = await _resolveAllowedAddresses(
           currentUri.host,
-          timeout: timeout,
+          timeout: resolveTimeout,
+          lookupAddresses: lookupAddresses,
         );
       } on _BlockedTargetException catch (e) {
         return 'Failed to fetch URL "$url": ${e.message}.';
       }
     }
 
+    final Duration attemptRemaining = fetchDeadline.difference(now());
+    if (attemptRemaining <= Duration.zero) {
+      return 'Failed to fetch URL "$url": timed out after ${_formatDuration(maxFetchDuration)}.';
+    }
+    final Duration attemptTimeout = timeout < attemptRemaining
+        ? timeout
+        : attemptRemaining;
+
     final HttpClient client = HttpClient();
-    client.connectionTimeout = timeout;
+    client.connectionTimeout = attemptTimeout;
     client.findProxy = (Uri _) => 'DIRECT';
     final List<InternetAddress>? addresses = pinnedAddresses;
     if (addresses != null) {
@@ -112,6 +162,9 @@ Future<String> loadWebPage(
           uri: pinnedUri,
           addresses: addresses,
           timeout: timeout,
+          fetchDeadline: fetchDeadline,
+          now: now,
+          connectAddress: connectAddress,
         );
       };
     }
@@ -119,10 +172,17 @@ Future<String> loadWebPage(
     try {
       final HttpClientRequest request = await client
           .getUrl(currentUri)
-          .timeout(timeout);
+          .timeout(attemptTimeout);
       request.followRedirects = false;
+      final Duration closeRemaining = fetchDeadline.difference(now());
+      if (closeRemaining <= Duration.zero) {
+        throw TimeoutException('Fetch deadline exceeded', maxFetchDuration);
+      }
+      final Duration closeTimeout = timeout < closeRemaining
+          ? timeout
+          : closeRemaining;
       final HttpClientResponse response = await request.close().timeout(
-        timeout,
+        closeTimeout,
       );
 
       if (response.statusCode >= 300 && response.statusCode < 400) {
@@ -154,18 +214,28 @@ Future<String> loadWebPage(
         return 'Failed to fetch URL "$url": response exceeded $maxResponseBytes bytes.';
       }
 
+      if (now().isAfter(fetchDeadline)) {
+        return 'Failed to fetch URL "$url": timed out reading response body.';
+      }
+
       final BytesBuilder bytes = BytesBuilder(copy: false);
       int totalBytes = 0;
-      final DateTime deadline = DateTime.now().add(_maxBodyReadDuration);
-      await for (final List<int> chunk in response.timeout(timeout)) {
-        if (DateTime.now().isAfter(deadline)) {
+      try {
+        await for (final List<int> chunk in response.timeout(attemptTimeout)) {
+          if (now().isAfter(fetchDeadline)) {
+            return 'Failed to fetch URL "$url": timed out reading response body.';
+          }
+          totalBytes += chunk.length;
+          if (totalBytes > maxResponseBytes) {
+            return 'Failed to fetch URL "$url": response exceeded $maxResponseBytes bytes.';
+          }
+          bytes.add(chunk);
+        }
+      } on TimeoutException {
+        if (!now().isBefore(fetchDeadline)) {
           return 'Failed to fetch URL "$url": timed out reading response body.';
         }
-        totalBytes += chunk.length;
-        if (totalBytes > maxResponseBytes) {
-          return 'Failed to fetch URL "$url": response exceeded $maxResponseBytes bytes.';
-        }
-        bytes.add(chunk);
+        rethrow;
       }
 
       final String html = utf8.decode(bytes.takeBytes(), allowMalformed: true);
@@ -176,6 +246,9 @@ Future<String> loadWebPage(
           .where((String line) => countWords(line) > 3)
           .join('\n');
     } on TimeoutException {
+      if (!now().isBefore(fetchDeadline)) {
+        return 'Failed to fetch URL "$url": timed out after ${_formatDuration(maxFetchDuration)}.';
+      }
       return 'Failed to fetch URL "$url": timed out after ${_formatDuration(timeout)}.';
     } on SocketException catch (e) {
       return 'Failed to fetch URL "$url": network error (${e.message}).';
@@ -191,6 +264,8 @@ Future<String> loadWebPage(
 Future<List<InternetAddress>> _resolveAllowedAddresses(
   String host, {
   required Duration timeout,
+  Future<List<InternetAddress>> Function(String host, Duration timeout)?
+  lookupAddresses,
 }) async {
   String normalizedHost = host.trim();
   if (normalizedHost.startsWith('[') &&
@@ -220,7 +295,9 @@ Future<List<InternetAddress>> _resolveAllowedAddresses(
 
   final List<InternetAddress> addresses;
   try {
-    addresses = await InternetAddress.lookup(normalizedHost).timeout(timeout);
+    addresses = lookupAddresses != null
+        ? await lookupAddresses(normalizedHost, timeout).timeout(timeout)
+        : await InternetAddress.lookup(normalizedHost).timeout(timeout);
   } on TimeoutException {
     throw _BlockedTargetException(
       'DNS lookup timed out after ${_formatDuration(timeout)}',
@@ -246,22 +323,43 @@ Future<ConnectionTask<Socket>> _connectPinned({
   required Uri uri,
   required List<InternetAddress> addresses,
   required Duration timeout,
+  required DateTime fetchDeadline,
+  required DateTime Function() now,
+  Future<ConnectionTask<Socket>> Function(
+    InternetAddress address,
+    int port,
+    Duration timeout,
+  )?
+  connectAddress,
 }) async {
   final int port = _effectivePort(uri);
   Object? lastError;
   for (final InternetAddress address in addresses) {
+    final Duration remaining = fetchDeadline.difference(now());
+    if (remaining <= Duration.zero) {
+      lastError ??= TimeoutException('Fetch deadline exceeded');
+      break;
+    }
+    final Duration attemptTimeout = timeout < remaining ? timeout : remaining;
     try {
+      if (connectAddress != null) {
+        return await connectAddress(
+          address,
+          port,
+          attemptTimeout,
+        ).timeout(attemptTimeout);
+      }
       if (uri.scheme == 'https') {
         final ConnectionTask<Socket> tcpTask = await Socket.startConnect(
           address,
           port,
-        ).timeout(timeout);
+        ).timeout(attemptTimeout);
         final Future<Socket> secureSocket = tcpTask.socket.then(
           (Socket socket) => SecureSocket.secure(socket, host: uri.host),
         );
         return ConnectionTask.fromSocket<Socket>(secureSocket, tcpTask.cancel);
       }
-      return await Socket.startConnect(address, port).timeout(timeout);
+      return await Socket.startConnect(address, port).timeout(attemptTimeout);
     } on SocketException catch (e) {
       lastError = e;
     } on TimeoutException catch (e) {

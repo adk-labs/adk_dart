@@ -4,6 +4,12 @@ library;
 import 'client.dart';
 import 'config.dart';
 
+const BigQueryRequestOptions _defaultMetadataRequestOptions =
+    BigQueryRequestOptions(
+      timeout: defaultBigQueryMetadataTimeout,
+      retryDeadline: defaultBigQueryMetadataRetryDeadline,
+    );
+
 /// Lists dataset ids available in [projectId].
 Future<Object> listDatasetIds({
   required String projectId,
@@ -24,8 +30,11 @@ Future<Object> listDatasetIds({
       ].whereType<String>(),
     );
 
-    final Iterable<BigQueryDatasetListItem> datasets = await bqClient
-        .listDatasets(projectId);
+    final Iterable<BigQueryDatasetListItem> datasets =
+        await runWithBigQueryRequestOptions(
+          _defaultMetadataRequestOptions,
+          () => bqClient.listDatasets(projectId),
+        );
     return datasets
         .map((BigQueryDatasetListItem dataset) => dataset.datasetId)
         .toList(growable: false);
@@ -55,9 +64,16 @@ Future<Map<String, Object?>> getDatasetInfo({
       ].whereType<String>(),
     );
 
-    final BigQueryResourceInfo datasetInfo = await bqClient.getDataset(
-      BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
-    );
+    final BigQueryResourceInfo datasetInfo =
+        await runWithBigQueryRequestOptions(
+          _defaultMetadataRequestOptions,
+          () => bqClient.getDataset(
+            BigQueryDatasetReference(
+              projectId: projectId,
+              datasetId: datasetId,
+            ),
+          ),
+        );
     return datasetInfo.toApiRepr();
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};
@@ -85,9 +101,16 @@ Future<Object> listTableIds({
       ].whereType<String>(),
     );
 
-    final Iterable<BigQueryTableListItem> tables = await bqClient.listTables(
-      BigQueryDatasetReference(projectId: projectId, datasetId: datasetId),
-    );
+    final Iterable<BigQueryTableListItem> tables =
+        await runWithBigQueryRequestOptions(
+          _defaultMetadataRequestOptions,
+          () => bqClient.listTables(
+            BigQueryDatasetReference(
+              projectId: projectId,
+              datasetId: datasetId,
+            ),
+          ),
+        );
     return tables
         .map((BigQueryTableListItem table) => table.tableId)
         .toList(growable: false);
@@ -118,13 +141,16 @@ Future<Map<String, Object?>> getTableInfo({
       ].whereType<String>(),
     );
 
-    final BigQueryResourceInfo tableInfo = await bqClient.getTable(
-      BigQueryTableReference(
-        dataset: BigQueryDatasetReference(
-          projectId: projectId,
-          datasetId: datasetId,
+    final BigQueryResourceInfo tableInfo = await runWithBigQueryRequestOptions(
+      _defaultMetadataRequestOptions,
+      () => bqClient.getTable(
+        BigQueryTableReference(
+          dataset: BigQueryDatasetReference(
+            projectId: projectId,
+            datasetId: datasetId,
+          ),
+          tableId: tableId,
         ),
-        tableId: tableId,
       ),
     );
     return tableInfo.toApiRepr();
@@ -154,7 +180,10 @@ Future<Map<String, Object?>> getJobInfo({
       ].whereType<String>(),
     );
 
-    final BigQueryJobInfo jobInfo = await bqClient.getJob(jobId);
+    final BigQueryJobInfo jobInfo = await runWithBigQueryRequestOptions(
+      _defaultMetadataRequestOptions,
+      () => bqClient.getJob(jobId),
+    );
     return jobInfo.properties;
   } catch (error) {
     return <String, Object?>{'status': 'ERROR', 'error_details': '$error'};

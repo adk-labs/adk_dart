@@ -12,7 +12,8 @@ import '../../memory/vertex_ai_rag_memory_service.dart'
         VertexAiRagClientFactory,
         VertexAiRagContext,
         VertexAiRagRetrievalResponse,
-        VertexRagStoreRagResource;
+        VertexRagStoreRagResource,
+        defaultVertexAiRagHttpTimeoutMs;
 import '../../models/llm_request.dart';
 import '../../utils/model_name_utils.dart';
 import '../../utils/system_environment/system_environment.dart';
@@ -336,6 +337,7 @@ class RestVertexAiRagClient implements VertexAiRagClient {
   RestVertexAiRagClient({
     this.project,
     this.location,
+    this.httpOptions,
     this._apiBaseUri,
     this._accessTokenProvider,
     this._httpClient,
@@ -346,9 +348,17 @@ class RestVertexAiRagClient implements VertexAiRagClient {
 
   /// Google Cloud location (defaults to `'us-central1'`).
   final String? location;
+
+  /// Optional HTTP options (uses [defaultVertexAiRagHttpTimeoutMs] when
+  /// [HttpOptions.timeout] is unset).
+  final HttpOptions? httpOptions;
   final Uri? _apiBaseUri;
   final Future<String> Function()? _accessTokenProvider;
   final http.Client? _httpClient;
+
+  Duration get _requestTimeout => Duration(
+    milliseconds: httpOptions?.timeout ?? defaultVertexAiRagHttpTimeoutMs,
+  );
 
   Future<String> _resolveAccessToken() {
     final Future<String> Function()? provider = _accessTokenProvider;
@@ -418,7 +428,7 @@ class RestVertexAiRagClient implements VertexAiRagClient {
             },
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(_requestTimeout);
       final String body = response.body;
       if (response.statusCode >= 400) {
         throw http.ClientException(
@@ -512,7 +522,7 @@ class RestVertexAiRagClient implements VertexAiRagClient {
             },
             body: utf8.encode(multipartBody),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(_requestTimeout);
       final String body = response.body;
       if (response.statusCode >= 400) {
         throw http.ClientException(

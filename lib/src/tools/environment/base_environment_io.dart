@@ -222,9 +222,11 @@ String _posixNormPath(String input) {
 /// be inside the workspace, so it is validated the same way and a `..`
 /// traversal spelled in absolute form is refused too.
 String resolveSandboxPath(Object path, {required String workspaceRoot}) {
+  // Windows path objects preserve backslash separators, so normalize path
+  // objects while leaving raw String inputs untouched.
   final String raw = switch (path) {
-    FileSystemEntity entity => entity.path,
-    Uri uri => uri.toFilePath(),
+    FileSystemEntity entity => entity.path.replaceAll(r'\', '/'),
+    Uri uri => uri.toFilePath().replaceAll(r'\', '/'),
     _ => '$path',
   };
   final String normalizedRoot = _posixNormPath(workspaceRoot);
