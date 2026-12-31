@@ -38,7 +38,6 @@ import '../tools/base_tool.dart';
 import '../tools/node_tool.dart';
 import '../tools/tool_confirmation.dart';
 import '../types/content.dart';
-import '../utils/function_call_names.dart';
 import '../utils/platform_io/file_io.dart';
 import 'edges_builder.dart';
 import 'replay_manager.dart';
@@ -908,7 +907,9 @@ class Workflow extends BaseAgent {
         break;
       }
 
-      if (!waitingTaskAgent) {
+      if (!waitingTaskAgent &&
+          !(recoveredSequenceIndices.isNotEmpty &&
+              running.values.any((_InFlightNodeTask t) => t.isDone))) {
         final List<String> ready =
             pending
                 .where(
@@ -924,6 +925,8 @@ class Workflow extends BaseAgent {
                     pending: pending,
                     completed: completed,
                     running: running,
+                    context: context,
+                    recoveredSequenceIndices: recoveredSequenceIndices,
                   ),
                 )
                 .toList()
@@ -949,10 +952,21 @@ class Workflow extends BaseAgent {
             ? null
             : concurrencyLimit - activeLiveCount;
 
+        final List<String> held = <String>[];
         for (final String name in ready) {
           final NodeState? nodeState = context.nodeStates[name];
           final bool isReplayed =
               nodeState != null && _isCompletedNodeState(nodeState);
+          if (_isHeldForReplay(
+            context: context,
+            name: name,
+            joinArrivals: joinArrivals,
+            triggerBuffer: triggerBuffer,
+            recoveredSequenceIndices: recoveredSequenceIndices,
+          )) {
+            held.add(name);
+            continue;
+          }
           if (remainingLiveSlots != null) {
             if (!isReplayed) {
               if (remainingLiveSlots <= 0) {
@@ -992,11 +1006,49 @@ class Workflow extends BaseAgent {
             ),
           );
         }
+
+        // With nothing else in flight, nothing can release a held node, so
+        // start one and let the replay barrier report any divergence.
+        if (held.isNotEmpty && running.isEmpty) {
+          final String name = held.first;
+          final NodeState? nodeState = context.nodeStates[name];
+          pending.remove(name);
+          final Set<String>? arrivals = joinArrivals[name];
+          if (arrivals != null) {
+            final Set<String>? reachable = reachableFrom[name];
+            if (reachable != null && reachable.contains(name)) {
+              arrivals.removeAll(reachable);
+            } else {
+              joinArrivals.remove(name);
+            }
+          }
+          if (nodeState?.status == NodeStatus.waiting && rootPath != null) {
+            final String runId = nodeState?.runId ?? '1';
+            await context._replayManager?.releasePendingSequence(
+              rootPath,
+              '$name@$runId',
+            );
+          }
+          running[name] = _InFlightNodeTask(
+            name,
+            _runReadyNode(
+              context: context,
+              byName: byName,
+              dependencies: dependencies,
+              triggerBuffer: triggerBuffer,
+              terminalNodeNames: terminalNodeNames,
+              name: name,
+            ),
+          );
+        }
       }
 
       // Coalesce all node starts (and prior-tick completions) into one
       // checkpoint per scheduler tick.
-      _flushNodeCheckpoint(context);
+      if (!(recoveredSequenceIndices.isNotEmpty &&
+          running.values.any((_InFlightNodeTask t) => t.isDone))) {
+        _flushNodeCheckpoint(context);
+      }
       if (running.isEmpty) {
         break;
       }
@@ -1260,6 +1312,55 @@ class Workflow extends BaseAgent {
     return reachable;
   }
 
+  bool _isHeldForReplay({
+    required WorkflowContext context,
+    required String name,
+    required Map<String, Set<String>> joinArrivals,
+    required Map<String, List<Object?>> triggerBuffer,
+    required Map<String, int> recoveredSequenceIndices,
+  }) {
+    final ReplaySequenceBarrier? barrier =
+        context._replayManager?.sequenceBarrier;
+    if (barrier == null || joinArrivals.isEmpty) {
+      return false;
+    }
+    final NodeState? nodeState = context.nodeStates[name];
+    final bool hasPriorStaticRun =
+        (nodeState?.runCounter ?? 0) >= 1 || context.outputs.containsKey(name);
+    if (!hasPriorStaticRun) {
+      return false;
+    }
+    final int nextRunId = (nodeState?.runCounter ?? 0) + 1;
+    final String rerunKey = '$name@$nextRunId';
+    int rerunIndex =
+        recoveredSequenceIndices[rerunKey] ?? recoveredSequenceIndices.length;
+    if (barrier.pending.contains(rerunKey)) {
+      final bool hasUnresolvedInterrupts =
+          nodeState != null && nodeState.interrupts.isNotEmpty;
+      final bool isRecorded = recoveredSequenceIndices.containsKey(rerunKey);
+      if (!isRecorded || hasUnresolvedInterrupts) {
+        rerunIndex = recoveredSequenceIndices.length;
+      }
+    }
+    for (final MapEntry<String, Set<String>> entry in joinArrivals.entries) {
+      if (!entry.value.contains(name)) {
+        continue;
+      }
+      final String joinName = entry.key;
+      final int joinRunId =
+          (context.nodeStates[joinName]?.runCounter ?? 0) +
+          (triggerBuffer[joinName]?.length ?? 0) +
+          1;
+      final int joinIndex =
+          recoveredSequenceIndices['$joinName@$joinRunId'] ??
+          recoveredSequenceIndices.length;
+      if (joinIndex < rerunIndex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool _isNodeReady({
     required String name,
     required Map<String, BaseNode> byName,
@@ -1272,6 +1373,8 @@ class Workflow extends BaseAgent {
     required Set<String> pending,
     required Set<String> completed,
     required Map<String, _InFlightNodeTask> running,
+    WorkflowContext? context,
+    Map<String, int> recoveredSequenceIndices = const <String, int>{},
   }) {
     if (!active.contains(name)) {
       return false;
@@ -1288,14 +1391,26 @@ class Workflow extends BaseAgent {
         if (p == START) {
           continue;
         }
-        if (!completed.contains(p)) {
+        final bool heldForReplay =
+            context != null &&
+            edgePreds.contains(p) &&
+            arrivals.contains(p) &&
+            !running.containsKey(p) &&
+            _isHeldForReplay(
+              context: context,
+              name: p,
+              joinArrivals: joinArrivals,
+              triggerBuffer: triggerBuffer,
+              recoveredSequenceIndices: recoveredSequenceIndices,
+            );
+        if (!heldForReplay && !completed.contains(p)) {
           return false;
         }
         if (edgePreds.contains(p) && !arrivals.contains(p)) {
           return false;
         }
         if (running.containsKey(p) ||
-            (pending.contains(p) && active.contains(p))) {
+            (!heldForReplay && pending.contains(p) && active.contains(p))) {
           return false;
         }
       }
@@ -1676,7 +1791,7 @@ WorkflowResult? _rehydratedResultForContext(
   final bool hasUserFunctionResponse = context.session.events.any(
     (Event event) =>
         event.invocationId == context.invocationId &&
-        isUserReply(event) &&
+        event.author == 'user' &&
         event.getFunctionResponses().isNotEmpty,
   );
   if (!context.isResumable && !hasUserFunctionResponse) {

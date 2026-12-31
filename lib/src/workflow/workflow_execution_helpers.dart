@@ -353,6 +353,8 @@ Future<Object?> _runNodeWithRetry({
   context._currentNodeRerunOnResume = node.rerunOnResume;
   state.input = nodeInput;
   if (state.status == NodeStatus.inactive ||
+      state.status == NodeStatus.completed ||
+      state.status == NodeStatus.succeeded ||
       state.runId == null ||
       (node.waitForOutput &&
           !_rerunsWhileWaiting(node) &&
@@ -797,8 +799,8 @@ WorkflowResult _workflowResultFromEvents(
       workflowPath ?? '$effectiveWorkflowName@1';
   final Map<String, Object?> outputs = <String, Object?>{};
   final Map<String, NodeState> states = <String, NodeState>{};
-  final InterruptTracker interrupts = InterruptTracker();
-  final Map<String, Set<String>> settled = <String, Set<String>>{};
+  final Map<String, Set<String>> interruptOwners = <String, Set<String>>{};
+  final Map<String, Object?> responseSchemas = <String, Object?>{};
   final Set<String> resumedWaitingNodes = <String>{};
 
   NodeState stateFor(String key, String? runId, String? parentRunId) {
@@ -818,60 +820,90 @@ WorkflowResult _workflowResultFromEvents(
       continue;
     }
 
-    if (isUserReply(event) && event.getFunctionResponses().isNotEmpty) {
+    if (event.author == 'user' && event.getFunctionResponses().isNotEmpty) {
       _applyWorkflowResumeResponses(
         event,
         states: states,
         outputs: outputs,
         staticNodes: staticNodes,
-        interrupts: interrupts,
-        settled: settled,
+        interruptOwners: interruptOwners,
+        responseSchemas: responseSchemas,
         resumedWaitingNodes: resumedWaitingNodes,
       );
       continue;
     }
 
     final String path = event.nodeInfo.path;
-    final _WorkflowEventOwner? owner =
-        _isWorkflowNodePath(path, effectiveWorkflowPath)
-        ? _workflowEventOwnerForPath(
-            path,
-            workflowPath: effectiveWorkflowPath,
-            staticNodes: staticNodes,
-          )
-        : null;
     if (event.errorCode != null && event.getFunctionResponses().isNotEmpty) {
       final bool hasEventPath = path.isNotEmpty;
-      final bool isDirectSeal = owner != null && !owner.hasDescendants;
-      for (final (String frId, String ownerKey) in interrupts.seal(
-        event,
-        path,
-      )) {
-        final NodeState? oState = states[ownerKey];
-        if (oState == null) {
+      final _WorkflowEventOwner? sealPathOwner =
+          hasEventPath && _isWorkflowNodePath(path, effectiveWorkflowPath)
+          ? _workflowEventOwnerForPath(
+              path,
+              workflowPath: effectiveWorkflowPath,
+              staticNodes: staticNodes,
+            )
+          : null;
+      final bool isDirectSeal =
+          sealPathOwner != null && !sealPathOwner.hasDescendants;
+      final String? sealOwnerKey = sealPathOwner?.key;
+      for (final FunctionResponse fr in event.getFunctionResponses()) {
+        final String? frId = fr.id;
+        if (frId == null || frId.isEmpty) {
           continue;
         }
-        oState.interrupts.remove(frId);
-        // Pathless and ancestor seals skip the per-owner error branch below.
-        // A descendant's error must not invalidate its parent's result.
-        if (owner == null || isDirectSeal) {
-          outputs.remove(ownerKey);
-          oState.route = null;
-          resumedWaitingNodes.remove(ownerKey);
-          settled.remove(ownerKey);
-        } else if (oState.status == NodeStatus.waiting &&
-            oState.interrupts.isEmpty &&
-            (outputs.containsKey(ownerKey) || oState.route != null)) {
-          oState.status = NodeStatus.completed;
-          oState.error = null;
+        final List<String> ownersToSeal;
+        if (hasEventPath) {
+          final Set<String>? waiting = interruptOwners[frId];
+          if (sealOwnerKey != null &&
+              waiting != null &&
+              waiting.remove(sealOwnerKey)) {
+            if (waiting.isEmpty) {
+              interruptOwners.remove(frId);
+            }
+            ownersToSeal = <String>[sealOwnerKey];
+          } else {
+            ownersToSeal = const <String>[];
+          }
+        } else {
+          ownersToSeal =
+              interruptOwners.remove(frId)?.toList(growable: false) ??
+              const <String>[];
         }
-        if (!hasEventPath) {
-          oState.status = NodeStatus.failed;
-          oState.error = event.errorMessage ?? event.errorCode;
+        if (!interruptOwners.containsKey(frId)) {
+          responseSchemas.remove(frId);
+        }
+        for (final String ownerKey in ownersToSeal) {
+          final NodeState? oState = states[ownerKey];
+          if (oState != null) {
+            oState.interrupts.remove(frId);
+            if (!hasEventPath || isDirectSeal) {
+              outputs.remove(ownerKey);
+              oState.route = null;
+              resumedWaitingNodes.remove(ownerKey);
+            } else if (oState.status == NodeStatus.waiting &&
+                oState.interrupts.isEmpty &&
+                (outputs.containsKey(ownerKey) || oState.route != null)) {
+              oState.status = NodeStatus.completed;
+              oState.error = null;
+            }
+            if (!hasEventPath) {
+              oState.status = NodeStatus.failed;
+              oState.error = event.errorMessage ?? event.errorCode;
+            }
+          }
         }
       }
     }
-    final (Set<String> interruptIds, _) = interrupts.record(event, owner?.key);
+    if (!_isWorkflowNodePath(path, effectiveWorkflowPath)) {
+      continue;
+    }
+
+    final _WorkflowEventOwner? owner = _workflowEventOwnerForPath(
+      path,
+      workflowPath: effectiveWorkflowPath,
+      staticNodes: staticNodes,
+    );
     if (owner == null) {
       continue;
     }
@@ -963,11 +995,6 @@ WorkflowResult _workflowResultFromEvents(
       if (state.status != NodeStatus.waiting ||
           state.interrupts.isEmpty ||
           resumedWaitingNodes.contains(owner.key)) {
-        if (state.resumeInputs.isNotEmpty) {
-          settled
-              .putIfAbsent(owner.key, () => <String>{})
-              .addAll(state.resumeInputs.keys);
-        }
         state.status = NodeStatus.completed;
         state.interrupts.clear();
         state.resumeInputs.clear();
@@ -979,9 +1006,9 @@ WorkflowResult _workflowResultFromEvents(
       state.route = null;
       outputs.remove(owner.key);
       resumedWaitingNodes.remove(owner.key);
-      settled.remove(owner.key);
     }
 
+    final Set<String> interruptIds = _interruptIdsFromEvent(event);
     if (interruptIds.isEmpty) {
       if (isDirectOrDelegated &&
           !hasResult &&
@@ -1018,7 +1045,11 @@ WorkflowResult _workflowResultFromEvents(
         state.interrupts.add(interruptId);
       }
       state.resumeInputs.remove(interruptId);
-      settled[owner.key]?.remove(interruptId);
+      interruptOwners.putIfAbsent(interruptId, () => <String>{}).add(owner.key);
+      final Object? schema = _responseSchemaFromEvent(event, interruptId);
+      if (schema != null) {
+        responseSchemas[interruptId] = schema;
+      }
     }
   }
 
@@ -1030,54 +1061,80 @@ void _applyWorkflowResumeResponses(
   required Map<String, NodeState> states,
   required Map<String, Object?> outputs,
   required Map<String, BaseNode> staticNodes,
-  required InterruptTracker interrupts,
-  required Map<String, Set<String>> settled,
+  required Map<String, Set<String>> interruptOwners,
+  required Map<String, Object?> responseSchemas,
   Set<String>? resumedWaitingNodes,
 }) {
-  for (final InterruptReply reply
-      in interrupts.replies(event) ?? const <InterruptReply>[]) {
-    final String resolvedInterruptId = reply.interruptId;
-    final String ownerKey = reply.owner;
-    final FunctionResponse response = reply.response;
+  for (final FunctionResponse response in event.getFunctionResponses()) {
+    final String? interruptId = response.id;
+    if (interruptId == null) {
+      continue;
+    }
+    String? resolvedInterruptId;
+    String? ownerKey;
+    final Set<String>? directOwners = interruptOwners[interruptId];
+    if (directOwners != null && directOwners.isNotEmpty) {
+      if (directOwners.length > 1) {
+        final List<String> sortedOwners = directOwners.toList()..sort();
+        throw WorkflowDataError(
+          "Ambiguous interrupt id '$interruptId': multiple active nodes "
+          '$sortedOwners are waiting on it.',
+        );
+      }
+      resolvedInterruptId = interruptId;
+      ownerKey = directOwners.first;
+      interruptOwners.remove(interruptId);
+    } else if ((event.branch ?? '').isNotEmpty) {
+      final Set<String> branchRunIds = BranchPath.fromString(
+        event.branch,
+      ).orderedRunIds.toSet();
+      for (final MapEntry<String, NodeState> entry in states.entries) {
+        for (final String intId in entry.value.interrupts) {
+          if (!branchRunIds.contains(intId)) {
+            continue;
+          }
+          final Set<String>? owners = interruptOwners[intId];
+          if (owners == null || !owners.contains(entry.key)) {
+            continue;
+          }
+          if (owners.length > 1) {
+            final List<String> sortedOwners = owners.toList()..sort();
+            throw WorkflowDataError(
+              "Ambiguous interrupt id '$intId': multiple active nodes "
+              '$sortedOwners are waiting on it.',
+            );
+          }
+          resolvedInterruptId = intId;
+          ownerKey = entry.key;
+          interruptOwners.remove(intId);
+          break;
+        }
+        if (ownerKey != null) {
+          break;
+        }
+      }
+    }
+    if (ownerKey == null || resolvedInterruptId == null) {
+      continue;
+    }
     final NodeState state = states.putIfAbsent(
       ownerKey,
       () => NodeState(status: NodeStatus.waiting),
     );
-    final bool isPathScoped =
-        resolvedInterruptId.startsWith(workflowAuthInterruptPrefix) ||
-        resolvedInterruptId.startsWith('wf_tool_confirmation:');
-    final bool isClientCall = reply.source.getFunctionCalls().any(
-      (FunctionCall fc) =>
-          fc.id == response.id && clientFunctionCallNames.contains(fc.name),
+    final Object? schema = responseSchemas.remove(resolvedInterruptId);
+    Object? responseData = _unwrapWorkflowResumeResponse(
+      response.response,
+      parseJson: !_schemaExpectsText(schema),
     );
-    if ((settled[ownerKey]?.contains(resolvedInterruptId) ?? false) &&
-        (isPathScoped || isClientCall)) {
-      continue;
+    if (schema is Map &&
+        schema['type'] == 'object' &&
+        schema['properties'] is Map &&
+        (schema['properties'] as Map).containsKey('result') &&
+        !(response.response['result'] is String &&
+            _isWorkflowObjectAnswer(responseData, schema))) {
+      responseData = response.response;
     }
-    Object? responseData;
-    if (response.id == resolvedInterruptId) {
-      final Object? schema = _responseSchemaFromEvent(
-        reply.source,
-        resolvedInterruptId,
-      );
-      responseData = _unwrapWorkflowResumeResponse(
-        response.response,
-        parseJson: !_schemaExpectsText(schema),
-      );
-      if (schema is Map &&
-          schema['type'] == 'object' &&
-          schema['properties'] is Map &&
-          (schema['properties'] as Map).containsKey('result') &&
-          !(response.response['result'] is String &&
-              _isWorkflowObjectAnswer(responseData, schema))) {
-        responseData = response.response;
-      }
-      responseData = _validateWorkflowResumeResponse(responseData, schema);
-    } else {
-      // A branch match carries the nested call's response, not a direct
-      // answer to the enclosing request.
-      responseData = _unwrapWorkflowResumeResponse(response.response);
-    }
+    responseData = _validateWorkflowResumeResponse(responseData, schema);
     state.resumeInputs[resolvedInterruptId] = responseData;
     state.interrupts.remove(resolvedInterruptId);
 
@@ -1096,9 +1153,6 @@ void _applyWorkflowResumeResponses(
 
     if (staticNode != null && !staticNode.rerunOnResume) {
       outputs[ownerKey] = _outputFromResumeInputs(state.resumeInputs);
-      settled
-          .putIfAbsent(ownerKey, () => <String>{})
-          .addAll(state.resumeInputs.keys);
       state.status = NodeStatus.completed;
       state.resumeInputs.clear();
       resumedWaitingNodes?.remove(ownerKey);
@@ -1341,6 +1395,13 @@ Object? _workflowOutputFromEvent(Event event, {BaseNode? node}) {
     }
   }
   return raw;
+}
+
+Set<String> _interruptIdsFromEvent(Event event) {
+  return <String>{
+    ...?event.longRunningToolIds,
+    ...getRequestInputInterruptIds(event),
+  };
 }
 
 RequestInput? _requestInputFromEvent(Event event) {

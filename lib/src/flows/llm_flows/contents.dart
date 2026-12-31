@@ -8,6 +8,7 @@ import '../../agents/invocation_context.dart';
 import '../../agents/llm_agent.dart';
 import '../../events/event.dart';
 import '../../events/event_actions.dart';
+import '../../events/isolation_scope.dart';
 import '../../events/node_path_builder.dart';
 import '../../events/rewind_events.dart';
 import '../../integrations/openai/openai.dart';
@@ -122,6 +123,7 @@ class ContentsLlmRequestProcessor extends BaseLlmRequestProcessor {
         userContent: invocationContext.userContent,
         includeThoughtsFromOtherAgents: false,
         nodePath: invocationContext.nodePath,
+        invocationId: invocationContext.invocationId,
       );
     }
 
@@ -154,10 +156,12 @@ List<Content> getContents({
   Content? userContent,
   bool includeThoughtsFromOtherAgents = false,
   String? nodePath,
+  List<Event>? taskInputEvents,
 }) {
+  final List<Event> activeEvents = _filterRewoundEvents(events);
   final List<Event> rewindFiltered = _filterSingleTurnNodeEvents(
     currentBranch,
-    _filterRewoundEvents(events),
+    activeEvents,
     isSingleTurn: isSingleTurn,
     nodePath: nodePath,
     allowAncestorNodePaths: true,
@@ -283,7 +287,7 @@ List<Content> getContents({
   }
 
   final Content? leading = buildTaskInputUserContent(
-    events: events,
+    events: taskInputEvents ?? activeEvents,
     isolationScope: isolationScope,
     isSingleTurn: isSingleTurn,
     userContent: userContent,
@@ -324,10 +328,26 @@ List<Content> getCurrentTurnContents({
   Content? userContent,
   bool includeThoughtsFromOtherAgents = false,
   String? nodePath,
+  String? invocationId,
 }) {
+  final List<Event> activeEvents = getActiveEvents(events);
+  List<Event> turnEvents = activeEvents;
+  if (isolationScope != null) {
+    final Set<(String, String)> finishedRuns = findFinishedScopeRuns(
+      activeEvents,
+    );
+    turnEvents = activeEvents
+        .where(
+          (Event event) =>
+              event.isolationScope != isolationScope ||
+              event.invocationId == invocationId ||
+              !finishedRuns.contains((event.isolationScope, event.invocationId)),
+        )
+        .toList(growable: false);
+  }
   final List<Event> scopedEvents = _filterSingleTurnNodeEvents(
     currentBranch,
-    getActiveEvents(events),
+    turnEvents,
     isSingleTurn: isSingleTurn,
     nodePath: nodePath,
   );
@@ -383,10 +403,6 @@ List<Content> getCurrentTurnContents({
         start = i;
       }
       if (start >= 0) {
-        // Keep the newest qualifying event as a fallback of last resort so
-        // scoped agents still enter getContents and receive userContent when
-        // no earlier relayable start exists.
-        turnStart ??= start;
         if (!isOtherReply ||
             _hasRelayableOtherAgentContent(
               event,
@@ -398,8 +414,26 @@ List<Content> getCurrentTurnContents({
       }
     }
   }
+  // A scoped task's first turn has no user message yet; keep all in-scope
+  // events so getContents still prepends task input from turnEvents.
+  final List<Event> taskInputEvents = isSingleTurn
+      ? const <Event>[]
+      : turnEvents;
   if (turnStart == null) {
-    return const <Content>[];
+    if (isolationScope == null) {
+      return const <Content>[];
+    }
+    turnStart = 0;
+  } else {
+    final Content? startContent = scopedEvents[turnStart].content;
+    if (userContent != null &&
+        scopedEvents[turnStart].author == 'user' &&
+        startContent != null &&
+        _partsStructurallyEqual(startContent.parts, userContent.parts)) {
+      // A reply that resumes a paused task is also the invocation's
+      // userContent; falling back to it would send the reply twice.
+      userContent = null;
+    }
   }
   return getContents(
     currentBranch: currentBranch,
@@ -411,6 +445,7 @@ List<Content> getCurrentTurnContents({
     userContent: userContent,
     includeThoughtsFromOtherAgents: includeThoughtsFromOtherAgents,
     nodePath: nodePath,
+    taskInputEvents: taskInputEvents,
   );
 }
 
@@ -453,6 +488,29 @@ void _addModelInputContextToUserContent(
   }
 
   llmRequest.contents.insertAll(insertIndex, modelInputContext);
+}
+
+bool _partsStructurallyEqual(List<Part> left, List<Part> right) {
+  if (left.length != right.length) {
+    return false;
+  }
+  for (int i = 0; i < left.length; i += 1) {
+    final Part a = left[i];
+    final Part b = right[i];
+    if (a.text != b.text ||
+        a.thought != b.thought ||
+        a.functionCall?.name != b.functionCall?.name ||
+        a.functionCall?.id != b.functionCall?.id ||
+        a.functionResponse?.name != b.functionResponse?.name ||
+        a.functionResponse?.id != b.functionResponse?.id ||
+        a.inlineData?.mimeType != b.inlineData?.mimeType ||
+        a.fileData?.fileUri != b.fileData?.fileUri ||
+        a.executableCode != b.executableCode ||
+        a.codeExecutionResult != b.codeExecutionResult) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /// Structural equality between two contents, mirroring Python's pydantic
@@ -519,7 +577,10 @@ Content? buildTaskInputUserContent({
     }
   }
 
-  if (!isSingleTurn && userContent != null && userContent.parts.isNotEmpty) {
+  if (!isSingleTurn &&
+      userContent != null &&
+      userContent.parts.isNotEmpty &&
+      !userContent.parts.any((Part part) => part.functionResponse != null)) {
     return Content(
       role: 'user',
       parts: userContent.parts.map((Part part) => part.copyWith()).toList(),
