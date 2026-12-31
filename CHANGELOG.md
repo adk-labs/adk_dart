@@ -1,3 +1,25 @@
+## 2026.12.31
+
+- **Upstream sync baseline (`adk-python` `16cba76fc..345588edf`)**:
+  - Ported all applicable commits from upstream `adk-python` (`16cba76fc..345588edf`, 14 commits; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Notes: `3a06eaece` (Python CHANGELOG link formatting fixes) is N/A in Dart; `c7425267b` cleanly rolled back `16cba76fc` workflow replay changes before the targeted hold-based fix in `c59d01d63`.
+  - Aligned `adk_mcp` dependency to `^2026.12.31` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2026.12.31`.
+- **Workflow Rollback & Rerun Hold, Scoped Task Input & Rewind State Types (`9f95676d`)**:
+  - Reverted `16cba76fc` changes from `lib/src/workflow/{replay_manager,workflow,workflow_execution_helpers}.dart` and corresponding test assertions (`c7425267b`).
+  - Added replay-drain guard, `_isHeldForReplay`, held-node scheduling with deadlock escape hatch, and `JoinNode` held-predecessor readiness in `lib/src/workflow/workflow.dart`, plus `completed`/`succeeded` `runCounter` increment in `lib/src/workflow/workflow_execution_helpers.dart` (`c59d01d63`).
+  - Extracted shared web-safe `findFinishedScopeRuns` into `lib/src/events/isolation_scope.dart` (reused by `Runner` and `flows/llm_flows/contents.dart`); scoped `contents.dart` task-input selection with `invocationId`, `taskInputEvents`, structural part deduplication, and `functionResponse` fallback skipping (`827e6ed47`).
+  - Added `stateValuesEqualForRewind` in `lib/src/runners/runner.dart` to distinguish `int` vs `double` recursively across maps, sets, and lists during rewind state delta computation (`345588edf`).
+- **Streaming Aggregation, `AnthropicLlm` Tool ID Pairing & `LiteLlm` `extra_body` Merge (`d1132fee`)**:
+  - Updated `StreamingResponseAggregator` in `lib/src/utils/streaming_utils.dart` to absorb empty text parts while preserving thought signatures and metadata, emit an empty text part when closing with no deduplicated parts, hold back non-progressive all-`inlineData` chunks, and handle single non-partial `functionCall`-first events without splitting text-first tool-call turns (`d7a90997e`, `c74616f99`).
+  - Updated `AnthropicLlm`'s `_ToolUseIdSanitizer` to register all calls unconditionally, keep stray invalid-ID results out of pending registries, and prefer ID-less calls for ID-less results (`709e67c66`).
+  - Added non-mutating shallow `_mergeExtraBody` merging in `LiteLlm` across `buildRequestHeaders` and `generateContent`, and fixed the non-streaming HTTP branch to encode `requestPayload` (`66bcdb655`).
+- **RAG/BigQuery Timeouts, `AgentRegistry` Reserved Name, `loadWebPage` Budget & Windows Paths (`9b21af9b`)**:
+  - Added `defaultVertexAiRagHttpTimeoutMs = 60000`, `VertexAiRagClientWithOptionsFactory`, and optional `httpOptions` on `VertexAiRagMemoryService` and `RestVertexAiRagClient` (replacing hardcoded 30s timeouts) (`c2c919ea9`).
+  - Added `_cleanAgentName` in `AgentRegistry.getRemoteA2aAgent` to rename reserved `"user"` to `"agent_user"` on both stored-card and `displayName` branches (`878de7baf`).
+  - Replaced `loadWebPage`'s separate 60s body timer with a shared 90s fetch budget (`maxFetchDuration`) checked across resolved address attempts, before body reads, and on streamed chunks, preserving per-attempt timeout messages (`0808b32e0`).
+  - Normalized backslashes to forward slashes in `resolveSandboxPath` for `FileSystemEntity` (`_io.dart`) and `Uri` (`_io.dart` and `_stub.dart`) while preserving raw `String` inputs (`ff01fdb2c`).
+  - Added `BigQueryRequestOptions` (`timeout: 60s`, `retryDeadline: 120s`) propagated via `Zone` (`runWithBigQueryRequestOptions`) across all 5 metadata tool calls (`listDatasets`, `getDataset`, `listTables`, `getTable`, `getJob`) with deadline-bounded retries in `_RestBigQueryClient._requestJson` (`398cd23bf`).
+
 ## 2026.12.30
 
 - **Upstream sync baseline (`adk-python` `4f970a25d..16cba76fc`)**:

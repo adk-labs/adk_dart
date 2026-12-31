@@ -17,6 +17,10 @@ developer ergonomics.
 
 ## What's New
 
+- **2026.12.31 (`adk-python` `v2.17.1` / `345588edf` Parity Sync)**:
+  - Rolled back `16cba76fc` (`c7425267b`) and added hold-based workflow replay scheduling (`c59d01d63`), extracted web-safe `findFinishedScopeRuns` for scoped task-input selection (`827e6ed47`), and preserved `int` vs `double` distinctions in rewind state deltas (`345588edf`).
+  - Refined `StreamingResponseAggregator` empty-text and non-progressive handling (`d7a90997e`, `c74616f99`), hardened `AnthropicLlm` tool ID pairing (`709e67c66`), and added shallow `LiteLlm` `extra_body` merging (`66bcdb655`).
+  - Added 60s default HTTP timeouts on `VertexAiRagMemoryService` / `RestVertexAiRagClient` (`c2c919ea9`), avoided reserved `"user"` agent names in `AgentRegistry` (`878de7baf`), enforced a shared 90s fetch budget in `loadWebPage` (`0808b32e0`), normalized Windows `FileSystemEntity`/`Uri` backslashes in `resolveSandboxPath` (`ff01fdb2c`), and added 60s timeout / 120s retry-deadline `Zone` options for BigQuery metadata tools (`398cd23bf`).
 - **2026.12.30 (`adk-python` `v2.17.1` / `16cba76fc` Parity Sync)**:
   - Scoped workflow replay error seals via shared `InterruptTracker`, `isUserReply`, and `ownedInterruptIds` (`16cba76fc`), filtered rewound events in `LangGraphAgent` (`964eaea3a`), resumed `State` nested container tracking after temporary non-JSON values (`955eb4549`), split digit keycap emoji in `InMemoryMemoryService` (`2a6261888`), and covered `createLocalSessionService`'s default `SqliteSessionService` (`5933e2d28`).
   - Added `file_data` URI references in `FileArtifactService` (`2cdd88730`), restricted `GcsArtifactService` listing/versions to unpadded numeric versions (`5c4dcadd2`), normalized trailing slashes in `OAuth2DiscoveryManager` (`ff720bd13`), preserved schema instance values in `OpenApiSpecParser.sanitizeSchemaTypes` (`2fa33120b`), and added `ThinkingLevel.XHIGH` in `AgentConfig.json` (`aaca760cd`).
@@ -112,7 +116,7 @@ Status legend:
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.30`; exported ADK baseline is `2.17.1`. |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` are aligned on `2026.12.31`; exported ADK baseline is `2.17.1`. |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior are ported. |
 | LLM flow processors | ✅ | request/response processors under `flows/llm_flows` | Covers instructions, identity, contents, compaction, context cache, code execution, output schema, tool confirmation, auth preflight, and agent transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM-agent nodes, `NodeTool` (workflow-as-tool), joins, routes, dynamic nodes, replay helpers | Python v2 workflow primitives are ported, including retry, timeout, request-input/HITL, parallel workers, replay/rehydration, START-edge routing guards, completed-task batching, strict node input-schema validation, graph serialization, and status-aware DOT output. |
@@ -295,9 +299,9 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.30
+  adk_dart: ^2026.12.31
   # Or use the unified facade + CLI package:
-  # adk: ^2026.12.30
+  # adk: ^2026.12.31
 ```
 
 If you prefer a shorter import path, use the facade package:

@@ -41,7 +41,7 @@ Or add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_adk: ^2026.12.30
+  flutter_adk: ^2026.12.31
 ```
 
 ---

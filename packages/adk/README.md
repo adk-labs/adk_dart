@@ -13,6 +13,7 @@ It bundles the `adk` command-line executable (`adk create`, `adk run`, `adk web`
 
 ## What's New
 
+- **2026.12.31 Sync**: Aligned with `adk_dart ^2026.12.31` and `adk_mcp ^2026.12.31` (`adk-python` `v2.17.1` / `16cba76fc..345588edf`, `adk-web` `33b24b4`).
 - **2026.12.30 Sync**: Aligned with `adk_dart ^2026.12.30` and `adk_mcp ^2026.12.30` (`adk-python` `v2.17.1` / `4f970a25d..16cba76fc`, `adk-web` `33b24b4`); covers `createLocalSessionService` defaulting to shared `SqliteSessionService` (`5933e2d28`).
 - **2026.12.29 Sync**: Aligned with `adk_dart ^2026.12.29` and `adk_mcp ^2026.12.29` (`adk-python` `v2.17.1` / `229e79b64..4f970a25d`, `adk-web` `33b24b4`); raises minimum Dart SDK to `^3.13.0`, fixes `packages/adk/lib/src/version.dart` sync, refactors Dev Web Server routes to Dart 3 pattern matching, and migrates conformance models to primary constructors.
 - **2026.12.26 Sync**: Aligned with `adk_dart ^2026.12.26` and `adk_mcp ^2026.12.26` (`adk-python` `v2.17.1` / `229e79b64`, `adk-web` `33b24b4`); allows optional whitespace around PEP 440 version operators in deploy Dockerfile requirement detection (`99cad0fc`).
@@ -137,7 +138,7 @@ Or with `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  adk: ^2026.12.30
+  adk: ^2026.12.31
 ```
 
 For local repository development:
