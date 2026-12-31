@@ -1,10 +1,121 @@
 # ADK JS Daily Change Report
 
-- Date (UTC): 2026-12-29
+- Date (UTC): 2026-12-31
 - Source: `google/adk-js`
-- Latest SHA: `6a2970a4211950abb1b9c895bc659681833e0728`
+- Latest SHA: `cd168e514a09ba4fda24d9b70cfbf24d8b202da7`
 - Previous SHA: `6a2970a4211950abb1b9c895bc659681833e0728`
 
-## Result
+## Summary
 
-No upstream changes since the last check.
+- New commits: 9
+
+## Commits
+
+- [cd168e5](https://github.com/google/adk-js/commit/cd168e514a09ba4fda24d9b70cfbf24d8b202da7) feat(cli): add service factory, detailed app listing, and artifact upload (#1710) (adk-foundry-bot, 2026-12-30)
+- [2872757](https://github.com/google/adk-js/commit/28727573a375f4cd8d1843a54e2bfabf8b113a3f) feat(agents): warn on duplicate agent names in agent trees (#1707) (adk-foundry-bot, 2026-12-30)
+- [7458edb](https://github.com/google/adk-js/commit/7458edb7e61a273856c1d672793cdddcb5cb5eee) feat: add TransferToAgentTool and fix VertexAiSearchTool debug logging (#1706) (adk-foundry-bot, 2026-12-30)
+- [35b2e80](https://github.com/google/adk-js/commit/35b2e80eee259a7545328d2b6c35ac93803c30e5) feat(core): add eval client label, Claude resolve hint, and streaming call fixes (#1705) (adk-foundry-bot, 2026-12-30)
+- [03c28a6](https://github.com/google/adk-js/commit/03c28a6a7219d8a69a37066d8378ff02e82a3e37) feat(bigquery): add jobLabels support to BigQueryToolConfig (#1700) (adk-foundry-bot, 2026-12-30)
+- [7b00320](https://github.com/google/adk-js/commit/7b003209455d511c2a0fb86d670ddb9a13e9c9a7) feat(integrations): add Spanner vector store similarity search (#1703) (adk-foundry-bot, 2026-12-30)
+- [bb1061f](https://github.com/google/adk-js/commit/bb1061fd53b3bc33d4a075956f89a55a98ddcd49) feat: add MCP retryOnErrors and OpenAPI default parameter naming (#1704) (adk-foundry-bot, 2026-12-30)
+- [59f3cd1](https://github.com/google/adk-js/commit/59f3cd19e59e04bde8c6a002ea0ed385f8ada56c) feat(cli): add local service loading and route sqlite URIs to SqliteSessionService (#1699) (adk-foundry-bot, 2026-12-30)
+- [ab47817](https://github.com/google/adk-js/commit/ab47817f4913bb9c26ae5782f5533ca1a729c8e8) feat(a2a): add a2aRequestMetaProvider to RemoteA2AAgent (#1692) (adk-foundry-bot, 2026-12-30)
+
+## Changed Files
+
+- `M	core/src/a2a/a2a_remote_agent.ts`
+- `M	core/src/a2a/index.ts`
+- `M	core/src/agents/base_agent.ts`
+- `M	core/src/agents/processors/agent_transfer_llm_request_processor.ts`
+- `M	core/src/cli/cli_eval.ts`
+- `M	core/src/common.ts`
+- `M	core/src/models/registry.ts`
+- `M	core/src/tools/mcp/mcp_session_manager.ts`
+- `M	core/src/tools/mcp/mcp_tool.ts`
+- `M	core/src/tools/mcp/mcp_toolset.ts`
+- `M	core/src/tools/openapi_tool/common/common.ts`
+- `M	core/src/tools/openapi_tool/openapi_spec_parser/operation_parser.ts`
+- `A	core/src/tools/transfer_to_agent_tool.ts`
+- `M	core/src/tools/vertex_ai_search_tool.ts`
+- `M	core/src/utils/client_labels.ts`
+- `M	core/src/utils/error_utils.ts`
+- `M	core/src/utils/streaming_utils.ts`
+- `M	core/test/a2a/request_metadata_test.ts`
+- `M	core/test/agents/base_agent_test.ts`
+- `M	core/test/agents/llm_agent_test.ts`
+- `M	core/test/agents/processors/agent_transfer_llm_request_processor_test.ts`
+- `M	core/test/cli/cli_eval_test.ts`
+- `M	core/test/code_executors/unsafe_local_code_executor_test.ts`
+- `M	core/test/models/gemini_llm_connection_test.ts`
+- `M	core/test/models/google_llm_test.ts`
+- `M	core/test/models/registry_test.ts`
+- `M	core/test/sessions/sqlite_session_service_test.ts`
+- `M	core/test/tools/agent_tool_test.ts`
+- `M	core/test/tools/mcp/mcp_session_manager_test.ts`
+- `M	core/test/tools/mcp/mcp_tool_test.ts`
+- `M	core/test/tools/mcp/mcp_toolset_test.ts`
+- `M	core/test/tools/openapi_tool/common/common_test.ts`
+- `M	core/test/tools/openapi_tool/operation_parser_test.ts`
+- `A	core/test/tools/transfer_to_agent_tool_test.ts`
+- `M	core/test/tools/vertex_ai_search_tool_test.ts`
+- `M	core/test/utils/client_labels_test.ts`
+- `M	core/test/utils/error_utils_test.ts`
+- `M	core/test/utils/streaming_utils_test.ts`
+- `M	dev/src/cli/cli.ts`
+- `M	dev/src/cli/service_registry.ts`
+- `M	dev/src/index.ts`
+- `M	dev/src/server/adk_api_server.ts`
+- `M	dev/src/server/record_utils.ts`
+- `M	dev/src/utils/agent_loader.ts`
+- `M	dev/src/utils/base_agent_loader.ts`
+- `M	dev/src/utils/plugin_loader.ts`
+- `M	dev/src/utils/redact_uri.ts`
+- `A	dev/src/utils/service_factory.ts`
+- `M	dev/test/cli/cli_test.ts`
+- `M	dev/test/cli/service_registry_test.ts`
+- `M	dev/test/index_test.ts`
+- `M	dev/test/server/adk_api_server_auth_test.ts`
+- `M	dev/test/server/adk_api_server_test.ts`
+- `M	dev/test/utils/agent_loader_test.ts`
+- `M	dev/test/utils/base_agent_loader_test.ts`
+- `M	dev/test/utils/redact_uri_test.ts`
+- `A	dev/test/utils/service_factory_test.ts`
+- `M	docs/guides/README.md`
+- `M	docs/guides/a2a/index.md`
+- `M	docs/guides/agents/index.md`
+- `M	docs/guides/cli/index.md`
+- `M	docs/guides/flows/index.md`
+- `M	docs/guides/integrations/bigquery/index.md`
+- `M	docs/guides/integrations/spanner/index.md`
+- `M	docs/guides/models/index.md`
+- `M	docs/guides/tools/index.md`
+- `M	docs/guides/tools/mcp_tool/index.md`
+- `M	docs/guides/tools/openapi_tool/index.md`
+- `M	integrations/src/bigquery/bigquery_toolset.ts`
+- `M	integrations/src/bigquery/config.ts`
+- `M	integrations/src/bigquery/data_insights_tool.ts`
+- `M	integrations/src/bigquery/query_tool.ts`
+- `M	integrations/src/bigquery_analytics/tool_origin.ts`
+- `M	integrations/src/index.ts`
+- `M	integrations/src/spanner/search_tool.ts`
+- `M	integrations/src/spanner/settings.ts`
+- `M	integrations/src/spanner/spanner_toolset.ts`
+- `M	integrations/src/spanner/tool_utils.ts`
+- `M	integrations/src/spanner/utils.ts`
+- `M	integrations/test/bigquery/bigquery_metadata_and_query_tool_test.ts`
+- `M	integrations/test/bigquery/bigquery_tool_config_test.ts`
+- `M	integrations/test/bigquery_analytics/tool_origin_test.ts`
+- `A	integrations/test/spanner/genai_mock.ts`
+- `M	integrations/test/spanner/spanner_search_tool_test.ts`
+- `M	integrations/test/spanner/spanner_tool_settings_test.ts`
+- `M	integrations/test/spanner/spanner_toolset_test.ts`
+- `M	integrations/test/spanner/spanner_utils_test.ts`
+- `M	samples/cli/README.md`
+- `M	samples/integrations/bigquery/README.md`
+- `M	samples/integrations/bigquery/agent.ts`
+- `M	samples/integrations/spanner/README.md`
+- `M	samples/integrations/spanner/agent.ts`
+- `M	samples/tools/README.md`
+- `M	samples/tools/agent.ts`
+- `M	tests/integration/telemetry/multi_agent/experimental-telemetry.json`
+- `M	tests/integration/telemetry/multi_agent/no-experimental-telemetry.json`
