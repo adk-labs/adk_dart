@@ -956,6 +956,19 @@ class _ToolUseIdSanitizer {
 
   static final RegExp _validToolUseId = RegExp(r'^[a-zA-Z0-9_-]+$');
 
+  String _newFallbackId() {
+    final String assignedId = 'toolu_fallback_$_nextFallback';
+    _nextFallback += 1;
+    return assignedId;
+  }
+
+  void _withdraw(String assignedId) {
+    _unpairedCallsList.remove(assignedId);
+    for (final List<String> ids in _unpairedCallsByName.values) {
+      ids.remove(assignedId);
+    }
+  }
+
   String sanitize(
     String? toolId, {
     String? toolName,
@@ -967,44 +980,53 @@ class _ToolUseIdSanitizer {
       return toolId;
     }
     if (toolId != null && toolId.isNotEmpty && _mapping.containsKey(toolId)) {
-      return _mapping[toolId]!;
+      final String assignedId = _mapping[toolId]!;
+      if (!isCall) {
+        _withdraw(assignedId);
+      }
+      return assignedId;
     }
 
-    if (isCall || (toolId != null && toolId.isNotEmpty)) {
-      final String assignedId = 'toolu_fallback_$_nextFallback';
-      _nextFallback += 1;
+    if (isCall) {
+      final String assignedId = _newFallbackId();
       if (toolId != null && toolId.isNotEmpty) {
         _mapping[toolId] = assignedId;
-      } else {
-        if (toolName != null && toolName.isNotEmpty) {
-          _unpairedCallsByName
-              .putIfAbsent(toolName, () => <String>[])
-              .add(assignedId);
-        }
-        _unpairedCallsList.add(assignedId);
       }
+      // Keep invalid-ID calls pending so an ID-less tool result can pair with
+      // them if no ID-less call is waiting.
+      if (toolName != null && toolName.isNotEmpty) {
+        _unpairedCallsByName
+            .putIfAbsent(toolName, () => <String>[])
+            .add(assignedId);
+      }
+      _unpairedCallsList.add(assignedId);
       return assignedId;
     }
 
-    if (toolName != null &&
-        toolName.isNotEmpty &&
-        (_unpairedCallsByName[toolName]?.isNotEmpty ?? false)) {
-      final String assignedId = _unpairedCallsByName[toolName]!.removeAt(0);
-      _unpairedCallsList.remove(assignedId);
+    if (toolId != null && toolId.isNotEmpty) {
+      final String assignedId = _newFallbackId();
+      _mapping[toolId] = assignedId;
       return assignedId;
     }
-    if (_unpairedCallsList.isNotEmpty) {
-      final String assignedId = _unpairedCallsList.removeAt(0);
-      for (final List<String> ids in _unpairedCallsByName.values) {
-        if (ids.remove(assignedId)) {
-          break;
-        }
-      }
+
+    final List<String>? namedPending =
+        toolName != null && toolName.isNotEmpty
+        ? _unpairedCallsByName[toolName]
+        : null;
+    final List<String> pending =
+        namedPending != null && namedPending.isNotEmpty
+        ? namedPending
+        : _unpairedCallsList;
+    if (pending.isNotEmpty) {
+      final Set<String> mappedIds = _mapping.values.toSet();
+      final String assignedId = pending.firstWhere(
+        (String id) => !mappedIds.contains(id),
+        orElse: () => pending.first,
+      );
+      _withdraw(assignedId);
       return assignedId;
     }
-    final String assignedId = 'toolu_fallback_$_nextFallback';
-    _nextFallback += 1;
-    return assignedId;
+    return _newFallbackId();
   }
 }
 

@@ -640,12 +640,18 @@ class LiteLlm extends BaseLlm {
       baseUrl: baseUrl,
       customProvider: customProvider,
     );
+    final Map<String, Object?>? mergedExtraBody = _mergeExtraBody(
+      prepared.config.httpOptions?.extraBody,
+    );
+    final Map<String, Object?> invokerPayload = mergedExtraBody == null
+        ? payload
+        : <String, Object?>{...payload, ...mergedExtraBody};
 
     final Stream<Map<String, Object?>> responseStream =
         completionsInvoker != null
         ? _invokeCompletionsList(
             completionsInvoker!,
-            payload: payload,
+            payload: invokerPayload,
             stream: stream,
           )
         : _defaultHttpCompletionsStream(
@@ -1225,6 +1231,18 @@ class LiteLlm extends BaseLlm {
     }
   }
 
+  Map<String, Object?>? _mergeExtraBody(
+    Map<String, Object?>? requestExtraBody,
+  ) {
+    if (extraBody == null && requestExtraBody == null) {
+      return null;
+    }
+    return <String, Object?>{
+      ...?extraBody,
+      ...?requestExtraBody,
+    };
+  }
+
   /// Builds outbound HTTP headers for completions requests, injecting
   /// `x-litellm-session-id` for proxied models when [sessionId] is valid and
   /// no caller correlation header/body field is already present.
@@ -1240,8 +1258,9 @@ class LiteLlm extends BaseLlm {
       ...?extraHeaders,
       if (httpOptions != null) ...httpOptions.headers,
     };
-    final Map<String, Object?>? effectiveExtraBody =
-        httpOptions?.extraBody ?? extraBody;
+    final Map<String, Object?>? effectiveExtraBody = _mergeExtraBody(
+      httpOptions?.extraBody,
+    );
     _maybeSetProxySessionIdHeader(
       headers: headers,
       payload: payload,
@@ -1409,7 +1428,7 @@ class LiteLlm extends BaseLlm {
       final http.Response response = await http.post(
         uri,
         headers: headers,
-        body: jsonEncode(payload),
+        body: jsonEncode(requestPayload),
       );
 
       if (response.statusCode != 200) {

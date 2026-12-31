@@ -32,6 +32,7 @@ class StreamingResponseAggregator {
   bool? _currentTextIsThought;
   List<int>? _currentTextThoughtSignature;
   List<int>? _currentThoughtSignature;
+  Part? _emptyTextPart;
   String? _finishReason;
 
   String? _currentFcName;
@@ -389,7 +390,27 @@ class StreamingResponseAggregator {
         part.fileData == null &&
         part.executableCode == null &&
         part.codeExecutionResult == null &&
+        part.thoughtSignature == null &&
+        part.partMetadata == null &&
         (part.text == null || part.text!.isEmpty);
+  }
+
+  bool _absorbEmptyTextPart(Part part) {
+    if (part.text == null || part.text!.isNotEmpty) {
+      return false;
+    }
+    if (part.thoughtSignature != null ||
+        part.functionCall != null ||
+        part.functionResponse != null ||
+        part.inlineData != null ||
+        part.fileData != null ||
+        part.executableCode != null ||
+        part.codeExecutionResult != null ||
+        part.partMetadata != null) {
+      return false;
+    }
+    _emptyTextPart ??= part.copyWith();
+    return true;
   }
 
   bool _hasBufferedNonProgressiveText() {
@@ -517,11 +538,14 @@ class StreamingResponseAggregator {
 
     if (isFeatureEnabled(FeatureName.progressiveSseStreaming)) {
       for (final Part part in parts) {
+        if (_absorbEmptyTextPart(part)) {
+          continue;
+        }
         if (part.thoughtSignature != null &&
             part.thoughtSignature!.isNotEmpty) {
           _currentThoughtSignature = List<int>.from(part.thoughtSignature!);
         }
-        if (part.text != null) {
+        if (part.text != null && part.text!.isNotEmpty) {
           if (_currentTextBuffer.isNotEmpty &&
               part.thought != _currentTextIsThought) {
             _flushTextBufferToSequence();
@@ -548,10 +572,23 @@ class StreamingResponseAggregator {
       return;
     }
 
+    if (parts.isNotEmpty && parts.every((Part p) => p.inlineData != null)) {
+      yield response;
+      return;
+    }
+
+    if (parts.isNotEmpty && parts.first.functionCall != null) {
+      if (_hasBufferedNonProgressiveText()) {
+        yield _flushBufferedNonProgressiveText(response);
+      }
+      yield response.copyWith(partial: false);
+      return;
+    }
+
     final List<Part> nonTextParts = <Part>[];
     bool sawTextPart = false;
     for (final Part part in parts) {
-      if (part.text != null) {
+      if (part.text != null && part.text!.isNotEmpty) {
         sawTextPart = true;
         _appendNonProgressiveTextPart(part);
         continue;
@@ -616,7 +653,10 @@ class StreamingResponseAggregator {
           .whereType<Part>()
           .map((Part part) => part.copyWith())
           .toList(growable: false);
-      final List<Part> dedupedParts = _deduplicateFunctionCalls(validParts);
+      List<Part> dedupedParts = _deduplicateFunctionCalls(validParts);
+      if (dedupedParts.isEmpty && _emptyTextPart != null) {
+        dedupedParts = <Part>[_emptyTextPart!.copyWith()];
+      }
       return _terminalResponse(
         response,
         content: dedupedParts.isEmpty
