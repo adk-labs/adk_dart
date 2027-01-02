@@ -851,6 +851,9 @@ class SqliteSessionService extends BaseSessionService {
   void _prepareDatabase(_SqliteDatabase db) {
     db.execute('PRAGMA foreign_keys = ON');
     db.execute('PRAGMA busy_timeout = 30000');
+    if (_readOnly) {
+      return;
+    }
     db.execute(_appStatesTableSchema);
     db.execute(_userStatesTableSchema);
     db.execute(_sessionsTableSchema);
@@ -1088,7 +1091,7 @@ _ResolvedStorePath _buildResolvedStorePath({
   if (connectQuery.isNotEmpty) {
     return _ResolvedStorePath(
       path: path,
-      connectPath: 'file:$path?$connectQuery',
+      connectPath: 'file:${_encodeSqliteUriFilePath(path)}?$connectQuery',
       connectUri: true,
       readOnly: readOnly,
       inMemory: inMemory,
@@ -1102,6 +1105,13 @@ _ResolvedStorePath _buildResolvedStorePath({
     readOnly: readOnly,
     inMemory: inMemory,
   );
+}
+
+String _encodeSqliteUriFilePath(String path) {
+  return path
+      .replaceAll('%', '%25')
+      .replaceAll('?', '%3F')
+      .replaceAll('#', '%23');
 }
 
 String _resolveSqliteUriPath(String rawPath, String dbPath) {

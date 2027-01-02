@@ -156,5 +156,119 @@ services:
       );
       expect(service, isA<DatabaseSessionService>());
     });
+
+    test('sqlite session URI preserves read-only mode', () async {
+      final Directory temp = Directory.systemTemp.createTempSync(
+        'adk_service_registry_ro_',
+      );
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final File dbFile = File(
+        '${temp.path}${Platform.pathSeparator}sessions.db',
+      );
+      final SqliteSessionService writable = SqliteSessionService(dbFile.path);
+      final Session created = await writable.createSession(
+        appName: 'app',
+        userId: 'user',
+        state: <String, Object?>{'count': 1},
+      );
+      await writable.close();
+
+      final String dbPosix = dbFile.path.replaceAll('\\', '/');
+      final BaseSessionService? service = getServiceRegistry()
+          .createSessionService('sqlite:///$dbPosix?mode=ro');
+      expect(service, isA<SqliteSessionService>());
+      final SqliteSessionService readOnlyService =
+          service! as SqliteSessionService;
+      addTearDown(readOnlyService.close);
+
+      final Session? fetched = await readOnlyService.getSession(
+        appName: 'app',
+        userId: 'user',
+        sessionId: created.id,
+      );
+      expect(fetched, isNotNull);
+      expect(fetched!.state, <String, Object?>{'count': 1});
+
+      await expectLater(
+        () => readOnlyService.createSession(appName: 'app', userId: 'user'),
+        throwsA(
+          isA<FileSystemException>().having(
+            (FileSystemException e) => e.message.toLowerCase(),
+            'message',
+            contains('readonly'),
+          ),
+        ),
+      );
+    });
+
+    test(
+      'sqlite session URI decodes percent-encoded database path (with and without query options)',
+      () async {
+        final Directory temp = Directory.systemTemp.createTempSync(
+          'adk_service_registry_enc_',
+        );
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final File dbFile = File(
+          '${temp.path}${Platform.pathSeparator}sessions #1.db',
+        );
+        final SqliteSessionService writable = SqliteSessionService(dbFile.path);
+        final Session created = await writable.createSession(
+          appName: 'app',
+          userId: 'user',
+          state: <String, Object?>{'count': 1},
+        );
+        await writable.close();
+
+        final String dbPosix = dbFile.path.replaceAll('\\', '/');
+        final String encodedPosix = dbPosix
+            .split('/')
+            .map(Uri.encodeComponent)
+            .join('/');
+
+        final ServiceRegistry registry = getServiceRegistry();
+        final BaseSessionService? rwService = registry.createSessionService(
+          'sqlite:///$encodedPosix',
+        );
+        expect(rwService, isA<SqliteSessionService>());
+        final SqliteSessionService decodedService =
+            rwService! as SqliteSessionService;
+        addTearDown(decodedService.close);
+
+        final Session? fetched = await decodedService.getSession(
+          appName: 'app',
+          userId: 'user',
+          sessionId: created.id,
+        );
+        expect(fetched, isNotNull);
+        expect(fetched!.state, <String, Object?>{'count': 1});
+
+        final BaseSessionService? roService = registry.createSessionService(
+          'sqlite:///$encodedPosix?mode=ro',
+        );
+        expect(roService, isA<SqliteSessionService>());
+        final SqliteSessionService decodedRoService =
+            roService! as SqliteSessionService;
+        addTearDown(decodedRoService.close);
+
+        final Session? fetchedRo = await decodedRoService.getSession(
+          appName: 'app',
+          userId: 'user',
+          sessionId: created.id,
+        );
+        expect(fetchedRo, isNotNull);
+        expect(fetchedRo!.state, <String, Object?>{'count': 1});
+
+        await expectLater(
+          () => decodedRoService.createSession(appName: 'app', userId: 'user'),
+          throwsA(
+            isA<FileSystemException>().having(
+              (FileSystemException e) => e.message.toLowerCase(),
+              'message',
+              contains('readonly'),
+            ),
+          ),
+        );
+      },
+    );
   });
 }

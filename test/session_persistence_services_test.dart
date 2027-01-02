@@ -973,6 +973,58 @@ void main() {
     });
 
     test(
+      'supports percent-encoded paths containing spaces and # with mode=ro',
+      () async {
+        final Directory dir = await Directory.systemTemp.createTemp(
+          'adk_sqlite_encoded_ro_',
+        );
+        addTearDown(() async {
+          if (await dir.exists()) {
+            await dir.delete(recursive: true);
+          }
+        });
+
+        final String dbPath = '${dir.path}/sessions #1.db';
+        final SqliteSessionService writable = SqliteSessionService(dbPath);
+        final Session created = await writable.createSession(
+          appName: 'app',
+          userId: 'u1',
+          state: <String, Object?>{'count': 1},
+        );
+        await writable.close();
+
+        final String encodedPosix = dbPath
+            .replaceAll('\\', '/')
+            .split('/')
+            .map(Uri.encodeComponent)
+            .join('/');
+        final SqliteSessionService readOnly = SqliteSessionService(
+          'sqlite:///$encodedPosix?mode=ro',
+        );
+        addTearDown(readOnly.close);
+
+        final Session? fetched = await readOnly.getSession(
+          appName: 'app',
+          userId: 'u1',
+          sessionId: created.id,
+        );
+        expect(fetched, isNotNull);
+        expect(fetched!.state, <String, Object?>{'count': 1});
+
+        await expectLater(
+          () => readOnly.createSession(appName: 'app', userId: 'u1'),
+          throwsA(
+            isA<FileSystemException>().having(
+              (FileSystemException e) => e.message.toLowerCase(),
+              'message',
+              contains('readonly'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
       'preserves sqlite URLs with additional query parameters without sanitizing mode',
       () async {
         final Directory dir = await Directory.systemTemp.createTemp(
