@@ -47,5 +47,5 @@ bool canUseOutputSchemaWithTools(
   }
   return getGoogleLlmVariant(environment: environment) ==
           GoogleLLMVariant.vertexAi &&
-      isGeminiEapOr2OrAbove(modelString);
+      isGeminiModel(modelString);
 }

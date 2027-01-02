@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:math' as math;
 
+import 'package:http/http.dart' as http;
+
 import '../agents/context_cache_config.dart';
 import '../types/content.dart';
 import '../utils/genai_api_version.dart';
@@ -91,6 +93,223 @@ abstract class GeminiVersionedCacheClient implements GeminiCacheClient {
     required String cacheName,
     HttpOptions? httpOptions,
   });
+}
+
+/// Concrete REST-backed [GeminiCacheClient] supporting both Gemini API and
+/// Vertex AI `cachedContents` endpoints.
+class RestGeminiCacheClient implements GeminiVersionedCacheClient {
+  /// Creates a REST-backed Gemini cache client.
+  RestGeminiCacheClient({
+    this.apiKey,
+    this.project,
+    this.location,
+    this.baseUrl,
+    this.apiVersion = 'v1beta',
+    this._httpClient,
+    this.headers = const <String, String>{},
+  });
+
+  /// Optional Gemini API key (uses `x-goog-api-key` when set).
+  final String? apiKey;
+
+  /// Optional GCP project for Vertex AI `cachedContents`.
+  final String? project;
+
+  /// Optional GCP location for Vertex AI `cachedContents`.
+  final String? location;
+
+  /// Optional base URL override.
+  final String? baseUrl;
+
+  /// Default API version (`'v1beta'` for Gemini API, `'v1'` for Vertex AI).
+  final String apiVersion;
+
+  /// Extra HTTP headers (e.g. `Authorization: Bearer <token>`).
+  final Map<String, String> headers;
+
+  final http.Client? _httpClient;
+
+  Uri _resolveCollectionUri({HttpOptions? httpOptions}) {
+    final String version = httpOptions?.apiVersion ?? apiVersion;
+    if (baseUrl != null && baseUrl!.isNotEmpty) {
+      final String root = baseUrl!.endsWith('/') ? baseUrl! : '$baseUrl/';
+      return Uri.parse(root).resolve('$version/cachedContents');
+    }
+    if (project != null &&
+        project!.isNotEmpty &&
+        location != null &&
+        location!.isNotEmpty) {
+      final String host = location == 'global'
+          ? 'aiplatform.googleapis.com'
+          : '$location-aiplatform.googleapis.com';
+      return Uri.parse(
+        'https://$host/v1/projects/$project/locations/$location/cachedContents',
+      );
+    }
+    return Uri.parse(
+      'https://generativelanguage.googleapis.com/$version/cachedContents',
+    );
+  }
+
+  Map<String, String> _buildHeaders({HttpOptions? httpOptions}) {
+    final Map<String, String> merged = <String, String>{
+      'content-type': 'application/json',
+      ...headers,
+      ...?httpOptions?.headers,
+    };
+    final bool hasAuth = merged.keys.any(
+      (String k) => k.toLowerCase() == 'authorization',
+    );
+    if (!hasAuth && apiKey != null && apiKey!.isNotEmpty) {
+      merged.putIfAbsent('x-goog-api-key', () => apiKey!);
+    }
+    return merged;
+  }
+
+  @override
+  Future<GeminiCreatedCache> createCache({
+    required String model,
+    required List<Content> contents,
+    required String ttl,
+    required String displayName,
+    String? systemInstruction,
+    List<ToolDeclaration>? tools,
+    LlmToolConfig? toolConfig,
+  }) {
+    return createCacheWithHttpOptions(
+      model: model,
+      contents: contents,
+      ttl: ttl,
+      displayName: displayName,
+      systemInstruction: systemInstruction,
+      tools: tools,
+      toolConfig: toolConfig,
+    );
+  }
+
+  @override
+  Future<GeminiCreatedCache> createCacheWithHttpOptions({
+    required String model,
+    required List<Content> contents,
+    required String ttl,
+    required String displayName,
+    String? systemInstruction,
+    List<ToolDeclaration>? tools,
+    LlmToolConfig? toolConfig,
+    HttpOptions? httpOptions,
+  }) async {
+    final Uri uri = _resolveCollectionUri(httpOptions: httpOptions);
+    final bool ownsClient = _httpClient == null;
+    final http.Client client = _httpClient ?? http.Client();
+    final Map<String, Object?> payload = <String, Object?>{
+      'model': model.startsWith('models/') || model.startsWith('projects/')
+          ? model
+          : 'models/$model',
+      'displayName': displayName,
+      'ttl': ttl,
+      'contents': contents
+          .map(
+            (Content c) => <String, Object?>{
+              if (c.role != null) 'role': c.role,
+              'parts': c.parts
+                  .map(
+                    (Part p) => <String, Object?>{
+                      if (p.text != null) 'text': p.text,
+                    },
+                  )
+                  .toList(growable: false),
+            },
+          )
+          .toList(growable: false),
+      if (systemInstruction != null && systemInstruction.isNotEmpty)
+        'systemInstruction': <String, Object?>{
+          'parts': <Map<String, Object?>>[
+            <String, Object?>{'text': systemInstruction},
+          ],
+        },
+    };
+    try {
+      Future<http.Response> requestFuture = client.post(
+        uri,
+        headers: _buildHeaders(httpOptions: httpOptions),
+        body: jsonEncode(payload),
+      );
+      if (httpOptions?.timeout != null && httpOptions!.timeout! > 0) {
+        requestFuture = requestFuture.timeout(
+          Duration(milliseconds: httpOptions.timeout!),
+        );
+      }
+      final http.Response response = await requestFuture;
+      if (response.statusCode >= 400) {
+        throw http.ClientException(
+          'Gemini cache create failed (${response.statusCode}): ${response.body}',
+          uri,
+        );
+      }
+      final Map<String, Object?> decoded =
+          (jsonDecode(response.body) as Map).map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          );
+      return GeminiCreatedCache(name: '${decoded['name'] ?? ''}');
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
+  }
+
+  @override
+  Future<void> deleteCache({required String cacheName}) {
+    return deleteCacheWithHttpOptions(cacheName: cacheName);
+  }
+
+  @override
+  Future<void> deleteCacheWithHttpOptions({
+    required String cacheName,
+    HttpOptions? httpOptions,
+  }) async {
+    final String normalized = cacheName.startsWith('/')
+        ? cacheName.substring(1)
+        : cacheName;
+    final String version = httpOptions?.apiVersion ?? apiVersion;
+    final Uri uri = baseUrl != null && baseUrl!.isNotEmpty
+        ? Uri.parse(
+            baseUrl!.endsWith('/') ? baseUrl! : '$baseUrl/',
+          ).resolve('$version/$normalized')
+        : (normalized.startsWith('projects/') &&
+                  location != null &&
+                  location!.isNotEmpty
+              ? Uri.parse(
+                  'https://${location == 'global' ? 'aiplatform.googleapis.com' : '$location-aiplatform.googleapis.com'}/v1/$normalized',
+                )
+              : Uri.parse(
+                  'https://generativelanguage.googleapis.com/$version/$normalized',
+                ));
+    final bool ownsClient = _httpClient == null;
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      Future<http.Response> requestFuture = client.delete(
+        uri,
+        headers: _buildHeaders(httpOptions: httpOptions),
+      );
+      if (httpOptions?.timeout != null && httpOptions!.timeout! > 0) {
+        requestFuture = requestFuture.timeout(
+          Duration(milliseconds: httpOptions.timeout!),
+        );
+      }
+      final http.Response response = await requestFuture;
+      if (response.statusCode >= 400 && response.statusCode != 404) {
+        throw http.ClientException(
+          'Gemini cache delete failed (${response.statusCode}): ${response.body}',
+          uri,
+        );
+      }
+    } finally {
+      if (ownsClient) {
+        client.close();
+      }
+    }
+  }
 }
 
 /// Manages cache metadata and cache lifecycle for Gemini requests.

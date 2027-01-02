@@ -443,9 +443,31 @@ class LiteLlm extends BaseLlm {
     }
 
     if (request.cacheConfig != null) {
-      payload['cache_config'] =
-          _extractSchemaMap(request.cacheConfig) ??
-          _deepCopyJsonValue(request.cacheConfig);
+      final Map<String, Object?>? cacheMap = _extractSchemaMap(
+        request.cacheConfig,
+      );
+      final int minTokens =
+          (cacheMap?['min_tokens'] ?? cacheMap?['minTokens']) is num
+          ? ((cacheMap?['min_tokens'] ?? cacheMap?['minTokens'])! as num)
+                .toInt()
+          : 0;
+      final int? tokenCount = request.cacheableContentsTokenCount;
+      final bool meetsMinTokens = tokenCount == null || tokenCount >= minTokens;
+      if (meetsMinTokens) {
+        final int ttlSeconds =
+            (cacheMap?['ttl_seconds'] ?? cacheMap?['ttlSeconds']) is num
+            ? ((cacheMap?['ttl_seconds'] ?? cacheMap?['ttlSeconds'])! as num)
+                  .toInt()
+            : 300;
+        final String ttl = ttlSeconds > 300 ? '1h' : '5m';
+        payload['cache_control_injection_points'] = <Map<String, Object?>>[
+          <String, Object?>{
+            'location': 'message',
+            'role': 'system',
+            'control': <String, Object?>{'type': 'ephemeral', 'ttl': ttl},
+          },
+        ];
+      }
     }
 
     return payload;

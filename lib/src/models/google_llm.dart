@@ -417,8 +417,14 @@ class Gemini extends BaseLlm {
 
     try {
       final String? apiKey = _resolveApiKey();
+      final bool hasAuthHeader =
+          prepared.config.httpOptions?.headers.keys.any(
+            (String k) => k.toLowerCase() == 'authorization',
+          ) ??
+          false;
       final bool requiresApiKey =
-          !useInteractionsApi || interactionsInvoker == null;
+          (!useInteractionsApi || interactionsInvoker == null) &&
+          !hasAuthHeader;
       if (requiresApiKey && (apiKey == null || apiKey.isEmpty)) {
         throw StateError(
           'Gemini.generateContent requires GEMINI_API_KEY or GOOGLE_API_KEY to be set.',
@@ -538,7 +544,7 @@ class Gemini extends BaseLlm {
         final LlmResponse? finalResponse = aggregator.close();
         if (finalResponse != null) {
           if (lastUsageMetadata != null) {
-            finalResponse.usageMetadata ??= lastUsageMetadata;
+            finalResponse.usageMetadata = lastUsageMetadata;
           }
           finalResponse.partial ??= false;
           if (cacheMetadata != null) {
@@ -554,7 +560,7 @@ class Gemini extends BaseLlm {
         final Map<String, Object?> rawResponse = await _resolvedRestTransport
             .generateContent(
               model: computedModel,
-              apiKey: apiKey!,
+              apiKey: apiKey ?? '',
               payload: payload,
               baseUrl: resolvedBaseUrl,
               apiVersion: apiVersion,
@@ -901,7 +907,11 @@ class Gemini extends BaseLlm {
   }
 
   Map<String, Object?> _buildGenerateContentPayload(LlmRequest request) {
-    return toGenerateContentBody(request).cast<String, Object?>();
+    return toGenerateContentBody(
+      request,
+      vertexai: _isVertexClient,
+      environment: environment,
+    ).cast<String, Object?>();
   }
 
   LlmResponse _responseFromGeminiApi(
@@ -1370,7 +1380,8 @@ bool isInternalGroundingOnlyTools(List<ToolDeclaration> tools) {
         tool.googleSearchRetrieval != null ||
         tool.enterpriseWebSearch != null ||
         tool.googleMaps != null ||
-        tool.urlContext != null;
+        tool.urlContext != null ||
+        tool.fileSearch != null;
     if (hasGrounding) {
       hasGroundingTool = true;
     }

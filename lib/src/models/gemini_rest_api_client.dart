@@ -393,6 +393,7 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
   }) {
     final Map<String, String> merged = <String, String>{};
     bool hasAcceptHeader = false;
+    bool hasAuthorization = false;
     if (headers != null) {
       headers.forEach((String key, String value) {
         final String lowered = key.toLowerCase();
@@ -402,11 +403,16 @@ class GeminiRestHttpTransport implements GeminiRestTransport {
         if (lowered == 'accept') {
           hasAcceptHeader = true;
         }
+        if (lowered == 'authorization') {
+          hasAuthorization = true;
+        }
         merged[lowered] = value;
       });
     }
     merged['content-type'] = 'application/json';
-    merged['x-goog-api-key'] = apiKey;
+    if (apiKey.isNotEmpty && !hasAuthorization) {
+      merged['x-goog-api-key'] = apiKey;
+    }
     if (acceptEventStream && !hasAcceptHeader) {
       merged['accept'] = 'text/event-stream';
     }

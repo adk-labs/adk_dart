@@ -1774,19 +1774,24 @@ class AnthropicLlm extends BaseLlm {
     if (request.cacheConfig is ContextCacheConfig) {
       final ContextCacheConfig cacheConfig =
           request.cacheConfig as ContextCacheConfig;
-      final Map<String, Object?> cacheControl = _toCacheControl(cacheConfig);
-      if (tools.isNotEmpty) {
-        tools.last['cache_control'] = cacheControl;
-      }
-      _markLastCacheableMessageBlock(messages, cacheControl);
-      if (systemPayload is String && systemPayload.isNotEmpty) {
-        systemPayload = <Map<String, Object?>>[
-          <String, Object?>{
-            'type': 'text',
-            'text': systemPayload,
-            'cache_control': cacheControl,
-          },
-        ];
+      final int? tokenCount = request.cacheableContentsTokenCount;
+      final bool meetsMinTokens =
+          tokenCount == null || tokenCount >= cacheConfig.minTokens;
+      if (meetsMinTokens) {
+        final Map<String, Object?> cacheControl = _toCacheControl(cacheConfig);
+        if (tools.isNotEmpty) {
+          tools.last['cache_control'] = cacheControl;
+        }
+        _markLastCacheableMessageBlock(messages, cacheControl);
+        if (systemPayload is String && systemPayload.isNotEmpty) {
+          systemPayload = <Map<String, Object?>>[
+            <String, Object?>{
+              'type': 'text',
+              'text': systemPayload,
+              'cache_control': cacheControl,
+            },
+          ];
+        }
       }
     }
 
@@ -2741,4 +2746,107 @@ void _markLastCacheableMessageBlock(
 }
 
 /// Backward-compatible alias for [AnthropicLlm].
-typedef Claude = AnthropicLlm;
+/// Vertex AI-backed Claude adapter extending [AnthropicLlm].
+///
+/// Defaults [isVertex] to `true`, resolves `project` and `location` from
+/// explicit arguments, `projects/{p}/locations/{l}/...` model paths, or
+/// `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` environment variables, and
+/// derives the regional Vertex AI endpoint base URL when [baseUrl] is omitted.
+class Claude extends AnthropicLlm {
+  /// Creates a Vertex AI Claude adapter for [model].
+  Claude({
+    super.model = 'claude-sonnet-4-20250514',
+    super.maxTokens = 8192,
+    String? project,
+    String? location,
+    super.apiInvoker,
+    super.streamInvoker,
+    super.environment,
+    String? baseUrl,
+    super.apiVersion,
+    super.defaultHeaders,
+    super.isVertex = true,
+    super.sdkMajorVersion,
+    super.gcsDownloader,
+    super.restTransport,
+    super.generateHook,
+  }) : project = _resolveVertexField(
+         project,
+         model: model,
+         segment: 'projects',
+         envKey: 'GOOGLE_CLOUD_PROJECT',
+         environment: environment,
+       ),
+       location = _resolveVertexField(
+         location,
+         model: model,
+         segment: 'locations',
+         envKey: 'GOOGLE_CLOUD_LOCATION',
+         environment: environment,
+       ),
+       super(
+         baseUrl:
+             baseUrl ??
+             _deriveVertexClaudeBaseUrl(
+               project: _resolveVertexField(
+                 project,
+                 model: model,
+                 segment: 'projects',
+                 envKey: 'GOOGLE_CLOUD_PROJECT',
+                 environment: environment,
+               ),
+               location: _resolveVertexField(
+                 location,
+                 model: model,
+                 segment: 'locations',
+                 envKey: 'GOOGLE_CLOUD_LOCATION',
+                 environment: environment,
+               ),
+             ),
+       );
+
+  /// Resolved Google Cloud project ID for Vertex AI requests.
+  final String? project;
+
+  /// Resolved Google Cloud location for Vertex AI requests.
+  final String? location;
+
+  /// Supported model regexes for Vertex AI Claude.
+  static List<RegExp> supportedModels() => AnthropicLlm.supportedModels();
+
+  static String? _resolveVertexField(
+    String? explicit, {
+    required String model,
+    required String segment,
+    required String envKey,
+    Map<String, String>? environment,
+  }) {
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+    final List<String> parts = model.split('/');
+    final int idx = parts.indexOf(segment);
+    if (idx >= 0 && idx + 1 < parts.length && parts[idx + 1].isNotEmpty) {
+      return parts[idx + 1];
+    }
+    final Map<String, String> env = environment ?? readSystemEnvironment();
+    final String? value = env[envKey];
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
+
+  static String? _deriveVertexClaudeBaseUrl({
+    required String? project,
+    required String? location,
+  }) {
+    if (project == null ||
+        project.isEmpty ||
+        location == null ||
+        location.isEmpty) {
+      return null;
+    }
+    final String host = location == 'global'
+        ? 'aiplatform.googleapis.com'
+        : '$location-aiplatform.googleapis.com';
+    return 'https://$host/v1/projects/$project/locations/$location/publishers/anthropic/models';
+  }
+}

@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:yaml/yaml.dart' as yaml;
+
 import 'platform_io/file_io.dart';
 
 /// Loads a YAML (or JSON) file from [filePath].
@@ -37,7 +39,7 @@ void dumpPydanticToYaml(
     }
   }
   if (excludeNone) {
-    map.removeWhere((String _, Object? value) => value == null);
+    _stripNullsRecursively(map);
   }
   writeFileAsStringSync(
     filePath,
@@ -49,6 +51,39 @@ void dumpPydanticToYaml(
   }
 }
 
+void _stripNullsRecursively(Map<String, Object?> map) {
+  map.removeWhere((String _, Object? value) => value == null);
+  for (final Object? value in map.values) {
+    if (value is Map<String, Object?>) {
+      _stripNullsRecursively(value);
+    } else if (value is List) {
+      for (final Object? item in value) {
+        if (item is Map<String, Object?>) {
+          _stripNullsRecursively(item);
+        }
+      }
+    }
+  }
+}
+
+Object? _convertYamlNode(Object? node) {
+  if (node is yaml.YamlMap) {
+    final Map<String, Object?> result = <String, Object?>{};
+    node.nodes.forEach((Object? keyNode, yaml.YamlNode valueNode) {
+      final Object? key = keyNode is yaml.YamlNode ? keyNode.value : keyNode;
+      result['$key'] = _convertYamlNode(valueNode);
+    });
+    return result;
+  }
+  if (node is yaml.YamlList) {
+    return node.nodes.map<Object?>(_convertYamlNode).toList();
+  }
+  if (node is yaml.YamlScalar) {
+    return node.value;
+  }
+  return node;
+}
+
 Object? _decodeYamlOrJson(String content) {
   final String trimmed = content.trim();
   if (trimmed.isEmpty) {
@@ -57,7 +92,12 @@ Object? _decodeYamlOrJson(String content) {
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     return jsonDecode(trimmed);
   }
-  return _SimpleYamlDecoder().decode(trimmed);
+  try {
+    final Object? loaded = yaml.loadYaml(trimmed);
+    return _convertYamlNode(loaded) ?? <String, Object?>{};
+  } on yaml.YamlException {
+    return _SimpleYamlDecoder().decode(trimmed);
+  }
 }
 
 Object? _normalizeObject(Object? value) {

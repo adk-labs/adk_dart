@@ -109,31 +109,26 @@ class CachePerformanceAnalyzer {
         ? totalCachedTokens / totalRequests
         : 0.0;
 
-    final List<CacheMetadata> activeCaches = cacheHistory
-        .where(
-          (CacheMetadata metadata) =>
-              metadata.cacheName != null &&
-              metadata.invocationsUsed != null &&
-              metadata.invocationsUsed! > 0,
-        )
-        .toList(growable: false);
-    final List<List<CacheMetadata>> cacheLifecycles = <List<CacheMetadata>>[];
-    for (final CacheMetadata metadata in activeCaches) {
-      if (cacheLifecycles.isEmpty ||
-          cacheLifecycles.last.last.cacheName != metadata.cacheName) {
-        cacheLifecycles.add(<CacheMetadata>[metadata]);
-      } else {
-        cacheLifecycles.last.add(metadata);
+    final Map<String, int> maxInvocationsByCache = <String, int>{};
+    for (final CacheMetadata metadata in cacheHistory) {
+      final String? cacheName = metadata.cacheName;
+      if (cacheName == null || cacheName.isEmpty) {
+        continue;
+      }
+      final int invocations = metadata.invocationsUsed ?? 0;
+      final int? existing = maxInvocationsByCache[cacheName];
+      if (existing == null || invocations > existing) {
+        maxInvocationsByCache[cacheName] = invocations;
       }
     }
-    final List<int> invocationsUsed = cacheLifecycles
-        .map((List<CacheMetadata> group) => group.last.invocationsUsed ?? 0)
-        .toList(growable: false);
+    final List<int> invocationsUsed = maxInvocationsByCache.values.toList(
+      growable: false,
+    );
     final int totalInvocations = invocationsUsed.fold(
       0,
       (int acc, int value) => acc + value,
     );
-    final int cacheRefreshes = cacheLifecycles.length;
+    final int cacheRefreshes = maxInvocationsByCache.length;
 
     return <String, Object?>{
       'status': 'active',

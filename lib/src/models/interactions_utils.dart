@@ -148,6 +148,36 @@ Map<String, Object?>? convertPartToInteractionContent(Part part) {
   return null;
 }
 
+/// Converts [contents] into Interactions v2 `StepParam` entries.
+List<Map<String, Object?>> convertContentsToSteps(List<Content> contents) {
+  final List<Map<String, Object?>> steps = <Map<String, Object?>>[];
+  for (final Content content in contents) {
+    final bool isModel = content.role == 'model';
+    for (final Part part in content.parts) {
+      final Map<String, Object?>? converted = convertPartToInteractionContent(
+        part,
+      );
+      if (converted == null) {
+        continue;
+      }
+      final String type = _stringValue(converted['type']) ?? '';
+      if (type == 'function_call' ||
+          type == 'function_result' ||
+          type == 'thought' ||
+          type == 'code_execution_call' ||
+          type == 'code_execution_result') {
+        steps.add(converted);
+      } else {
+        steps.add(<String, Object?>{
+          'type': isModel ? 'model_output' : 'user_input',
+          'content': <Map<String, Object?>>[converted],
+        });
+      }
+    }
+  }
+  return steps;
+}
+
 /// Converts one [Content] turn into interactions API turn format.
 Map<String, Object?> convertContentToTurn(Content content) {
   final List<Map<String, Object?>> converted = content.parts
@@ -1761,21 +1791,40 @@ Stream<LlmResponse> generateContentViaInteractions({
       _stringValue(interaction['id']) ??
       _stringValue(interaction['interaction_id']) ??
       _stringValue(interaction['interactionId']);
+  if (pendingStatuses.contains(status) &&
+      (interactionId == null || interactionId.isEmpty)) {
+    throw StateError(
+      'Pending interaction with status "$status" is missing an interaction id.',
+    );
+  }
   bool polled = false;
+  int pollAttempt = 0;
+  int consecutiveErrors = 0;
+  const int maxConsecutiveErrors = 3;
   while (pendingStatuses.contains(status) &&
       interactionId != null &&
       interactionId.isNotEmpty) {
     polled = true;
-    await Future<void>.delayed(const Duration(seconds: 1));
-    interaction = await restTransport.getInteraction(
-      apiKey: apiKey,
-      interactionId: interactionId,
-      baseUrl: baseUrl,
-      apiVersion: apiVersion,
-      headers: effectiveHeaders,
-      retryOptions: retryOptions,
-    );
-    status = _stringValue(interaction['status']) ?? '';
+    final int backoffMs = (1000 * (1 << pollAttempt)).clamp(1000, 16000);
+    await Future<void>.delayed(Duration(milliseconds: backoffMs));
+    pollAttempt += 1;
+    try {
+      interaction = await restTransport.getInteraction(
+        apiKey: apiKey,
+        interactionId: interactionId,
+        baseUrl: baseUrl,
+        apiVersion: baseUrl == null ? apiVersion : apiVersion,
+        headers: effectiveHeaders,
+        retryOptions: retryOptions,
+      );
+      consecutiveErrors = 0;
+      status = _stringValue(interaction['status']) ?? '';
+    } catch (_) {
+      consecutiveErrors += 1;
+      if (consecutiveErrors >= maxConsecutiveErrors) {
+        rethrow;
+      }
+    }
   }
   if (polled) {
     interaction = _dropEchoedInputSteps(interaction);

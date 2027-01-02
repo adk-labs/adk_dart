@@ -3,6 +3,44 @@ library;
 
 import '../types/content.dart';
 
+/// Sentinel thought signature accepted when forwarding synthetic or unsigned
+/// tool-call parts to Gemini models that validate thought signatures.
+const String skipThoughtSignatureValidator =
+    'skip_thought_signature_validator';
+
+/// Converts [value] into a user-role [Content] object, or returns `null` when
+/// [value] is `null`.
+Content? toUserContent(Object? value) {
+  if (value == null) {
+    return null;
+  }
+  if (value is Content) {
+    return value.role == null
+        ? value.copyWith(role: 'user')
+        : value.copyWith();
+  }
+  if (value is Part) {
+    return Content(role: 'user', parts: <Part>[value.copyWith()]);
+  }
+  if (value is String) {
+    return Content.userText(value);
+  }
+  if (value is List) {
+    final List<Part> parts = <Part>[];
+    for (final Object? item in value) {
+      if (item is Part) {
+        parts.add(item.copyWith());
+      } else if (item is String) {
+        parts.add(Part.text(item));
+      } else if (item != null) {
+        parts.add(Part.text('$item'));
+      }
+    }
+    return Content(role: 'user', parts: parts);
+  }
+  return Content.userText('$value');
+}
+
 /// Whether [part] contains audio data.
 bool isAudioPart(Part part) {
   return (part.inlineData != null &&

@@ -22,7 +22,7 @@ String? getExpressModeApiKey({
     );
   }
 
-  if (!isEnvEnabled('GOOGLE_GENAI_USE_VERTEXAI', environment: environment)) {
+  if (!isEnterpriseModeEnabled(environment: environment)) {
     return null;
   }
 

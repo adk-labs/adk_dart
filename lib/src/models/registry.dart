@@ -1,6 +1,7 @@
 /// Registry for resolving model IDs to concrete adapter implementations.
 library;
 
+import '../integrations/openai/openai.dart';
 import 'anthropic_llm.dart';
 import 'apigee_llm.dart';
 import 'base_llm.dart';
@@ -35,6 +36,8 @@ class LLMRegistry {
     'Gemma3Ollama',
     'ApigeeLlm',
     'AnthropicLlm',
+    'Claude',
+    'OpenAILlm',
     'LiteLlm',
   };
 
@@ -206,9 +209,15 @@ class LLMRegistry {
       replaceExisting: false,
     );
     register(
-      supportedModels: AnthropicLlm.supportedModels(),
-      factory: (String model) => AnthropicLlm(model: model),
-      className: 'AnthropicLlm',
+      supportedModels: Claude.supportedModels(),
+      factory: (String model) => Claude(model: model),
+      className: 'Claude',
+      replaceExisting: false,
+    );
+    register(
+      supportedModels: <RegExp>[RegExp(r'gpt-.*'), RegExp(r'o\d+-.*')],
+      factory: (String model) => OpenAILlm(model: model),
+      className: 'OpenAILlm',
       replaceExisting: false,
     );
     register(

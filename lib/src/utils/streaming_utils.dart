@@ -233,7 +233,8 @@ class StreamingResponseAggregator {
   void _processStreamingFunctionCall(FunctionCall functionCall, Part part) {
     if (functionCall.name.isNotEmpty &&
         _currentFcName != null &&
-        _currentFcName!.isNotEmpty) {
+        _currentFcName!.isNotEmpty &&
+        functionCall.name != _currentFcName) {
       _flushTextBufferToSequence();
       _flushFunctionCallToSequence();
     }
@@ -378,6 +379,11 @@ class StreamingResponseAggregator {
 
   bool _isStreamingFunctionCall(FunctionCall functionCall) {
     if (functionCall.partialArgs != null || functionCall.willContinue != null) {
+      return true;
+    }
+    if (functionCall.args.isEmpty &&
+        _currentFcName != null &&
+        _currentFcName!.isNotEmpty) {
       return true;
     }
     return _partialArgs(functionCall).isNotEmpty || _willContinue(functionCall);
@@ -750,8 +756,37 @@ List<Object> _jsonPathParts(String jsonPath) {
         while (index < path.length) {
           final String quotedChar = path[index];
           if (quotedChar == r'\' && index + 1 < path.length) {
-            quoted.write(path[index + 1]);
-            index += 2;
+            final String next = path[index + 1];
+            switch (next) {
+              case 'n':
+                quoted.write('\n');
+                index += 2;
+              case 'r':
+                quoted.write('\r');
+                index += 2;
+              case 't':
+                quoted.write('\t');
+                index += 2;
+              case 'b':
+                quoted.write('\b');
+                index += 2;
+              case 'f':
+                quoted.write('\f');
+                index += 2;
+              case 'u' when index + 5 < path.length:
+                final String hex = path.substring(index + 2, index + 6);
+                final int? codeUnit = int.tryParse(hex, radix: 16);
+                if (codeUnit != null) {
+                  quoted.writeCharCode(codeUnit);
+                  index += 6;
+                } else {
+                  quoted.write(next);
+                  index += 2;
+                }
+              default:
+                quoted.write(next);
+                index += 2;
+            }
             continue;
           }
           if (quotedChar == firstChar &&
@@ -764,7 +799,7 @@ List<Object> _jsonPathParts(String jsonPath) {
           quoted.write(quotedChar);
           index += 1;
         }
-        if (!closed || quoted.isEmpty) {
+        if (!closed) {
           return const <Object>[];
         }
         parts.add(quoted.toString());

@@ -372,7 +372,7 @@ class FallbackModel extends BaseLlm {
 
   /// Creates a live connection using the first model that connects successfully.
   @override
-  BaseLlmConnection connect(LlmRequest request) {
+  FutureOr<BaseLlmConnection> connect(LlmRequest request) {
     final List<int> candidates = _candidateIndexes(request);
     final int lastPosition = candidates.length - 1;
 
@@ -392,8 +392,12 @@ class FallbackModel extends BaseLlm {
           _rememberLiveOwner(request, index);
           return connection;
         }
-        throw StateError(
-          'Delegate model `${delegate.model}` returned an async connection.',
+        return _connectAsyncFallback(
+          request: request,
+          candidates: candidates,
+          startPosition: position,
+          pending: connection,
+          pristine: pristine,
         );
       } catch (error) {
         if (position == lastPosition || !_shouldFallBack(error)) {
@@ -407,6 +411,46 @@ class FallbackModel extends BaseLlm {
       }
     }
 
+    throw StateError('No models available in FallbackModel to connect.');
+  }
+
+  Future<BaseLlmConnection> _connectAsyncFallback({
+    required LlmRequest request,
+    required List<int> candidates,
+    required int startPosition,
+    required Future<BaseLlmConnection> pending,
+    required _RequestSnapshot? pristine,
+  }) async {
+    final int lastPosition = candidates.length - 1;
+    try {
+      final BaseLlmConnection resolved = await pending;
+      _rememberLiveOwner(request, candidates[startPosition]);
+      return resolved;
+    } catch (error) {
+      if (startPosition == lastPosition || !_shouldFallBack(error)) {
+        rethrow;
+      }
+      pristine?.restore(request);
+    }
+
+    for (int position = startPosition + 1; position < candidates.length; position++) {
+      final int index = candidates[position];
+      final BaseLlm delegate = _delegate(models[index]);
+      final _RequestSnapshot? snapshot = position < lastPosition
+          ? _RequestSnapshot.of(request)
+          : null;
+      request.model = delegate.model;
+      try {
+        final BaseLlmConnection resolved = await delegate.connect(request);
+        _rememberLiveOwner(request, index);
+        return resolved;
+      } catch (error) {
+        if (position == lastPosition || !_shouldFallBack(error)) {
+          rethrow;
+        }
+        snapshot?.restore(request);
+      }
+    }
     throw StateError('No models available in FallbackModel to connect.');
   }
 }
