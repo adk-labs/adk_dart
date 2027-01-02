@@ -88,6 +88,7 @@ export 'src/artifacts/base_artifact_service.dart';
 export 'src/artifacts/file_artifact_service.dart';
 export 'src/artifacts/gcs_artifact_service.dart';
 export 'src/artifacts/in_memory_artifact_service.dart';
+export 'src/auth/_auth_headers.dart';
 export 'src/auth/auth_credential.dart';
 export 'src/auth/auth_handler.dart';
 export 'src/auth/auth_preprocessor.dart';
@@ -324,7 +325,7 @@ export 'src/memory/vertex_ai_memory_bank_service.dart';
 export 'src/memory/vertex_ai_rag_memory_service.dart';
 
 export 'src/plugins/base_plugin.dart';
-export 'src/plugins/callback_helpers.dart';
+export 'src/plugins/callback_helpers.dart' hide maskCredentialValues;
 export 'src/plugins/auto_tracing_plugin.dart';
 export 'src/plugins/bigquery_agent_analytics_plugin.dart';
 export 'src/plugins/context_filter_plugin.dart';

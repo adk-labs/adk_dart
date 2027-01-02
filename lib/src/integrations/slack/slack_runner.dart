@@ -47,6 +47,52 @@ abstract class SlackAppAdapter {
   void onEvent(String eventName, SlackEventHandler handler);
 }
 
+/// Optional mixin/interface enabling [DefaultSlackSocketModeHandler] to
+/// dispatch decoded Slack Events API payloads to registered handlers.
+abstract class SlackEventDispatcher {
+  /// Dispatches [event] to handlers registered under [eventType].
+  Future<void> dispatchEvent(
+    String eventType,
+    Map<String, Object?> event,
+    SlackSay say,
+  );
+}
+
+/// Simple in-memory [SlackAppAdapter] that supports event dispatch.
+class SimpleSlackAppAdapter
+    implements SlackAppAdapter, SlackEventDispatcher {
+  /// Creates a [SimpleSlackAppAdapter] backed by [client].
+  SimpleSlackAppAdapter(this.client);
+
+  @override
+  final SlackApiClient client;
+
+  final Map<String, List<SlackEventHandler>> _handlers =
+      <String, List<SlackEventHandler>>{};
+
+  @override
+  void onEvent(String eventName, SlackEventHandler handler) {
+    _handlers
+        .putIfAbsent(eventName, () => <SlackEventHandler>[])
+        .add(handler);
+  }
+
+  @override
+  Future<void> dispatchEvent(
+    String eventType,
+    Map<String, Object?> event,
+    SlackSay say,
+  ) async {
+    final List<SlackEventHandler>? handlers = _handlers[eventType];
+    if (handlers == null || handlers.isEmpty) {
+      return;
+    }
+    for (final SlackEventHandler handler in handlers) {
+      await handler(event, say);
+    }
+  }
+}
+
 /// Socket mode handler abstraction used by [SlackRunner.start].
 abstract class SlackSocketModeHandler {
   /// Starts the socket mode event loop.
@@ -233,7 +279,10 @@ class DefaultSlackSocketModeHandler implements SlackSocketModeHandler {
   DefaultSlackSocketModeHandler({
     required this.slackApp,
     required this.appToken,
+    this.botToken,
     this.connectionsOpenUri,
+    this.postMessageUri,
+    this.eventDispatcher,
   });
 
   /// Slack app adapter receiving dispatched events.
@@ -242,8 +291,89 @@ class DefaultSlackSocketModeHandler implements SlackSocketModeHandler {
   /// Slack App-Level Token (`xapp-...`) used for `apps.connections.open`.
   final String appToken;
 
+  /// Optional Slack Bot Token (`xoxb-...`) used for `chat.postMessage`.
+  final String? botToken;
+
   /// Optional override for the `apps.connections.open` endpoint.
   final Uri? connectionsOpenUri;
+
+  /// Optional override for the `chat.postMessage` endpoint.
+  final Uri? postMessageUri;
+
+  /// Optional explicit dispatcher (defaults to [slackApp] if it implements
+  /// [SlackEventDispatcher]).
+  final SlackEventDispatcher? eventDispatcher;
+
+  /// Dispatches one decoded Socket Mode envelope map to registered handlers.
+  Future<void> handleEnvelope(Map<Object?, Object?> envelope) async {
+    if (envelope['type'] != 'events_api') {
+      return;
+    }
+    final Object? payload = envelope['payload'];
+    if (payload is! Map) {
+      return;
+    }
+    final Object? rawEvent = payload['event'];
+    if (rawEvent is! Map) {
+      return;
+    }
+    final Map<String, Object?> event = rawEvent.map(
+      (Object? key, Object? value) => MapEntry('$key', value),
+    );
+    final String? eventType = event['type'] as String?;
+    final String? channelId = event['channel'] as String?;
+    if (eventType == null || eventType.isEmpty) {
+      return;
+    }
+    final SlackEventDispatcher? dispatcher =
+        eventDispatcher ??
+        (slackApp is SlackEventDispatcher
+            ? slackApp as SlackEventDispatcher
+            : null);
+    if (dispatcher == null) {
+      return;
+    }
+    Future<Map<String, Object?>> say({
+      required String text,
+      String? threadTs,
+    }) async {
+      if (channelId == null ||
+          channelId.isEmpty ||
+          botToken == null ||
+          botToken!.isEmpty) {
+        return const <String, Object?>{};
+      }
+      final Uri uri =
+          postMessageUri ??
+          Uri.parse('https://slack.com/api/chat.postMessage');
+      final HttpClient client = HttpClient();
+      try {
+        final HttpClientRequest req = await client.postUrl(uri);
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $botToken');
+        req.headers.contentType = ContentType.json;
+        req.write(
+          jsonEncode(<String, Object?>{
+            'channel': channelId,
+            'text': text,
+            'thread_ts': ?threadTs,
+          }),
+        );
+        final HttpClientResponse res = await req.close();
+        final String body = await utf8.decoder.bind(res).join();
+        final Object? decoded = body.trim().isEmpty ? null : jsonDecode(body);
+        if (decoded is Map) {
+          return decoded.map(
+            (Object? key, Object? value) => MapEntry('$key', value),
+          );
+        }
+        return const <String, Object?>{};
+      } finally {
+        client.close(force: true);
+      }
+    }
+
+    await dispatcher.dispatchEvent(eventType, event, say);
+  }
 
   @override
   Future<void> start() async {
@@ -287,6 +417,7 @@ class DefaultSlackSocketModeHandler implements SlackSocketModeHandler {
         if (envelopeId != null && envelopeId.isNotEmpty) {
           socket.add(jsonEncode(<String, Object?>{'envelope_id': envelopeId}));
         }
+        await handleEnvelope(decoded);
       }
     } finally {
       await socket.close();

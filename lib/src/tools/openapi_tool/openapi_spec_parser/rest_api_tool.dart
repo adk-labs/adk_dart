@@ -719,6 +719,31 @@ String _extractRawUrlAuthority(String url) {
   return rest.substring(0, end);
 }
 
+/// Optional test hook overriding DNS resolution in SSRF validation.
+Future<List<InternetAddress>> Function(String host)? restApiDnsLookupForTest;
+
+/// Asynchronously validates [rawUrl] against SSRF rules including DNS
+/// resolution checks for non-literal hostnames.
+Future<void> _validateRequestUrlAsync(String rawUrl) async {
+  _validateRequestUrl(rawUrl);
+  final Uri uri = Uri.parse(rawUrl);
+  String host = uri.host.trim();
+  if (host.startsWith('[') && host.endsWith(']') && host.length > 2) {
+    host = host.substring(1, host.length - 1);
+  }
+  if (InternetAddress.tryParse(host) != null) {
+    return;
+  }
+  final Future<List<InternetAddress>> Function(String) lookup =
+      restApiDnsLookupForTest ?? InternetAddress.lookup;
+  final List<InternetAddress> addresses = await lookup(host);
+  for (final InternetAddress address in addresses) {
+    if (_isRestrictedAddress(address)) {
+      throw ArgumentError('Blocked host: $host');
+    }
+  }
+}
+
 void _validateRequestUrl(String rawUrl) {
   final int schemeSep = rawUrl.indexOf('://');
   if (schemeSep <= 0) {
@@ -891,7 +916,7 @@ Future<RestApiResponse> _request({
     late HttpClientResponse response;
     for (int redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
       if (!allowPrivate) {
-        _validateRequestUrl(currentUri.toString());
+        await _validateRequestUrlAsync(currentUri.toString());
       }
       final HttpClientRequest request = await client.openUrl(
         method,

@@ -7,6 +7,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 
 /// Maximum number of entries retained in each KMS DEK/cipher cache.
 const int maxKmsCacheSize = 1024;
@@ -67,15 +68,124 @@ class CallbackKmsClient extends KmsClient {
   }
 }
 
-/// Deterministic local envelope [KmsClient] used when no external KMS client is injected.
+/// Asynchronous contract for wrapping and unwrapping DEKs via Cloud KMS REST.
+abstract class AsyncKmsClient {
+  /// Creates an asynchronous KMS client.
+  const AsyncKmsClient();
+
+  /// Encrypts [plaintext] using the Cloud KMS key identified by [keyName].
+  Future<Uint8List> encryptAsync({
+    required String keyName,
+    required Uint8List plaintext,
+  });
+
+  /// Decrypts [ciphertext] using the Cloud KMS key identified by [keyName].
+  Future<Uint8List> decryptAsync({
+    required String keyName,
+    required Uint8List ciphertext,
+  });
+}
+
+/// Web-safe Cloud KMS REST client backed by `package:http`.
+class HttpKmsClient extends AsyncKmsClient {
+  /// Creates an HTTP Cloud KMS client targeting [baseUrl].
+  HttpKmsClient({
+    this.baseUrl = 'https://cloudkms.googleapis.com/v1',
+    http.Client? httpClient,
+    this.accessTokenProvider,
+  }) : _httpClient = httpClient ?? http.Client();
+
+  /// Cloud KMS REST API base URL.
+  final String baseUrl;
+
+  final http.Client _httpClient;
+
+  /// Optional bearer access token provider for KMS requests.
+  final Future<String?> Function()? accessTokenProvider;
+
+  Future<Map<String, String>> _headers() async {
+    final String? token = accessTokenProvider != null
+        ? await accessTokenProvider!()
+        : null;
+    return <String, String>{
+      'content-type': 'application/json',
+      if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+    };
+  }
+
+  Uri _endpoint(String keyName, String action) {
+    final String trimmedBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final String normalizedKey = keyName.startsWith('/')
+        ? keyName.substring(1)
+        : keyName;
+    return Uri.parse('$trimmedBase/$normalizedKey:$action');
+  }
+
+  @override
+  Future<Uint8List> encryptAsync({
+    required String keyName,
+    required Uint8List plaintext,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      _endpoint(keyName, 'encrypt'),
+      headers: await _headers(),
+      body: jsonEncode(<String, Object?>{
+        'plaintext': base64Encode(plaintext),
+      }),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(
+        'Cloud KMS encrypt failed (${response.statusCode}): ${response.body}',
+      );
+    }
+    final Map<Object?, Object?> json =
+        jsonDecode(response.body) as Map<Object?, Object?>;
+    final String? ciphertext = json['ciphertext'] as String?;
+    if (ciphertext == null || ciphertext.isEmpty) {
+      throw StateError('Cloud KMS encrypt response missing ciphertext.');
+    }
+    return Uint8List.fromList(base64Decode(ciphertext));
+  }
+
+  @override
+  Future<Uint8List> decryptAsync({
+    required String keyName,
+    required Uint8List ciphertext,
+  }) async {
+    final http.Response response = await _httpClient.post(
+      _endpoint(keyName, 'decrypt'),
+      headers: await _headers(),
+      body: jsonEncode(<String, Object?>{
+        'ciphertext': base64Encode(ciphertext),
+      }),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(
+        'Cloud KMS decrypt failed (${response.statusCode}): ${response.body}',
+      );
+    }
+    final Map<Object?, Object?> json =
+        jsonDecode(response.body) as Map<Object?, Object?>;
+    final String? plaintext = json['plaintext'] as String?;
+    if (plaintext == null || plaintext.isEmpty) {
+      throw StateError('Cloud KMS decrypt response missing plaintext.');
+    }
+    return Uint8List.fromList(base64Decode(plaintext));
+  }
+}
+
+/// Local envelope [KmsClient] used when no external KMS client is injected.
 ///
-/// Binds wrapped DEKs to the canonical KMS key resource path (excluding
-/// `/cryptoKeyVersions/...` suffixes) using authenticated encryption so unit
-/// tests can exercise full round-trip encryption and key-mismatch detection
-/// without requiring live Google Cloud credentials.
+/// Generates a random per-instance ephemeral master secret unless an explicit
+/// [masterSecret] is supplied, avoiding hardcoded secrets in production.
 class LocalKmsClient extends KmsClient {
-  /// Creates a local KMS client with an optional [masterSecret].
-  const LocalKmsClient({this.masterSecret = 'adk_local_kms_master_secret'});
+  /// Creates a local KMS client with an optional explicit [masterSecret].
+  LocalKmsClient({String? masterSecret})
+    : masterSecret =
+          masterSecret ??
+          base64Url.encode(_SymmetricEnvelopeCipher.randomBytes(32));
 
   /// Master secret mixed with the normalized KMS key resource name.
   final String masterSecret;
@@ -261,7 +371,7 @@ KmsClient _getKmsClient([KmsClient? override]) {
   }
   final KmsClient created = _kmsClientFactory != null
       ? _kmsClientFactory!()
-      : const LocalKmsClient();
+      : LocalKmsClient();
   _putBounded(_kmsClientCache, 'default', created);
   return created;
 }
@@ -499,6 +609,7 @@ class KmsEncryptor {
   KmsEncryptor({
     required this.kmsKeyName,
     KmsClient? kmsClient,
+    this.asyncKmsClient,
     KmsEncryptCallback? onEncrypt,
     KmsDecryptCallback? onDecrypt,
   }) : kmsClient =
@@ -514,8 +625,86 @@ class KmsEncryptor {
   /// Cloud KMS crypto key resource name.
   final String kmsKeyName;
 
-  /// Optional custom KMS client used for DEK wrapping and unwrapping.
+  /// Optional custom synchronous KMS client used for DEK wrapping and unwrapping.
   final KmsClient? kmsClient;
+
+  /// Optional asynchronous Cloud KMS REST client (for example [HttpKmsClient]).
+  final AsyncKmsClient? asyncKmsClient;
+
+  /// Encrypts credential fields asynchronously using [asyncKmsClient] when
+  /// configured, otherwise falling back to synchronous [encrypt].
+  Future<EncryptedCredentialsResult> encryptAsync({
+    String? token,
+    String? refreshToken,
+    String? clientSecret,
+    String? raptToken,
+  }) async {
+    final AsyncKmsClient? asyncClient = asyncKmsClient;
+    if (asyncClient == null) {
+      return encrypt(
+        token: token,
+        refreshToken: refreshToken,
+        clientSecret: clientSecret,
+        raptToken: raptToken,
+      );
+    }
+    final Uint8List dek = _SymmetricEnvelopeCipher.randomBytes(32);
+    final Uint8List wrappedDek = await asyncClient.encryptAsync(
+      keyName: kmsKeyName,
+      plaintext: dek,
+    );
+    final _SymmetricEnvelopeCipher cipher = _SymmetricEnvelopeCipher(dek);
+    return EncryptedCredentialsResult(
+      encryptedToken: token != null ? cipher.encryptString(token) : null,
+      encryptedRefreshToken:
+          refreshToken != null ? cipher.encryptString(refreshToken) : null,
+      encryptedClientSecret:
+          clientSecret != null ? cipher.encryptString(clientSecret) : null,
+      encryptedRaptToken:
+          raptToken != null ? cipher.encryptString(raptToken) : null,
+      wrappedDek: base64Encode(wrappedDek),
+    );
+  }
+
+  /// Decrypts credential fields asynchronously using [asyncKmsClient] when
+  /// configured, otherwise falling back to synchronous [decrypt].
+  Future<DecryptedCredentialsResult> decryptAsync({
+    String? encryptedToken,
+    String? encryptedRefreshToken,
+    String? encryptedClientSecret,
+    String? encryptedRaptToken,
+    required String? wrappedDek,
+  }) async {
+    final AsyncKmsClient? asyncClient = asyncKmsClient;
+    if (asyncClient == null || wrappedDek == null) {
+      return decrypt(
+        encryptedToken: encryptedToken,
+        encryptedRefreshToken: encryptedRefreshToken,
+        encryptedClientSecret: encryptedClientSecret,
+        encryptedRaptToken: encryptedRaptToken,
+        wrappedDek: wrappedDek,
+      );
+    }
+    final Uint8List dek = await asyncClient.decryptAsync(
+      keyName: kmsKeyName.split('/cryptoKeyVersions/').first,
+      ciphertext: Uint8List.fromList(base64Decode(wrappedDek)),
+    );
+    final _SymmetricEnvelopeCipher cipher = _SymmetricEnvelopeCipher(dek);
+    return DecryptedCredentialsResult(
+      token: encryptedToken != null
+          ? cipher.decryptString(encryptedToken)
+          : null,
+      refreshToken: encryptedRefreshToken != null
+          ? cipher.decryptString(encryptedRefreshToken)
+          : null,
+      clientSecret: encryptedClientSecret != null
+          ? cipher.decryptString(encryptedClientSecret)
+          : null,
+      raptToken: encryptedRaptToken != null
+          ? cipher.decryptString(encryptedRaptToken)
+          : null,
+    );
+  }
 
   /// Encrypts the provided credential fields using this encryptor's KMS key.
   EncryptedCredentialsResult encrypt({

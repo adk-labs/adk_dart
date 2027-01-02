@@ -207,6 +207,8 @@ class TeamsHttpApp {
     required this.agentApp,
     required this.authConfiguration,
     required this._onMessage,
+    this.jwksFetcher,
+    this.outboundTokenProvider,
   });
 
   /// Underlying Teams agent application.
@@ -214,6 +216,13 @@ class TeamsHttpApp {
 
   /// Authentication configuration bound to the `/api/messages` endpoint.
   final Object? authConfiguration;
+
+  /// Optional custom JWKS JSON fetcher used during RS256 verification.
+  final Future<Map<String, Object?>> Function(Uri jwksUri)? jwksFetcher;
+
+  /// Optional provider returning an outbound Bearer token for Bot Framework
+  /// reply requests.
+  final Future<String?> Function()? outboundTokenProvider;
 
   final Future<void> Function(TeamsTurnContext context, [Object? state])
   _onMessage;
@@ -223,7 +232,14 @@ class TeamsHttpApp {
     Map<String, Object?> payload, {
     String? authorizationHeader,
   }) async {
-    validateBearerToken(authorizationHeader);
+    if (_requiresAsyncJwksValidation(authConfiguration)) {
+      await validateBearerTokenAsync(
+        authorizationHeader,
+        jwksFetcher: jwksFetcher,
+      );
+    } else {
+      validateBearerToken(authorizationHeader);
+    }
     final TeamsActivity activity = TeamsActivity.fromJson(payload);
     final String? serviceUrl = payload['serviceUrl'] as String?;
     final String? conversationId = activity.conversationId;
@@ -295,6 +311,248 @@ class TeamsHttpApp {
         throw const HttpException('JWT audience mismatch.');
       }
     }
+    final List<String> allowedIssuers = _extractAllowedIssuers(
+      authConfiguration,
+    );
+    if (allowedIssuers.isNotEmpty) {
+      final Object? iss = decoded['iss'];
+      if (iss is! String || !allowedIssuers.contains(iss)) {
+        throw const HttpException('JWT issuer mismatch.');
+      }
+    }
+    final Object? nbf = decoded['nbf'];
+    if (nbf is num) {
+      final int nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      if (nbf.toInt() > nowSeconds + 60) {
+        throw const HttpException('JWT token is not yet valid.');
+      }
+    }
+  }
+
+  /// Validates an incoming JWT bearer token including RS256 JWKS signature
+  /// verification when `jwks` or `jwksUri` is present in [authConfiguration].
+  Future<void> validateBearerTokenAsync(
+    String? authorizationHeader, {
+    Future<Map<String, Object?>> Function(Uri)? jwksFetcher,
+  }) async {
+    validateBearerToken(authorizationHeader);
+    if (authorizationHeader == null ||
+        !authorizationHeader.toLowerCase().startsWith('bearer ')) {
+      return;
+    }
+    final Map<String, Object?>? jwks = await _resolveJwks(
+      authConfiguration,
+      fetcher: jwksFetcher ?? this.jwksFetcher,
+    );
+    if (jwks == null) {
+      return;
+    }
+    final String token = authorizationHeader.substring(7).trim();
+    final List<String> parts = token.split('.');
+    if (parts.length != 3) {
+      throw const HttpException('Invalid JWT format.');
+    }
+    final Object? headerObj = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts[0]))),
+    );
+    if (headerObj is! Map) {
+      throw const HttpException('Malformed JWT header.');
+    }
+    if (headerObj['alg'] != 'RS256') {
+      throw HttpException(
+        'Unsupported JWT algorithm: ${headerObj['alg']}. Expected RS256.',
+      );
+    }
+    final String? kid = headerObj['kid'] as String?;
+    final List<Object?> keys = jwks['keys'] is List
+        ? (jwks['keys'] as List<Object?>)
+        : const <Object?>[];
+    Map<Object?, Object?>? matchingKey;
+    for (final Object? entry in keys) {
+      if (entry is! Map) {
+        continue;
+      }
+      if (kid == null || entry['kid'] == kid) {
+        matchingKey = entry;
+        break;
+      }
+    }
+    if (matchingKey == null) {
+      throw HttpException('No matching JWKS key found for kid "$kid".');
+    }
+    final String? nB64 = matchingKey['n'] as String?;
+    final String? eB64 = matchingKey['e'] as String?;
+    if (nB64 == null || eB64 == null) {
+      throw const HttpException('JWKS key is missing modulus or exponent.');
+    }
+    final List<int> signingInput = utf8.encode('${parts[0]}.${parts[1]}');
+    final List<int> signature = base64Url.decode(base64Url.normalize(parts[2]));
+    final bool valid = _verifyRsaPkcs1Sha256(
+      message: signingInput,
+      signature: signature,
+      modulusBytes: base64Url.decode(base64Url.normalize(nB64)),
+      exponentBytes: base64Url.decode(base64Url.normalize(eB64)),
+    );
+    if (!valid) {
+      throw const HttpException('JWT signature verification failed.');
+    }
+  }
+
+  static bool _requiresAsyncJwksValidation(Object? authConfig) {
+    return authConfig is Map &&
+        (authConfig['jwks'] is Map ||
+            (authConfig['jwksUri'] is String &&
+                (authConfig['jwksUri'] as String).isNotEmpty));
+  }
+
+  static List<String> _extractAllowedIssuers(Object? authConfig) {
+    if (authConfig is! Map) {
+      return const <String>[];
+    }
+    final Object? raw =
+        authConfig['allowedIssuers'] ??
+        authConfig['issuers'] ??
+        authConfig['expectedIssuer'] ??
+        authConfig['issuer'];
+    if (raw is String && raw.trim().isNotEmpty) {
+      return <String>[raw.trim()];
+    }
+    if (raw is List) {
+      return raw
+          .whereType<String>()
+          .map((String s) => s.trim())
+          .where((String s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
+    return const <String>[];
+  }
+
+  static Future<Map<String, Object?>?> _resolveJwks(
+    Object? authConfig, {
+    Future<Map<String, Object?>> Function(Uri)? fetcher,
+  }) async {
+    if (authConfig is! Map) {
+      return null;
+    }
+    final Object? inlineJwks = authConfig['jwks'];
+    if (inlineJwks is Map) {
+      return inlineJwks.map(
+        (Object? key, Object? value) => MapEntry('$key', value),
+      );
+    }
+    final Object? rawUri = authConfig['jwksUri'];
+    if (rawUri is! String || rawUri.trim().isEmpty) {
+      return null;
+    }
+    final Uri uri = Uri.parse(rawUri.trim());
+    if (fetcher != null) {
+      return fetcher(uri);
+    }
+    final HttpClient client = HttpClient();
+    try {
+      final HttpClientRequest req = await client.getUrl(uri);
+      final HttpClientResponse res = await req.close();
+      final String body = await utf8.decoder.bind(res).join();
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw HttpException(
+          'Failed to fetch JWKS (${res.statusCode}): $body',
+          uri: uri,
+        );
+      }
+      final Object? decoded = jsonDecode(body);
+      if (decoded is Map) {
+        return decoded.map(
+          (Object? key, Object? value) => MapEntry('$key', value),
+        );
+      }
+      throw const HttpException('JWKS response is not a JSON object.');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static BigInt _bytesToBigInt(List<int> bytes) {
+    BigInt result = BigInt.zero;
+    for (final int byte in bytes) {
+      result = (result << 8) | BigInt.from(byte & 0xff);
+    }
+    return result;
+  }
+
+  static List<int> _bigIntToFixedBytes(BigInt value, int length) {
+    final List<int> out = List<int>.filled(length, 0);
+    BigInt current = value;
+    for (int i = length - 1; i >= 0; i -= 1) {
+      out[i] = (current & BigInt.from(0xff)).toInt();
+      current >>= 8;
+    }
+    return out;
+  }
+
+  static const List<int> _sha256DigestInfoPrefix = <int>[
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86,
+    0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05,
+    0x00, 0x04, 0x20,
+  ];
+
+  static bool _verifyRsaPkcs1Sha256({
+    required List<int> message,
+    required List<int> signature,
+    required List<int> modulusBytes,
+    required List<int> exponentBytes,
+  }) {
+    final BigInt modulus = _bytesToBigInt(modulusBytes);
+    final BigInt exponent = _bytesToBigInt(exponentBytes);
+    final int k = (modulus.bitLength + 7) ~/ 8;
+    if (signature.length != k || k < _sha256DigestInfoPrefix.length + 32 + 11) {
+      return false;
+    }
+    final BigInt sigInt = _bytesToBigInt(signature);
+    if (sigInt >= modulus) {
+      return false;
+    }
+    final List<int> em = _bigIntToFixedBytes(
+      sigInt.modPow(exponent, modulus),
+      k,
+    );
+    final List<int> hash = crypto.sha256.convert(message).bytes;
+    final List<int> t = <int>[..._sha256DigestInfoPrefix, ...hash];
+    final int psLen = k - t.length - 3;
+    if (psLen < 8 || em[0] != 0x00 || em[1] != 0x01) {
+      return false;
+    }
+    for (int i = 2; i < 2 + psLen; i += 1) {
+      if (em[i] != 0xff) {
+        return false;
+      }
+    }
+    if (em[2 + psLen] != 0x00) {
+      return false;
+    }
+    int diff = 0;
+    for (int i = 0; i < t.length; i += 1) {
+      diff |= em[3 + psLen + i] ^ t[i];
+    }
+    return diff == 0;
+  }
+
+  Future<String?> _resolveOutboundToken() async {
+    if (outboundTokenProvider != null) {
+      return outboundTokenProvider!();
+    }
+    if (authConfiguration is Map) {
+      final Map<Object?, Object?> config =
+          authConfiguration as Map<Object?, Object?>;
+      final Object? raw = config['accessToken'] ?? config['outboundToken'];
+      if (raw is String && raw.trim().isNotEmpty) {
+        return raw.trim();
+      }
+      final Object? provider = config['tokenProvider'];
+      if (provider is Future<String?> Function()) {
+        return provider();
+      }
+    }
+    return null;
   }
 
   static String? _extractExpectedAudience(Object? authConfig) {
@@ -342,6 +600,13 @@ class TeamsHttpApp {
     try {
       final HttpClientRequest request = await client.postUrl(uri);
       request.headers.contentType = ContentType.json;
+      final String? outboundToken = await _resolveOutboundToken();
+      if (outboundToken != null && outboundToken.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $outboundToken',
+        );
+      }
       request.write(jsonEncode(body));
       final HttpClientResponse response = await request.close();
       final String text = await utf8.decoder.bind(response).join();

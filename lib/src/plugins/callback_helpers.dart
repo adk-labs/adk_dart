@@ -414,3 +414,150 @@ Object sanitizeCredentialResponse(Object? payload, {int depth = 0}) {
   }
   return redactedSentinel;
 }
+
+/// Returns whether a URI path [segment] names an exact sensitive credential key.
+///
+/// Checks only the trailing colon-delimited segment so custom REST method
+/// segments such as `token:usage` do not trigger false-positive redaction.
+bool isSensitiveUriSegment(String segment) {
+  if (segment.isEmpty) {
+    return false;
+  }
+  final String lower = segment.toLowerCase();
+  if (_sensitiveStatePrefixes.any(lower.startsWith)) {
+    return true;
+  }
+  if (!_namespacedIdentifierKeyRe.hasMatch(segment)) {
+    return false;
+  }
+  final int colonIndex = segment.lastIndexOf(':');
+  final String stripped = colonIndex >= 0
+      ? segment.substring(colonIndex + 1)
+      : segment;
+  final String normalized = stripped
+      .replaceAllMapped(_camelBoundary, (_) => '_')
+      .toLowerCase()
+      .replaceAll('-', '_');
+  final String folded = stripped.toLowerCase().replaceAll('-', '_');
+  return sensitiveKeys.contains(normalized) ||
+      sensitiveKeys.contains(folded) ||
+      _unseparatedSensitiveKeys.contains(folded.replaceAll('_', ''));
+}
+
+/// Returns whether an ADK credential model is reachable from [obj].
+///
+/// Stops at [maxDepth] (returning [failClosedOnDepth]) and fails closed
+/// (`true`) when the traversal node budget ([maxNodes]) is exhausted.
+bool holdsCredential(
+  Object? obj, {
+  int depth = 0,
+  int maxDepth = maxCredentialWalkDepth,
+  int maxNodes = 4096,
+  bool failClosedOnDepth = false,
+}) {
+  final Set<Object> active = Set<Object>.identity();
+  int remaining = maxNodes;
+
+  bool walk(Object? value, int currentDepth) {
+    if (remaining <= 0) {
+      return true;
+    }
+    remaining -= 1;
+    if (value == null || value is num || value is bool || value is String) {
+      return false;
+    }
+    if (isCredentialModel(value)) {
+      return true;
+    }
+    if (currentDepth > maxDepth) {
+      return failClosedOnDepth;
+    }
+    if (!active.add(value)) {
+      return false;
+    }
+    try {
+      if (value is Map) {
+        for (final MapEntry<Object?, Object?> entry in value.entries) {
+          if (walk(entry.key, currentDepth + 1) ||
+              walk(entry.value, currentDepth + 1)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      if (value is Iterable) {
+        for (final Object? item in value) {
+          if (walk(item, currentDepth + 1)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      return false;
+    } finally {
+      active.remove(value);
+    }
+  }
+
+  return walk(obj, depth);
+}
+
+/// Masks ADK credential models inside [dumped] by walking alongside [value].
+///
+/// Returns `(maskedValue, truncated)` where `truncated` is `true` only when a
+/// depth or node-budget sentinel replaced payload data.
+(Object?, bool) maskCredentialValues(
+  Object? value,
+  Object? dumped, {
+  int maxDepth = maxCredentialWalkDepth,
+  int maxNodes = 4096,
+}) {
+  bool truncated = false;
+  int remaining = maxNodes;
+
+  Object? walk(Object? live, Object? raw, int depth) {
+    if (remaining <= 0) {
+      truncated = true;
+      return redactedSentinel;
+    }
+    remaining -= 1;
+    if (isCredentialModel(live)) {
+      return redactedSentinel;
+    }
+    if (depth > maxDepth) {
+      truncated = true;
+      return redactedSentinel;
+    }
+    if (live is Map && raw is Map) {
+      final Map<Object?, Object?> out = <Object?, Object?>{};
+      raw.forEach((Object? key, Object? rawVal) {
+        if (live.containsKey(key)) {
+          out[key] = walk(live[key], rawVal, depth + 1);
+        } else {
+          out[key] = rawVal;
+        }
+      });
+      return out;
+    }
+    if (live is List && raw is List) {
+      final List<Object?> out = <Object?>[];
+      for (int i = 0; i < raw.length; i += 1) {
+        final Object? liveItem = i < live.length ? live[i] : null;
+        out.add(walk(liveItem, raw[i], depth + 1));
+      }
+      return out;
+    }
+    if (holdsCredential(
+      live,
+      depth: depth,
+      maxDepth: maxDepth,
+      maxNodes: remaining,
+      failClosedOnDepth: true,
+    )) {
+      return redactedSentinel;
+    }
+    return raw;
+  }
+
+  return (walk(value, dumped, 0), truncated);
+}
