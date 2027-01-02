@@ -232,6 +232,9 @@ void main() {
         );
         final AgentCard llmCard = await AgentCardBuilder(
           agent: llm,
+          securitySchemes: <String, A2aSecurityScheme>{
+            'oauth2': A2aSecurityScheme(type: 'oauth2'),
+          },
           defaultSkillSecurity: <Map<String, List<String>>>[
             <String, List<String>>{
               'oauth2': <String>['read'],

@@ -203,7 +203,7 @@ class FunctionTool extends BaseTool {
       prepareInvocationArgs(processedArgs),
       toolContext,
     );
-    if (result is Stream) {
+    if (result is Stream && toolContext.invocationContext.liveRequestQueue == null) {
       final List<Object?> items = <Object?>[];
       await for (final Object? item in result) {
         items.add(item);

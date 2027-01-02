@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027.1.2+1
+
+- Aligned with `adk_dart: ^2027.1.2` (`2027.1.2+1` release sync) and `adk_mcp: ^2027.1.2`.
+- Completed `adk-web` wire-protocol parity (`/dev/apps/{app}/build_graph` JSON, trace `logs`, `/run_live` optional `app_name` & HTTP 400 guard, camelCase eval responses, integer `EvalStatus`), CLI `eval`/`eval_set`/`test` wiring, `ServiceRegistry` `sqlite` memory & task stores, Dart Dockerfile auto-detection, and symmetric null-stripping in conformance replay validation.
+
 ## 2027.1.2
 
 - Synced with `adk_dart: ^2027.1.2` and `adk_mcp: ^2027.1.2` (`adk-python` `345588edf..22d9bd699` / `v2.17.1`; `adk-web` `33b24b4`).

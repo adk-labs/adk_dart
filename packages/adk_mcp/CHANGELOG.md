@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027.1.2+1
+
+- Release version sync for `2027.1.2+1` (`adk-dart` comprehensive parity remediation Waves A–C).
+
 ## 2027.1.2
 
 - Release version sync for `2027.1.2` (`adk-python` `345588edf..22d9bd699` / `v2.17.1`).
