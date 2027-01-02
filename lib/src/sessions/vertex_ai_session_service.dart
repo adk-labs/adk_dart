@@ -12,6 +12,7 @@ import '../events/event.dart';
 import '../events/event_actions.dart';
 import '../events/ui_widget.dart';
 import '../platform/time.dart';
+import '../tools/_google_access_token.dart';
 import '../types/content.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/system_environment/system_environment.dart';
@@ -230,16 +231,93 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
     required String userId,
     required Map<String, Object?> config,
   }) async {
+    final Map<String, Object?> payload = <String, Object?>{
+      'user_id': userId,
+      ...config,
+    };
     final Map<String, Object?> response = await _requestJson(
       method: 'POST',
       operation: 'createSession',
       reasoningEngineId: reasoningEngineId,
-      payload: <String, Object?>{'user_id': userId, 'config': config},
+      payload: payload,
     );
-    final Map<String, Object?>? session = _extractSessionFromCreateResponse(
+    final Map<String, Object?> resolved = await _maybePollCreateSessionLro(
       response,
     );
-    return session;
+    return _extractSessionFromCreateResponse(resolved);
+  }
+
+  Future<Map<String, Object?>> _maybePollCreateSessionLro(
+    Map<String, Object?> response,
+  ) async {
+    final String? opName = _readStringByKeys(response, const <String>['name']);
+    final bool isOperation =
+        opName != null &&
+        opName.contains('/operations/') &&
+        response['done'] != true &&
+        response['response'] == null;
+    if (!isOperation) {
+      return response;
+    }
+
+    final String baseUrl = (location?.isNotEmpty ?? false)
+        ? 'https://$location-aiplatform.googleapis.com/'
+        : 'https://aiplatform.googleapis.com/';
+    final String normalizedOp = opName.startsWith('/')
+        ? opName.substring(1)
+        : opName;
+    Uri opUri = Uri.parse(baseUrl).resolve('$_apiVersion/$normalizedOp');
+    final String? resolvedApiKey = apiKey?.trim();
+    if (resolvedApiKey != null && resolvedApiKey.isNotEmpty) {
+      opUri = opUri.replace(
+        queryParameters: <String, String>{
+          ...opUri.queryParameters,
+          'key': resolvedApiKey,
+        },
+      );
+    }
+
+    Map<String, Object?> current = response;
+    Duration delay = const Duration(milliseconds: 250);
+    for (int attempt = 0; attempt < 20; attempt += 1) {
+      if (attempt > 0) {
+        await Future<void>.delayed(delay);
+        final int nextMs = delay.inMilliseconds * 2;
+        delay = Duration(milliseconds: nextMs > 2000 ? 2000 : nextMs);
+      }
+      final String? accessToken = await _accessTokenProvider();
+      final Map<String, String> headers = mergeTrackingHeaders(<String, String>{
+        'accept': 'application/json',
+        if (accessToken != null && accessToken.isNotEmpty)
+          HttpHeaders.authorizationHeader: 'Bearer $accessToken',
+      });
+      final http.Request request = http.Request('GET', opUri)
+        ..headers.addAll(headers);
+      final http.StreamedResponse streamed = await _httpClient.send(request);
+      final String body = await streamed.stream.bytesToString();
+      if (streamed.statusCode >= 400) {
+        throw _VertexAiHttpException(
+          'Vertex Session LRO poll failed (${streamed.statusCode}): $body',
+          statusCode: streamed.statusCode,
+        );
+      }
+      final Object? decoded = body.trim().isEmpty ? null : jsonDecode(body);
+      if (decoded is Map) {
+        current = decoded.map(
+          (Object? key, Object? value) => MapEntry('$key', value),
+        );
+      }
+      if (current['error'] != null) {
+        throw _VertexAiHttpException(
+          'Vertex Session createSession operation failed: ${current['error']}',
+          statusCode: 500,
+        );
+      }
+      if (current['done'] == true || current['response'] != null) {
+        break;
+      }
+    }
+    return current;
   }
 
   @override
@@ -372,7 +450,7 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
           (timestamp * 1000).round(),
           isUtc: true,
         ).toIso8601String(),
-        'config': config,
+        ...config,
       },
       allowEmptyBody: true,
     );
@@ -473,9 +551,21 @@ class VertexAiSessionHttpApiClient implements VertexAiSessionApiClient {
 
 Future<String?> _defaultVertexAiAccessTokenProvider() async {
   final Map<String, String> environment = Platform.environment;
-  return environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
+  final String? envToken =
+      environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
       environment['GOOGLE_ACCESS_TOKEN'] ??
       environment['ACCESS_TOKEN'];
+  if (envToken != null && envToken.isNotEmpty) {
+    return envToken;
+  }
+  try {
+    final String token = await resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+    return token.isEmpty ? null : token;
+  } catch (_) {
+    return null;
+  }
 }
 
 Uri _defaultVertexAiSessionUriBuilder({
@@ -520,7 +610,7 @@ Uri _defaultVertexAiSessionUriBuilder({
         throw ArgumentError('sessionId is required for appendEvent');
       }
       operationPath =
-          '$apiVersion/$engineResource/sessions/$sessionId/events:append';
+          '$apiVersion/$engineResource/sessions/$sessionId:appendEvent';
       break;
     default:
       throw ArgumentError.value(
@@ -1099,6 +1189,7 @@ class VertexAiSessionService extends BaseSessionService {
     config['raw_event'] = rawEvent;
 
     bool retriedWithoutRawEvent = false;
+    bool retriedOn429 = false;
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
         await apiClient.appendEvent(
@@ -1123,7 +1214,8 @@ class VertexAiSessionService extends BaseSessionService {
           config.remove('raw_event');
           continue;
         }
-        if (attempt == 0 && _is429Error(e)) {
+        if (!retriedOn429 && _is429Error(e)) {
+          retriedOn429 = true;
           final Duration delay =
               vertexAiAppendRetryDelayForTest ??
               const Duration(milliseconds: 1000);

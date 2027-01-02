@@ -149,7 +149,21 @@ Future<List<VertexAiExampleSearchResult>> _defaultSearchExamplesRest({
     request.headers.contentType = ContentType.json;
     request.write(
       jsonEncode(<String, Object?>{
-        'storedContentsExampleParameters': <String, Object?>{'query': query},
+        'storedContentsExampleParameters': <String, Object?>{
+          'contentSearchKey': <String, Object?>{
+            'contents': <Map<String, Object?>>[
+              <String, Object?>{
+                'role': 'user',
+                'parts': <Map<String, Object?>>[
+                  <String, Object?>{'text': query},
+                ],
+              },
+            ],
+            'searchKeyGenerationMethod': <String, Object?>{
+              'lastEntry': <String, Object?>{},
+            },
+          },
+        },
         'topK': topK,
       }),
     );
@@ -163,53 +177,137 @@ Future<List<VertexAiExampleSearchResult>> _defaultSearchExamplesRest({
       );
     }
     final Object? decoded = jsonDecode(body);
-    final List<VertexAiExampleSearchResult> results =
-        <VertexAiExampleSearchResult>[];
-    if (decoded is Map && decoded['results'] is List) {
-      for (final Object? item in decoded['results'] as List) {
-        if (item is! Map) {
-          continue;
-        }
-        final double score = item['similarityScore'] is num
-            ? (item['similarityScore'] as num).toDouble()
-            : 0.0;
-        final Map<Object?, Object?>? example = item['example'] is Map
-            ? item['example'] as Map<Object?, Object?>
-            : null;
-        final String searchKey = '${example?['searchKey'] ?? ''}';
-        final List<Content> expectedOutput = <Content>[];
-        if (example?['expectedOutput'] is List) {
-          for (final Object? out in example!['expectedOutput'] as List) {
-            if (out is Map && out['content'] is Map) {
-              final Map<Object?, Object?> c = out['content'] as Map<Object?, Object?>;
-              final List<Part> contentParts = <Part>[];
-              if (c['parts'] is List) {
-                for (final Object? p in c['parts'] as List) {
-                  if (p is Map && p['text'] != null) {
-                    contentParts.add(Part.text('${p['text']}'));
-                  }
-                }
-              }
-              expectedOutput.add(
-                Content(
-                  role: '${c['role'] ?? 'model'}',
-                  parts: contentParts,
-                ),
-              );
-            }
-          }
-        }
-        results.add(
-          VertexAiExampleSearchResult(
-            similarityScore: score,
-            searchKey: searchKey,
-            expectedOutput: expectedOutput,
-          ),
-        );
-      }
-    }
-    return results;
+    return parseVertexAiExampleSearchResponse(decoded);
   } finally {
     client.close(force: true);
   }
+}
+
+/// Parses a Vertex AI `searchExamples` JSON response into typed results.
+///
+/// Supports both the canonical `example.storedContentsExample` schema and
+/// legacy flat `example.{searchKey,expectedOutput}` payloads.
+List<VertexAiExampleSearchResult> parseVertexAiExampleSearchResponse(
+  Object? decoded,
+) {
+  final List<VertexAiExampleSearchResult> results =
+      <VertexAiExampleSearchResult>[];
+  if (decoded is! Map || decoded['results'] is! List) {
+    return results;
+  }
+  for (final Object? item in decoded['results'] as List) {
+    if (item is! Map) {
+      continue;
+    }
+    final double score = item['similarityScore'] is num
+        ? (item['similarityScore'] as num).toDouble()
+        : (item['similarity_score'] is num
+              ? (item['similarity_score'] as num).toDouble()
+              : 0.0);
+    final Map<Object?, Object?>? example = item['example'] is Map
+        ? item['example'] as Map<Object?, Object?>
+        : null;
+    if (example == null) {
+      continue;
+    }
+    final Map<Object?, Object?>? stored =
+        (example['storedContentsExample'] ?? example['stored_contents_example'])
+            is Map
+        ? (example['storedContentsExample'] ??
+                  example['stored_contents_example'])
+              as Map<Object?, Object?>
+        : null;
+    final String searchKey = stored != null
+        ? '${stored['searchKey'] ?? stored['search_key'] ?? ''}'
+        : '${example['searchKey'] ?? example['search_key'] ?? ''}';
+    final List<Content> expectedOutput = <Content>[];
+    final Object? rawExpected = stored != null
+        ? _extractNestedExpectedContents(stored)
+        : (example['expectedOutput'] ?? example['expected_output']);
+    if (rawExpected is List) {
+      for (final Object? out in rawExpected) {
+        if (out is Map && out['content'] is Map) {
+          expectedOutput.add(
+            _parseExampleContent(out['content'] as Map<Object?, Object?>),
+          );
+        }
+      }
+    }
+    results.add(
+      VertexAiExampleSearchResult(
+        similarityScore: score,
+        searchKey: searchKey,
+        expectedOutput: expectedOutput,
+      ),
+    );
+  }
+  return results;
+}
+
+Object? _extractNestedExpectedContents(Map<Object?, Object?> stored) {
+  final Object? contentsExample =
+      stored['contentsExample'] ?? stored['contents_example'];
+  if (contentsExample is Map) {
+    return contentsExample['expectedContents'] ??
+        contentsExample['expected_contents'];
+  }
+  return null;
+}
+
+Content _parseExampleContent(Map<Object?, Object?> rawContent) {
+  final List<Part> contentParts = <Part>[];
+  if (rawContent['parts'] is List) {
+    for (final Object? p in rawContent['parts'] as List) {
+      if (p is! Map) {
+        continue;
+      }
+      if (p['text'] != null) {
+        contentParts.add(Part.text('${p['text']}'));
+      } else if (p['functionCall'] is Map || p['function_call'] is Map) {
+        final Map fc = (p['functionCall'] ?? p['function_call']) as Map;
+        final Map<String, dynamic> args = fc['args'] is Map
+            ? (fc['args'] as Map).map(
+                (Object? k, Object? v) => MapEntry('$k', v),
+              )
+            : <String, dynamic>{};
+        contentParts.add(
+          Part.fromFunctionCall(
+            name: '${fc['name'] ?? ''}',
+            args: args,
+            id: fc['id'] as String?,
+          ),
+        );
+      } else if (p['functionResponse'] is Map ||
+          p['function_response'] is Map) {
+        final Map fr = (p['functionResponse'] ?? p['function_response']) as Map;
+        final Map<String, dynamic> resp = fr['response'] is Map
+            ? (fr['response'] as Map).map(
+                (Object? k, Object? v) => MapEntry('$k', v),
+              )
+            : <String, dynamic>{};
+        contentParts.add(
+          Part.fromFunctionResponse(
+            name: '${fr['name'] ?? ''}',
+            response: resp,
+            id: fr['id'] as String?,
+          ),
+        );
+      } else if (p['inlineData'] is Map || p['inline_data'] is Map) {
+        final Map id = (p['inlineData'] ?? p['inline_data']) as Map;
+        final String mimeType =
+            '${id['mimeType'] ?? id['mime_type'] ?? 'application/octet-stream'}';
+        final Object? rawData = id['data'];
+        final List<int> bytes = rawData is String
+            ? base64Decode(rawData)
+            : (rawData is List
+                  ? rawData.map((Object? b) => (b as num).toInt()).toList()
+                  : const <int>[]);
+        contentParts.add(Part.fromInlineData(mimeType: mimeType, data: bytes));
+      }
+    }
+  }
+  return Content(
+    role: '${rawContent['role'] ?? 'model'}',
+    parts: contentParts,
+  );
 }

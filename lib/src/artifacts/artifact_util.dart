@@ -118,6 +118,7 @@ bool isRewindTombstone(Part artifact) {
   return inlineData != null &&
       inlineData.mimeType == 'application/octet-stream' &&
       inlineData.data.isEmpty &&
+      inlineData.displayName == null &&
       artifact.text == null &&
       artifact.functionCall == null &&
       artifact.functionResponse == null &&

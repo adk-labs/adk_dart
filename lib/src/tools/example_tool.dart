@@ -4,6 +4,7 @@ library;
 import '../examples/base_example_provider.dart';
 import '../examples/example.dart';
 import '../examples/example_util.dart' as example_util;
+import '../examples/vertex_ai_example_store.dart';
 import '../models/llm_request.dart';
 import '../types/content.dart';
 import '../utils/content_utils.dart';
@@ -56,8 +57,15 @@ class ExampleTool extends BaseTool {
       return;
     }
 
+    final Object resolvedExamples = examples is VertexAiExampleStore
+        ? await (examples as VertexAiExampleStore).getExamplesAsync(query ?? '')
+        : examples;
     llmRequest.appendInstructions(<String>[
-      example_util.buildExampleSi(examples, query ?? '', llmRequest.model),
+      example_util.buildExampleSi(
+        resolvedExamples,
+        query ?? '',
+        llmRequest.model,
+      ),
     ]);
   }
 

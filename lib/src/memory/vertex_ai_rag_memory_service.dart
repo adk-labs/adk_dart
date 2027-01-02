@@ -567,11 +567,22 @@ Future<List<VertexRagStoreRagResource>?> _scopedRagResources({
     final List<String> ragFileIds = <String>[];
     String? pageToken;
     for (int page = 0; page < _maxRagFilePages; page += 1) {
-      final VertexAiRagListFilesResponse response = await client.listFiles(
-        corpusName: ragCorpus,
-        pageSize: _ragFilePageSize,
-        pageToken: pageToken,
-      );
+      final VertexAiRagListFilesResponse response;
+      try {
+        response = await client.listFiles(
+          corpusName: ragCorpus,
+          pageSize: _ragFilePageSize,
+          pageToken: pageToken,
+        );
+      } catch (error) {
+        developer.log(
+          'Listing files in $ragCorpus failed ($error); falling back to '
+          'unscoped retrieval.',
+          name: 'adk_dart.memory.vertex_ai_rag_memory_service',
+          level: 900,
+        );
+        return null;
+      }
       for (final VertexAiRagFile ragFile in response.ragFiles) {
         final _SourceDisplayName? source = _parseSourceDisplayName(
           ragFile.displayName,

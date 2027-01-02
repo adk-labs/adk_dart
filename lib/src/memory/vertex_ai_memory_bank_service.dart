@@ -12,6 +12,7 @@ import '../events/rewind_events.dart';
 import '../flows/llm_flows/contents.dart' show isAuthEvent;
 import '../models/llm_request.dart';
 import '../sessions/session.dart';
+import '../tools/_google_access_token.dart';
 import '../types/content.dart';
 import '../utils/google_client_headers.dart';
 import '../utils/vertex_ai_utils.dart';
@@ -28,6 +29,7 @@ const Set<String> _generateMemoriesConfigFallbackKeys = <String>{
   'revision_expire_time',
   'revision_labels',
   'revision_ttl',
+  'ttl',
   'wait_for_completion',
 };
 
@@ -48,18 +50,9 @@ const Set<String> _createMemoryConfigFallbackKeys = <String>{
 };
 
 const Set<String> _ingestEventsConfigFallbackKeys = <String>{
-  'expire_time',
   'force_flush',
   'generation_trigger_config',
-  'http_options',
-  'memory_topics',
-  'metadata',
-  'metadata_merge_strategy',
-  'revision_expire_time',
-  'revision_labels',
-  'revision_ttl',
-  'ttl',
-  'wait_for_completion',
+  'stream_id',
 };
 
 const String _enableConsolidationKey = 'enable_consolidation';
@@ -289,13 +282,34 @@ class VertexAiMemoryBankHttpApiClient
     required String userId,
     required List<Map<String, Object?>> events,
     required Map<String, Object?> config,
-  }) {
-    return generateFromEvents(
+  }) async {
+    final List<Map<String, Object?>> normalizedEvents = events
+        .map(_normalizeVertexGenerateEvent)
+        .where((Map<String, Object?> event) => event.isNotEmpty)
+        .toList(growable: false);
+    final Map<String, Object?> unpacked = _unpackRestConfig(config);
+    final Object? streamId = unpacked.remove('stream_id');
+    final Object? forceFlush = unpacked.remove('force_flush');
+    final Object? generationTriggerConfig = unpacked.remove(
+      'generation_trigger_config',
+    );
+    if (normalizedEvents.isEmpty && generationTriggerConfig == null) {
+      return;
+    }
+
+    final Map<String, Object?> payload = <String, Object?>{
+      'scope': <String, Object?>{'app_name': appName, 'user_id': userId},
+      if (normalizedEvents.isNotEmpty)
+        'direct_contents_source': <String, Object?>{'events': normalizedEvents},
+      'stream_id': ?streamId,
+      if (forceFlush != null)
+        'config': <String, Object?>{'force_flush': forceFlush},
+      'generation_trigger_config': ?generationTriggerConfig,
+    };
+    await _postJson(
+      operation: 'ingestEvents',
       agentEngineId: agentEngineId,
-      appName: appName,
-      userId: userId,
-      events: events,
-      config: config,
+      payload: payload,
     );
   }
 
@@ -530,9 +544,21 @@ Map<String, String> _extractHttpOptionHeaders(Object? httpOptions) {
 
 Future<String?> _defaultVertexAiAccessTokenProvider() async {
   final Map<String, String> environment = Platform.environment;
-  return environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
+  final String? envToken =
+      environment['GOOGLE_OAUTH_ACCESS_TOKEN'] ??
       environment['GOOGLE_ACCESS_TOKEN'] ??
       environment['ACCESS_TOKEN'];
+  if (envToken != null && envToken.isNotEmpty) {
+    return envToken;
+  }
+  try {
+    final String token = await resolveDefaultGoogleAccessToken(
+      scopes: const <String>['https://www.googleapis.com/auth/cloud-platform'],
+    );
+    return token.isEmpty ? null : token;
+  } catch (_) {
+    return null;
+  }
 }
 
 Uri _defaultVertexAiMemoryUriBuilder({
@@ -556,6 +582,9 @@ Uri _defaultVertexAiMemoryUriBuilder({
   switch (operation) {
     case 'generate':
       operationPath = '$apiVersion/$engineResource:generateMemories';
+      break;
+    case 'ingestEvents':
+      operationPath = '$apiVersion/$engineResource/memories:ingestEvents';
       break;
     case 'create':
       operationPath = '$apiVersion/$engineResource/memories';
@@ -875,6 +904,7 @@ class VertexAiMemoryBankService extends BaseMemoryService {
     String? location,
     required String agentEngineId,
     String? expressModeApiKey,
+    this._credentials,
     Function? clientFactory,
   }) : _project = project,
        _location = location,
@@ -904,8 +934,12 @@ class VertexAiMemoryBankService extends BaseMemoryService {
   final String? _project;
   final String? _location;
   final String _agentEngineId;
+  final Object? _credentials;
   final String? _expressModeApiKey;
   final Function _clientFactory;
+
+  /// Optional credentials passed for non-Express Mode Memory Bank API access.
+  Object? get credentials => _credentials;
 
   VertexAiMemoryBankApiClient? _client;
 
@@ -1016,6 +1050,11 @@ class VertexAiMemoryBankService extends BaseMemoryService {
       }
       directEvents.add(<String, Object?>{
         'content': _contentToVertexJson(content),
+        if (event.id.isNotEmpty) 'event_id': event.id,
+        'event_time': DateTime.fromMillisecondsSinceEpoch(
+          (event.timestamp * 1000).round(),
+          isUtc: true,
+        ).toIso8601String(),
       });
     }
 
@@ -1718,7 +1757,20 @@ Map<String, Object?> _normalizeVertexGenerateEvent(Map<String, Object?> event) {
   if (content['role'] != null) {
     normalizedContent['role'] = '${content['role']}';
   }
-  return <String, Object?>{'content': normalizedContent};
+  final Map<String, Object?> result = <String, Object?>{
+    'content': normalizedContent,
+  };
+  final Object? eventId =
+      normalizedEvent['event_id'] ?? normalizedEvent['eventId'];
+  if (eventId != null && '$eventId'.isNotEmpty) {
+    result['event_id'] = '$eventId';
+  }
+  final Object? eventTime =
+      normalizedEvent['event_time'] ?? normalizedEvent['eventTime'];
+  if (eventTime != null && '$eventTime'.isNotEmpty) {
+    result['event_time'] = '$eventTime';
+  }
+  return result;
 }
 
 Map<String, Object?> _normalizeVertexPartPayload(Map<String, Object?> part) {

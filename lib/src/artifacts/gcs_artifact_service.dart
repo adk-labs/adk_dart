@@ -727,12 +727,48 @@ class GcsArtifactService extends BaseArtifactService {
         sessionId,
       );
 
-      final GcsArtifactHttpResponse uploadResponse = await _sendLiveRequest(
-        method: 'POST',
-        uri: _buildUploadObjectUri(blobName, ifGenerationMatch: 0),
-        headers: <String, String>{'content-type': ?contentType},
-        bodyBytes: data,
-      );
+      final GcsArtifactHttpResponse uploadResponse;
+      if (metadata.isNotEmpty) {
+        const String boundary = 'adk_gcs_multipart_boundary';
+        final Map<String, Object?> metaJson = <String, Object?>{
+          'name': blobName,
+          'contentType': ?contentType,
+          'metadata': metadata,
+        };
+        final List<int> multipartBody = <int>[
+          ...utf8.encode(
+            '--$boundary\r\n'
+            'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+            '${jsonEncode(metaJson)}\r\n'
+            '--$boundary\r\n'
+            'Content-Type: ${contentType ?? 'application/octet-stream'}\r\n\r\n',
+          ),
+          ...data,
+          ...utf8.encode('\r\n--$boundary--\r\n'),
+        ];
+        uploadResponse = await _sendLiveRequest(
+          method: 'POST',
+          uri: _buildUri(
+            baseUri: _uploadApiBaseUri,
+            pathSegments: <String>['b', bucketName, 'o'],
+            queryParameters: const <String, String>{
+              'uploadType': 'multipart',
+              'ifGenerationMatch': '0',
+            },
+          ),
+          headers: const <String, String>{
+            'content-type': 'multipart/related; boundary=$boundary',
+          },
+          bodyBytes: multipartBody,
+        );
+      } else {
+        uploadResponse = await _sendLiveRequest(
+          method: 'POST',
+          uri: _buildUploadObjectUri(blobName, ifGenerationMatch: 0),
+          headers: <String, String>{'content-type': ?contentType},
+          bodyBytes: data,
+        );
+      }
       if (uploadResponse.statusCode == 412) {
         attemptsLeft -= 1;
         if (attemptsLeft <= 0) {
@@ -749,27 +785,6 @@ class GcsArtifactService extends BaseArtifactService {
           'GCS artifact upload failed (${uploadResponse.statusCode}) for '
           'gs://$bucketName/$blobName.',
         );
-      }
-
-      if (metadata.isNotEmpty) {
-        final Map<String, Object?> patchBody = <String, Object?>{
-          'metadata': metadata,
-        };
-        if (contentType != null) {
-          patchBody['contentType'] = contentType;
-        }
-        final GcsArtifactHttpResponse patchResponse = await _sendLiveRequest(
-          method: 'PATCH',
-          uri: _buildObjectMetadataUri(blobName),
-          headers: const <String, String>{'content-type': 'application/json'},
-          bodyBytes: utf8.encode(jsonEncode(patchBody)),
-        );
-        if (patchResponse.statusCode >= 400) {
-          throw StateError(
-            'GCS artifact metadata patch failed (${patchResponse.statusCode}) '
-            'for gs://$bucketName/$blobName.',
-          );
-        }
       }
 
       return version;
@@ -1173,15 +1188,42 @@ class GcsArtifactService extends BaseArtifactService {
     required String filename,
     String? sessionId,
   }) async {
-    final List<int> versions = await _listVersionsLive(
-      appName: appName,
-      userId: userId,
-      filename: filename,
-      sessionId: sessionId,
+    final String prefix =
+        '${_getBlobPrefix(appName, userId, filename, sessionId)}/';
+    final List<Map<String, Object?>> items = await _listObjectItems(
+      prefix: prefix,
     );
 
     final List<ArtifactVersion> artifactVersions = <ArtifactVersion>[];
-    for (final int version in versions) {
+    for (final Map<String, Object?> item in items) {
+      final String? blobName = _asNullableString(item['name']);
+      if (blobName == null || blobName.isEmpty) {
+        continue;
+      }
+      final int? version = _parseVersion(blobName, prefix);
+      if (version == null) {
+        continue;
+      }
+      final bool hasInlineMetadata =
+          item.containsKey('contentType') ||
+          item.containsKey('metadata') ||
+          item.containsKey('timeCreated') ||
+          item.containsKey('updated');
+      if (hasInlineMetadata) {
+        final Map<String, String> metadata = _asStringMap(item['metadata']);
+        artifactVersions.add(
+          ArtifactVersion(
+            version: version,
+            canonicalUri: 'gs://$bucketName/$blobName',
+            createTime: _resolveCreateTimeSeconds(item),
+            mimeType:
+                _normalizeMimeType(_asNullableString(item['contentType'])) ??
+                _getFileMimeTypeFromMetadata(metadata),
+            customMetadata: _toArtifactCustomMetadata(metadata),
+          ),
+        );
+        continue;
+      }
       final ArtifactVersion? artifactVersion = await _getArtifactVersionLive(
         appName: appName,
         userId: userId,
@@ -1693,8 +1735,10 @@ class GcsArtifactService extends BaseArtifactService {
     return base64Decode(signedBlob);
   }
 
-  Future<List<String>> _listObjectNames({required String prefix}) async {
-    final List<String> names = <String>[];
+  Future<List<Map<String, Object?>>> _listObjectItems({
+    required String prefix,
+  }) async {
+    final List<Map<String, Object?>> collected = <Map<String, Object?>>[];
     String? pageToken;
     do {
       final GcsArtifactHttpResponse response = await _sendLiveRequest(
@@ -1702,7 +1746,7 @@ class GcsArtifactService extends BaseArtifactService {
         uri: _buildListObjectsUri(prefix: prefix, pageToken: pageToken),
       );
       if (response.statusCode == 404) {
-        return const <String>[];
+        return const <Map<String, Object?>>[];
       }
       if (response.statusCode >= 400) {
         throw StateError(
@@ -1726,12 +1770,23 @@ class GcsArtifactService extends BaseArtifactService {
         if (name == null || name.isEmpty) {
           continue;
         }
-        names.add(name);
+        collected.add(map);
       }
       pageToken = _asNullableString(decoded['nextPageToken']);
     } while (pageToken != null);
-    names.sort();
-    return names;
+    collected.sort((Map<String, Object?> a, Map<String, Object?> b) {
+      return ('${a['name'] ?? ''}').compareTo('${b['name'] ?? ''}');
+    });
+    return collected;
+  }
+
+  Future<List<String>> _listObjectNames({required String prefix}) async {
+    final List<Map<String, Object?>> items = await _listObjectItems(
+      prefix: prefix,
+    );
+    return items
+        .map((Map<String, Object?> item) => '${item['name']}')
+        .toList(growable: false);
   }
 
   Future<Map<String, Object?>?> _getObjectMetadata(String blobName) async {

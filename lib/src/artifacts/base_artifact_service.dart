@@ -1,6 +1,7 @@
 /// Artifact service contracts and shared metadata models.
 library;
 
+import '../platform/time.dart';
 import '../types/content.dart';
 
 /// Metadata describing one persisted artifact version.
@@ -13,7 +14,7 @@ class ArtifactVersion {
     double? createTime,
     this.mimeType,
   }) : customMetadata = customMetadata ?? <String, Object?>{},
-       createTime = createTime ?? DateTime.now().millisecondsSinceEpoch / 1000;
+       createTime = createTime ?? getTime();
 
   /// Artifact version number.
   int version;

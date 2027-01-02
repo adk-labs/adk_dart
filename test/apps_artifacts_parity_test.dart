@@ -458,8 +458,10 @@ void main() {
           }
           if (request.method == 'POST' &&
               request.uri.path == '/upload/storage/v1/b/bucket-a/o' &&
-              request.uri.queryParameters['uploadType'] == 'media' &&
-              request.uri.queryParameters['name'] == 'app/u1/s1/file.bin/0') {
+              ((request.uri.queryParameters['uploadType'] == 'media' &&
+                      request.uri.queryParameters['name'] ==
+                          'app/u1/s1/file.bin/0') ||
+                  request.uri.queryParameters['uploadType'] == 'multipart')) {
             return GcsArtifactHttpResponse(
               statusCode: 200,
               bodyBytes: utf8.encode(

@@ -299,6 +299,7 @@ void main() {
         await migrateFromSqlalchemyPickle(
           'sqlite:///$source',
           'sqlite:///$dest',
+          allowUnsafeUnpickling: true,
         );
 
         final SqliteMigrationDatabase db = SqliteMigrationDatabase.open(
@@ -354,7 +355,11 @@ void main() {
       final String dest = '${dir.path}/dest.db';
       await _createLegacySourceDb(source);
 
-      await upgrade('sqlite:///$source', 'sqlite:///$dest');
+      await upgrade(
+        'sqlite:///$source',
+        'sqlite:///$dest',
+        allowUnsafeUnpickling: true,
+      );
       expect(await getDbSchemaVersion('sqlite:///$dest'), schemaVersion1Json);
 
       await expectLater(
@@ -377,7 +382,11 @@ void main() {
       final String dest = '${dir.path}/dest.db';
       await _createLegacySourceDb(source);
 
-      await migrateFromSqlalchemySqlite('sqlite:///$source', dest);
+      await migrateFromSqlalchemySqlite(
+        'sqlite:///$source',
+        dest,
+        allowUnsafeUnpickling: true,
+      );
 
       final SqliteMigrationDatabase db = SqliteMigrationDatabase.open(
         connectPath: dest,

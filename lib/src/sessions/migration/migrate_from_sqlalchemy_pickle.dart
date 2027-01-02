@@ -63,10 +63,22 @@ CREATE TABLE IF NOT EXISTS events (
 ///
 /// Reads from [sourceDbUrl] in read-only mode and writes migrated data to
 /// [destDbUrl], creating destination tables when needed.
+///
+/// Because legacy databases may contain arbitrary serialized records, callers
+/// must explicitly set [allowUnsafeUnpickling] to `true` to acknowledge the
+/// risk and proceed with migration.
 Future<void> migrateFromSqlalchemyPickle(
   String sourceDbUrl,
-  String destDbUrl,
-) async {
+  String destDbUrl, {
+  bool allowUnsafeUnpickling = false,
+}) async {
+  if (!allowUnsafeUnpickling) {
+    throw ArgumentError(
+      'migrateFromSqlalchemyPickle requires allowUnsafeUnpickling: true '
+      'because migrating legacy pickle-backed SQLAlchemy session databases '
+      'processes untrusted serialized payloads.',
+    );
+  }
   final ResolvedSqliteDbUrl source = resolveSqliteDbUrl(
     toSyncUrl(sourceDbUrl),
     argumentName: 'sourceDbUrl',

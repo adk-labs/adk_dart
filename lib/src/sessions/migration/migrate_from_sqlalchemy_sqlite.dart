@@ -11,14 +11,19 @@ import 'sqlite_db.dart';
 /// `adk_internal_metadata` after migration.
 Future<void> migrateFromSqlalchemySqlite(
   String sourceDbUrl,
-  String destDbPath,
-) async {
+  String destDbPath, {
+  bool allowUnsafeUnpickling = false,
+}) async {
   final String destinationUrl = destDbPath.startsWith('sqlite:')
       ? destDbPath
       : destDbPath == ':memory:'
       ? ':memory:'
       : 'sqlite:///$destDbPath';
-  await migrateFromSqlalchemyPickle(sourceDbUrl, destinationUrl);
+  await migrateFromSqlalchemyPickle(
+    sourceDbUrl,
+    destinationUrl,
+    allowUnsafeUnpickling: allowUnsafeUnpickling,
+  );
 
   // Python's sqlite-specific migrator writes only runtime tables and does not
   // persist adk_internal_metadata.

@@ -72,7 +72,15 @@ Future<void> upgrade(
         outputUrl = 'sqlite:///${temp.path}';
       }
 
-      await migrate(inputUrl, outputUrl);
+      if (identical(migrate, migrateFromSqlalchemyPickle)) {
+        await migrateFromSqlalchemyPickle(
+          inputUrl,
+          outputUrl,
+          allowUnsafeUnpickling: allowUnsafeUnpickling,
+        );
+      } else {
+        await migrate(inputUrl, outputUrl);
+      }
       inputUrl = outputUrl;
     }
   } finally {
