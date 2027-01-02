@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+
 import '_agent_engine.dart';
 import '_agent_engine_metric_exporter.dart';
 import 'setup.dart';
@@ -463,21 +465,74 @@ LogRecordProcessor getGcpLogsExporter(
   );
 }
 
-/// Cloud Monitoring metrics exporter descriptor.
+/// Cloud Monitoring metrics exporter backed by the Cloud Monitoring REST API.
 class CloudMonitoringMetricsExporter {
-  /// Creates a Cloud Monitoring metrics exporter descriptor.
-  const CloudMonitoringMetricsExporter({required this.projectId});
+  /// Creates a Cloud Monitoring metrics exporter.
+  const CloudMonitoringMetricsExporter({
+    required this.projectId,
+    this._httpClient,
+    this.accessTokenProvider,
+    this.endpoint,
+  });
 
   /// Google Cloud project identifier.
   final String projectId;
+
+  final http.Client? _httpClient;
+
+  /// Optional bearer access token provider.
+  final Future<String?> Function()? accessTokenProvider;
+
+  /// Optional endpoint override for Cloud Monitoring `timeSeries`.
+  final Uri? endpoint;
+
+  /// Exports [timeSeries] payloads to Cloud Monitoring.
+  Future<void> exportTimeSeries(List<Map<String, Object?>> timeSeries) async {
+    if (timeSeries.isEmpty) {
+      return;
+    }
+    final Uri uri =
+        endpoint ??
+        Uri.parse(
+          'https://monitoring.googleapis.com/v3/projects/$projectId/timeSeries',
+        );
+    final String? token = accessTokenProvider != null
+        ? await accessTokenProvider!()
+        : null;
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final http.Response response = await client.post(
+        uri,
+        headers: <String, String>{
+          'content-type': 'application/json',
+          if (token != null && token.isNotEmpty)
+            'authorization': 'Bearer $token',
+        },
+        body: jsonEncode(<String, Object?>{'timeSeries': timeSeries}),
+      );
+      if (response.statusCode >= 400) {
+        throw StateError(
+          'Cloud Monitoring export failed (${response.statusCode}): '
+          '${response.body}',
+        );
+      }
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
 }
 
-/// Cloud Logging exporter descriptor.
+/// Cloud Logging exporter backed by the Cloud Logging REST API.
 class CloudLoggingExporter {
-  /// Creates a Cloud Logging exporter descriptor.
+  /// Creates a Cloud Logging exporter.
   const CloudLoggingExporter({
     required this.projectId,
     required this.defaultLogName,
+    this._httpClient,
+    this.accessTokenProvider,
+    this.endpoint,
   });
 
   /// Google Cloud project identifier.
@@ -485,6 +540,52 @@ class CloudLoggingExporter {
 
   /// Default log name used when writing entries.
   final String defaultLogName;
+
+  final http.Client? _httpClient;
+
+  /// Optional bearer access token provider.
+  final Future<String?> Function()? accessTokenProvider;
+
+  /// Optional endpoint override for Cloud Logging `entries:write`.
+  final Uri? endpoint;
+
+  /// Writes [entries] to Cloud Logging `entries:write`.
+  Future<void> exportEntries(List<Map<String, Object?>> entries) async {
+    if (entries.isEmpty) {
+      return;
+    }
+    final Uri uri =
+        endpoint ??
+        Uri.parse('https://logging.googleapis.com/v2/entries:write');
+    final String? token = accessTokenProvider != null
+        ? await accessTokenProvider!()
+        : null;
+    final http.Client client = _httpClient ?? http.Client();
+    try {
+      final http.Response response = await client.post(
+        uri,
+        headers: <String, String>{
+          'content-type': 'application/json',
+          if (token != null && token.isNotEmpty)
+            'authorization': 'Bearer $token',
+        },
+        body: jsonEncode(<String, Object?>{
+          'logName': 'projects/$projectId/logs/$defaultLogName',
+          'entries': entries,
+        }),
+      );
+      if (response.statusCode >= 400) {
+        throw StateError(
+          'Cloud Logging export failed (${response.statusCode}): '
+          '${response.body}',
+        );
+      }
+    } finally {
+      if (_httpClient == null) {
+        client.close();
+      }
+    }
+  }
 }
 
 /// Builds an OpenTelemetry resource enriched with Google Cloud attributes.

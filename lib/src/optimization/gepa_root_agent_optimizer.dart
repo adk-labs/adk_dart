@@ -561,14 +561,26 @@ class GEPARootAgentOptimizerConfig {
     }
     final Object? rawModelConfig =
         json['modelConfiguration'] ?? json['model_configuration'];
+    GenerateContentConfig? parsedModelConfig;
+    if (rawModelConfig is GenerateContentConfig) {
+      parsedModelConfig = rawModelConfig;
+    } else if (rawModelConfig is Map) {
+      final Map<Object?, Object?> m = rawModelConfig;
+      final Object? temp = m['temperature'];
+      final Object? topP = m['topP'] ?? m['top_p'];
+      final Object? maxTokens = m['maxOutputTokens'] ?? m['max_output_tokens'];
+      parsedModelConfig = GenerateContentConfig(
+        temperature: temp is num ? temp.toDouble() : null,
+        topP: topP is num ? topP.toDouble() : null,
+        maxOutputTokens: maxTokens is num ? maxTokens.toInt() : null,
+      );
+    }
     return GEPARootAgentOptimizerConfig(
       optimizerModel:
           json['optimizerModel'] ??
           json['optimizer_model'] ??
           'gemini-3.5-flash',
-      modelConfiguration: rawModelConfig is GenerateContentConfig
-          ? rawModelConfig
-          : null,
+      modelConfiguration: parsedModelConfig,
       maxMetricCalls: _toInt(
         json['maxMetricCalls'] ?? json['max_metric_calls'],
         fallback: 100,

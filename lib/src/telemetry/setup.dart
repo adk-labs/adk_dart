@@ -215,7 +215,12 @@ class OtlpSpanExporter {
 /// OTLP/HTTP metric exporter.
 class OtlpMetricExporter {
   /// Creates an OTLP metric exporter.
-  const OtlpMetricExporter({this.endpoint, this.session, this.headers});
+  const OtlpMetricExporter({
+    this.endpoint,
+    this.session,
+    this.headers,
+    this._httpPost,
+  });
 
   /// Optional endpoint override.
   final String? endpoint;
@@ -225,6 +230,30 @@ class OtlpMetricExporter {
 
   /// Optional extra HTTP headers.
   final Map<String, String>? headers;
+
+  final OtlpHttpPost? _httpPost;
+
+  /// Exports one OTLP JSON metric [payload] to [endpoint], if configured.
+  Future<void> exportPayload(Map<String, Object?> payload) async {
+    final String? target = endpoint;
+    if (target == null || target.isEmpty) {
+      return;
+    }
+    final Uri? uri = Uri.tryParse(target);
+    if (uri == null || !uri.hasScheme) {
+      return;
+    }
+    final Map<String, String> mergedHeaders = <String, String>{
+      'content-type': 'application/json',
+      ...?headers,
+    };
+    final List<int> body = utf8.encode(
+      jsonEncode(<String, Object?>{
+        'resourceMetrics': <Object?>[payload],
+      }),
+    );
+    await (_httpPost ?? _defaultOtlpHttpPost)(uri, mergedHeaders, body);
+  }
 }
 
 /// OTLP/HTTP log exporter.

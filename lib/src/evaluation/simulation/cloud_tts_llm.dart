@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+
 import '../../models/base_llm.dart';
 import '../../models/base_llm_connection.dart';
 import '../../models/llm_request.dart';
@@ -64,6 +66,65 @@ abstract class CloudTtsClient {
 /// Callback signature for synthesizing speech audio bytes.
 typedef CloudTtsSynthesizer =
     FutureOr<List<int>> Function(CloudTtsSynthesisRequest request);
+
+/// HTTP-backed [CloudTtsClient] calling the Google Cloud Text-to-Speech REST
+/// API (`https://texttospeech.googleapis.com/v1/text:synthesize`).
+class HttpCloudTtsClient extends CloudTtsClient {
+  /// Creates an HTTP Cloud TTS client.
+  HttpCloudTtsClient({
+    http.Client? httpClient,
+    this.accessTokenProvider,
+    this.endpoint,
+  }) : _httpClient = httpClient ?? http.Client();
+
+  final http.Client _httpClient;
+
+  /// Optional bearer access token provider.
+  final Future<String?> Function()? accessTokenProvider;
+
+  /// Optional endpoint override for `text:synthesize`.
+  final Uri? endpoint;
+
+  @override
+  Future<List<int>> synthesizeSpeech(CloudTtsSynthesisRequest request) async {
+    final Uri uri =
+        endpoint ??
+        Uri.parse('https://texttospeech.googleapis.com/v1/text:synthesize');
+    final String? token = accessTokenProvider != null
+        ? await accessTokenProvider!()
+        : null;
+    final http.Response response = await _httpClient.post(
+      uri,
+      headers: <String, String>{
+        'content-type': 'application/json',
+        if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+      },
+      body: jsonEncode(<String, Object?>{
+        'input': <String, Object?>{'text': request.text},
+        'voice': <String, Object?>{
+          'languageCode': request.languageCode,
+          'name': request.voiceName,
+        },
+        'audioConfig': <String, Object?>{
+          'audioEncoding': request.audioEncoding,
+          'speakingRate': request.speakingRate,
+          'pitch': request.pitch,
+        },
+      }),
+    );
+    if (response.statusCode >= 400) {
+      throw StateError(
+        'Cloud TTS synthesize failed (${response.statusCode}): '
+        '${response.body}',
+      );
+    }
+    final Object? decoded = jsonDecode(response.body);
+    if (decoded is Map && decoded['audioContent'] is String) {
+      return base64Decode(decoded['audioContent'] as String);
+    }
+    throw StateError('Cloud TTS response missing audioContent.');
+  }
+}
 
 /// Default local [CloudTtsClient] that generates deterministic synthesized audio
 /// bytes when no external Cloud TTS client is injected.

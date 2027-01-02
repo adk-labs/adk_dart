@@ -1,8 +1,11 @@
 /// Vertex AI Eval facade used by evaluation metrics.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
+import 'package:http/http.dart' as http;
 
 import 'conversation_scenarios.dart';
 import 'eval_case.dart';
@@ -96,6 +99,71 @@ typedef VertexAiEvalInvoker =
       required List<Map<String, String?>> dataset,
       required List<String> metrics,
     });
+
+/// Invokes Vertex AI's `:evaluateInstances` REST endpoint and throws
+/// [StateError] on non-2xx HTTP responses instead of fabricating scores.
+Future<VertexAiEvalOutput> performVertexAiEvalRest({
+  required String project,
+  required String location,
+  required List<Map<String, String?>> dataset,
+  required List<String> metrics,
+  http.Client? httpClient,
+  Future<String?> Function()? accessTokenProvider,
+  Uri? endpoint,
+}) async {
+  final Uri uri =
+      endpoint ??
+      Uri.parse(
+        'https://$location-aiplatform.googleapis.com/v1beta1/'
+        'projects/$project/locations/$location:evaluateInstances',
+      );
+  final String? token = accessTokenProvider != null
+      ? await accessTokenProvider()
+      : null;
+  final http.Client client = httpClient ?? http.Client();
+  try {
+    final http.Response response = await client.post(
+      uri,
+      headers: <String, String>{
+        'content-type': 'application/json',
+        if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+      },
+      body: jsonEncode(<String, Object?>{
+        'metrics': metrics,
+        'instances': dataset,
+      }),
+    );
+    if (response.statusCode >= 400) {
+      throw StateError(
+        'Vertex AI Eval API failed (${response.statusCode}): ${response.body}',
+      );
+    }
+    final Object? decoded = jsonDecode(response.body);
+    double? score;
+    if (decoded is Map) {
+      final Object? summary = decoded['summaryMetrics'] ?? decoded['score'];
+      if (summary is num) {
+        score = summary.toDouble();
+      } else if (summary is Map) {
+        for (final Object? value in summary.values) {
+          if (value is num) {
+            score = value.toDouble();
+            break;
+          }
+        }
+      }
+    }
+    return VertexAiEvalOutput(
+      summaryMetrics: <VertexAiEvalSummaryMetric>[
+        VertexAiEvalSummaryMetric(meanScore: score),
+      ],
+    );
+  } finally {
+    if (httpClient == null) {
+      client.close();
+    }
+  }
+}
 
 /// Evaluator facade that scores invocations through Vertex AI Eval semantics.
 class VertexAiEvalFacade extends Evaluator {

@@ -26,6 +26,14 @@ typedef McpHeaderProvider =
 typedef McpAsyncHeaderProvider =
     FutureOr<Map<String, String>> Function(ReadonlyContext readonlyContext);
 
+/// Callback invoked when an MCP server emits tool-call progress updates.
+typedef McpProgressCallback =
+    FutureOr<void> Function(
+      double progress,
+      double? total,
+      String? message,
+    );
+
 /// Toolset that exposes tools and resources from one MCP connection.
 ///
 /// Note: [toolFilter] selects among the MCP server's tools. It does not apply
@@ -62,6 +70,8 @@ class McpToolset extends BaseToolset {
     this.asyncHeaderProvider,
     this.samplingCallback,
     this.elicitationCallback,
+    this.progressCallback,
+    this.toolListCacheTtlSeconds,
     McpMessageHandler? messageHandler,
     McpMessageHandler? notificationHandler,
     Map<String, Object?>? samplingCapabilities,
@@ -102,6 +112,12 @@ class McpToolset extends BaseToolset {
 
   /// Optional callback used to answer MCP `elicitation/create` requests.
   final McpElicitationCallback? elicitationCallback;
+
+  /// Optional callback receiving MCP tool progress notifications.
+  final McpProgressCallback? progressCallback;
+
+  /// Optional TTL (in seconds) for caching listed MCP tools.
+  final double? toolListCacheTtlSeconds;
 
   /// Optional callback invoked when the MCP server sends notifications or messages.
   final McpMessageHandler? messageHandler;

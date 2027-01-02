@@ -49,6 +49,7 @@ class BigQueryToolConfig {
     this.defaultProjectId,
     this.defaultDatasetId,
     this.location,
+    this.kmsKeyName,
     Map<String, String>? jobLabels,
   }) : jobLabels = jobLabels == null
            ? null
@@ -87,6 +88,10 @@ class BigQueryToolConfig {
 
   /// Optional BigQuery location override.
   final String? location;
+
+  /// Optional Cloud KMS key resource name for encrypting query destination
+  /// tables.
+  final String? kmsKeyName;
 
   /// Optional labels attached to submitted jobs.
   final Map<String, String>? jobLabels;
