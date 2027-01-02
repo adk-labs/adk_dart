@@ -873,6 +873,16 @@ Skill loadSkillFromMarkdown(String markdown, {Resources? resources}) {
   );
 }
 
+/// Throws because directory-based batch skill loading is unsupported on Web.
+Future<List<Skill>> loadSkillsFromDirectoriesAsync(
+  List<String> directories,
+) async {
+  throw UnsupportedError(
+    'loadSkillsFromDirectoriesAsync is not supported on this platform. '
+    'Use inline Skill definitions instead.',
+  );
+}
+
 /// Throws because directory-based skill loading is unsupported on Web.
 Skill loadSkillFromDir(String skillDirPath) {
   throw UnsupportedError(

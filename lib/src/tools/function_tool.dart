@@ -199,7 +199,18 @@ class FunctionTool extends BaseTool {
       }
     }
 
-    return _invokeCallable(prepareInvocationArgs(processedArgs), toolContext);
+    final Object? result = await _invokeCallable(
+      prepareInvocationArgs(processedArgs),
+      toolContext,
+    );
+    if (result is Stream) {
+      final List<Object?> items = <Object?>[];
+      await for (final Object? item in result) {
+        items.add(item);
+      }
+      return <String, Object?>{'result': items};
+    }
+    return result;
   }
 
   /// Hook for subclasses to transform validated [args] immediately before

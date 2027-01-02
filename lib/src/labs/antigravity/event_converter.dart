@@ -467,3 +467,60 @@ String? finalModelText(Iterable<AntigravityStep> steps) {
   }
   return null;
 }
+
+/// Coalesces consecutive partial model text and thinking delta [events] into
+/// consolidated events while preserving non-partial events and order.
+List<Event> coalesceAntigravityEvents(List<Event> events) {
+  if (events.isEmpty) {
+    return const <Event>[];
+  }
+  final List<Event> coalesced = <Event>[];
+  final StringBuffer textBuffer = StringBuffer();
+  final StringBuffer thoughtBuffer = StringBuffer();
+  Event? pendingAnchor;
+
+  void flushPending() {
+    final Event? anchor = pendingAnchor;
+    if (anchor == null) {
+      return;
+    }
+    final List<Part> parts = <Part>[
+      if (thoughtBuffer.isNotEmpty)
+        Part(text: thoughtBuffer.toString(), thought: true),
+      if (textBuffer.isNotEmpty) Part.text(textBuffer.toString()),
+    ];
+    coalesced.add(
+      anchor.copyWith(
+        partial: false,
+        content: Content(role: anchor.content?.role ?? 'model', parts: parts),
+      ),
+    );
+    textBuffer.clear();
+    thoughtBuffer.clear();
+    pendingAnchor = null;
+  }
+
+  for (final Event event in events) {
+    final Content? content = event.content;
+    final bool isDelta =
+        event.partial == true &&
+        content != null &&
+        content.parts.isNotEmpty &&
+        content.parts.every((Part p) => p.text != null && p.functionCall == null);
+    if (!isDelta) {
+      flushPending();
+      coalesced.add(event);
+      continue;
+    }
+    pendingAnchor ??= event;
+    for (final Part part in content.parts) {
+      if (part.thought) {
+        thoughtBuffer.write(part.text);
+      } else {
+        textBuffer.write(part.text);
+      }
+    }
+  }
+  flushPending();
+  return coalesced;
+}

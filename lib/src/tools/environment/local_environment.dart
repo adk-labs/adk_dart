@@ -106,6 +106,11 @@ class LocalEnvironment extends BaseEnvironment {
         stderr: await stderrFuture,
       );
     } on TimeoutException {
+      if (!Platform.isWindows) {
+        try {
+          Process.runSync('kill', <String>['-9', '-${process.pid}']);
+        } catch (_) {}
+      }
       process.kill(ProcessSignal.sigkill);
       final String out = await stdoutFuture.timeout(
         _killDrainGracePeriod,

@@ -80,6 +80,11 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
       runInShell: false,
     );
 
+    if (request.stdin != null) {
+      process.stdin.write(request.stdin);
+      await process.stdin.close();
+    }
+
     final Future<String> stdoutFuture = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .join();
@@ -97,6 +102,11 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
           : await process.exitCode.timeout(timeout);
     } on TimeoutException {
       timedOut = true;
+      if (!Platform.isWindows) {
+        try {
+          Process.runSync('kill', <String>['-9', '-${process.pid}']);
+        } catch (_) {}
+      }
       process.kill(ProcessSignal.sigkill);
       exitCode = -1;
     }

@@ -877,6 +877,18 @@ Skill loadSkillFromMarkdown(String markdown, {Resources? resources}) {
   );
 }
 
+/// Asynchronously loads multiple skills from [directories] in order.
+Future<List<Skill>> loadSkillsFromDirectoriesAsync(
+  List<String> directories,
+) async {
+  final List<Skill> loaded = <Skill>[];
+  for (final String dir in directories) {
+    loaded.add(loadSkillFromDir(dir));
+    await Future<void>.delayed(Duration.zero);
+  }
+  return loaded;
+}
+
 /// Loads a [Skill] from a directory containing `SKILL.md`.
 Skill loadSkillFromDir(String skillDirPath) {
   final Directory skillDir = _resolveSkillDir(skillDirPath);

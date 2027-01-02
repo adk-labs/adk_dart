@@ -12,6 +12,7 @@ class CodeExecutionRequest {
     this.workingDirectory,
     this.environment,
     this.timeout,
+    this.stdin,
   });
 
   /// Command/code string to execute.
@@ -25,6 +26,9 @@ class CodeExecutionRequest {
 
   /// Optional execution timeout.
   final Duration? timeout;
+
+  /// Optional UTF-8 text written to process `stdin` before closing it.
+  final String? stdin;
 }
 
 /// Base class for all code executors.
