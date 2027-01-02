@@ -20,7 +20,9 @@ English | [한국어](https://github.com/adk-labs/adk_dart/blob/main/README.ko.m
 
 ## What's New
 
-Latest baseline: **`2026.12.31`** (`adk-python v2.17.1` parity, Dart `^3.13.0` across all 5 packages).
+Latest baseline: **`2027.1.2`** (`adk-python v2.17.1` / `22d9bd699` parity, Dart `^3.13.0` across all 5 packages).
+
+- **SQLite Session URI Options (`22d9bd699`)**: Skips DDL schema creation in `SqliteSessionService._prepareDatabase` for `?mode=ro` connections and re-encodes `%`, `?`, and `#` in `file:<path>?<query>` URIs so percent-encoded paths and query options work end-to-end through `ServiceRegistry`.
 
 - **Workflow & Runtime Hardening**: Hold-based workflow replay scheduling, scoped `findFinishedScopeRuns`, rewind `int`/`double` state delta fidelity, and `StreamingResponseAggregator` / `AnthropicLlm` / `LiteLlm` refinements.
 - **Transport & Persistence**: Default HTTP/SSE timeouts across Gemini REST, Vertex AI RAG, BigQuery metadata, and `loadWebPage`, plus real `mongo_dart` MongoDB session, memory, and toolset integration.
@@ -49,9 +51,9 @@ Or add to `pubspec.yaml` (requires Dart `^3.13.0`):
 
 ```yaml
 dependencies:
-  adk_dart: ^2026.12.31
+  adk_dart: ^2027.1.2
   # Or use the unified CLI + facade package:
-  # adk: ^2026.12.31
+  # adk: ^2027.1.2
 ```
 
 To track `main` directly:
@@ -299,7 +301,7 @@ Status legend: `✅` Implemented and tested · `⚠️` Platform, credential, or
 
 | `adk-python` area | Dart status | Dart implementation surface | Notes |
 | --- | --- | --- | --- |
-| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` aligned on `2026.12.31` (`adk-python v2.17.1`). |
+| Package/version baseline | ✅ | `adkVersion`, package versions | `adk_dart`, `adk`, `adk_mcp`, `flutter_adk`, and `adk_litertlm` aligned on `2027.1.2` (`adk-python v2.17.1`). |
 | Agents and runner | ✅ | `BaseAgent`, `LlmAgent`/`Agent`, `SequentialAgent`, `ParallelAgent`, `LoopAgent`, `Runner`, `InMemoryRunner` | Core invocation, live fallback, rewind, session state, callback, and transfer behavior. |
 | LLM flow processors | ✅ | `flows/llm_flows` processors | Instructions, identity, contents, compaction, context cache, code execution, output schema, HITL confirmation, auth preflight, transfer. |
 | Workflow runtime | ✅ | `Workflow`, `BaseNode`, function/tool/LLM nodes, `NodeTool`, joins, routes, replay helpers | Retry, timeout, HITL, parallel workers, hold-based replay/rehydration, START routing guards, graph serialization, DOT output. |

@@ -1,3 +1,13 @@
+## 2027.1.2
+
+- **Upstream sync baseline (`adk-python` `345588edf..22d9bd699`)**:
+  - Synced `adk-python` `22d9bd699` (`fix: preserve SQLite session URI options`; `adkVersion` remains `'2.17.1'`); `adk-web` remains at `33b24b4`.
+  - Aligned `adk_mcp` dependency to `^2027.1.2` and bumped all monorepo packages (`adk_dart`, `adk`, `adk_mcp`, `adk_litertlm`, `flutter_adk`) to `2027.1.2`.
+- **SQLite Session URI Read-Only & Encoded Path Fixes (`22d9bd699`)**:
+  - Skipped DDL schema setup in `SqliteSessionService._prepareDatabase` when `_readOnly` is `true` so read queries (`getSession`, `listSessions`) on `?mode=ro` databases succeed while write operations still fail with SQLite's `readonly` `FileSystemException`.
+  - Added `_encodeSqliteUriFilePath` in `lib/src/sessions/sqlite_session_service.dart` to re-encode `%`, `?`, and `#` when constructing `file:<path>?<query>` URIs for `SQLITE_OPEN_URI`, preventing percent-encoded paths such as `sessions%20%231.db` from being truncated as URI fragments when combined with query parameters.
+  - Verified `ServiceRegistry` (`packages/adk/lib/src/cli/service_registry.dart`) preserves full `sqlite://` URIs end-to-end and added regression tests in `packages/adk/test/cli_service_registry_test.dart` and `test/session_persistence_services_test.dart`.
+
 ## 2026.12.31
 
 - **Upstream sync baseline (`adk-python` `16cba76fc..345588edf`)**:

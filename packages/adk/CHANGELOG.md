@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027.1.2
+
+- Synced with `adk_dart: ^2027.1.2` and `adk_mcp: ^2027.1.2` (`adk-python` `345588edf..22d9bd699` / `v2.17.1`; `adk-web` `33b24b4`).
+- Added `ServiceRegistry` regression tests verifying `sqlite://` URIs preserve `?mode=ro` read-only mode and decode percent-encoded paths (including spaces and `#`, with and without query options) (`22d9bd699`).
+
 ## 2026.12.31
 
 - Synced with `adk_dart: ^2026.12.31` and `adk_mcp: ^2026.12.31` (`adk-python` `16cba76fc..345588edf` / `v2.17.1`; `adk-web` `33b24b4`).

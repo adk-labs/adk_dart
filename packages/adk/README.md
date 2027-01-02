@@ -19,9 +19,11 @@ English | [한국어](https://github.com/adk-labs/adk_dart/blob/main/packages/ad
 
 ## What's New
 
-Latest baseline: **`2026.12.31`** (aligned with `adk_dart ^2026.12.31`, `adk_mcp ^2026.12.31`, `adk-python v2.17.1`, `adk-web 33b24b4`, Dart `^3.13.0`).
+Latest baseline: **`2027.1.2`** (aligned with `adk_dart ^2027.1.2`, `adk_mcp ^2027.1.2`, `adk-python v2.17.1` / `22d9bd699`, `adk-web 33b24b4`, Dart `^3.13.0`).
 
-- **Local Session & Replay Alignment**: `createLocalSessionService` defaults to shared `SqliteSessionService` with hold-based workflow replay parity from `adk_dart ^2026.12.31`.
+- **SQLite Session URI Options (`22d9bd699`)**: `ServiceRegistry` preserves `?mode=ro` query options and percent-encoded paths (including spaces and `#`) end-to-end when opening `SqliteSessionService`.
+
+- **Local Session & Replay Alignment**: `createLocalSessionService` defaults to shared `SqliteSessionService` with hold-based workflow replay parity from `adk_dart ^2027.1.2`.
 - **Dart 3.13 & Server Modernization**: Minimum SDK raised to Dart `^3.13.0`, Dev Web Server routes refactored to pattern matching, and conformance models migrated to primary constructors.
 - **Persistence & Streaming Eval**: Added `mongodb://` / `mongodb+srv://` registration via `mongo_dart`, opt-in SSE streaming evaluation (`time_to_first_response_token_v1`), and bounded debug trace retention.
 
@@ -55,7 +57,7 @@ Or add to `pubspec.yaml` (requires Dart `^3.13.0`):
 
 ```yaml
 dependencies:
-  adk: ^2026.12.31
+  adk: ^2027.1.2
 ```
 
 Configure `GOOGLE_API_KEY` (or `GEMINI_API_KEY`) in `.env` (for Vertex AI, set `GOOGLE_GENAI_USE_VERTEXAI=1`, `GOOGLE_CLOUD_PROJECT`, and `GOOGLE_CLOUD_LOCATION`), then run:
@@ -152,7 +154,7 @@ flowchart LR
 | Package role | Short import path (`package:adk/adk.dart`) | ✅ | Primary purpose of this package. |
 | API surface | Re-exports `adk_dart` runtime & tooling APIs | ✅ | Uses upstream API surface directly. |
 | CLI | `adk` executable forwarding (`bin/adk.dart`) | ✅ | Forwards directly to upstream CLI toolchain. |
-| Runtime parity | Behavior aligned with `adk_dart ^2026.12.31` | ✅ | No separate forked runtime logic. |
+| Runtime parity | Behavior aligned with `adk_dart ^2027.1.2` | ✅ | No separate forked runtime logic. |
 | Web-safe subset | Standalone `adk_core` export | ❌ | Provided by `adk_dart` and `flutter_adk`. |
 
 </details>
