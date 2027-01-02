@@ -35,9 +35,7 @@ void _ensureCompactionSummarizer({
   if (config.summarizer != null) {
     return;
   }
-  if (agent != null &&
-      agent is! LlmAgent &&
-      (agentName == null || agentName.isEmpty)) {
+  if (agent != null && agent is! LlmAgent) {
     throw ArgumentError(
       'No BaseEventsSummarizer provided and root agent is not an LlmAgent.',
     );

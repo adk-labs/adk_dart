@@ -6,10 +6,10 @@ import '../plugins/base_plugin.dart';
 
 /// Validates that [name] is a supported app identifier.
 void validateAppName(String name) {
-  final RegExp pattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
-  if (!pattern.hasMatch(name)) {
+  final RegExp pattern = RegExp(r'^[a-zA-Z][a-zA-Z0-9_-]*$');
+  if (name.contains('\n') || !pattern.hasMatch(name)) {
     throw ArgumentError(
-      "Invalid app name '$name': must be a valid identifier.",
+      "Invalid app name '$name': must start with a letter and contain only letters, digits, underscores, or hyphens.",
     );
   }
   if (name == 'user') {
@@ -38,11 +38,35 @@ class EventsCompactionConfig {
     this.eventRetentionSize,
     this.summarizer,
   }) {
+    if (compactionInterval < 0) {
+      throw ArgumentError.value(
+        compactionInterval,
+        'compactionInterval',
+        'Must be >= 0.',
+      );
+    }
+    if (overlapSize < 0) {
+      throw ArgumentError.value(overlapSize, 'overlapSize', 'Must be >= 0.');
+    }
     final bool tokenSet = tokenThreshold != null;
     final bool retentionSet = eventRetentionSize != null;
     if (tokenSet != retentionSet) {
       throw ArgumentError(
         'tokenThreshold and eventRetentionSize must be set together.',
+      );
+    }
+    if (tokenThreshold != null && tokenThreshold! <= 0) {
+      throw ArgumentError.value(
+        tokenThreshold,
+        'tokenThreshold',
+        'Must be > 0.',
+      );
+    }
+    if (eventRetentionSize != null && eventRetentionSize! < 0) {
+      throw ArgumentError.value(
+        eventRetentionSize,
+        'eventRetentionSize',
+        'Must be >= 0.',
       );
     }
   }

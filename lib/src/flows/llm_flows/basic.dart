@@ -132,18 +132,7 @@ void _mergeRunConfigHttpOptions(
 }
 
 HttpOptions? _readRunConfigHttpOptions(RunConfig? runConfig) {
-  if (runConfig == null) {
-    return null;
-  }
-  try {
-    final Object? value = (runConfig as dynamic).httpOptions;
-    if (value is HttpOptions) {
-      return value;
-    }
-  } on NoSuchMethodError {
-    // RunConfig does not declare httpOptions yet.
-  }
-  return null;
+  return runConfig?.httpOptions;
 }
 
 void _forwardLiveSamplingParam(
@@ -268,6 +257,11 @@ class BasicLlmRequestProcessor extends BaseLlmRequestProcessor {
           runConfig.realtimeInputConfig;
       llmRequest.liveConnectConfig.explicitVadSignal =
           runConfig.explicitVadSignal;
+      llmRequest.liveConnectConfig.avatarConfig = runConfig.avatarConfig == null
+          ? null
+          : Map<String, Object?>.from(runConfig.avatarConfig!);
+      llmRequest.liveConnectConfig.translationConfig =
+          _copyOrNone(runConfig.translationConfig);
 
       String? activeModelName = llmRequest.model;
       if (suppliesModel(agent, live: true)) {

@@ -133,6 +133,27 @@ class InstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
       return;
     }
 
+    if (staticInstruction is Part) {
+      llmRequest.appendInstructions(
+        Content(role: 'user', parts: <Part>[staticInstruction.copyWith()]),
+      );
+      return;
+    }
+
+    if (staticInstruction is List<Part>) {
+      if (staticInstruction.isNotEmpty) {
+        llmRequest.appendInstructions(
+          Content(
+            role: 'user',
+            parts: staticInstruction
+                .map((Part part) => part.copyWith())
+                .toList(growable: false),
+          ),
+        );
+      }
+      return;
+    }
+
     if (staticInstruction is List<String>) {
       final List<String> values = staticInstruction
           .where((String item) => item.isNotEmpty)
@@ -144,7 +165,7 @@ class InstructionsLlmRequestProcessor extends BaseLlmRequestProcessor {
     }
 
     throw ArgumentError(
-      'staticInstruction must be String, List<String>, or Content.',
+      'staticInstruction must be String, List<String>, Part, List<Part>, or Content.',
     );
   }
 }

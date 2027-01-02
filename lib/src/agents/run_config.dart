@@ -1,10 +1,10 @@
 /// Runtime configuration models used by agent runs.
 library;
 
-import '../utils/system_environment/system_environment.dart';
-
+import '../models/llm_request.dart' show HttpOptions;
 import '../sessions/base_session_service.dart';
 import '../types/content.dart';
+import '../utils/system_environment/system_environment.dart';
 
 /// Streaming transport mode used by a run.
 enum StreamingMode {
@@ -133,10 +133,38 @@ class RunConfig {
     this.includeThoughtsFromOtherAgents = false,
     this.labels,
     this.explicitVadSignal,
-    this.serviceTier,
+    Object? serviceTier,
     this.avatarConfig,
+    this.translationConfig,
+    this.httpOptions,
     this.enableLiveContextUpdates = true,
-  }) : maxLlmCalls = validateMaxLlmCalls(maxLlmCalls ?? _defaultMaxLlmCalls());
+  }) : maxLlmCalls = validateMaxLlmCalls(maxLlmCalls ?? _defaultMaxLlmCalls()),
+       serviceTier = _normalizeServiceTier(serviceTier) {
+    if (this.serviceTier == ServiceTier.deferred.value &&
+        streamingMode != StreamingMode.none) {
+      throw ArgumentError(
+        "serviceTier 'deferred' cannot be combined with streaming mode "
+        "'$streamingMode'.",
+      );
+    }
+  }
+
+  static String? _normalizeServiceTier(Object? value) {
+    if (value == null) {
+      return null;
+    }
+    if (value is ServiceTier) {
+      return value.value;
+    }
+    if (value is String) {
+      return value;
+    }
+    throw ArgumentError.value(
+      value,
+      'serviceTier',
+      'Must be a ServiceTier enum value, String, or null.',
+    );
+  }
 
   /// Whether CFC behavior is enabled.
   bool supportCfc;
@@ -228,6 +256,12 @@ class RunConfig {
   /// Optional avatar configuration for live video sessions.
   Map<String, Object?>? avatarConfig;
 
+  /// Optional translation configuration for live sessions.
+  Object? translationConfig;
+
+  /// Optional HTTP options applied to outbound model requests.
+  HttpOptions? httpOptions;
+
   /// Whether live sessions update the open connection's instruction and tools
   /// when session state changes or a turn ends.
   bool enableLiveContextUpdates;
@@ -277,8 +311,10 @@ class RunConfig {
     bool? includeThoughtsFromOtherAgents,
     Map<String, String>? labels,
     bool? explicitVadSignal,
-    String? serviceTier,
+    Object? serviceTier = _sentinel,
     Map<String, Object?>? avatarConfig,
+    Object? translationConfig = _sentinel,
+    Object? httpOptions = _sentinel,
     bool? enableLiveContextUpdates,
   }) {
     return RunConfig(
@@ -352,12 +388,20 @@ class RunConfig {
           labels ??
           (this.labels == null ? null : Map<String, String>.from(this.labels!)),
       explicitVadSignal: explicitVadSignal ?? this.explicitVadSignal,
-      serviceTier: serviceTier ?? this.serviceTier,
+      serviceTier: identical(serviceTier, _sentinel)
+          ? this.serviceTier
+          : serviceTier,
       avatarConfig:
           avatarConfig ??
           (this.avatarConfig == null
               ? null
               : Map<String, Object?>.from(this.avatarConfig!)),
+      translationConfig: identical(translationConfig, _sentinel)
+          ? this.translationConfig
+          : translationConfig,
+      httpOptions: identical(httpOptions, _sentinel)
+          ? this.httpOptions?.copyWith()
+          : httpOptions as HttpOptions?,
       enableLiveContextUpdates:
           enableLiveContextUpdates ?? this.enableLiveContextUpdates,
     );

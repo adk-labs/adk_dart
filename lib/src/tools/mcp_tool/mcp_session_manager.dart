@@ -702,6 +702,30 @@ class McpSessionManager {
     return const <McpResourceContent>[];
   }
 
+  /// Calls MCP `prompts/get` directly for [promptName] with optional
+  /// [promptArguments].
+  Future<List<McpResourceContent>> getPromptAsync({
+    required McpConnectionParams connectionParams,
+    required String promptName,
+    Map<String, Object?>? promptArguments,
+    Map<String, String>? headers,
+  }) async {
+    await _ensureInitialized(connectionParams, headers: headers);
+    final Object? promptResult = await _tryCall(
+      connectionParams: connectionParams,
+      method: 'prompts/get',
+      params: <String, Object?>{
+        'name': promptName,
+        'arguments': (promptArguments != null && promptArguments.isNotEmpty)
+            ? promptArguments
+            : <String, Object?>{},
+      },
+      headers: headers,
+      suppressJsonRpcErrorCodes: const <int>{mcpMethodNotFoundCode},
+    );
+    return _parsePromptContents(promptResult);
+  }
+
   /// Subscribes to resource-change notifications when supported.
   Future<void> subscribeResource({
     required McpConnectionParams connectionParams,

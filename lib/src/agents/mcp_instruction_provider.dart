@@ -45,9 +45,9 @@ class McpInstructionProvider {
     final Map<String, Object?>? promptArguments = _resolveArguments(context);
 
     final List<McpResourceContent> resources = await _mcpSessionManager
-        .readResourceAsync(
+        .getPromptAsync(
           connectionParams: connectionParams,
-          resourceName: promptName,
+          promptName: promptName,
           promptArguments: promptArguments,
         );
     final String instruction = resources

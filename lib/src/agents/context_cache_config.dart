@@ -1,6 +1,8 @@
 /// Configuration model for context-cache behavior.
 library;
 
+import '../models/llm_request.dart' show HttpOptions;
+
 /// Context-cache policy settings for an agent/app.
 ///
 /// Unless an agent provides a pre-created cache via
@@ -17,6 +19,7 @@ class ContextCacheConfig {
     this.cacheIntervals = 10,
     this.ttlSeconds = 1800,
     this.minTokens = 0,
+    this.createHttpOptions,
   }) {
     if (cacheIntervals < 1 || cacheIntervals > 100) {
       throw ArgumentError('cache_intervals must be within [1, 100].');
@@ -37,6 +40,9 @@ class ContextCacheConfig {
 
   /// Minimum token threshold to enable caching.
   final int minTokens;
+
+  /// Optional HTTP options applied when creating context caches.
+  final HttpOptions? createHttpOptions;
 
   /// TTL string representation for backend APIs.
   String get ttlString => '${ttlSeconds}s';

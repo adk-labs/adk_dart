@@ -756,6 +756,8 @@ class LiveConnectConfig {
     this.explicitVadSignal,
     this.thinkingConfig,
     this.safetySettings,
+    this.avatarConfig,
+    this.translationConfig,
   });
 
   /// Requested response modalities, such as text or audio.
@@ -781,6 +783,12 @@ class LiveConnectConfig {
 
   /// Provider realtime input configuration.
   Object? realtimeInputConfig;
+
+  /// Optional avatar configuration for live video sessions.
+  Object? avatarConfig;
+
+  /// Optional translation configuration for live sessions.
+  Object? translationConfig;
 
   /// Whether affective dialog behavior is enabled.
   bool? enableAffectiveDialog;

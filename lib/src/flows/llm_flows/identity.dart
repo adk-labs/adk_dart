@@ -10,6 +10,9 @@ import 'base_llm_flow.dart';
 /// Adds framework-provided agent identity instructions.
 class IdentityLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'identity';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,

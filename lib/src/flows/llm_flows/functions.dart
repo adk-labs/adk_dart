@@ -386,34 +386,73 @@ Future<Event?> handleFunctionCallListAsync(
     final List<_ParallelToolCallState> states = filtered
         .map(_ParallelToolCallState.new)
         .toList(growable: false);
-    final List<Future<Event?>> tasks = states.map((
-      _ParallelToolCallState state,
-    ) async {
-      try {
-        final Event? event = await _executeSingleFunctionCallAsync(
-          invocationContext,
-          state.call,
-          toolsDict,
-          agent,
-          toolConfirmation: state.call.id == null
-              ? null
-              : toolConfirmationDict?[state.call.id!],
-          callState: state,
-          ignoreFinishTaskForDelegation: hasTaskDelegation,
-          stateWriteSequence: stateWriteSequence,
-        );
-        state.finished = true;
-        state.completedEvent = event;
-        return event;
-      } catch (error) {
-        state.finished = true;
-        state.failed = true;
-        rethrow;
-      }
-    }).toList(growable: false);
-
+    final int? maxWorkers =
+        invocationContext.runConfig?.toolThreadPoolConfig?.maxWorkers;
     try {
-      results.addAll(await Future.wait(tasks, eagerError: true));
+      if (maxWorkers != null && maxWorkers > 0 && states.length > maxWorkers) {
+        final List<Event?> ordered = List<Event?>.filled(states.length, null);
+        int nextIndex = 0;
+        final List<Future<void>> workers = List<Future<void>>.generate(
+          maxWorkers,
+          (_) async {
+            while (nextIndex < states.length) {
+              final int idx = nextIndex++;
+              final _ParallelToolCallState state = states[idx];
+              try {
+                final Event? event = await _executeSingleFunctionCallAsync(
+                  invocationContext,
+                  state.call,
+                  toolsDict,
+                  agent,
+                  toolConfirmation: state.call.id == null
+                      ? null
+                      : toolConfirmationDict?[state.call.id!],
+                  callState: state,
+                  ignoreFinishTaskForDelegation: hasTaskDelegation,
+                  stateWriteSequence: stateWriteSequence,
+                );
+                state.finished = true;
+                state.completedEvent = event;
+                ordered[idx] = event;
+              } catch (error) {
+                state.finished = true;
+                state.failed = true;
+                rethrow;
+              }
+            }
+          },
+          growable: false,
+        );
+        await Future.wait(workers, eagerError: true);
+        results.addAll(ordered);
+      } else {
+        final List<Future<Event?>> tasks = states.map((
+          _ParallelToolCallState state,
+        ) async {
+          try {
+            final Event? event = await _executeSingleFunctionCallAsync(
+              invocationContext,
+              state.call,
+              toolsDict,
+              agent,
+              toolConfirmation: state.call.id == null
+                  ? null
+                  : toolConfirmationDict?[state.call.id!],
+              callState: state,
+              ignoreFinishTaskForDelegation: hasTaskDelegation,
+              stateWriteSequence: stateWriteSequence,
+            );
+            state.finished = true;
+            state.completedEvent = event;
+            return event;
+          } catch (error) {
+            state.finished = true;
+            state.failed = true;
+            rethrow;
+          }
+        }).toList(growable: false);
+        results.addAll(await Future.wait(tasks, eagerError: true));
+      }
     } catch (error, stackTrace) {
       for (final _ParallelToolCallState state in states) {
         if (!state.finished && !state.failed) {

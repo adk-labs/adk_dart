@@ -10,6 +10,9 @@ import 'base_llm_flow.dart';
 /// Runs token-threshold compaction before contents are prepared.
 class CompactionRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'compaction';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,
@@ -19,6 +22,7 @@ class CompactionRequestProcessor extends BaseLlmRequestProcessor {
           config: invocationContext.eventsCompactionConfig,
           session: invocationContext.session,
           sessionService: invocationContext.sessionService,
+          agent: invocationContext.agent,
           agentName: invocationContext.agent.name,
           currentBranch: invocationContext.branch,
           isolationScope: invocationContext.isolationScope,

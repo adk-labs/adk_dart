@@ -23,6 +23,9 @@ import 'functions.dart' as flow_functions;
 /// Resumes tool calls after user answers `adk_request_confirmation`.
 class RequestConfirmationLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'request_confirmation';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,

@@ -826,6 +826,11 @@ class LlmAgent extends BaseAgent {
     }
   }
 
+  String? _cachedModelKey;
+  BaseLlm? _cachedModel;
+  String? _cachedLiveModelKey;
+  BaseLlm? _cachedLiveModel;
+
   /// Canonical [BaseLlm] resolved from local, ancestor, or default config.
   BaseLlm get canonicalModel {
     if (model is BaseLlm) {
@@ -833,7 +838,14 @@ class LlmAgent extends BaseAgent {
     }
 
     if (model is String && (model as String).isNotEmpty) {
-      return LLMRegistry.newLlm(model as String);
+      final String modelName = model as String;
+      if (_cachedModelKey == modelName && _cachedModel != null) {
+        return _cachedModel!;
+      }
+      final BaseLlm resolved = LLMRegistry.newLlm(modelName);
+      _cachedModelKey = modelName;
+      _cachedModel = resolved;
+      return resolved;
     }
 
     BaseAgent? ancestor = parentAgent;
@@ -854,7 +866,14 @@ class LlmAgent extends BaseAgent {
     }
 
     if (model is String && (model as String).isNotEmpty) {
-      return LLMRegistry.newLlm(model as String);
+      final String modelName = model as String;
+      if (_cachedLiveModelKey == modelName && _cachedLiveModel != null) {
+        return _cachedLiveModel!;
+      }
+      final BaseLlm resolved = LLMRegistry.newLlm(modelName);
+      _cachedLiveModelKey = modelName;
+      _cachedLiveModel = resolved;
+      return resolved;
     }
 
     BaseAgent? ancestor = parentAgent;

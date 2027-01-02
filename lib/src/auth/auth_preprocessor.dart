@@ -18,6 +18,9 @@ import 'auth_tool.dart';
 /// Handles auth responses and resumes paused tool calls after credential input.
 class AuthLlmRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'auth';
+
+  @override
   Stream<Event> runAsync(InvocationContext context, LlmRequest request) async* {
     final List<Event> events = context.getEvents(currentBranch: true);
     if (events.isEmpty) {

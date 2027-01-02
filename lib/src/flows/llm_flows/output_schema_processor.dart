@@ -17,6 +17,9 @@ import 'base_llm_flow.dart';
 /// Handles output schema when the agent also has tools.
 class OutputSchemaRequestProcessor extends BaseLlmRequestProcessor {
   @override
+  String get name => 'output_schema';
+
+  @override
   Stream<Event> runAsync(
     InvocationContext invocationContext,
     LlmRequest llmRequest,

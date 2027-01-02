@@ -155,14 +155,7 @@ abstract class BaseLlmRequestProcessor {
   /// Defaults to `''` for anonymous processors (which cannot be looked up by
   /// name), while mapping built-in processors that are defined outside this
   /// library.
-  String get name => switch (runtimeType.toString()) {
-    'AuthLlmRequestProcessor' => 'auth',
-    'RequestConfirmationLlmRequestProcessor' => 'request_confirmation',
-    'IdentityLlmRequestProcessor' => 'identity',
-    'CompactionRequestProcessor' => 'compaction',
-    'OutputSchemaRequestProcessor' => 'output_schema',
-    _ => '',
-  };
+  String get name => '';
 
   /// Runs the processor with [context] and mutable [request].
   Stream<Event> runAsync(InvocationContext context, LlmRequest request);
@@ -1843,18 +1836,7 @@ class BaseLlmFlow {
   }
 
   HttpOptions? _readRunConfigHttpOptions(RunConfig? runConfig) {
-    if (runConfig == null) {
-      return null;
-    }
-    try {
-      final Object? value = (runConfig as dynamic).httpOptions;
-      if (value is HttpOptions) {
-        return value.copyWith();
-      }
-    } on NoSuchMethodError {
-      // RunConfig does not declare httpOptions yet.
-    }
-    return null;
+    return runConfig?.httpOptions?.copyWith();
   }
 
   Stream<Event> _preprocessAsync(

@@ -14,6 +14,7 @@ import '../tools/tool_context.dart';
 import '../types/content.dart';
 import '../utils/genai_api_version.dart';
 import '../utils/google_client_headers.dart';
+import '../utils/instructions_utils.dart';
 import '../utils/system_environment/system_environment.dart';
 import '../flows/llm_flows/interactions_processor.dart';
 import 'base_agent.dart';
@@ -45,6 +46,10 @@ class ManagedAgent extends BaseAgent {
   ManagedAgent({
     required super.name,
     super.description = '',
+    super.subAgents,
+    super.beforeAgentCallback,
+    super.afterAgentCallback,
+    this.instruction = '',
     required this.agentId,
     this.environment,
     this.agentConfig,
@@ -55,6 +60,24 @@ class ManagedAgent extends BaseAgent {
     this._baseUrl,
     this._apiVersion,
   }) : tools = tools ?? <Object>[];
+
+  /// Static instruction string or dynamic instruction provider.
+  Object instruction;
+
+  /// Resolves [instruction] with session state injection for [ctx].
+  Future<String> canonicalInstruction(ReadonlyContext ctx) async {
+    final Object raw = instruction;
+    if (raw is String) {
+      return injectSessionState(raw, ctx);
+    }
+    if (raw is Future<String> Function(ReadonlyContext)) {
+      return raw(ctx);
+    }
+    if (raw is String Function(ReadonlyContext)) {
+      return raw(ctx);
+    }
+    return injectSessionState('$raw', ctx);
+  }
 
   /// The Managed Agent identifier (e.g. `'antigravity-preview-09-2026'` or `'projects/PROJECT/locations/global/agents/AGENT'`).
   final String agentId;
