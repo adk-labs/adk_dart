@@ -1016,10 +1016,15 @@ class RemoteA2aAgent extends BaseAgent {
     this.mode,
     this.outputSchema,
     this.useLegacy = true,
+    this.forwardSessionIdAsContextId = false,
+    List<Object>? cardRequestInterceptors,
     super.subAgents,
     super.beforeAgentCallback,
     super.afterAgentCallback,
-  }) : _a2aPartConverter = a2aPartConverter,
+  }) : cardRequestInterceptors = cardRequestInterceptors == null
+           ? null
+           : List<Object>.unmodifiable(cardRequestInterceptors),
+       _a2aPartConverter = a2aPartConverter,
        _policyPartConverter = config.fileUriPolicy != null
            ? makeA2aPartConverter(config.fileUriPolicy!)
            : null,
@@ -1058,11 +1063,16 @@ class RemoteA2aAgent extends BaseAgent {
     this.mode,
     this.outputSchema,
     this.useLegacy = true,
+    this.forwardSessionIdAsContextId = false,
+    List<Object>? cardRequestInterceptors,
     _SharedResolution? sharedResolution,
     super.subAgents,
     super.beforeAgentCallback,
     super.afterAgentCallback,
-  }) : _a2aPartConverter = a2aPartConverter,
+  }) : cardRequestInterceptors = cardRequestInterceptors == null
+           ? null
+           : List<Object>.unmodifiable(cardRequestInterceptors),
+       _a2aPartConverter = a2aPartConverter,
        _policyPartConverter = config.fileUriPolicy != null
            ? makeA2aPartConverter(config.fileUriPolicy!)
            : null,
@@ -1161,6 +1171,13 @@ class RemoteA2aAgent extends BaseAgent {
   /// Whether to use legacy A2A v0.3 integration behavior without injecting the
   /// ADK v1.x `A2A-Extensions` header into `serviceParameters`.
   final bool useLegacy;
+
+  /// Whether to forward `invocationContext.session.id` as the outgoing A2A
+  /// `contextId` when no prior remote `contextId` exists in the session.
+  final bool forwardSessionIdAsContextId;
+
+  /// Optional interceptors invoked when fetching the remote agent card.
+  final List<Object>? cardRequestInterceptors;
 
   final _SharedResolution _resolution;
   String? _agentCardSource;
@@ -1375,6 +1392,16 @@ class RemoteA2aAgent extends BaseAgent {
         update: cloneUpdate,
         fieldName: 'useLegacy',
         currentValue: useLegacy,
+      ),
+      forwardSessionIdAsContextId: cloneFieldValue<bool>(
+        update: cloneUpdate,
+        fieldName: 'forwardSessionIdAsContextId',
+        currentValue: forwardSessionIdAsContextId,
+      ),
+      cardRequestInterceptors: cloneFieldValue<List<Object>?>(
+        update: cloneUpdate,
+        fieldName: 'cardRequestInterceptors',
+        currentValue: cardRequestInterceptors,
       ),
       sharedResolution: shareResolution ? _resolution : null,
       subAgents: <BaseAgent>[],
@@ -1755,6 +1782,12 @@ class RemoteA2aAgent extends BaseAgent {
         "FunctionCall for isolation scope '$taskScope' in session history. "
         'Workflow path scopes are not supported.',
       );
+    }
+
+    if (forwardSessionIdAsContextId &&
+        (contextId == null || contextId.isEmpty) &&
+        ctx.session.id.isNotEmpty) {
+      contextId = ctx.session.id;
     }
 
     if (eventsToProcess.isEmpty &&

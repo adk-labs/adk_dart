@@ -180,6 +180,8 @@ class A2aAgentExecutorConfig {
     A2ARequestToAgentRunRequestConverter? requestConverter,
     AdkEventToA2AEventsConverter? eventConverter,
     this.executeInterceptors,
+    this.useLegacy = false,
+    this.forceNewVersion = false,
   }) : a2aPartConverter = a2aPartConverter ?? convertA2aPartToGenaiPart,
        genAiPartConverter = genAiPartConverter ?? convertGenaiPartToA2aPart,
        requestConverter =
@@ -243,6 +245,12 @@ class A2aAgentExecutorConfig {
 
   /// Optional execution interceptors.
   List<A2aExecuteInterceptor>? executeInterceptors;
+
+  /// Whether to emit legacy A2A v1 event shapes instead of A2A v2 shapes.
+  bool useLegacy;
+
+  /// Whether to force A2A v2 event shapes even when legacy flags are present.
+  bool forceNewVersion;
 
   /// Converts [context] into an [AgentRunRequest] and enforces user-only parts.
   AgentRunRequest convertRequest(A2aRequestContext context) {
