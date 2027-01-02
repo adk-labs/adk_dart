@@ -759,8 +759,17 @@ Map<String, Object?> _eventToApiJson(
         customMeta['cacheCreationTokenCount'];
   }
 
+  final Object? normalizedContent = _normalizeEventContentForApiJson(
+    snake['content'],
+  );
+  final List<String>? longRunningIds = pubEvent.longRunningToolIds
+      ?.toList(growable: false);
+
   final Map<String, Object?> raw = <String, Object?>{
     ...snake,
+    'timestamp': pubEvent.timestamp,
+    'content': ?normalizedContent,
+    'longRunningToolIds': ?longRunningIds,
     'invocationId': snake['invocation_id'],
     'appName': snake['app_name'],
     'userId': snake['user_id'],
@@ -787,6 +796,57 @@ Map<String, Object?> _eventToApiJson(
     'goAway': snake['go_away'],
   };
   return redactCredentialSecrets(raw)! as Map<String, Object?>;
+}
+
+Object? _normalizeEventContentForApiJson(Object? rawContent) {
+  if (rawContent is! Map) {
+    return rawContent;
+  }
+  final Map<String, Object?> out = <String, Object?>{};
+  for (final MapEntry<Object?, Object?> entry in rawContent.entries) {
+    final String key = '${entry.key}';
+    if (key == 'parts' && entry.value is List) {
+      out[key] = (entry.value! as List)
+          .map<Object?>(_normalizeEventPartForApiJson)
+          .toList(growable: false);
+    } else {
+      out[key] = entry.value;
+    }
+  }
+  return out;
+}
+
+Object? _normalizeEventPartForApiJson(Object? rawPart) {
+  if (rawPart is! Map) {
+    return rawPart;
+  }
+  final Map<String, Object?> out = <String, Object?>{};
+  for (final MapEntry<Object?, Object?> entry in rawPart.entries) {
+    final String key = '${entry.key}';
+    final Object? value = entry.value;
+    if (key == 'thoughtSignature' && value is List<int>) {
+      out[key] = base64Encode(value);
+    } else if (key == 'thoughtSignature' && value is List) {
+      out[key] = base64Encode(value.cast<int>());
+    } else if (key == 'inlineData' && value is Map) {
+      final Map<String, Object?> inlineOut = <String, Object?>{};
+      for (final MapEntry<Object?, Object?> inlineEntry in value.entries) {
+        final String inlineKey = '${inlineEntry.key}';
+        final Object? inlineVal = inlineEntry.value;
+        if (inlineKey == 'data' && inlineVal is List<int>) {
+          inlineOut[inlineKey] = base64Encode(inlineVal);
+        } else if (inlineKey == 'data' && inlineVal is List) {
+          inlineOut[inlineKey] = base64Encode(inlineVal.cast<int>());
+        } else {
+          inlineOut[inlineKey] = inlineVal;
+        }
+      }
+      out[key] = inlineOut;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
 }
 
 Map<String, Object?> _eventToLegacyJson(Event event) {

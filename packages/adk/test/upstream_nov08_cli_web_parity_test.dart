@@ -170,7 +170,7 @@ void main() {
       expect(res.statusCode, HttpStatus.ok);
       final Map<String, Object?> decoded =
           (jsonDecode(res.body) as Map).cast<String, Object?>();
-      expect(decoded['run_eval_results'], isEmpty);
+      expect(decoded['runEvalResults'], isEmpty);
     });
   });
 

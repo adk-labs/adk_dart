@@ -318,7 +318,11 @@ void main() {
         expect(res.statusCode, HttpStatus.ok, reason: 'Failed on $path');
         final String body = await utf8.decoder.bind(res).join();
         final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
-        expect(json['dot_src'], isNotNull);
+        if (path.startsWith('/dev/apps/')) {
+          expect(json['root_agent'], isNotNull);
+        } else {
+          expect(json['dot_src'], isNotNull);
+        }
       }
 
       // 2. /apps/test_app/build_graph_image and /dev/build_graph_image/test_app
@@ -571,7 +575,7 @@ void main() {
       expect(resListResults.statusCode, HttpStatus.ok);
       final String listResultsBody = await utf8.decoder.bind(resListResults).join();
       final Map<String, dynamic> resultsJson = jsonDecode(listResultsBody) as Map<String, dynamic>;
-      final List<dynamic> resultIds = resultsJson['eval_result_ids'] as List<dynamic>;
+      final List<dynamic> resultIds = resultsJson['evalResultIds'] as List<dynamic>;
       expect(resultIds, isNotEmpty);
 
       // Legacy eval results

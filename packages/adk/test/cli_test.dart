@@ -248,7 +248,10 @@ void main() {
           final HttpClientResponse res1 = await req1.close();
           expect(res1.statusCode, 200);
           final String body1 = await utf8.decoder.bind(res1).join();
-          expect(body1, contains('digraph'));
+          final Map<String, dynamic> decoded1 =
+              jsonDecode(body1) as Map<String, dynamic>;
+          expect(decoded1['name'], 'my_app');
+          expect(decoded1['root_agent'], isA<Map<String, dynamic>>());
 
           final HttpClientRequest req2 = await client.getUrl(
             baseUri.replace(path: '/dev/build_graph/my_app'),

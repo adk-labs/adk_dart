@@ -723,6 +723,19 @@ Future<void> _handleGetAppGraph(
   bool isDevGraphRoute = false,
 }) async {
   final Runner runner = await context.getRunner(appName, request: request);
+  if (isDevGraphRoute) {
+    final Map<String, Object?> serialized = graph_serialization.serializeAppInfo(
+      App.unvalidated(
+        name: appName,
+        rootAgent: runner.agent,
+        plugins: runner.pluginManager.plugins.toList(growable: false),
+        contextCacheConfig: runner.contextCacheConfig,
+        resumabilityConfig: runner.resumabilityConfig,
+      ),
+    );
+    await _writeJson(request, context, payload: serialized);
+    return;
+  }
   if (context.shouldReturnEmptyDevGraph(
     appName,
     isDevGraphRoute: isDevGraphRoute,
@@ -1993,7 +2006,10 @@ Future<void> _handleRunLive(
     return;
   }
 
-  final String appName = _readRequiredQuery(request, 'app_name');
+  final String? rawAppName = request.uri.queryParameters['app_name'];
+  final String appName = (rawAppName == null || rawAppName.trim().isEmpty)
+      ? context.defaultAppName
+      : rawAppName.trim();
   final String userId = _validatePathIdentifier(
     _readRequiredQuery(request, 'user_id'),
     'user_id',
@@ -2002,6 +2018,16 @@ Future<void> _handleRunLive(
     _readRequiredQuery(request, 'session_id'),
     'session_id',
   );
+
+  if (!WebSocketTransformer.isUpgradeRequest(request)) {
+    await _writeError(
+      request,
+      context,
+      statusCode: HttpStatus.badRequest,
+      message: 'Expected WebSocket upgrade for /run_live.',
+    );
+    return;
+  }
 
   final String? wsOrigin = _firstHeaderValue(request, 'origin');
   if (wsOrigin != null &&

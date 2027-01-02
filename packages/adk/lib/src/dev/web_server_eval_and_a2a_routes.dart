@@ -186,6 +186,62 @@ bool _isEvalResultCollection(String value) {
   return value == 'eval-results' || value == 'eval_results';
 }
 
+String _snakeToCamelKey(String key) {
+  if (!key.contains('_')) {
+    return key;
+  }
+  final List<String> parts = key.split('_');
+  final StringBuffer out = StringBuffer(parts.first);
+  for (int i = 1; i < parts.length; i += 1) {
+    final String part = parts[i];
+    if (part.isEmpty) {
+      continue;
+    }
+    out
+      ..write(part[0].toUpperCase())
+      ..write(part.substring(1));
+  }
+  return out.toString();
+}
+
+Object? _evalStatusToAdkWebInt(Object? raw) {
+  if (raw is int) {
+    return raw;
+  }
+  if (raw is String) {
+    return switch (raw.trim().toLowerCase()) {
+      'passed' => 1,
+      'failed' => 2,
+      'not_evaluated' || 'notevaluated' => 3,
+      'informational' => 4,
+      _ => raw,
+    };
+  }
+  return raw;
+}
+
+Object _toAdkWebCamelJson(Object value) {
+  if (value is Map) {
+    final Map<String, Object?> out = <String, Object?>{};
+    for (final MapEntry<Object?, Object?> entry in value.entries) {
+      final String camelKey = _snakeToCamelKey('${entry.key}');
+      final Object? entryVal = entry.value;
+      if (camelKey == 'evalStatus' || camelKey == 'finalEvalStatus') {
+        out[camelKey] = _evalStatusToAdkWebInt(entryVal);
+      } else {
+        out[camelKey] = entryVal == null ? null : _toAdkWebCamelJson(entryVal);
+      }
+    }
+    return out;
+  }
+  if (value is List) {
+    return value
+        .map<Object?>((Object? item) => item == null ? null : _toAdkWebCamelJson(item))
+        .toList(growable: false);
+  }
+  return value;
+}
+
 Future<void> _handleListMetricsInfo(
   HttpRequest request,
   _AdkDevWebContext context,
@@ -197,7 +253,7 @@ Future<void> _handleListMetricsInfo(
   await _writeJson(
     request,
     context,
-    payload: <String, Object?>{'metrics_info': metrics},
+    payload: _toAdkWebCamelJson(<String, Object?>{'metrics_info': metrics}),
   );
 }
 
@@ -226,7 +282,7 @@ Future<void> _handleCreateEvalSet(
   await _writeJson(
     request,
     context,
-    payload: evalSet.toJson(includeNulls: false),
+    payload: _toAdkWebCamelJson(evalSet.toJson(includeNulls: false)),
   );
 }
 
@@ -262,7 +318,7 @@ Future<void> _handleListEvalSets(
     await _writeJson(
       request,
       context,
-      payload: <String, Object?>{'eval_set_ids': evalSetIds},
+      payload: _toAdkWebCamelJson(<String, Object?>{'eval_set_ids': evalSetIds}),
     );
   }
 }
@@ -282,7 +338,9 @@ Future<void> _handleListEvalResults(
     await _writeJson(
       request,
       context,
-      payload: <String, Object?>{'eval_result_ids': evalResultIds},
+      payload: _toAdkWebCamelJson(<String, Object?>{
+        'eval_result_ids': evalResultIds,
+      }),
     );
   }
 }
@@ -296,7 +354,11 @@ Future<void> _handleGetEvalResult(
   final EvalSetResult evalResult = await context
       ._getEvalSetResultsManager()
       .getEvalSetResult(appName, evalResultId);
-  await _writeJson(request, context, payload: evalResult.toJson());
+  await _writeJson(
+    request,
+    context,
+    payload: _toAdkWebCamelJson(evalResult.toJson()),
+  );
 }
 
 Future<void> _handleAddSessionToEvalSet(
@@ -407,7 +469,11 @@ Future<void> _handleGetEvalCase(
     );
     return;
   }
-  await _writeJson(request, context, payload: evalCase.toJson());
+  await _writeJson(
+    request,
+    context,
+    payload: _toAdkWebCamelJson(evalCase.toJson()),
+  );
 }
 
 Future<void> _handleUpdateEvalCase(
@@ -619,12 +685,18 @@ Future<void> _handleRunEval(
       .toList(growable: false);
 
   if (legacy) {
-    await _writeJson(request, context, payload: runEvalResults);
+    await _writeJson(
+      request,
+      context,
+      payload: _toAdkWebCamelJson(runEvalResults),
+    );
   } else {
     await _writeJson(
       request,
       context,
-      payload: <String, Object?>{'run_eval_results': runEvalResults},
+      payload: _toAdkWebCamelJson(<String, Object?>{
+        'run_eval_results': runEvalResults,
+      }),
     );
   }
 }

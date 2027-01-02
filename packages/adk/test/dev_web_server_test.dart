@@ -1193,8 +1193,8 @@ void main() {
               as Map<String, dynamic>;
 
       expect(response.statusCode, HttpStatus.ok);
-      expect(payload['metrics_info'], isA<List<dynamic>>());
-      expect((payload['metrics_info'] as List<dynamic>).isNotEmpty, isTrue);
+      expect(payload['metricsInfo'], isA<List<dynamic>>());
+      expect((payload['metricsInfo'] as List<dynamic>).isNotEmpty, isTrue);
     });
 
     test('serves app info endpoint with nested llm agents and tools', () async {
@@ -1417,9 +1417,9 @@ void main() {
           jsonDecode(listBody) as Map<String, dynamic>;
 
       expect(createResponse.statusCode, HttpStatus.ok);
-      expect(created['eval_set_id'], evalSetId);
+      expect(created['evalSetId'], evalSetId);
       expect(listResponse.statusCode, HttpStatus.ok);
-      expect((listed['eval_set_ids'] as List<dynamic>), contains(evalSetId));
+      expect((listed['evalSetIds'] as List<dynamic>), contains(evalSetId));
     });
 
     test('runs agent via /run endpoint', () async {

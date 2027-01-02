@@ -1509,6 +1509,9 @@ class _AdkDevWebContext {
               'start_time': span.startTimeUnixNano,
               'end_time': span.endTimeUnixNano,
               'attributes': attrs,
+              'logs': attrs['logs'] is List
+                  ? List<Object?>.from(attrs['logs']! as List)
+                  : const <Object?>[],
               'parent_span_id':
                   (w3cParentSpanId is String && w3cParentSpanId.isNotEmpty)
                   ? w3cParentSpanId
@@ -2175,7 +2178,7 @@ Future<bool> _handlePythonStyleRoutes(
           request,
           context,
           appName: appName,
-          isDevGraphRoute: rawSegments.first == 'dev' && appTail.first == 'graph',
+          isDevGraphRoute: rawSegments.first == 'dev',
         );
         return true;
       case ('GET', ['build_graph_image']) when context.enableWebUi:
