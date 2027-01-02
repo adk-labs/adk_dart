@@ -118,3 +118,42 @@ Future<T> startAsCurrentNodeSpan<T>(
     );
   }
 }
+
+/// Starts a span typed by [nodeType] (`workflow`, `agent`, `tool`, or `llm`),
+/// applying canonical `gen_ai.operation.name` and attributes from
+/// [telemetryContext].
+Future<T> startNodeSpanForType<T>(
+  String nodeType,
+  String nodeName,
+  Future<T> Function(TraceSpanRecord span) run, {
+  TelemetryContext? telemetryContext,
+  String? invocationId,
+  List<String>? associatedEventIds,
+  Map<String, Object?>? attributes,
+  AdkMetricsRecorder? recorder,
+}) {
+  final String normalizedType = nodeType.trim().toLowerCase();
+  final String operationName = switch (normalizedType) {
+    'workflow' => 'invoke_workflow',
+    'agent' => 'invoke_agent',
+    'tool' => 'execute_tool',
+    'llm' => 'chat',
+    _ => normalizedType.isEmpty ? 'invoke_workflow' : normalizedType,
+  };
+  final Map<String, Object?> mergedAttributes = <String, Object?>{
+    if (telemetryContext != null) ...telemetryContext.attributes,
+    ...?attributes,
+    'gen_ai.operation.name': operationName,
+  };
+  return startAsCurrentNodeSpan<T>(
+    nodeName,
+    (TraceSpanRecord span) {
+      span.setAttribute('gen_ai.operation.name', operationName);
+      return run(span);
+    },
+    invocationId: invocationId,
+    associatedEventIds: associatedEventIds,
+    attributes: mergedAttributes,
+    recorder: recorder,
+  );
+}

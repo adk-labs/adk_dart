@@ -20,6 +20,7 @@ import '../sessions/session.dart';
 import '../skills/skill_runtime.dart';
 import '../tools/skill_toolset.dart';
 import '../types/content.dart';
+import '../utils/platform_io/file_io.dart';
 import 'agent_optimizer.dart';
 import 'data_types.dart';
 import 'sampler.dart';
@@ -807,6 +808,52 @@ class GEPARootAgentOptimizer
     required String? runDir,
   }) async {
     int metricCallsUsed = 0;
+    final String? checkpointPath = (runDir != null && runDir.isNotEmpty)
+        ? '$runDir/gepa_state.json'
+        : null;
+
+    Map<String, String>? restoredBestCandidate;
+    double? restoredBestScore;
+    int restoredIterations = 0;
+    if (checkpointPath != null && fileExistsSync(checkpointPath)) {
+      try {
+        final String? raw = readFileAsStringIfExistsSync(checkpointPath);
+        if (raw != null && raw.trim().isNotEmpty) {
+          final Object? decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            final Object? rawCand =
+                decoded['best_candidate'] ?? decoded['bestCandidate'];
+            if (rawCand is Map) {
+              restoredBestCandidate = rawCand.map(
+                (Object? k, Object? v) => MapEntry('$k', '$v'),
+              );
+            }
+            final Object? rawScore =
+                decoded['best_score'] ?? decoded['bestScore'];
+            if (rawScore is num) {
+              restoredBestScore = rawScore.toDouble();
+            }
+            final Object? rawCalls =
+                decoded['metric_calls_used'] ?? decoded['metricCallsUsed'];
+            if (rawCalls is num) {
+              metricCallsUsed = rawCalls.toInt();
+            }
+            final Object? rawIter =
+                decoded['iterations_completed'] ??
+                decoded['iterationsCompleted'];
+            if (rawIter is num) {
+              restoredIterations = rawIter.toInt();
+            }
+          }
+        }
+      } catch (error) {
+        developer.log(
+          'Ignoring unreadable GEPA checkpoint at $checkpointPath: $error',
+          name: 'adk_dart.optimization.gepa',
+          level: 900,
+        );
+      }
+    }
 
     Future<double> scoreValidation(Map<String, String> candidate) async {
       if (valset.isEmpty) {
@@ -834,17 +881,37 @@ class GEPARootAgentOptimizer
       return sum / valset.length;
     }
 
+    final Map<String, String> startingCandidate =
+        restoredBestCandidate ?? Map<String, String>.from(seedCandidate);
     final List<Map<String, String>> candidates = <Map<String, String>>[
-      Map<String, String>.from(seedCandidate),
+      Map<String, String>.from(startingCandidate),
     ];
-    final double initialScore = await scoreValidation(seedCandidate);
+    final double initialScore =
+        restoredBestScore ?? await scoreValidation(startingCandidate);
     final List<double> valScores = <double>[initialScore];
 
-    Map<String, String> bestCandidate = Map<String, String>.from(seedCandidate);
+    Map<String, String> bestCandidate = Map<String, String>.from(
+      startingCandidate,
+    );
     double bestScore = initialScore;
     final List<String> components = seedCandidate.keys.toList(growable: false);
 
-    int step = 0;
+    void saveCheckpoint(int iterationsCompleted) {
+      if (checkpointPath == null) {
+        return;
+      }
+      writeFileAsStringSync(
+        checkpointPath,
+        jsonEncode(<String, Object?>{
+          'best_candidate': bestCandidate,
+          'best_score': bestScore,
+          'metric_calls_used': metricCallsUsed,
+          'iterations_completed': iterationsCompleted,
+        }),
+      );
+    }
+
+    int step = restoredIterations;
     while (metricCallsUsed < maxMetricCalls && trainset.isNotEmpty) {
       final int batchSize = max(
         1,
@@ -880,10 +947,12 @@ class GEPARootAgentOptimizer
         ...proposed,
       };
       if (_mapsEqual(nextCandidate, bestCandidate)) {
+        saveCheckpoint(step);
         break;
       }
 
       if (metricCallsUsed + valset.length > maxMetricCalls) {
+        saveCheckpoint(step);
         break;
       }
       final double nextScore = await scoreValidation(nextCandidate);
@@ -893,7 +962,10 @@ class GEPARootAgentOptimizer
         bestScore = nextScore;
         bestCandidate = nextCandidate;
       }
+      saveCheckpoint(step);
     }
+
+    saveCheckpoint(step);
 
     return GepaOptimizeRawOutput(
       candidates: candidates,
