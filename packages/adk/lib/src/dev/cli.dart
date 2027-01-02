@@ -14,6 +14,7 @@ import 'package:adk_dart/src/agents/run_config.dart' show StreamingMode;
 import 'package:adk_dart/src/apps/app.dart';
 import 'package:adk_dart/src/auth/credential_service/in_memory_credential_service.dart';
 import '../cli/_cli_generate_agent_card.dart';
+import '../cli/agent_test_runner.dart' as agent_test_runner;
 import '../cli/cli.dart'
     show collectPendingHitlFunctionCalls, promptForFunctionCall;
 import '../cli/cli_create.dart' show validateAgentName;
@@ -43,7 +44,14 @@ import 'package:adk_dart/src/evaluation/conversation_scenarios.dart';
 import 'package:adk_dart/src/evaluation/eval_case.dart';
 import 'package:adk_dart/src/evaluation/eval_config.dart';
 import 'package:adk_dart/src/evaluation/eval_metric.dart';
+import 'package:adk_dart/src/evaluation/eval_metrics.dart'
+    show EvalMetricSpec;
+import 'package:adk_dart/src/evaluation/metric_evaluator_registry.dart'
+    show getDefaultMetricEvaluatorRegistry;
 import 'package:adk_dart/src/evaluation/eval_result.dart';
+import 'package:adk_dart/src/evaluation/simulation/user_simulator_provider.dart';
+import 'package:adk_dart/src/evaluation/vertex_ai_scenario_generation_facade.dart'
+    show ConversationGenerationConfig, ScenarioGenerator;
 import 'package:adk_dart/src/evaluation/eval_set.dart';
 import 'package:adk_dart/src/evaluation/eval_set_results_manager.dart';
 import 'package:adk_dart/src/evaluation/eval_sets_manager.dart';

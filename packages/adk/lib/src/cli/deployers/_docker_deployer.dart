@@ -267,6 +267,14 @@ class DockerDeployer extends Deployer {
         'ENV GOOGLE_CLOUD_LOCATION=${validateDockerfileLiteral(region, fieldName: 'region')}',
     ].join('\n');
 
+    final bool hasPubspecYaml =
+        File('${destAgentDir.path}${sep}pubspec.yaml').existsSync();
+    final bool hasPyprojectToml =
+        File('${destAgentDir.path}${sep}pyproject.toml').existsSync();
+    final String detectedRuntime =
+        (hasPubspecYaml && !hasRequirementsTxt && !hasPyprojectToml)
+            ? 'dart'
+            : 'python';
     final String dockerfileContent = renderDockerfile(
       appName: effectiveAppName,
       port: port,
@@ -283,6 +291,7 @@ class DockerDeployer extends Deployer {
       validateAgentImport: validateAgentImport,
       traceToCloud: traceToCloud,
       otelToCloud: otelToCloud,
+      runtime: detectedRuntime,
     );
 
     File('${targetTempDir.path}${sep}Dockerfile').writeAsStringSync(

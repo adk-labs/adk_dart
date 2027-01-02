@@ -631,12 +631,28 @@ Future<int> _runEvalSetCliCommand(
         agentsDir: agentDir.parent.absolute.path,
         useInMemory: false,
       );
+      final Map<String, Object?> rawConfigJson = await _readJsonObjectFile(
+        command.conversationGenerationConfigFilePath,
+        label: 'conversation generation config file',
+      );
       final _ConversationGenerationConfig config =
-          _ConversationGenerationConfig.fromJson(
-            await _readJsonObjectFile(
-              command.conversationGenerationConfigFilePath,
-              label: 'conversation generation config file',
-            ),
+          _ConversationGenerationConfig.fromJson(rawConfigJson);
+      final ConversationGenerationConfig facadeConfig =
+          ConversationGenerationConfig(
+            count: config.count,
+            generationInstruction:
+                config.generationPrompt.isNotEmpty
+                    ? config.generationPrompt
+                    : (config.scenarios.isNotEmpty
+                          ? config.scenarios.join('\n')
+                          : null),
+            environmentContext:
+                rawConfigJson['environment_context'] as String? ??
+                rawConfigJson['environmentContext'] as String?,
+            modelName:
+                rawConfigJson['model_name'] as String? ??
+                rawConfigJson['modelName'] as String? ??
+                'gemini-2.5-flash',
           );
       final SessionInput sessionInput = command.sessionInputFilePath != null
           ? SessionInput.fromJson(
@@ -660,17 +676,41 @@ Future<int> _runEvalSetCliCommand(
       } on ArgumentError {
         // Eval set already exists; proceed to add generated cases.
       }
+      BaseAgent? loadedAgent;
+      try {
+        loadedAgent = asBaseAgent(
+          AgentLoader(agentDir.parent.absolute.path).loadAgent(appName),
+        );
+      } on Object {
+        loadedAgent = null;
+      }
+      final String? gcpProject = Platform.environment['GOOGLE_CLOUD_PROJECT'];
+      final String? gcpLocation = Platform.environment['GOOGLE_CLOUD_LOCATION'];
+      final bool hasVertexConfig =
+          gcpProject != null &&
+          gcpProject.isNotEmpty &&
+          gcpLocation != null &&
+          gcpLocation.isNotEmpty;
+      final List<ConversationScenario> generatedBase =
+          (loadedAgent != null && hasVertexConfig)
+          ? ScenarioGenerator(
+              projectId: gcpProject,
+              location: gcpLocation,
+            ).generateScenarios(loadedAgent, facadeConfig)
+          : <ConversationScenario>[
+              for (int i = 0; i < config.count; i += 1)
+                ConversationScenario(
+                  startingPrompt: config.startingPrompt ?? 'Hello!',
+                  conversationPlan: config.generationPrompt.isNotEmpty
+                      ? config.generationPrompt
+                      : (config.scenarios.isNotEmpty
+                            ? config.scenarios[i % config.scenarios.length]
+                            : 'Generate a realistic user conversation.'),
+                ),
+            ];
       for (int r = 0; r < command.repeatNum; r += 1) {
-        for (int i = 0; i < config.count; i += 1) {
-          final String prompt = config.generationPrompt.isNotEmpty
-              ? config.generationPrompt
-              : (config.scenarios.isNotEmpty
-                    ? config.scenarios[i % config.scenarios.length]
-                    : 'Generate a realistic user conversation.');
-          final ConversationScenario scenario = ConversationScenario(
-            startingPrompt: config.startingPrompt ?? 'Hello!',
-            conversationPlan: prompt,
-          );
+        for (int i = 0; i < generatedBase.length; i += 1) {
+          final ConversationScenario scenario = generatedBase[i];
           final String evalId = _stableScenarioId(
             ConversationScenario(
               startingPrompt: '${scenario.startingPrompt}#$r#$i',
@@ -1174,12 +1214,20 @@ Future<List<EvalCaseResult>> _evaluateEvalSet({
   int numRuns = 1,
   int? parallelism,
 }) async {
+  final EvalConfig resolvedEvalConfig =
+      evalConfig ?? cli_eval.getEvaluationCriteriaOrDefault(configFilePath);
+  final UserSimulatorProvider? simulatorProvider =
+      resolvedEvalConfig.userSimulatorConfig != null
+      ? UserSimulatorProvider(
+          userSimulatorConfig: resolvedEvalConfig.userSimulatorConfig,
+        )
+      : null;
   final LocalEvalService evalService = LocalEvalService(
     rootAgent: rootAgent,
     appName: appName,
+    metricEvaluatorRegistry: getDefaultMetricEvaluatorRegistry(),
+    userSimulatorProvider: simulatorProvider,
   );
-  final EvalConfig resolvedEvalConfig =
-      evalConfig ?? cli_eval.getEvaluationCriteriaOrDefault(configFilePath);
   final int effectiveParallelism =
       parallelism ?? resolvedEvalConfig.parallelism ?? 4;
 
@@ -1204,6 +1252,22 @@ Future<List<EvalCaseResult>> _evaluateEvalSet({
   };
   final List<EvalMetric> evalMetrics =
       cli_eval.resolveCliEvalMetricsFromConfig(resolvedEvalConfig);
+  final Set<String> registeredMetricNames = getDefaultMetricEvaluatorRegistry()
+      .getRegisteredMetrics()
+      .map((metric) => metric.metricName)
+      .toSet();
+  final List<EvalMetricSpec> evalMetricSpecs = cli_eval
+      .getEvalMetricsFromConfig(resolvedEvalConfig)
+      .where(
+        (EvalMetricSpec spec) =>
+            (resolvedEvalConfig.criteria.containsKey(spec.metricName) ||
+                (resolvedEvalConfig.enableSseStreaming &&
+                    spec.metricName == 'time_to_first_response_token_v1')) &&
+            spec.metricName != 'final_response_exact_match' &&
+            spec.metricName != 'final_response_contains' &&
+            registeredMetricNames.contains(spec.metricName),
+      )
+      .toList(growable: false);
   final List<EvalCaseResult> rawResults = await evalService
       .evaluate(
         EvaluateRequest(
@@ -1211,6 +1275,7 @@ Future<List<EvalCaseResult>> _evaluateEvalSet({
           evalCasesById: evalCasesById,
           evaluateConfig: EvaluateConfig(
             evalMetrics: evalMetrics,
+            evalMetricSpecs: evalMetricSpecs,
             multiRunConfig: resolvedEvalConfig.multiRunConfig,
             parallelism: effectiveParallelism,
           ),
@@ -1321,10 +1386,17 @@ Future<List<EvalCaseResult>> _evaluateEvalSet({
 }
 
 EvalStatus _deriveEvalStatusFromMetrics(List<EvalMetricResult> metrics) {
-  if (metrics.isEmpty) {
+  final List<EvalMetricResult> judged = metrics
+      .where(
+        (EvalMetricResult metric) =>
+            metric.evalStatus != EvalStatus.informational &&
+            metric.evalStatus != EvalStatus.notEvaluated,
+      )
+      .toList(growable: false);
+  if (judged.isEmpty) {
     return EvalStatus.notEvaluated;
   }
-  final bool passed = metrics.every(
+  final bool passed = judged.every(
     (EvalMetricResult metric) => metric.evalStatus == EvalStatus.passed,
   );
   return passed ? EvalStatus.passed : EvalStatus.failed;
@@ -1633,9 +1705,12 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
       'eval_set generate_eval_cases requires <project_dir> <eval_set_id>.',
     );
   }
-  if (_emptyToNull(configFilePath) == null) {
+  final String? resolvedConfigPath =
+      _emptyToNull(configFilePath) ??
+      _emptyToNull(userSimulationConfigFilePath);
+  if (resolvedConfigPath == null) {
     throw CliUsageError(
-      'eval_set generate_eval_cases requires --conversation_generation_config_file.',
+      'eval_set generate_eval_cases requires --user_simulation_config_file or --conversation_generation_config_file.',
     );
   }
   final String? resolvedLogLevel = (logLevel != null || verbose)
@@ -1644,7 +1719,7 @@ _ParsedEvalSetGenerateEvalCasesCommand _parseEvalSetGenerateEvalCasesCommand(
   return _ParsedEvalSetGenerateEvalCasesCommand(
     agentPath: positionals[0],
     evalSetId: positionals[1],
-    conversationGenerationConfigFilePath: _emptyToNull(configFilePath)!,
+    conversationGenerationConfigFilePath: resolvedConfigPath,
     sessionInputFilePath: _emptyToNull(sessionInputFilePath),
     userSimulationConfigFilePath: _emptyToNull(userSimulationConfigFilePath),
     repeatNum: repeatNum,

@@ -287,6 +287,58 @@ String renderInstallAgentDeps(
 }
 
 /// Renders a complete `Dockerfile` from the provided configuration parameters.
+/// Renders a multi-stage Dockerfile for a Dart ADK agent project.
+String renderDartDockerfile({
+  required String appName,
+  required int port,
+  String dartVersion = 'stable',
+  String gcpEnvVars = '',
+  List<String>? cmdArgs,
+}) {
+  final String safeAppName = validateAppName(appName);
+  final String safeDartVersion = validateDockerfileLiteral(
+    dartVersion,
+    fieldName: 'dartVersion',
+  );
+  if (port < 1 || port > 65535) {
+    throw ArgumentError.value(port, 'port', 'Port must be between 1 and 65535.');
+  }
+  final List<String> resolvedArgs =
+      cmdArgs ??
+      <String>[
+        'dart',
+        'run',
+        'adk',
+        'api_server',
+        '--host',
+        '0.0.0.0',
+        '--port',
+        '$port',
+        '/app/agents/$safeAppName',
+      ];
+  final String envBlock = gcpEnvVars.trim().isEmpty
+      ? ''
+      : '${gcpEnvVars.trim()}\n';
+  return '''
+FROM dart:$safeDartVersion AS build
+WORKDIR /app
+COPY pubspec.* ./
+RUN dart pub get
+COPY . .
+RUN dart pub get --offline
+
+FROM dart:$safeDartVersion-slim
+WORKDIR /app
+COPY --from=build /app /app
+${envBlock}EXPOSE $port
+CMD ${toExecForm(resolvedArgs)}
+''';
+}
+
+/// Renders a Dockerfile for deploying [appName].
+///
+/// When [runtime] is `'dart'`, emits a Dart container image via
+/// [renderDartDockerfile]; otherwise emits the Python container template.
 String renderDockerfile({
   required String appName,
   required int port,
@@ -303,7 +355,18 @@ String renderDockerfile({
   bool validateAgentImport = false,
   bool traceToCloud = false,
   bool otelToCloud = false,
+  String runtime = 'python',
+  String dartVersion = 'stable',
 }) {
+  if (runtime.trim().toLowerCase() == 'dart') {
+    return renderDartDockerfile(
+      appName: appName,
+      port: port,
+      dartVersion: dartVersion,
+      gcpEnvVars: gcpEnvVars,
+      cmdArgs: cmdArgs,
+    );
+  }
   final String safeAppName = validateAppName(appName);
   final String safePythonVersion = validatePythonVersion(pythonVersion);
   final String safeAdkVersion = validateDockerfileLiteral(

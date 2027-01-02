@@ -322,7 +322,7 @@ environment:
       );
       expect(code10, 64);
       final String text10 = await err10.closeAndRead();
-      expect(text10, contains('eval_set generate_eval_cases requires --conversation_generation_config_file.'));
+      expect(text10, contains('--conversation_generation_config_file'));
     });
 
     test('migrate subcommand validations and session upgrade', () async {

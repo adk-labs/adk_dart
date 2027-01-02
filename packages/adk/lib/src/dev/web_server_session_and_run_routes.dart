@@ -723,6 +723,13 @@ Future<void> _handleGetAppGraph(
   bool isDevGraphRoute = false,
 }) async {
   final Runner runner = await context.getRunner(appName, request: request);
+  if (context.shouldReturnEmptyDevGraph(
+    appName,
+    isDevGraphRoute: isDevGraphRoute,
+  )) {
+    await _writeJson(request, context, payload: const <String, Object?>{});
+    return;
+  }
   if (isDevGraphRoute) {
     final Map<String, Object?> serialized = graph_serialization.serializeAppInfo(
       App.unvalidated(
@@ -734,13 +741,6 @@ Future<void> _handleGetAppGraph(
       ),
     );
     await _writeJson(request, context, payload: serialized);
-    return;
-  }
-  if (context.shouldReturnEmptyDevGraph(
-    appName,
-    isDevGraphRoute: isDevGraphRoute,
-  )) {
-    await _writeJson(request, context, payload: const <String, Object?>{});
     return;
   }
   final String dotSrc = await _buildAgentGraphDot(

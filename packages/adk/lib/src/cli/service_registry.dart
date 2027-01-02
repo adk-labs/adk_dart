@@ -11,6 +11,7 @@ import 'package:adk_dart/src/artifacts/in_memory_artifact_service.dart';
 import 'package:adk_dart/src/memory/base_memory_service.dart';
 import 'package:adk_dart/src/memory/in_memory_memory_service.dart';
 import 'package:adk_dart/src/memory/mongodb_memory_service.dart';
+import 'package:adk_dart/src/memory/sqlite_memory_service.dart';
 import 'package:adk_dart/src/memory/vertex_ai_memory_bank_service.dart';
 import 'package:adk_dart/src/memory/vertex_ai_rag_memory_service.dart';
 import 'package:adk_dart/src/sessions/base_session_service.dart';
@@ -302,6 +303,18 @@ extension on ServiceRegistry {
       return InMemoryMemoryService();
     });
 
+    registerMemoryService('sqlite', (
+      String uri, {
+      Map<String, Object?>? kwargs,
+    }) {
+      final Uri parsed = Uri.parse(uri);
+      final String dbPath = parsed.path;
+      if (dbPath.isEmpty || dbPath == '/') {
+        return InMemoryMemoryService();
+      }
+      return SqliteMemoryService(uri);
+    });
+
     registerMemoryService('rag', (String uri, {Map<String, Object?>? kwargs}) {
       final String ragCorpus = Uri.parse(uri).authority;
       if (ragCorpus.isEmpty) {
@@ -354,6 +367,18 @@ extension on ServiceRegistry {
     }) {
       return BoundedA2aTaskStore(InMemoryA2aTaskStore());
     });
+    for (final String scheme in const <String>[
+      'sqlite',
+      'postgresql',
+      'mysql',
+    ]) {
+      registerTaskStoreService(scheme, (
+        String uri, {
+        Map<String, Object?>? kwargs,
+      }) {
+        return BoundedA2aTaskStore(InMemoryA2aTaskStore());
+      });
+    }
   }
 }
 
@@ -618,6 +643,19 @@ void _registerServicesFromYamlConfig(
           if (service is! BaseMemoryService) {
             throw ArgumentError(
               '$classPath does not produce a BaseMemoryService.',
+            );
+          }
+          return service;
+        });
+      case 'task_store':
+        registry.registerTaskStoreService(scheme, (
+          String uri, {
+          Map<String, Object?>? kwargs,
+        }) {
+          final Object service = genericFactory(uri, kwargs: kwargs);
+          if (service is! A2aTaskStore) {
+            throw ArgumentError(
+              '$classPath does not produce an A2aTaskStore.',
             );
           }
           return service;

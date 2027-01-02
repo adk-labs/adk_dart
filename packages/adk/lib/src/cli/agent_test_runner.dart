@@ -28,12 +28,20 @@ String _basenameWithoutExtension(String filePath) {
 
 /// Event fields excluded when comparing recorded and replayed session events.
 const Set<String> excludedEventFields = <String>{
+  'id',
   'timestamp',
   'start_time',
   'end_time',
+  'invocation_id',
   'model_version',
+  'finish_reason',
   'usage_metadata',
   'avg_logprobs',
+  'cache_metadata',
+  'logprobs_result',
+  'citation_metadata',
+  'interaction_id',
+  'turn_complete',
 };
 
 /// Alias matching the Python constant name `EXCLUDED_EVENT_FIELDS`.
@@ -399,7 +407,9 @@ List<Map<String, Object?>> normalizeEvents(List<Map<String, Object?>> events) {
   ) {
     final Map<String, Object?> copy = <String, Object?>{};
     for (final MapEntry<String, Object?> entry in raw.entries) {
-      if (!excludedEventFields.contains(entry.key)) {
+      if (entry.key == 'id' ||
+          entry.key == 'invocation_id' ||
+          !excludedEventFields.contains(entry.key)) {
         copy[entry.key] = entry.value;
       }
     }

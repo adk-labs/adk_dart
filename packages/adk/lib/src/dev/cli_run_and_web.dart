@@ -39,8 +39,55 @@ Future<int> _runTestCliCommand(
     }
   }
 
+  final List<File> replayTestFiles = agent_test_runner.getTestFiles(folder);
+  final Directory dartTestDir = Directory(
+    '$folder${Platform.pathSeparator}test',
+  );
   if (rebuild) {
     out.writeln('Rebuilding agent project at $folder...');
+    if (replayTestFiles.isNotEmpty) {
+      final Directory agentDir = Directory(folder).absolute;
+      final String appName = projectDirName(agentDir.path);
+      final Object loaded = AgentLoader(
+        agentDir.parent.absolute.path,
+      ).loadAgent(appName);
+      await agent_test_runner.rebuildTests(
+        rootAgent: loaded is App ? loaded.rootAgent : loaded,
+        app: loaded is App ? loaded : null,
+        agentDir: agentDir.path,
+        appName: appName,
+      );
+      out.writeln(
+        'Rebuilt ${replayTestFiles.length} replay test fixture(s).',
+      );
+      return 0;
+    }
+  }
+  if (replayTestFiles.isNotEmpty && !dartTestDir.existsSync()) {
+    out.writeln(
+      'Running ${replayTestFiles.length} agent replay test(s) in $folder...',
+    );
+    final Directory agentDir = Directory(folder).absolute;
+    final String appName = projectDirName(agentDir.path);
+    final Object loaded = AgentLoader(
+      agentDir.parent.absolute.path,
+    ).loadAgent(appName);
+    int failures = 0;
+    for (final File testFile in replayTestFiles) {
+      try {
+        await agent_test_runner.runAgentReplayTest(
+          rootAgent: loaded is App ? loaded.rootAgent : loaded,
+          app: loaded is App ? loaded : null,
+          testFile: testFile,
+          appName: appName,
+        );
+        out.writeln('PASS: ${testFile.path}');
+      } catch (error) {
+        failures += 1;
+        out.writeln('FAIL: ${testFile.path} ($error)');
+      }
+    }
+    return failures == 0 ? 0 : 1;
   }
   out.writeln('Running test suite for agent project...');
   final Process process = await Process.start(
@@ -242,7 +289,7 @@ Future<void> _migrateLegacyProjectToRootAgentYaml(String projectDirPath) async {
 name: $escapedName
 description: $escapedDescription
 instruction: Answer user questions to the best of your knowledge
-model: gemini-4-hydrogen
+model: gemini-2.5-flash
 ''');
 }
 
