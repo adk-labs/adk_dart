@@ -168,12 +168,39 @@ Future<VertexAiEvalOutput> performVertexAiEvalRest({
 /// Evaluator facade that scores invocations through Vertex AI Eval semantics.
 class VertexAiEvalFacade extends Evaluator {
   /// Creates a Vertex AI Eval facade.
+  ///
+  /// When [evalInvoker] is omitted and [httpClient] or [accessTokenProvider]
+  /// is supplied, delegates evaluation calls to [performVertexAiEvalRest].
   VertexAiEvalFacade({
     required this._threshold,
     required this._metricName,
     this._expectedInvocationsRequired = false,
     VertexAiEvalInvoker? evalInvoker,
-  }) : _evalInvoker = evalInvoker ?? _defaultPerformEval;
+    String? project,
+    String? location,
+    http.Client? httpClient,
+    Future<String?> Function()? accessTokenProvider,
+  }) : _evalInvoker =
+           evalInvoker ??
+           ((httpClient != null || accessTokenProvider != null)
+               ? ({
+                   required List<Map<String, String?>> dataset,
+                   required List<String> metrics,
+                 }) => performVertexAiEvalRest(
+                   project:
+                       project ??
+                       Platform.environment['GOOGLE_CLOUD_PROJECT'] ??
+                       '',
+                   location:
+                       location ??
+                       Platform.environment['GOOGLE_CLOUD_LOCATION'] ??
+                       'us-central1',
+                   dataset: dataset,
+                   metrics: metrics,
+                   httpClient: httpClient,
+                   accessTokenProvider: accessTokenProvider,
+                 )
+               : _defaultPerformEval);
 
   final double _threshold;
   final String _metricName;

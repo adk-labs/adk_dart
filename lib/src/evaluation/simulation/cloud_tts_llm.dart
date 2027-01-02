@@ -161,6 +161,8 @@ class CloudTtsLlm extends BaseLlm {
     this.pitch = 0.0,
     this._ttsClient,
     this._synthesizer,
+    this._httpClient,
+    this._accessTokenProvider,
   });
 
   /// Audio encoding name (`'LINEAR16'`, `'MP3'`, `'OGG_OPUS'`, `'MULAW'`, `'ALAW'`).
@@ -174,9 +176,20 @@ class CloudTtsLlm extends BaseLlm {
 
   CloudTtsClient? _ttsClient;
   final CloudTtsSynthesizer? _synthesizer;
+  final http.Client? _httpClient;
+  final Future<String?> Function()? _accessTokenProvider;
 
   /// Lazily initialized [CloudTtsClient] instance.
-  CloudTtsClient get ttsClient => _ttsClient ??= const DefaultCloudTtsClient();
+  ///
+  /// Uses [HttpCloudTtsClient] when an HTTP client or access token provider is
+  /// supplied; otherwise falls back to [DefaultCloudTtsClient].
+  CloudTtsClient get ttsClient =>
+      _ttsClient ??= (_httpClient != null || _accessTokenProvider != null)
+      ? HttpCloudTtsClient(
+          httpClient: _httpClient,
+          accessTokenProvider: _accessTokenProvider,
+        )
+      : const DefaultCloudTtsClient();
 
   /// Returns regex patterns matching model names supported by [CloudTtsLlm].
   static List<String> supportedModels() => <String>[r'cloud_tts'];

@@ -2,8 +2,11 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../agents/base_agent.dart';
 import '../agents/llm_agent.dart';
@@ -114,6 +117,99 @@ typedef AsyncScenarioGenerationInvoker =
       required String location,
     });
 
+/// Generates conversation scenarios via Vertex AI Gemini REST `generateContent`.
+///
+/// Throws a [StateError] when the HTTP response is non-2xx or cannot be parsed
+/// into a JSON array of `{starting_prompt, conversation_plan}` objects.
+Future<List<ConversationScenario>> performVertexAiScenarioGenerationRest({
+  required BaseAgent agent,
+  required ConversationGenerationConfig config,
+  required String projectId,
+  required String location,
+  http.Client? httpClient,
+  Future<String?> Function()? accessTokenProvider,
+  Uri? endpoint,
+}) async {
+  if (config.count <= 0) {
+    return const <ConversationScenario>[];
+  }
+  final String modelName = (config.modelName ?? 'gemini-2.5-flash').trim();
+  final Uri uri =
+      endpoint ??
+      Uri.parse(
+        'https://$location-aiplatform.googleapis.com/v1beta1/'
+        'projects/$projectId/locations/$location/publishers/google/models/'
+        '$modelName:generateContent',
+      );
+  final String? token = accessTokenProvider != null
+      ? await accessTokenProvider()
+      : null;
+  final String prompt =
+      'Generate ${config.count} conversation evaluation scenarios for agent '
+      '"${agent.name}" (${agent.description}). '
+      '${config.environmentContext != null ? 'Context: ${config.environmentContext}. ' : ''}'
+      '${config.generationInstruction != null ? 'Instructions: ${config.generationInstruction}. ' : ''}'
+      'Return ONLY a JSON array of objects with keys "starting_prompt" and "conversation_plan".';
+  final http.Client client = httpClient ?? http.Client();
+  try {
+    final http.Response response = await client.post(
+      uri,
+      headers: <String, String>{
+        'content-type': 'application/json',
+        if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+      },
+      body: jsonEncode(<String, Object?>{
+        'contents': <Map<String, Object?>>[
+          <String, Object?>{
+            'role': 'user',
+            'parts': <Map<String, Object?>>[
+              <String, Object?>{'text': prompt},
+            ],
+          },
+        ],
+        'generationConfig': <String, Object?>{
+          'responseMimeType': 'application/json',
+        },
+      }),
+    );
+    if (response.statusCode >= 400) {
+      throw StateError(
+        'Vertex AI scenario generation failed (${response.statusCode}): '
+        '${response.body}',
+      );
+    }
+    final Object? decoded = jsonDecode(response.body);
+    String rawText = '';
+    if (decoded is Map && decoded['candidates'] is List) {
+      final List<Object?> candidates = decoded['candidates'] as List<Object?>;
+      if (candidates.isNotEmpty && candidates.first is Map) {
+        final Object? content = (candidates.first! as Map)['content'];
+        if (content is Map && content['parts'] is List) {
+          final List<Object?> parts = content['parts'] as List<Object?>;
+          rawText = parts
+              .whereType<Map>()
+              .map((Map p) => '${p['text'] ?? ''}')
+              .join();
+        }
+      }
+    }
+    if (rawText.trim().isEmpty) {
+      throw StateError('Vertex AI scenario generation returned empty text.');
+    }
+    final Object? parsed = jsonDecode(rawText.trim());
+    if (parsed is! List) {
+      throw StateError(
+        'Vertex AI scenario generation did not return a JSON array.',
+      );
+    }
+    return ScenarioGenerator._parseEvalCases(parsed);
+  } finally {
+    if (httpClient == null) {
+      client.close();
+    }
+  }
+}
+
 /// Generates synthetic [ConversationScenario] instances for evaluating an agent
 /// via Vertex AI GenAI Evaluation semantics.
 ///
@@ -139,6 +235,8 @@ class ScenarioGenerator {
     Map<String, String>? environment,
     this._scenarioGenerationInvoker,
     this._asyncScenarioGenerationInvoker,
+    this._httpClient,
+    this._accessTokenProvider,
   }) {
     final Map<String, String> env = environment ?? Platform.environment;
     final String? resolvedProjectId = projectId ?? env['GOOGLE_CLOUD_PROJECT'];
@@ -169,6 +267,8 @@ class ScenarioGenerator {
 
   final ScenarioGenerationInvoker? _scenarioGenerationInvoker;
   final AsyncScenarioGenerationInvoker? _asyncScenarioGenerationInvoker;
+  final http.Client? _httpClient;
+  final Future<String?> Function()? _accessTokenProvider;
 
   /// Generates conversation scenarios for [agent] using [config].
   List<ConversationScenario> generateScenarios(
@@ -199,6 +299,17 @@ class ScenarioGenerator {
         location: location,
       );
       return _parseEvalCases(rawCases);
+    }
+    if (_scenarioGenerationInvoker == null &&
+        (_httpClient != null || _accessTokenProvider != null)) {
+      return performVertexAiScenarioGenerationRest(
+        agent: agent,
+        config: config,
+        projectId: projectId,
+        location: location,
+        httpClient: _httpClient,
+        accessTokenProvider: _accessTokenProvider,
+      );
     }
     return generateScenarios(agent, config);
   }

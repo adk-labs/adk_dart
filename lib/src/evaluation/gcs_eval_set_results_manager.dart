@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import '../errors/not_found_error.dart';
 import 'eval_result.dart';
 import 'eval_set_results_manager.dart';
@@ -15,10 +17,25 @@ const String _evalSetResultFileExtension = '.evalset_result.json';
 /// Cloud Storage-backed eval result manager.
 class GcsEvalSetResultsManager extends EvalSetResultsManager {
   /// Creates a Cloud Storage-backed eval result manager.
+  ///
+  /// Uses [storageStore] when provided; otherwise selects
+  /// [HttpGcsStorageStore] when [useLiveGcs], [httpClient], or
+  /// [accessTokenProvider] is supplied, falling back to
+  /// [FileSystemGcsStorageStore] for offline local usage.
   GcsEvalSetResultsManager({
     required this.bucketName,
     GcsStorageStore? storageStore,
-  }) : _storageStore = storageStore ?? FileSystemGcsStorageStore();
+    bool useLiveGcs = false,
+    http.Client? httpClient,
+    Future<String?> Function()? accessTokenProvider,
+  }) : _storageStore =
+           storageStore ??
+           ((useLiveGcs || httpClient != null || accessTokenProvider != null)
+               ? HttpGcsStorageStore(
+                   httpClient: httpClient,
+                   accessTokenProvider: accessTokenProvider,
+                 )
+               : FileSystemGcsStorageStore());
 
   /// Cloud Storage bucket name used for eval result blobs.
   final String bucketName;

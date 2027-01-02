@@ -372,6 +372,11 @@ class VertexAiRagMemoryService extends BaseMemoryService {
       Expando<VertexAiRagClient>('VertexAiRagMemoryService._apiClientPerZone');
   final VertexRagStore _vertexRagStore;
 
+  /// Optional global factory registered by platform bootstrap code (for
+  /// example wiring `RestVertexAiRagClient`) so cloud-configured services use
+  /// live REST calls without leaking `dart:io` into web bundles.
+  static VertexAiRagClientWithOptionsFactory? defaultClientFactory;
+
   /// Resolved Google Cloud project ID, if configured.
   String? get project => _project;
 
@@ -386,7 +391,13 @@ class VertexAiRagMemoryService extends BaseMemoryService {
     if (_explicitRagClient != null) {
       return _explicitRagClient;
     }
-    if (_ragClientFactory == null && _ragClientWithOptionsFactory == null) {
+    final bool canUseGlobalDefault =
+        defaultClientFactory != null &&
+        _project != null &&
+        _location != null;
+    if (_ragClientFactory == null &&
+        _ragClientWithOptionsFactory == null &&
+        !canUseGlobalDefault) {
       return _defaultInMemoryClient;
     }
     final Zone currentZone = Zone.current;
@@ -408,7 +419,14 @@ class VertexAiRagMemoryService extends BaseMemoryService {
         httpOptions: _httpOptions,
       );
     }
-    return _ragClientFactory!(project: _project, location: _location);
+    if (_ragClientFactory != null) {
+      return _ragClientFactory(project: _project, location: _location);
+    }
+    return defaultClientFactory!(
+      project: _project,
+      location: _location,
+      httpOptions: _httpOptions,
+    );
   }
 
   @override

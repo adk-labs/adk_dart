@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'eval_case.dart';
 import 'eval_set.dart';
 import 'eval_sets_manager.dart';
@@ -15,8 +17,25 @@ const String _evalSetFileExtension = '.evalset.json';
 /// Cloud Storage-backed eval set manager.
 class GcsEvalSetsManager extends EvalSetsManager {
   /// Creates a Cloud Storage-backed eval set manager.
-  GcsEvalSetsManager({required this.bucketName, GcsStorageStore? storageStore})
-    : _storageStore = storageStore ?? FileSystemGcsStorageStore();
+  ///
+  /// Uses [storageStore] when provided; otherwise selects
+  /// [HttpGcsStorageStore] when [useLiveGcs], [httpClient], or
+  /// [accessTokenProvider] is supplied, falling back to
+  /// [FileSystemGcsStorageStore] for offline local usage.
+  GcsEvalSetsManager({
+    required this.bucketName,
+    GcsStorageStore? storageStore,
+    bool useLiveGcs = false,
+    http.Client? httpClient,
+    Future<String?> Function()? accessTokenProvider,
+  }) : _storageStore =
+           storageStore ??
+           ((useLiveGcs || httpClient != null || accessTokenProvider != null)
+               ? HttpGcsStorageStore(
+                   httpClient: httpClient,
+                   accessTokenProvider: accessTokenProvider,
+                 )
+               : FileSystemGcsStorageStore());
 
   /// Cloud Storage bucket name used for eval set blobs.
   final String bucketName;
