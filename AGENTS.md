@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-source, code-first Dart and Flutter framework for building, evaluating, and deploying AI agents, multi-agent hierarchies, ADK 2.0 graph workflows, and turnkey Flutter AI interfaces. It tracks [adk-python](https://github.com/google/adk-python) (`v2.17.1` / `229e79b64`) and `adk-web` (`33b24b4`) as the upstream sources of truth for runtime behavior (`2026.12.26` baseline).
+The **Agent Development Kit (ADK) for Dart & Flutter** (`adk_dart`) is an open-source, code-first Dart and Flutter framework for building, evaluating, and deploying AI agents, multi-agent hierarchies, ADK 2.0 graph workflows, and turnkey Flutter AI interfaces. It tracks [adk-python](https://github.com/google/adk-python) (`v2.17.1` / `345588edf`) and `adk-web` (`33b24b4`) as the upstream sources of truth for runtime behavior (`2026.12.31` baseline). For a concise, `llmstxt.org`-formatted index suitable for external AI agents, see [`llms.txt`](llms.txt).
 
 ### Monorepo Packages
 

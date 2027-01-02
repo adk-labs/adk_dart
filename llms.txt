@@ -1,0 +1,56 @@
+# Agent Development Kit (ADK) for Dart & Flutter
+
+> Open-source, code-first Dart and Flutter framework for building, orchestrating, evaluating, and deploying multi-agent AI systems (`adk-python v2.17.1` parity, release baseline `2026.12.31`, Dart `^3.13.0`).
+
+## Packages & Entrypoints
+
+All 5 packages are published on pub.dev and version-aligned on `2026.12.31` (requires Dart `^3.13.0`):
+
+- [adk_dart](https://pub.dev/packages/adk_dart): `dart pub add adk_dart`
+  - Full VM/CLI/Server runtime: `import 'package:adk_dart/adk_dart.dart';`
+  - Web/WASM-safe runtime subset: `import 'package:adk_dart/adk_core.dart';`
+  - 10 domain-scoped barrels: `package:adk_dart/{agents,workflow,evaluation,tools,models,sessions,integrations,a2a,telemetry,live}.dart`
+- [adk](https://pub.dev/packages/adk): `dart pub add adk` / `dart pub global activate adk`
+  - Official `adk` CLI executable (`create`, `run`, `web`, `api_server`, `eval`, `eval_set`, `optimize`, `generate_agent_card`, `deploy`, `conformance`, `migrate`, `telemetry`, `test`, `doctor`) and short-name VM facade: `import 'package:adk/adk.dart';`
+- [flutter_adk](https://pub.dev/packages/flutter_adk): `flutter pub add flutter_adk`
+  - Web/WASM-safe Flutter facade plus 43+ Material 3 widgets, 7 reactive controllers, `AdkTheme`, and `AdkStorageSessionService`: `import 'package:flutter_adk/flutter_adk.dart';`
+- [adk_mcp](https://pub.dev/packages/adk_mcp): `dart pub add adk_mcp`
+  - Standalone Model Context Protocol (MCP) Streamable HTTP and stdio client/transport primitives: `import 'package:adk_mcp/adk_mcp.dart';`
+- [adk_litertlm](https://pub.dev/packages/adk_litertlm): `dart pub add adk_litertlm`
+  - Pure-Dart on-device LiteRT-LM / Gemini Nano model adapter (no Flutter dependency): `import 'package:adk_litertlm/adk_litertlm.dart';`
+
+## Package Selection Rules
+
+- **CLI or Dart backend/server/VM app with shortest import**: use `adk` (`package:adk/adk.dart`).
+- **Core SDK primitives, custom extensions, or selective domain barrels**: use `adk_dart` (`package:adk_dart/adk_dart.dart` or domain barrels).
+- **Flutter mobile/desktop/web/WASM app or prebuilt AI chat/studio UI**: use `flutter_adk` (`package:flutter_adk/flutter_adk.dart`).
+- **Pure-Dart cross-platform/Web/WASM runtime without Flutter UI**: use `adk_dart` via `package:adk_dart/adk_core.dart`.
+- **Standalone MCP client/server transport only**: use `adk_mcp`.
+- **Offline on-device inference (LiteRT-LM / Gemini Nano)**: use `adk_litertlm`.
+
+## Critical Runtime Invariants
+
+- **Cold `Stream<Event>` Execution**: `runner.runAsync(...)` returns a cold `Stream<Event>`. Nothing runs until the caller consumes it (`await for` or `.listen`). Partial chunks have `event.partial == true` and are never persisted.
+- **Web/WASM Safety Boundary**: `package:adk_dart/adk_core.dart` and `package:flutter_adk/flutter_adk.dart` MUST remain free of `dart:io`, `dart:ffi`, and `dart:mirrors`. Use VM-only backends (`SqliteSessionService`, `DatabaseSessionService`, `FileArtifactService`, `StdioConnectionParams`, `UnsafeLocalCodeExecutor`) only under `adk_dart.dart` or `adk.dart`.
+- **Explicit Tool Declarations on AOT & Web**: On Dart VM JIT, `FunctionTool` can infer schemas via `dart:mirrors`. When targeting Flutter AOT or Web/WASM, always pass explicit `name`, `description`, and `declaration` (`FunctionDeclaration`) or subclass `BaseTool`.
+- **Credentials & Environment**: Prefer `GOOGLE_API_KEY` (or compatibility alias `GEMINI_API_KEY`) in `.env` or environment variables. For Vertex AI, set `GOOGLE_GENAI_USE_VERTEXAI=1`, `GOOGLE_CLOUD_PROJECT`, and `GOOGLE_CLOUD_LOCATION`. `adk` CLI loads `.env` automatically unless `ADK_DISABLE_LOAD_DOTENV=1`.
+- **Session State & `temp:` Keys**: Mutate state via `EventActions(stateDelta: ...)` or `toolContext.state[key] = value`. Keys prefixed with `temp:` persist only within the current invocation and are stripped before storage.
+- **Canonical CLI Workflow**: `dart pub global activate adk && adk create my_agent && cd my_agent && adk run .` (or `adk web --port 8000 .` for Dev Web UI at `http://127.0.0.1:8000/dev-ui/`).
+
+## Agent Instructions & Dart Package Skills
+
+- [AGENTS.md](https://github.com/adk-labs/adk_dart/blob/main/AGENTS.md): Repository overview, package map, runtime invariants, and contributor workflow.
+- [CLAUDE.md](https://github.com/adk-labs/adk_dart/blob/main/CLAUDE.md): Pointer to `AGENTS.md` for Claude Code.
+- [GEMINI.md](https://github.com/adk-labs/adk_dart/blob/main/GEMINI.md): Pointer to `AGENTS.md` for Gemini CLI.
+- [adk-dart-setup](https://github.com/adk-labs/adk_dart/blob/main/skills/adk-dart-setup/SKILL.md): Package/barrel selection, API key & Vertex AI setup, `adk` CLI commands, and repo checks.
+- [adk-dart-agent-builder](https://github.com/adk-labs/adk_dart/blob/main/skills/adk-dart-agent-builder/SKILL.md): Building `LlmAgent`, tools, MCP, ADK 2.0 `Workflow` DAGs, multi-agent systems, sessions/state, plugins, and `pass@k` / `pass^k` evaluations.
+- [adk-dart-architecture](https://github.com/adk-labs/adk_dart/blob/main/skills/adk-dart-architecture/SKILL.md): Internal module layout, Web-safe vs VM boundaries, and `adk-python` / `adk-web` parity rules.
+- [adk-dart-debug](https://github.com/adk-labs/adk_dart/blob/main/skills/adk-dart-debug/SKILL.md): Diagnosing agent and workflow issues via `Event` streams, `DebugLoggingPlugin`, and `adk web` traces.
+- [flutter-adk-ui-builder](https://github.com/adk-labs/adk_dart/blob/main/packages/flutter_adk/skills/flutter-adk-ui-builder/SKILL.md): Building Flutter AI chat/studio UIs (`AdkChatView`, `AdkDevStudioView`), controllers, theming, and storage adapters.
+
+## Documentation & Examples
+
+- [README.md](https://github.com/adk-labs/adk_dart/blob/main/README.md): Main overview, Quick Start examples, package guide, and `adk-python v2.17.1` compatibility matrix.
+- [docs/README.md](https://github.com/adk-labs/adk_dart/blob/main/docs/README.md): Full documentation index.
+- [examples/README.md](https://github.com/adk-labs/adk_dart/blob/main/examples/README.md): 20+ runnable Dart and Flutter sample projects.
+- [CHANGELOG.md](https://github.com/adk-labs/adk_dart/blob/main/CHANGELOG.md): Full release history.
