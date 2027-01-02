@@ -882,6 +882,7 @@ class A2aApplication {
     required this.executor,
     required this.taskStore,
     A2aTaskStore? a2aTaskStore,
+    this.pushConfigStore,
     this.lifespan,
   }) : a2aTaskStore =
            a2aTaskStore ??
@@ -899,8 +900,95 @@ class A2aApplication {
   /// Bounded, creator-scoped A2A task store interface.
   A2aTaskStore a2aTaskStore;
 
+  /// Optional push-notification configuration store for A2A v2 tasks.
+  Object? pushConfigStore;
+
   /// Optional lifecycle callbacks for host startup/shutdown hooks.
   A2aApplicationLifespan? lifespan;
+
+  /// Routes a decoded JSON-RPC A2A request payload against [a2aTaskStore] and
+  /// [agentCard].
+  ///
+  /// Supports `tasks/get`, `tasks/cancel`, and
+  /// `agent/authenticatedExtendedCard`.
+  Future<Map<String, Object?>> handleRpcRequest(
+    Map<String, Object?> rpcBody, {
+    A2aCallContext? context,
+  }) async {
+    final Object? id = rpcBody['id'];
+    final String method = '${rpcBody['method'] ?? ''}';
+    final Map<String, Object?> params = rpcBody['params'] is Map
+        ? (rpcBody['params']! as Map).map(
+            (Object? k, Object? v) => MapEntry('$k', v),
+          )
+        : const <String, Object?>{};
+
+    Map<String, Object?> serializeTask(A2aTask task) => <String, Object?>{
+      'id': task.id,
+      'contextId': task.contextId,
+      'status': <String, Object?>{
+        'state': task.status.state.wireValue,
+        'timestamp': task.status.timestamp,
+      },
+      'metadata': task.metadata,
+    };
+
+    switch (method) {
+      case 'tasks/get':
+        final String taskId = '${params['id'] ?? params['taskId'] ?? ''}';
+        final A2aTask? task = await a2aTaskStore.get(taskId, context: context);
+        if (task == null) {
+          return <String, Object?>{
+            'jsonrpc': '2.0',
+            'id': id,
+            'error': <String, Object?>{
+              'code': -32001,
+              'message': 'Task not found: $taskId',
+            },
+          };
+        }
+        return <String, Object?>{
+          'jsonrpc': '2.0',
+          'id': id,
+          'result': serializeTask(task),
+        };
+      case 'tasks/cancel':
+        final String taskId = '${params['id'] ?? params['taskId'] ?? ''}';
+        final A2aTask? task = await a2aTaskStore.get(taskId, context: context);
+        if (task == null) {
+          return <String, Object?>{
+            'jsonrpc': '2.0',
+            'id': id,
+            'error': <String, Object?>{
+              'code': -32001,
+              'message': 'Task not found: $taskId',
+            },
+          };
+        }
+        task.status = A2aTaskStatus(state: A2aTaskState.canceled);
+        await a2aTaskStore.save(task, context: context);
+        return <String, Object?>{
+          'jsonrpc': '2.0',
+          'id': id,
+          'result': serializeTask(task),
+        };
+      case 'agent/authenticatedExtendedCard':
+        return <String, Object?>{
+          'jsonrpc': '2.0',
+          'id': id,
+          'result': agentCard.toJson(),
+        };
+      default:
+        return <String, Object?>{
+          'jsonrpc': '2.0',
+          'id': id,
+          'error': <String, Object?>{
+            'code': -32601,
+            'message': 'Method not found: $method',
+          },
+        };
+    }
+  }
 
   /// Runs the configured startup callback, if any.
   Future<void> start() async {

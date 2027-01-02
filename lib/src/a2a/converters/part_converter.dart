@@ -632,7 +632,19 @@ Map<String, Object?>? _mergePartMetadata(
   if (partMetadata == null || partMetadata.isEmpty) {
     return metadata.isEmpty ? null : metadata;
   }
-  return <String, Object?>{...metadata, ...partMetadata};
+  final Map<String, Object?> merged = <String, Object?>{
+    ...metadata,
+    ...partMetadata,
+  };
+  if (merged.containsKey('videoMetadata') &&
+      !merged.containsKey('video_metadata')) {
+    merged['video_metadata'] = merged['videoMetadata'];
+  }
+  if (merged.containsKey('mediaResolution') &&
+      !merged.containsKey('media_resolution')) {
+    merged['media_resolution'] = merged['mediaResolution'];
+  }
+  return merged;
 }
 
 String? _parseDisplayName(Object? value) {

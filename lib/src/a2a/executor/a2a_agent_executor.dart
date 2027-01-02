@@ -382,6 +382,40 @@ class A2aAgentExecutor {
   final A2aAgentExecutorConfig _config;
   final _ActiveTaskRegistry _activeTasks = _ActiveTaskRegistry();
 
+  /// Effective legacy-mode flag (`useLegacy && !forceNewVersion`).
+  bool get effectiveUseLegacy => _config.useLegacy && !_config.forceNewVersion;
+
+  /// Converts an ADK [event] into A2A events using the executor's configured
+  /// converter and tags protocol version metadata (`v1` or `v2`).
+  Future<List<Object>> fromAdkEvent(
+    Event event, {
+    required InvocationContext invocationContext,
+    String? taskId,
+    String? contextId,
+  }) async {
+    final List<Object> converted = _config.eventConverter(
+      event,
+      invocationContext,
+      taskId,
+      contextId,
+      _config.genAiPartConverter,
+    );
+    final String protocolVersion = effectiveUseLegacy ? 'v1' : 'v2';
+    for (final Object item in converted) {
+      if (item is A2aTaskStatusUpdateEvent) {
+        item.metadata[getAdkMetadataKey('a2a_protocol_version')] =
+            protocolVersion;
+      } else if (item is A2aTaskArtifactUpdateEvent) {
+        item.metadata[getAdkMetadataKey('a2a_protocol_version')] =
+            protocolVersion;
+      } else if (item is A2aMessage) {
+        item.metadata[getAdkMetadataKey('a2a_protocol_version')] =
+            protocolVersion;
+      }
+    }
+    return converted;
+  }
+
   Future<Runner> _resolveRunner() async {
     if (_runner is Runner) {
       return _runner as Runner;

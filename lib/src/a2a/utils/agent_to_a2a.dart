@@ -68,6 +68,7 @@ Future<A2aApplication> toA2a(
   Object Function(Runner runner)? agentExecutorFactory,
   Map<String, A2aSecurityScheme>? securitySchemes,
   List<Map<String, List<String>>>? defaultSkillSecurity,
+  Object? pushConfigStore,
   A2aApplicationLifespan? lifespan,
 }) async {
   final Runner resolvedRunner =
@@ -108,6 +109,7 @@ Future<A2aApplication> toA2a(
     executor: executor,
     taskStore: backingTaskMap,
     a2aTaskStore: resolvedTaskStore,
+    pushConfigStore: pushConfigStore,
     lifespan: lifespan,
   );
 }

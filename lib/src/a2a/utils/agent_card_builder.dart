@@ -46,7 +46,24 @@ class AgentCardBuilder {
   final List<Map<String, List<String>>>? _defaultSkillSecurity;
 
   /// Builds the final [AgentCard] for the configured agent.
+  ///
+  /// Throws an [ArgumentError] when [_defaultSkillSecurity] references a
+  /// security scheme name not declared in [_securitySchemes].
   Future<AgentCard> build() async {
+    if (_defaultSkillSecurity != null && _defaultSkillSecurity.isNotEmpty) {
+      for (final Map<String, List<String>> requirement
+          in _defaultSkillSecurity) {
+        for (final String schemeName in requirement.keys) {
+          if (!_securitySchemes.containsKey(schemeName)) {
+            throw ArgumentError(
+              'Security requirement references undeclared security scheme '
+              '"$schemeName". Declared schemes: '
+              '${_securitySchemes.keys.join(', ')}.',
+            );
+          }
+        }
+      }
+    }
     final List<AgentSkill> primarySkills = await _buildPrimarySkills(
       _agent,
       _defaultSkillSecurity,
