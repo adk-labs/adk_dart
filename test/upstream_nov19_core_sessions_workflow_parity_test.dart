@@ -115,6 +115,19 @@ class _SpyMcpSessionManager implements McpSessionManager {
   }
 
   @override
+  Future<List<McpResourceContent>> getPromptAsync({
+    required McpConnectionParams connectionParams,
+    required String promptName,
+    Map<String, Object?>? promptArguments,
+    Map<String, String>? headers,
+  }) => readResourceAsync(
+    connectionParams: connectionParams,
+    resourceName: promptName,
+    promptArguments: promptArguments,
+    headers: headers,
+  );
+
+  @override
   Future<List<McpResourceContent>> readResourceAsync({
     required McpConnectionParams connectionParams,
     required String resourceName,

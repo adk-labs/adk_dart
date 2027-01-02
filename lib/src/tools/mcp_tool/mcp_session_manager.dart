@@ -710,6 +710,20 @@ class McpSessionManager {
     Map<String, Object?>? promptArguments,
     Map<String, String>? headers,
   }) async {
+    final List<McpResourceContent> local = readResource(
+      connectionParams: connectionParams,
+      resourceName: promptName,
+    );
+    if (local.isNotEmpty) {
+      return local;
+    }
+    if (connectionParams is StreamableHTTPConnectionParams) {
+      final Uri? uri = Uri.tryParse(connectionParams.url);
+      final String scheme = uri?.scheme.toLowerCase() ?? '';
+      if (scheme != 'http' && scheme != 'https') {
+        return const <McpResourceContent>[];
+      }
+    }
     await _ensureInitialized(connectionParams, headers: headers);
     final Object? promptResult = await _tryCall(
       connectionParams: connectionParams,

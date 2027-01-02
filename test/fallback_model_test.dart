@@ -244,7 +244,7 @@ void main() {
       expect(backup.seenRequests.first.model, 'backup');
     });
 
-    test('connect falls back to next model on recoverable error', () {
+    test('connect falls back to next model on recoverable error', () async {
       final _TestModel primary = _TestModel(
         model: 'primary',
         connectError: _FakeHttpStatusException(503, 'Unavailable'),
@@ -258,7 +258,7 @@ void main() {
       final FallbackModel fallback = FallbackModel(models: <Object>[primary, backup]);
       final LlmRequest request = LlmRequest(contents: <Content>[]);
 
-      final BaseLlmConnection conn = fallback.connect(request);
+      final BaseLlmConnection conn = await fallback.connect(request);
       expect(conn, same(backupConnection));
       expect(primary.callCount, 1);
       expect(backup.callCount, 1);

@@ -468,6 +468,24 @@ void main() {
               }
               if (req.method == 'POST' &&
                   req.uri.path == '/upload/storage/v1/b/my-bucket/o') {
+                if (req.uri.queryParameters['uploadType'] == 'multipart') {
+                  final String bodyText = utf8.decode(
+                    req.bodyBytes,
+                    allowMalformed: true,
+                  );
+                  final int jsonStart = bodyText.indexOf('{');
+                  final int jsonEnd = bodyText.indexOf('\r\n--', jsonStart);
+                  final Map<String, Object?> meta =
+                      jsonDecode(bodyText.substring(jsonStart, jsonEnd).trim())
+                          as Map<String, Object?>;
+                  final String name = meta['name']! as String;
+                  storedObjects[name] = <String, Object?>{
+                    'name': name,
+                    'contentType': meta['contentType'],
+                    'metadata': meta['metadata'] ?? <String, Object?>{},
+                  };
+                  return GcsArtifactHttpResponse(statusCode: 200);
+                }
                 final String name = req.uri.queryParameters['name']!;
                 storedObjects[name] = <String, Object?>{
                   'name': name,

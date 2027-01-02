@@ -1198,7 +1198,24 @@ Map<String, Object?> _sanitizeConformanceEventMap(
   } else {
     normalized.remove('actions');
   }
-  return normalized;
+  return _stripNullMapEntries(normalized) as Map<String, Object?>;
+}
+
+Object? _stripNullMapEntries(Object? value) {
+  if (value is Map) {
+    final Map<String, Object?> out = <String, Object?>{};
+    value.forEach((Object? key, Object? item) {
+      if (item == null) {
+        return;
+      }
+      out['$key'] = _stripNullMapEntries(item);
+    });
+    return out;
+  }
+  if (value is List) {
+    return value.map<Object?>(_stripNullMapEntries).toList(growable: false);
+  }
+  return value;
 }
 
 Map<String, Object?> _sanitizeConformanceSessionMap(
@@ -1233,7 +1250,7 @@ Map<String, Object?> _sanitizeConformanceSessionMap(
   } else {
     normalized['state'] = state;
   }
-  return normalized;
+  return _stripNullMapEntries(normalized) as Map<String, Object?>;
 }
 
 Map<String, Object?> _deepCopyMap(Map<String, Object?> input) {

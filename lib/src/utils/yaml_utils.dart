@@ -137,9 +137,15 @@ class _YamlEncoder {
 
   String _encodeValue(Object? value, int level) {
     if (value is Map) {
+      if (value.isEmpty) {
+        return '${' ' * level}{}\n';
+      }
       return _encodeMap(value, level);
     }
     if (value is List) {
+      if (value.isEmpty) {
+        return '${' ' * level}[]\n';
+      }
       return _encodeList(value, level);
     }
     return '${' ' * level}${_encodeScalar(value)}\n';
@@ -154,6 +160,14 @@ class _YamlEncoder {
     final StringBuffer out = StringBuffer();
     for (final String key in keys) {
       final Object? entryValue = value[key];
+      if (entryValue is Map && entryValue.isEmpty) {
+        out.writeln('${' ' * level}$key: {}');
+        continue;
+      }
+      if (entryValue is List && entryValue.isEmpty) {
+        out.writeln('${' ' * level}$key: []');
+        continue;
+      }
       if (entryValue is Map || entryValue is List) {
         out.writeln('${' ' * level}$key:');
         out.write(_encodeValue(entryValue, level + indent));
@@ -174,6 +188,14 @@ class _YamlEncoder {
   String _encodeList(List value, int level) {
     final StringBuffer out = StringBuffer();
     for (final Object? item in value) {
+      if (item is Map && item.isEmpty) {
+        out.writeln('${' ' * level}- {}');
+        continue;
+      }
+      if (item is List && item.isEmpty) {
+        out.writeln('${' ' * level}- []');
+        continue;
+      }
       if (item is Map || item is List) {
         out.writeln('${' ' * level}-');
         out.write(_encodeValue(item, level + indent));

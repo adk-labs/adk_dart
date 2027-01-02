@@ -527,9 +527,6 @@ class BaseLlmFlow {
       }
       return;
     }
-    if (liveQueue.closed) {
-      return;
-    }
 
     final LlmRequest request = LlmRequest();
     final BaseLlm llm = await _getFlowLlm(context, request);

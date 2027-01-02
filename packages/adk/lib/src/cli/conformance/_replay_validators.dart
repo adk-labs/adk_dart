@@ -247,7 +247,11 @@ Object? _normalizeJsonValue(Object? value) {
         value.keys.map((Object? key) => '$key').toList()..sort();
     final Map<String, Object?> sorted = <String, Object?>{};
     for (final String key in keys) {
-      sorted[key] = _normalizeJsonValue(value[key]);
+      final Object? item = value[key];
+      if (item == null) {
+        continue;
+      }
+      sorted[key] = _normalizeJsonValue(item);
     }
     return sorted;
   }
