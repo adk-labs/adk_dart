@@ -184,7 +184,9 @@ class FallbackModel extends BaseLlm {
     return primaryName;
   }
 
-  /// The models to try, in order. The first entry is the primary model.
+  /// The models to try, in order.
+  ///
+  /// The first entry is the primary model.
   final List<Object> models;
 
   /// The HTTP status codes that cause the next model to be tried.

@@ -178,7 +178,7 @@ void loginAdc({GcloudProcessRunner? processRunner}) {
   }
 }
 
-/// Gets the ADC access token.
+/// Returns the ADC access token.
 ///
 /// Throws a [StateError] when Application Default Credentials are not found.
 String getAccessToken({

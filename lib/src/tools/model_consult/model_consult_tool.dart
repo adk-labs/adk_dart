@@ -99,7 +99,7 @@ Future<T> withModelConsultClientLabel<T>(
   return runZoned(action, zoneValues: <Object?, Object?>{_clientLabelZoneKey: label});
 }
 
-/// Returns the active model-consult client label in the current [Zone], if any.
+/// The active model-consult client label in the current [Zone], if any.
 String? get currentModelConsultClientLabel =>
     Zone.current[_clientLabelZoneKey] as String?;
 

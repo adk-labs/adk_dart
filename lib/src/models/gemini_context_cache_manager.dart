@@ -24,7 +24,9 @@ const List<String> _explicitCachingUnsupportedSubstrings = <String>[
 final Set<String> _modelsWithoutExplicitCaching = <String>{};
 
 /// Clears the in-memory set of `(scope, model)` entries that reported explicit
-/// context caching as unsupported. Intended for test isolation.
+/// context caching as unsupported.
+///
+/// Intended for test isolation.
 void clearExplicitCachingRefusalCacheForTest() {
   _modelsWithoutExplicitCaching.clear();
 }

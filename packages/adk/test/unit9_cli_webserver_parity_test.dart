@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:adk/adk.dart';
-import 'package:adk/src/dev/cli.dart';
 import 'package:test/test.dart';
 
 class _ThrowInRunAgent extends BaseAgent {

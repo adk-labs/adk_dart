@@ -722,8 +722,8 @@ String _extractRawUrlAuthority(String url) {
 /// Optional test hook overriding DNS resolution in SSRF validation.
 Future<List<InternetAddress>> Function(String host)? restApiDnsLookupForTest;
 
-/// Asynchronously validates [rawUrl] against SSRF rules including DNS
-/// resolution checks for non-literal hostnames.
+// Asynchronously validates [rawUrl] against SSRF rules including DNS
+// resolution checks for non-literal hostnames.
 Future<void> _validateRequestUrlAsync(String rawUrl) async {
   _validateRequestUrl(rawUrl);
   final Uri uri = Uri.parse(rawUrl);

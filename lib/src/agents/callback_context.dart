@@ -109,7 +109,7 @@ class CallbackInfo {
 final Object _callbackScopeZoneKey = Object();
 final RegExp _functionNamePattern = RegExp(r"Function '([^']+)'");
 
-/// Returns the active [CallbackInfo] in the current async [Zone], if any.
+/// The active [CallbackInfo] in the current async [Zone], if any.
 CallbackInfo? get currentCallbackInfo =>
     Zone.current[_callbackScopeZoneKey] as CallbackInfo?;
 

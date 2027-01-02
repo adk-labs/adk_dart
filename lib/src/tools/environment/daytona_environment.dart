@@ -35,10 +35,14 @@ class DaytonaEnvironment extends BaseEnvironment {
              workingDir ?? workingDirectory ?? Directory(_daytonaSandboxHome),
        );
 
-  /// Daytona API key. If null, resolved from `DAYTONA_API_KEY` env var.
+  /// Daytona API key.
+  ///
+  /// If `null`, resolved from `DAYTONA_API_KEY` env var.
   final String? apiKey;
 
-  /// Daytona API URL endpoint. Defaults to `https://app.daytona.io/api`.
+  /// Daytona API URL endpoint.
+  ///
+  /// Defaults to `https://app.daytona.io/api`.
   final String? apiUrl;
 
   /// Sandbox image or template identifier.
@@ -54,7 +58,7 @@ class DaytonaEnvironment extends BaseEnvironment {
   final Directory _workingDir;
   String? _sandboxId;
 
-  /// Returns the sandbox working directory (`/workspaces` by default).
+  /// The sandbox working directory (`/workspaces` by default).
   ///
   /// A fixed path in every sandbox, known before [initialize] starts one.
   @override

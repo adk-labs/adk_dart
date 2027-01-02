@@ -123,9 +123,9 @@ Future<int> _runCreateCommand(ParsedAdkCommand command, IOSink out) async {
   return 0;
 }
 
-/// Runtime context for executing `adk run`.
+// Runtime context for executing `adk run`.
 class _RunCommandContext {
-  /// Creates run command runtime context.
+  // Creates run command runtime context.
   _RunCommandContext({
     required this.runtime,
     required this.userId,
@@ -671,9 +671,9 @@ bool _isPositiveCliResponse(String value) {
   }.contains(value.trim().toLowerCase());
 }
 
-/// Parsed replay payload for `adk run --replay`.
+// Parsed replay payload for `adk run --replay`.
 class _ReplayInput {
-  /// Creates replay input with [state] and ordered [queries].
+  // Creates replay input with [state] and ordered [queries].
   _ReplayInput({required this.state, required this.queries});
 
   /// Initial session state snapshot.
@@ -682,7 +682,7 @@ class _ReplayInput {
   /// Ordered replay query list.
   final List<String> queries;
 
-  /// Parses replay input from JSON.
+  // Parses replay input from JSON.
   factory _ReplayInput.fromJson(Map<String, Object?> json) {
     final Map<String, Object?> state = <String, Object?>{};
     final Object? rawState = json['state'];
@@ -1337,7 +1337,7 @@ FeatureName? featureNameFromCliValueTesting(String raw) =>
 void writeUnknownFeatureNameWarningTesting(String raw, IOSink err) =>
     _writeUnknownFeatureNameWarning(raw, err);
 
-/// Internal testing helper to convert empty string to null.
+/// Converts an empty string [value] to `null` (testing helper).
 String? emptyToNullTesting(String? value) => _emptyToNull(value);
 
 /// Internal testing helper for deep cloning JSON value.

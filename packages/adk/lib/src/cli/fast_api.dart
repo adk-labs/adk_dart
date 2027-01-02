@@ -217,7 +217,7 @@ class FastApiApp {
   /// Whether the browser UI is served alongside API endpoints.
   final bool enableWebUi;
 
-  /// Alias for [enableWebUi] matching `adk api_server --with_ui`.
+  /// Whether to enable the web UI (alias for [enableWebUi] matching `adk api_server --with_ui`).
   final bool withUi;
 
   /// Optional text shown in the web UI logo area.

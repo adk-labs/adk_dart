@@ -293,6 +293,7 @@ class BigQueryLoggerConfig {
   bool exactlyOnceDelivery;
 
   /// Tool names whose successful completion carries the agent's final answer.
+  ///
   /// When a completed tool's name is in this set, its call args are logged as
   /// an `AGENT_RESPONSE` event.
   Set<String> finalResponseToolNames;
@@ -310,7 +311,9 @@ class BigQueryLoggerConfig {
   List<String>? payloadColumnDenylist;
 
   /// Maximum number of `WORKFLOW_NODE_OBSERVATION_SUMMARY` rows written when
-  /// a runner call ends. Must be an integer >= 1.
+  /// a runner call ends.
+  ///
+  /// Must be an integer >= 1.
   int maxObservationSummariesPerSegment;
 
   /// Optional classifier for tool results that report errors without throwing.

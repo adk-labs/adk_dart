@@ -56,16 +56,24 @@ class UnsafeLocalCodeExecutor extends BaseCodeExecutor {
   /// Program or runtime executable to run (e.g. `'python3'`, `'dart'`, `'node'`).
   final String executable;
 
-  /// Custom path to Dart executable. Defaults to [Platform.resolvedExecutable].
+  /// Custom path to Dart executable.
+  ///
+  /// Defaults to [Platform.resolvedExecutable].
   final String? dartCommandPath;
 
-  /// Custom path to Python executable. Defaults to `'python3'`.
+  /// Custom path to Python executable.
+  ///
+  /// Defaults to `'python3'`.
   final String pythonCommandPath;
 
-  /// Custom path to Node.js executable. Defaults to `'node'`.
+  /// Custom path to Node.js executable.
+  ///
+  /// Defaults to `'node'`.
   final String nodeCommandPath;
 
-  /// Custom path to shell executable. Defaults to `cmd.exe` on Windows and `/bin/sh` on Unix.
+  /// Custom path to shell executable.
+  ///
+  /// Defaults to `cmd.exe` on Windows and `/bin/sh` on Unix.
   final String? shellCommandPath;
 
   /// Executes a raw command using the local shell.

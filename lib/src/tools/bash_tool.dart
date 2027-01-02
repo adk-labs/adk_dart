@@ -108,13 +108,17 @@ class BashToolPolicy {
     );
   }
 
-  /// Allowed command prefixes. `*` allows all commands.
+  /// Allowed command prefixes.
+  ///
+  /// `*` allows all commands.
   final List<String> allowedCommandPrefixes;
 
   /// Shell operators that are explicitly blocked before execution.
   final List<String> blockedOperators;
 
-  /// Command timeout in seconds. `null` disables the timeout.
+  /// Command timeout in seconds.
+  ///
+  /// `null` disables the timeout.
   final int? timeoutSeconds;
 
   /// Maximum virtual memory (address space) in bytes (`RLIMIT_AS`).

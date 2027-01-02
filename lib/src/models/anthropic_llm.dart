@@ -2745,9 +2745,9 @@ void _markLastCacheableMessageBlock(
   }
 }
 
-/// Backward-compatible alias for [AnthropicLlm].
 /// Vertex AI-backed Claude adapter extending [AnthropicLlm].
 ///
+/// Also serves as a backward-compatible alias for [AnthropicLlm].
 /// Defaults [isVertex] to `true`, resolves `project` and `location` from
 /// explicit arguments, `projects/{p}/locations/{l}/...` model paths, or
 /// `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` environment variables, and

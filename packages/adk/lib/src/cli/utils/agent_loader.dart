@@ -47,7 +47,9 @@ bool isSingleAgentDirectory(Object path) {
 }
 
 /// Deprecated: built-in `__` agents are no longer supported and nothing reads
-/// this constant. Kept temporarily for backwards compatibility.
+/// this constant.
+///
+/// Kept temporarily for backwards compatibility.
 @Deprecated(
   'Built-in `__` agents have been removed; this constant is no longer used.',
 )

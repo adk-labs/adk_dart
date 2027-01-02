@@ -607,7 +607,7 @@ class RedisSessionService extends BaseSessionService {
 
   final RedisStoreClient _redisClient;
 
-  /// Returns the underlying [RedisStoreClient].
+  /// The underlying [RedisStoreClient].
   RedisStoreClient get redisClient => _redisClient;
 
   String _sessionKey(String appName, String userId, String sessionId) =>

@@ -242,8 +242,9 @@ Event? generateRequestConfirmationEvent(
 
 /// Handles function calls attached to [functionCallEvent] in live mode.
 ///
-/// Deprecated: `runLive` no longer uses [handleFunctionCallsLive]. Live
-/// function calls are launched in background tasks via
+/// Deprecated: `runLive` no longer uses [handleFunctionCallsLive].
+///
+/// Live function calls are launched in background tasks via
 /// [launchFunctionCallsLive] instead.
 @Deprecated(
   'handleFunctionCallsLive is deprecated: runLive no longer uses it, '
@@ -1220,7 +1221,7 @@ Future<Map<String, dynamic>?> _runOnToolErrorCallbacks({
   return null;
 }
 
-/// Resolves [functionCall] to a tool instance from [toolsDict].
+// Resolves [functionCall] to a tool instance from [toolsDict].
 BaseTool _getTool(FunctionCall functionCall, Map<String, BaseTool> toolsDict) {
   final BaseTool? tool = toolsDict[functionCall.name];
   if (tool == null) {
@@ -1361,7 +1362,7 @@ bool _isNonEmptyMediaContainer(Object? value) {
   );
 }
 
-/// Builds a user-role function response event from tool execution output.
+// Builds a user-role function response event from tool execution output.
 Event _buildResponseEvent({
   required BaseTool tool,
   required Map<String, dynamic> functionResult,
@@ -1746,7 +1747,7 @@ Event? findMatchingFunctionCall(List<Event> events) {
   return null;
 }
 
-/// Placeholder tool used to surface missing-tool errors through callbacks.
+// Placeholder tool used to surface missing-tool errors through callbacks.
 class _MissingTool extends BaseTool {
   _MissingTool(String toolName)
     : super(name: toolName, description: 'Tool not found');
@@ -1760,7 +1761,7 @@ class _MissingTool extends BaseTool {
   }
 }
 
-/// Built-in synthetic tool for `stop_streaming` calls in live mode.
+// Built-in synthetic tool for `stop_streaming` calls in live mode.
 class _StopStreamingTool extends BaseTool {
   _StopStreamingTool()
     : super(

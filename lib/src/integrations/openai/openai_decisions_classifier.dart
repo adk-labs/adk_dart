@@ -63,10 +63,14 @@ class OpenAIDecisionsClassifier extends BaseClassifier {
     }
   }
 
-  /// Static OpenAI API key. Mutually exclusive with [apiKeyProvider].
+  /// Static OpenAI API key.
+  ///
+  /// Mutually exclusive with [apiKeyProvider].
   final String? apiKey;
 
-  /// Per-request API key provider. Mutually exclusive with [apiKey].
+  /// Per-request API key provider.
+  ///
+  /// Mutually exclusive with [apiKey].
   final OpenAiApiKeyProvider? apiKeyProvider;
 
   /// Optional OpenAI API base URL override.

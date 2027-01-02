@@ -1229,9 +1229,9 @@ String? _extractA2aScopedAppName(String routedPath) {
   return null;
 }
 
-/// Parsed A2A RPC route data extracted from HTTP path/method.
+// Parsed A2A RPC route data extracted from HTTP path/method.
 class _A2aRpcRoute {
-  /// Creates parsed A2A RPC route metadata.
+  // Creates parsed A2A RPC route metadata.
   _A2aRpcRoute({
     required this.appName,
     this.methodFromPath,
@@ -1248,9 +1248,9 @@ class _A2aRpcRoute {
   final String? taskIdFromPath;
 }
 
-/// Result bundle for one A2A execution step.
+// Result bundle for one A2A execution step.
 class _A2aExecutionResult {
-  /// Creates an A2A execution result bundle.
+  // Creates an A2A execution result bundle.
   _A2aExecutionResult({
     required this.message,
     required this.task,
@@ -1924,9 +1924,9 @@ Map<String, Object?> _a2aEventToJson(A2aEvent event) {
   return <String, Object?>{'kind': 'unknown'};
 }
 
-/// Resolved push-delivery target for A2A background updates.
+// Resolved push-delivery target for A2A background updates.
 class _A2aPushTarget {
-  /// Creates an A2A push delivery target.
+  // Creates an A2A push delivery target.
   const _A2aPushTarget({
     required this.uri,
     required this.headers,

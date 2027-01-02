@@ -42,8 +42,9 @@ class CloudRunSandboxCodeExecutor extends BaseCodeExecutor {
     }
   }
 
-  /// The path to the sandbox binary. Defaults to
-  /// `/usr/local/gcp/bin/sandbox`.
+  /// The path to the sandbox binary.
+  ///
+  /// Defaults to `/usr/local/gcp/bin/sandbox`.
   final String sandboxBin;
 
   /// Whether to allow egress for the sandbox.

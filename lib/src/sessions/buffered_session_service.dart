@@ -40,9 +40,11 @@ class BufferedSessionServiceConfig {
     }
   }
 
-  /// How a failed write is retried. Off by default (`maxAttempts: 1`), since a
-  /// retry can store an event twice if its first attempt committed.
-  /// [StaleSessionError] and [SessionNotFoundError] are never retried.
+  /// How a failed write is retried.
+  ///
+  /// Off by default (`maxAttempts: 1`), since a retry can store an event twice
+  /// if its first attempt committed. [StaleSessionError] and
+  /// [SessionNotFoundError] are never retried.
   final RetryConfig retryConfig;
 
   /// How long a session's first queued write waits for more events to join it.

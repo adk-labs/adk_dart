@@ -187,7 +187,7 @@ class MetricsCollector {
 
   final List<Map<String, Object?>> _events = <Map<String, Object?>>[];
 
-  /// Returns an unmodifiable view of collected in-memory events.
+  /// An unmodifiable view of collected in-memory events.
   List<Map<String, Object?>> get events =>
       List<Map<String, Object?>>.unmodifiable(_events);
 

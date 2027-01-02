@@ -44,7 +44,7 @@ bool _isGenaiEnvEnabled(
   return _strictTruthyEnvValues.contains(value);
 }
 
-/// Check if Google GenAI Enterprise mode is enabled via environment variables.
+/// Returns whether Google GenAI Enterprise mode is enabled via environment variables.
 bool isEnterpriseModeEnabled({Map<String, String>? environment}) {
   final Map<String, String> env = environment ?? readSystemEnvironment();
   if (env.containsKey('GOOGLE_GENAI_USE_ENTERPRISE')) {

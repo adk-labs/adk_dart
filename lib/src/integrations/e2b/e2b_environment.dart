@@ -447,7 +447,7 @@ class E2BEnvironment extends BaseEnvironment {
     super.isInitialized = value;
   }
 
-  /// Returns the sandbox working directory (`/home/user` by default).
+  /// The sandbox working directory (`/home/user` by default).
   ///
   /// A fixed path in every sandbox, known before [initialize] starts one.
   @override

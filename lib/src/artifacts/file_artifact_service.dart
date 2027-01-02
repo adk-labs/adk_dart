@@ -49,7 +49,7 @@ const Set<String> _windowsReservedDeviceNames = <String>{
   'lpt9',
 };
 
-/// Optional override for Windows path-character validation in tests.
+/// Whether Windows path-character validation is forced in tests.
 bool? fileArtifactServiceIsWindowsForTest;
 
 bool get _isWindows => fileArtifactServiceIsWindowsForTest ?? Platform.isWindows;

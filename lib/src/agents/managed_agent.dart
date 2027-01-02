@@ -138,7 +138,7 @@ class ManagedAgent extends BaseAgent {
     return envUrl ?? GeminiRestHttpTransport.defaultBaseUrl;
   }
 
-  /// Resolve tools into interaction ToolParams (server-side only).
+  /// Resolves tools into interaction `ToolParams` (server-side only).
   Future<List<Map<String, Object?>>> resolveBackendTools(
     InvocationContext ctx,
   ) async {

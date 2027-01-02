@@ -104,10 +104,10 @@ class McpStdioClient {
   /// Timeout configured for request/response round trips.
   final Duration requestTimeout;
 
-  /// Always `false` on unsupported platforms.
+  /// Whether the stdio MCP client is connected (always `false` on unsupported platforms).
   bool get isConnected => false;
 
-  /// Always `false` on unsupported platforms.
+  /// Whether the stdio MCP client is initialized (always `false` on unsupported platforms).
   bool get isInitialized => false;
 
   /// Always `null` on unsupported platforms.

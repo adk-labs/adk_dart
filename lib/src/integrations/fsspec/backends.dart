@@ -348,7 +348,7 @@ class FsspecObjectMetadata {
     return (value != null && value.isNotEmpty) ? value : null;
   }
 
-  /// Returns caller-supplied metadata with ADK bookkeeping keys removed.
+  /// Caller-supplied metadata with ADK bookkeeping keys removed.
   Map<String, Object?> get userMetadata => filterUserMetadata(rawMetadata);
 }
 
@@ -460,7 +460,9 @@ abstract class FsspecBackendAdapter {
   }
 
   /// Asynchronously normalizes an `info()` / `find(detail: true)` map for
-  /// [key]. Defaults to [fromInfo].
+  /// [key].
+  ///
+  /// Defaults to [fromInfo].
   Future<FsspecObjectMetadata> fromInfoAsync(
     String key,
     Map<String, Object?> info,

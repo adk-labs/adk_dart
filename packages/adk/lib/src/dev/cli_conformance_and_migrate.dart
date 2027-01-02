@@ -1,8 +1,8 @@
 part of 'cli.dart';
 
-/// Parsed arguments for `adk conformance record`.
+// Parsed arguments for `adk conformance record`.
 class _ParsedConformanceRecordCommand {
-  /// Creates parsed `conformance record` command arguments.
+  // Creates parsed `conformance record` command arguments.
   _ParsedConformanceRecordCommand({
     required this.paths,
     required this.baseUri,
@@ -23,9 +23,9 @@ class _ParsedConformanceRecordCommand {
   final StreamingMode? streamingMode;
 }
 
-/// Parsed arguments for `adk conformance test`.
+// Parsed arguments for `adk conformance test`.
 class _ParsedConformanceTestCommand {
-  /// Creates parsed `conformance test` command arguments.
+  // Creates parsed `conformance test` command arguments.
   _ParsedConformanceTestCommand({
     required this.paths,
     required this.baseUri,
@@ -63,9 +63,9 @@ final List<StreamingMode> _supportedConformanceStreamingModes = <StreamingMode>[
   StreamingMode.sse,
 ];
 
-/// Normalized user message payload in conformance specs.
+// Normalized user message payload in conformance specs.
 class _ConformanceUserMessage {
-  /// Creates a conformance user message descriptor.
+  // Creates a conformance user message descriptor.
   _ConformanceUserMessage({this.text, this.content, this.stateDelta});
 
   /// Plain-text user message.
@@ -78,9 +78,9 @@ class _ConformanceUserMessage {
   final Map<String, Object?>? stateDelta;
 }
 
-/// Parsed conformance test specification.
+// Parsed conformance test specification.
 class _ConformanceTestSpec {
-  /// Creates a conformance test specification.
+  // Creates a conformance test specification.
   _ConformanceTestSpec({
     required this.description,
     required this.agent,
@@ -101,9 +101,9 @@ class _ConformanceTestSpec {
   final List<_ConformanceUserMessage> userMessages;
 }
 
-/// Concrete conformance test case loaded from disk.
+// Concrete conformance test case loaded from disk.
 class _ConformanceTestCase {
-  /// Creates a concrete conformance test case.
+  // Creates a concrete conformance test case.
   _ConformanceTestCase({
     required this.category,
     required this.name,
@@ -124,9 +124,9 @@ class _ConformanceTestCase {
   final _ConformanceTestSpec spec;
 }
 
-/// Result of running a single conformance case.
+// Result of running a single conformance case.
 class _ConformanceCaseResult {
-  /// Creates a conformance case result.
+  // Creates a conformance case result.
   _ConformanceCaseResult({
     required this.category,
     required this.name,
@@ -151,9 +151,9 @@ class _ConformanceCaseResult {
   final String? description;
 }
 
-/// Aggregated summary for a conformance test run.
+// Aggregated summary for a conformance test run.
 class _ConformanceTestSummary {
-  /// Creates a conformance run summary.
+  // Creates a conformance run summary.
   _ConformanceTestSummary({
     required this.totalTests,
     required this.passedTests,

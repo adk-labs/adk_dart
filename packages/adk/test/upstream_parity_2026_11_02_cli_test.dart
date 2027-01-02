@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:adk/cli.dart';
 import 'package:adk/src/cli/cli_tools_click.dart' as click_cli;
-import 'package:adk/src/dev/cli.dart';
 import 'package:adk_dart/src/agents/llm_agent.dart';
 import 'package:adk_dart/src/tools/base_tool.dart';
 import 'package:adk_dart/src/tools/tool_context.dart';

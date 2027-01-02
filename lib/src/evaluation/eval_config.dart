@@ -172,7 +172,9 @@ class PassKMultiRunCriterion extends MultiRunCriterion {
     }
   }
 
-  /// Sample size `k` for `pass@k` or `pass^k`. Must be `>= 1` and `<= num_runs`.
+  /// Sample size `k` for `pass@k` or `pass^k`.
+  ///
+  /// Must be `>= 1` and `<= num_runs`.
   final int k;
 
   /// Decodes a [PassKMultiRunCriterion] from JSON.

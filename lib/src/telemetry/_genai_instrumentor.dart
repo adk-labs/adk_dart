@@ -293,7 +293,7 @@ Object Function() _clientInferenceDataFactory =
     () => const GenAiClientInferenceData();
 bool _clientInferenceContextEnabled = true;
 
-/// Returns the active context key used to mark ADK's enclosing inference span.
+/// The active context key used to mark ADK's enclosing inference span.
 Object get currentClientInferenceContextKey => _clientInferenceContextKey;
 
 /// Whether ADK's inference span marks the active context for

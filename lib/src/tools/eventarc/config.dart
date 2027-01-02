@@ -18,7 +18,9 @@ class EventarcToolConfig {
   /// Optional project ID for telemetry and API calls.
   final String? projectId;
 
-  /// Timeout in seconds for publishing messages. Defaults to `15.0`.
+  /// Timeout in seconds for publishing messages.
+  ///
+  /// Defaults to `15.0`.
   final double publishTimeout;
 
   /// Optional default Eventarc message bus resource name.

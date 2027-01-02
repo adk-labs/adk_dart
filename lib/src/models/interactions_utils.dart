@@ -237,7 +237,7 @@ List<Map<String, Object?>> convertToolsConfigToInteractionsFormat(
   return output;
 }
 
-/// Sampling knobs the interactions API applies when declared by the client.
+// Sampling knobs the interactions API applies when declared by the client.
 const List<String> _clientDependentSamplingParams = <String>[
   'temperature',
   'top_p',
@@ -247,8 +247,8 @@ const List<String> _clientDependentSamplingParams = <String>[
 /// Sampling knobs declared by the active client configuration.
 Set<String> declaredInteractionsSamplingParams = <String>{};
 
-/// Sampling knobs already reported as dropped, so each warning is emitted
-/// once per process instead of once per model turn.
+// Sampling knobs already reported as dropped, so each warning is emitted
+// once per process instead of once per model turn.
 final Set<String> _warnedSamplingParams = <String>{};
 
 /// Test hook to clear warned sampling parameters.

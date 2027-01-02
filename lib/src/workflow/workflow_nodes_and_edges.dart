@@ -687,10 +687,14 @@ class ParallelWorker extends BaseNode {
   /// Wrapped child node.
   final BaseNode wrappedNode;
 
-  /// Maximum worker tasks to run at once. `null` means unlimited.
+  /// Maximum worker tasks to run at once.
+  ///
+  /// `null` means unlimited.
   final int? maxParallelWorkers;
 
-  /// Deprecated. Use [maxParallelWorkers] instead.
+  /// Deprecated alias for [maxParallelWorkers].
+  ///
+  /// Use [maxParallelWorkers] instead.
   @Deprecated('Use maxParallelWorkers instead.')
   int? get maxConcurrency => maxParallelWorkers;
 

@@ -170,8 +170,8 @@ class LlmAgent extends BaseAgent {
     _installInitialModeTools(rawTools: tools);
   }
 
-  /// Mode tools added during construction, tracked by identity so [clone] can
-  /// rebuild them for the cloned agent and its own sub-agents.
+  // Mode tools added during construction, tracked by identity so [clone] can
+  // rebuild them for the cloned agent and its own sub-agents.
   List<BaseTool> _constructedModeTools = <BaseTool>[];
 
   /// Mode-derived tools auto-built for this agent.
@@ -1291,7 +1291,7 @@ class LlmAgent extends BaseAgent {
     }
   }
 
-  /// Builds the tools implied by this agent's [mode] and its [subAgents]' modes.
+  // Builds the tools implied by this agent's [mode] and its [subAgents]' modes.
   List<BaseTool> _buildModeTools() {
     final List<BaseTool> built = <BaseTool>[];
     if (mode == 'task') {

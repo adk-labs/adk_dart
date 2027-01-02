@@ -242,7 +242,7 @@ class ReplayManager {
     return sequence;
   }
 
-  /// Ensure a sequence barrier is set up for dynamic nodes under parentPath.
+  /// Ensures a sequence barrier is set up for dynamic nodes under [parentPath].
   ReplaySequenceBarrier prepareParentSequenceBarrier(
     Context ctx,
     String parentPath,
@@ -469,7 +469,7 @@ class ReplayManager {
     _parentSequenceBarriers[parentPath]?.checkAndAdvance(key);
   }
 
-  /// Wait for sequence barrier if initialized for parentPath.
+  /// Waits for the sequence barrier if initialized for [parentPath].
   Future<void> waitSequence(String parentPath, String key) async {
     await _parentSequenceBarriers[parentPath]?.wait(key);
   }

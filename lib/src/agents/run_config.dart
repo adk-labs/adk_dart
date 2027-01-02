@@ -29,7 +29,9 @@ enum ToolExecutionMode {
   /// Start all tool calls eagerly and await all results.
   parallel,
 
-  /// Java parity value. In Dart this currently behaves like [parallel].
+  /// Java parity value.
+  ///
+  /// In Dart this currently behaves like [parallel].
   parallelSubscribe,
 }
 

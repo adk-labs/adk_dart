@@ -1,8 +1,8 @@
 part of 'cli.dart';
 
-/// CLI selection target for one eval source and optional case ids.
+// CLI selection target for one eval source and optional case ids.
 class _EvalSelection {
-  /// Creates an eval selection descriptor.
+  // Creates an eval selection descriptor.
   _EvalSelection({required this.source, required this.evalCaseIds});
 
   /// Eval set id or file path.
@@ -12,9 +12,9 @@ class _EvalSelection {
   final Set<String> evalCaseIds;
 }
 
-/// Resolved eval target after loading/expanding selections.
+// Resolved eval target after loading/expanding selections.
 class _EvalTarget {
-  /// Creates a resolved eval target.
+  // Creates a resolved eval target.
   _EvalTarget({required this.evalSetId, required this.evalCaseIds});
 
   /// Eval set identifier.
@@ -24,9 +24,9 @@ class _EvalTarget {
   final Set<String> evalCaseIds;
 }
 
-/// Parsed arguments for `adk eval`.
+// Parsed arguments for `adk eval`.
 class _ParsedEvalCliCommand {
-  /// Creates parsed `eval` command arguments.
+  // Creates parsed `eval` command arguments.
   _ParsedEvalCliCommand({
     required this.agentPath,
     required this.selections,
@@ -71,9 +71,9 @@ class _ParsedEvalCliCommand {
   final List<String> disableFeatures;
 }
 
-/// Parsed arguments for `adk optimize`.
+// Parsed arguments for `adk optimize`.
 class _ParsedOptimizeCliCommand {
-  /// Creates parsed `optimize` command arguments.
+  // Creates parsed `optimize` command arguments.
   _ParsedOptimizeCliCommand({
     required this.agentPath,
     required this.samplerConfigFilePath,
@@ -106,9 +106,9 @@ class _ParsedOptimizeCliCommand {
   final List<String> disableFeatures;
 }
 
-/// Parsed arguments for `adk eval_set create`.
+// Parsed arguments for `adk eval_set create`.
 class _ParsedEvalSetCreateCommand {
-  /// Creates parsed `eval_set create` command arguments.
+  // Creates parsed `eval_set create` command arguments.
   _ParsedEvalSetCreateCommand({
     required this.agentPath,
     required this.evalSetId,
@@ -129,9 +129,9 @@ class _ParsedEvalSetCreateCommand {
   final String? logLevel;
 }
 
-/// Parsed arguments for `adk eval_set add_eval_case`.
+// Parsed arguments for `adk eval_set add_eval_case`.
 class _ParsedEvalSetAddEvalCaseCommand {
-  /// Creates parsed `eval_set add_eval_case` command arguments.
+  // Creates parsed `eval_set add_eval_case` command arguments.
   _ParsedEvalSetAddEvalCaseCommand({
     required this.agentPath,
     required this.evalSetId,
@@ -160,9 +160,9 @@ class _ParsedEvalSetAddEvalCaseCommand {
   final String? logLevel;
 }
 
-/// Parsed arguments for `adk eval_set generate_eval_cases`.
+// Parsed arguments for `adk eval_set generate_eval_cases`.
 class _ParsedEvalSetGenerateEvalCasesCommand {
-  /// Creates parsed `eval_set generate_eval_cases` command arguments.
+  // Creates parsed `eval_set generate_eval_cases` command arguments.
   _ParsedEvalSetGenerateEvalCasesCommand({
     required this.agentPath,
     required this.evalSetId,
@@ -241,9 +241,9 @@ class _ConversationGenerationConfig {
   }
 }
 
-/// Helper container for eval set/result manager dependencies.
+// Helper container for eval set/result manager dependencies.
 class _EvalManagers {
-  /// Creates eval manager dependencies.
+  // Creates eval manager dependencies.
   _EvalManagers({
     required this.evalSetsManager,
     required this.evalSetResultsManager,
@@ -256,9 +256,9 @@ class _EvalManagers {
   final EvalSetResultsManager evalSetResultsManager;
 }
 
-/// Loaded CLI agent bundle with path metadata.
+// Loaded CLI agent bundle with path metadata.
 class _LoadedCliAgent {
-  /// Creates a loaded agent bundle.
+  // Creates a loaded agent bundle.
   _LoadedCliAgent({
     required this.rootAgent,
     required this.appName,

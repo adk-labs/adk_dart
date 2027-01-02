@@ -14,12 +14,11 @@ abstract class FlutterAdkPlatform extends PlatformInterface {
   /// The default instance of [FlutterAdkPlatform] to use.
   ///
   /// Defaults to [MethodChannelFlutterAdk].
-  static FlutterAdkPlatform get instance => _instance;
-
-  /// Sets the active platform implementation.
   ///
   /// Platform plugins should set this to their implementation of
   /// [FlutterAdkPlatform] during registration.
+  static FlutterAdkPlatform get instance => _instance;
+
   static set instance(FlutterAdkPlatform instance) {
     PlatformInterface.verifyToken(instance, _token);
     _instance = instance;

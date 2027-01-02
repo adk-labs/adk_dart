@@ -39,7 +39,8 @@ Map<String, Object?>? withoutInternalMetadata(Map<String, Object?>? metadata) {
 }
 
 /// Returns [metadata] as callers see it, without internal keys.
-/// Returns null if no keys remain.
+///
+/// Returns `null` if no keys remain.
 Map<String, Object?>? publicMetadata(Map<String, Object?>? metadata) {
   if (metadata == null) {
     return null;

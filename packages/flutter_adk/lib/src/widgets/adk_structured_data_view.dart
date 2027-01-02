@@ -24,7 +24,9 @@ class AdkStructuredDataView extends StatelessWidget {
     this.showCopyButton = true,
   });
 
-  /// The structured payload. Can be a [Map], [List], or a raw JSON string.
+  /// The structured payload.
+  ///
+  /// Can be a [Map], [List], or a raw JSON string.
   final dynamic data;
 
   /// Header title.

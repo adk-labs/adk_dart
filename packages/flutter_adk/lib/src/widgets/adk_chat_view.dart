@@ -70,7 +70,9 @@ class AdkChatView extends StatefulWidget {
           'AdkChatView requires either a controller, an agent, or a runner.',
         );
 
-  /// Optional pre-configured controller. If omitted, one is created automatically.
+  /// Optional pre-configured controller.
+  ///
+  /// If omitted, one is created automatically.
   final AdkChatController? controller;
 
   /// Agent to interact with if [controller] is not provided.
@@ -79,7 +81,9 @@ class AdkChatView extends StatefulWidget {
   /// Runner to execute with if [controller] is not provided.
   final adk.Runner? runner;
 
-  /// Optional theme styling configuration. If omitted, inherits from [AdkTheme.of].
+  /// Optional theme styling configuration.
+  ///
+  /// If omitted, inherits from [AdkTheme.of].
   final AdkChatThemeData? theme;
 
   /// Header title if [showAppBar] is true.

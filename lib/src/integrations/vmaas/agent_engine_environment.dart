@@ -1730,7 +1730,7 @@ class SandboxClient {
     _accessToken = newToken;
   }
 
-  /// Sends a single CDP command (`method` + `params`) to [sandboxName].
+  /// Sends a single CDP command ([method] + [params]) to [sandboxName].
   Future<Map<String, Object?>> makeCdpRequest(
     String sandboxName,
     String method, [

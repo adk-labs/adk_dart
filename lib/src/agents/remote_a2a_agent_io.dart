@@ -1206,13 +1206,13 @@ class RemoteA2aAgent extends BaseAgent {
   /// Whether remote card/client resolution has completed.
   bool get isResolved => _isResolved;
 
-  /// Task states that represent in-progress or input-awaiting work.
-  ///
-  /// Events stamped with one of these states carry intermediate or
-  /// waiting-for-input content, never the final answer, so they must not be
-  /// promoted to the workflow node's output. A2A 0.3 serializes the state with
-  /// hyphenated names, A2A 1.x with proto enum names, and internal Dart A2A
-  /// serialization uses camelCase enum names.
+  // Task states that represent in-progress or input-awaiting work.
+  //
+  // Events stamped with one of these states carry intermediate or
+  // waiting-for-input content, never the final answer, so they must not be
+  // promoted to the workflow node's output. A2A 0.3 serializes the state with
+  // hyphenated names, A2A 1.x with proto enum names, and internal Dart A2A
+  // serialization uses camelCase enum names.
   static const Set<String> _nonFinalTaskStates = <String>{
     'submitted',
     'working',

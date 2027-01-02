@@ -491,11 +491,15 @@ class GeminiDecisionsClassifier extends BaseClassifier {
     _checkBackendOptions(vertexai: vertexai);
   }
 
-  /// The API key. Defaults to `GOOGLE_API_KEY`, then `GEMINI_API_KEY`.
+  /// The API key.
+  ///
+  /// Defaults to `GOOGLE_API_KEY`, then `GEMINI_API_KEY`.
   final String? apiKey;
 
   /// Whether to use the Vertex AI Decisions endpoint instead of Gemini
-  /// Developer API. Auto-detected when `null`.
+  /// Developer API.
+  ///
+  /// Auto-detected when `null`.
   final bool? vertexai;
 
   /// Google Cloud project ID when using Vertex AI.
@@ -513,10 +517,14 @@ class GeminiDecisionsClassifier extends BaseClassifier {
   /// Callback providing/refreshing OAuth credentials for Vertex AI requests.
   final VertexDecisionsCredentialsProvider? credentialsProvider;
 
-  /// The API base URL. Defaults to [defaultBaseUrl] or Vertex AI regional URL.
+  /// The API base URL.
+  ///
+  /// Defaults to [defaultBaseUrl] or Vertex AI regional URL.
   final String? baseUrl;
 
-  /// Seconds to wait for each request. Defaults to [defaultTimeoutSeconds].
+  /// Seconds to wait for each request.
+  ///
+  /// Defaults to [defaultTimeoutSeconds].
   final double? timeout;
 
   /// Optional `SecurityContext` for mTLS connections on VM platforms.

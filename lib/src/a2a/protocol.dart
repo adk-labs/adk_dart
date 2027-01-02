@@ -59,7 +59,7 @@ enum A2aRole {
     A2aRole.agent => 'ROLE_AGENT',
   };
 
-  /// Parses an [A2aRole] from an A2A v0.3 or v1.0 wire value, or returns null.
+  /// Parses an [A2aRole] from an A2A v0.3 or v1.0 wire value, or returns `null`.
   static A2aRole? tryParseWire(Object? value) {
     if (value is A2aRole) {
       return value;
@@ -138,7 +138,7 @@ enum A2aTaskState {
     A2aTaskState.unknown => 'TASK_STATE_UNSPECIFIED',
   };
 
-  /// Parses an [A2aTaskState] from an A2A v0.3 or v1.0 wire value, or returns null.
+  /// Parses an [A2aTaskState] from an A2A v0.3 or v1.0 wire value, or returns `null`.
   static A2aTaskState? tryParseWire(Object? value) {
     if (value is A2aTaskState) {
       return value;

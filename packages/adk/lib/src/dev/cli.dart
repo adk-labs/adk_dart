@@ -549,7 +549,7 @@ void Function(bool consent)? writeTelemetryConsentTestingOverride;
 @visibleForTesting
 Future<int> Function(ParsedAdkCommand command)? runSubcommandTestingOverride;
 
-/// Optional override to disable automatic `agent.dart` subprocess bridging.
+/// Whether to disable automatic `agent.dart` subprocess bridging in tests.
 @visibleForTesting
 bool disableDartAgentBridgeTestingOverride = false;
 

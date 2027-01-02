@@ -22,7 +22,6 @@ import 'llm_response.dart';
 part 'lite_llm_message_converter.dart';
 part 'lite_llm_tool_call_parser.dart';
 /// Exception thrown when a LiteLLM/Ollama HTTP request fails.
-/// Exception thrown when a LiteLLM/Ollama HTTP request fails.
 class LiteLlmException implements Exception {
   /// Creates a [LiteLlmException].
   const LiteLlmException(this.message, {this.uri, this.statusCode});
@@ -139,7 +138,7 @@ class LiteLlm extends BaseLlm {
   /// Optional extra JSON body fields merged into completions payloads.
   final Map<String, Object?>? extraBody;
 
-  /// Optional override enabling `x-litellm-session-id` proxy header injection.
+  /// Whether to inject the `x-litellm-session-id` proxy header.
   final bool? useLiteLlmProxy;
 
   final Map<String, String>? _environment;

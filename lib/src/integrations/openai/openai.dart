@@ -683,7 +683,9 @@ class OpenAILlm extends BaseLlm {
   /// Maximum number of tokens to generate.
   final int maxTokens;
 
-  /// Optional explicit API key. Falls back to `OPENAI_API_KEY`.
+  /// Optional explicit API key.
+  ///
+  /// Falls back to `OPENAI_API_KEY`.
   final String? apiKey;
 
   /// Optional synchronous or asynchronous callback returning an API key per request.
@@ -1537,7 +1539,9 @@ class OpenAIResponsesLlm extends BaseLlm {
        headers = headers ?? const <String, String>{},
        environment = environment ?? _safeEnvironment;
 
-  /// Optional explicit API key. Falls back to `OPENAI_API_KEY`.
+  /// Optional explicit API key.
+  ///
+  /// Falls back to `OPENAI_API_KEY`.
   final String? apiKey;
 
   /// Optional synchronous or asynchronous callback returning an API key per request.

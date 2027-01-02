@@ -190,7 +190,7 @@ class ToolReflectionContext {
 }
 
 /// Resolves the failure-tracking scope key for [trackingScope] and
-/// [invocationId], rejecting empty `invocationId` in [TrackingScope.invocation].
+/// [invocationId], rejecting empty [invocationId] in [TrackingScope.invocation].
 String resolveScopeKey(TrackingScope trackingScope, String? invocationId) {
   switch (trackingScope) {
     case TrackingScope.invocation:

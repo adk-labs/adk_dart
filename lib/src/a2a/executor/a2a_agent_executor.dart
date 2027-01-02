@@ -382,7 +382,7 @@ class A2aAgentExecutor {
   final A2aAgentExecutorConfig _config;
   final _ActiveTaskRegistry _activeTasks = _ActiveTaskRegistry();
 
-  /// Effective legacy-mode flag (`useLegacy && !forceNewVersion`).
+  /// Whether legacy A2A protocol mode is active (`useLegacy && !forceNewVersion`).
   bool get effectiveUseLegacy => _config.useLegacy && !_config.forceNewVersion;
 
   /// Converts an ADK [event] into A2A events using the executor's configured

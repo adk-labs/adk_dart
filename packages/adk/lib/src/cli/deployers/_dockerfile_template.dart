@@ -286,8 +286,7 @@ String renderInstallAgentDeps(
   return 'RUN ${toExecForm(<String>['pip', 'install', '-r', '/app/agents/$validatedApp/requirements.txt'])}';
 }
 
-/// Renders a complete `Dockerfile` from the provided configuration parameters.
-/// Renders a multi-stage Dockerfile for a Dart ADK agent project.
+/// Renders a multi-stage `Dockerfile` for a Dart ADK agent project.
 String renderDartDockerfile({
   required String appName,
   required int port,

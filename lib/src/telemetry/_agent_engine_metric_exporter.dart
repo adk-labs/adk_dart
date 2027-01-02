@@ -125,7 +125,9 @@ class RequestDrivenMetricReader implements MetricReader {
     }
   }
 
-  /// Called on request enter. Returns `true` if a collect should be submitted.
+  /// Records request entry.
+  ///
+  /// Returns `true` if a collect should be submitted.
   bool noteRequestStart() {
     final double now = _now();
     final bool overlap = _inFlight >= 1;
@@ -146,7 +148,9 @@ class RequestDrivenMetricReader implements MetricReader {
     return false;
   }
 
-  /// Called after response body is sent. Returns `true` if a collect should be submitted.
+  /// Records request completion after the response body is sent.
+  ///
+  /// Returns `true` if a collect should be submitted.
   bool noteRequestEnd() {
     final double now = _now();
     _inFlight -= 1;
@@ -160,7 +164,9 @@ class RequestDrivenMetricReader implements MetricReader {
     return false;
   }
 
-  /// Called on a `generate_content` span start. Returns `true` if a collect should be submitted.
+  /// Records the start of a `generate_content` span.
+  ///
+  /// Returns `true` if a collect should be submitted.
   bool noteGenerateContentStart() {
     final double now = _now();
     if (!_collecting &&

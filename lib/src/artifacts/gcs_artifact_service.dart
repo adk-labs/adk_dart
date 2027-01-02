@@ -192,11 +192,11 @@ class GcsArtifactService extends BaseArtifactService {
     return trimmed;
   }
 
-  /// Validates an `artifact://` [fileUri] reference against the caller scope.
-  ///
-  /// No-op for non-reference URIs. Throws [InputValidationError] when the
-  /// reference cannot be parsed or escapes the caller's app, user, or session
-  /// scope.
+  // Validates an `artifact://` [fileUri] reference against the caller scope.
+  //
+  // No-op for non-reference URIs. Throws [InputValidationError] when the
+  // reference cannot be parsed or escapes the caller's app, user, or session
+  // scope.
   void _validateFileUriReferenceScope(
     String fileUri, {
     required String appName,
@@ -218,11 +218,11 @@ class GcsArtifactService extends BaseArtifactService {
     );
   }
 
-  /// Resolves an `artifact://` [fileUri] reference to its target artifact.
-  ///
-  /// Returns `null` when [fileUri] is not an artifact reference. Throws
-  /// [InputValidationError] when the reference cannot be parsed or escapes the
-  /// caller's scope, otherwise dereferences it by loading the target artifact.
+  // Resolves an `artifact://` [fileUri] reference to its target artifact.
+  //
+  // Returns `null` when [fileUri] is not an artifact reference. Throws
+  // [InputValidationError] when the reference cannot be parsed or escapes the
+  // caller's scope, otherwise dereferences it by loading the target artifact.
   Future<Part?>? _dereferenceFileUri(
     String fileUri, {
     required String appName,

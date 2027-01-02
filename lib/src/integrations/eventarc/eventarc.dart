@@ -180,7 +180,7 @@ class _PerLoopPublisherCache {
 
 final _PerLoopPublisherCache _publisherClientCache = _PerLoopPublisherCache();
 
-/// Returns the number of active loop-scoped caches (for testing).
+/// The number of active loop-scoped caches (for testing).
 int get eventarcCachedLoopCount => _publisherClientCache.loopCount;
 
 String _getFinalUserAgent(String? userAgent) {

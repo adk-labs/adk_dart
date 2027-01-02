@@ -151,7 +151,7 @@ void validateArtifactReferenceScope({
   }
 }
 
-/// Validates a `sessionId` used by flat storage artifact backends.
+/// Validates a [sessionId] used by flat storage artifact backends.
 ///
 /// In addition to [validatePathSegment], rejects values whose first path
 /// segment is `'user'`, which flat storage backends reserve for user-scoped
@@ -209,9 +209,10 @@ void validatePathSegment(String value, String fieldName) {
 }
 
 /// The maximum number of `artifact://` references a single lookup may follow
-/// before giving up. Shared by every artifact service so that a self-referential
-/// or cyclic reference chain fails with a clear error instead of exhausting
-/// the stack.
+/// before giving up.
+///
+/// Shared by every artifact service so that a self-referential or cyclic
+/// reference chain fails with a clear error instead of exhausting the stack.
 const int maxArtifactReferenceDepth = 5;
 
 /// Validates an artifact reference URI before following it.
